@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getSessionToken } from "../lib/api";
-import { noteServerTime, serverClockKnown, serverNow } from "../lib/serverClock";
+import { localTimeOf, noteRoundTrip, noteServerTime, serverClockKnown, serverNow } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
 import { logEvent } from "../lib/log";
@@ -760,9 +760,19 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       const protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${protocol}//${location.host}/ws?token=${encodeURIComponent(token)}`);
       wsRef.current = ws;
+      // The server's clock by round trip (lib/serverClock): a few asks once
+      // joined, then one now and then, so the shortest trip stays recent.
+      let clockAsks = 0;
+      const askClock = () => {
+        if (!active || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) return;
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "clock", t0: Date.now() }));
+        clockAsks += 1;
+        window.setTimeout(askClock, clockAsks < 5 ? 500 : 15_000);
+      };
 
       ws.addEventListener("open", () => {
         if (!active) return;
+        window.setTimeout(askClock, 1_000);
         retryRef.current = 0;
         appliedTransportRevision.current = undefined;
         ws.send(
@@ -802,6 +812,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           setState((prev) => ({ ...prev, transportRevision: msg.transportRevision as number }));
         }
         switch (msg.type) {
+          case "clock":
+            if (typeof msg.t0 === "number" && typeof msg.serverNow === "number") noteRoundTrip(msg.t0, msg.serverNow);
+            break;
           case "transport-state":
             setState((prev) => ({
               ...prev,
@@ -1065,7 +1078,13 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 // the extrapolation only for as long as it lasts. The first
                 // report after the host stops waiting runs from here, though it
                 // is bound to look stalled: the room stood still on purpose.
-                positionAt: waiting || (stalled && !prev.hostWaiting) ? 0 : now,
+                // Placed when the server sent it, not when it came: the way
+                // here is counted too, as the server counts the host's way to
+                // it (sentAt), so the room is read to within hundredths
+                // (lib/serverClock localTimeOf; 3 December, within 0.15 s).
+                positionAt: waiting || (stalled && !prev.hostWaiting)
+                  ? 0
+                  : typeof msg.serverNow === "number" ? localTimeOf(msg.serverNow, now) : now,
                 hostWaiting: waiting,
                 playing: msg.playing !== false,
                 // Self-heal: if our "what's playing" state was cleared (e.g. a stray

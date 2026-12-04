@@ -22,6 +22,7 @@ import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadin
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
 import { roomPositionNow } from "../src/hooks/useSync";
 import { nudgedRate } from "../src/lib/softSync";
+import { localTimeOf, noteRoundTrip, noteServerTime, resetServerClock, serverNow } from "../src/lib/serverClock";
 import { QUIET_FOR_MS, QUIET_RMS, QuietClock, levelOf } from "../src/lib/quietSound";
 import { enoughToStart, landingShortOfEnd, nextSegmentInS, pictureAfterSeek, pictureStartFor } from "../src/lib/copyStart";
 import { AFTER_STOPS_S, MAX_EXTRA_WAIT_S, MAX_READY_CUSHION_AFTER_STOPS_S, MAX_READY_CUSHION_S, afterStopsS, comingInBytesPerS, lateByS, readiness } from "../src/lib/readyCushion";
@@ -488,13 +489,15 @@ function speeds(aheads: number[], bufferS = 60): number[] {
   }
   return went;
 }
-// y9k5itam on main, 4 November, its first eighty seconds: 0.99 and back, twice.
-check("in step with the host, a heartbeat's age is no reason to change speed",
-  speeds([0.29, 0.43, 0.34, 0.34, 0.34, 0.35, 0.37, 0.34, 0.44, 0.33]), []);
-// Two seconds ahead, closing at 4% over 5 s heartbeats.
+// Read with the heartbeat's way counted (3 December), a viewer in step is
+// within a few hundredths, and kept within 0.15 s.
+check("in step with the host, within 0.15 s, the speed stays 1",
+  speeds([0.04, -0.03, 0.08, 0.02, -0.1, 0.12, 0.05, -0.14]), []);
+check("past 0.15 s a nudge starts, at 3%", [nudgedRate(0.2, 1, 60), nudgedRate(-0.2, 1, 60), nudgedRate(0.14, 1, 60)], [0.97, 1.03, 1]);
+// Two seconds ahead, closing at 4% over 5 s heartbeats, then 3% under half a second.
 const closing: number[] = [];
-for (let ahead = 2; ahead > -0.3; ahead -= 0.2) closing.push(Number(ahead.toFixed(2)));
-check("two seconds out: one speed, then back to 1", speeds(closing), [0.96, 1]);
+for (let ahead = 2; ahead > -0.1; ahead -= 0.2) closing.push(Number(ahead.toFixed(2)));
+check("two seconds out: one speed, eased for the last half second, then back to 1", speeds(closing), [0.96, 0.97, 1]);
 check("held at its speed while the gap closes", nudgedRate(1.2, 0.96, 60), 0.96);
 // 7 November, Avatar: any speed but 1 was heard, so a nudge plays only in quiet.
 {
@@ -510,11 +513,29 @@ check("held at its speed while the gap closes", nudgedRate(1.2, 0.96, 60), 0.96)
     [c.hear(loud, 500), c.hear(quiet, 550), c.hear(quiet, 600)], [false, false, false]);
   check("  a capture bringing only zeros is never quiet", [c.hear(null, 2000), c.hear(null, 9000)], [false, false]);
 }
-check("…until it has closed", nudgedRate(0.14, 0.96, 60), 1);
+check("…eased to 3% under half a second", nudgedRate(0.14, 0.96, 60), 0.97);
+check("…until it has closed, within 0.05 s", nudgedRate(0.04, 0.97, 60), 1);
+check("a catch-up under way keeps going down to 3 s of buffer", [nudgedRate(-1, 1.03, 4), nudgedRate(-1, 1.03, 2)], [1.03, 1]);
 check("stronger only when the gap grows", nudgedRate(3, 0.96, 60), 0.94);
 check("behind with little loaded, it doesn't speed up", nudgedRate(-2, 1, 3), 1);
 check("behind with plenty, it does", nudgedRate(-2, 1, 60), 1.04);
 
+
+console.log("\n— the server's clock by round trip, and a heartbeat placed when the server sent it —");
+{
+  resetServerClock();
+  // This device 2 s behind the server; the way 100 ms each way.
+  noteServerTime(10_100, 8_200); // a stamp: 10 100 sent, heard at 8 200 (server 10 200)
+  check("by stamps alone, early by the way here", serverNow(9_000), 10_900);
+  check("…and a heartbeat is placed at its arrival", localTimeOf(10_100, 8_200), 8_200);
+  noteRoundTrip(8_000, 10_100, 8_200); // asked at 8 000, the server said 10 100 at 8 100
+  noteRoundTrip(9_000, 11_300, 9_600); // a slow trip, 600 ms
+  check("by round trip, the shortest trip's middle", serverNow(9_000), 11_000);
+  // A heartbeat the server relayed at 12 000 heard at 10 100 (server 12 100): sent 100 ms ago.
+  check("a heartbeat is placed when the server sent it", localTimeOf(12_000, 10_100), 10_000);
+  check("an answer out of all reason is its arrival", localTimeOf(2_000, 10_100), 10_100);
+  resetServerClock();
+}
 
 console.log("\n— a player whose picture just came in waits a few seconds for the room, not twenty —");
 {

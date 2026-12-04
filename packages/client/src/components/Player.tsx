@@ -7985,8 +7985,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     }
 
     // Signed, because the direction decides whether we speed up or slow down.
-    // Positive means this client is ahead of the room.
-    const signedDrift = video.currentTime - syncState.position;
+    // Positive means this client is ahead of the room: where the room is now,
+    // its heartbeat's way here counted (roomPositionNow), not where it was
+    // when the heartbeat left, which read a viewer in step 0.3 to 0.45 s ahead.
+    const signedDrift = video.currentTime - roomPositionNow(syncState);
     const drift = Math.abs(signedDrift);
 
     if (drift <= HARD_SYNC_DRIFT_S) {

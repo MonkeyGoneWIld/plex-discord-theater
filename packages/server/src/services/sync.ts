@@ -605,9 +605,9 @@ const SEEK_HOLD_MS = 30_000;
 /** A host report this far from where it skipped to is the place it left. */
 const SEEK_HOLD_SLACK_S = 10;
 /**
- * A host's heartbeat this late or later, by the time it says it was sent, is
- * counted on from then: below it is the network's ordinary half-second.
- * Past the longest, the stamp is not believed.
+ * A playing host's heartbeat is counted on from when it says it was sent;
+ * one this late or later is logged. Past the longest, the stamp is not
+ * believed.
  */
 const LATE_HEARTBEAT_MS = 1_000;
 const LATE_HEARTBEAT_MAX_MS = 30_000;
@@ -2937,6 +2937,17 @@ export function attachWebSocketServer(server: Server): void {
         return;
       }
 
+      // Anyone's clock, read by round trip: the server's time, back at once
+      // with the sender's own stamp, so the sender can tell how long the way
+      // took and place the server's clock in the middle of it (the client's
+      // lib/serverClock). The room is held within 0.15 s by it (3 December).
+      if (type === "clock") {
+        if (typeof msg.t0 === "number" && Number.isFinite(msg.t0)) {
+          sendTo(ws, { type: "clock", t0: msg.t0, serverNow: Date.now() });
+        }
+        return;
+      }
+
       // Viewer → host: suggest a title. Allowed for any joined client (host
       // or viewer), unlike the rest of the control messages below.
       if (type === "suggest") {
@@ -3446,9 +3457,15 @@ export function attachWebSocketServer(server: Server): void {
           // Where a playing host was when it sent this, which may be a while
           // ago: on 18 November one arrived 7 s late, the room went back 7.7 s
           // to it, a viewer held there for it and then jumped 7 s on again.
+          // Every one is counted on from when it was sent, the way's ordinary
+          // tenth or two included: the host stamps it by a clock read by round
+          // trip (the client's lib/serverClock), and a room held within 0.15 s
+          // can't leave out the way here (3 December).
           const lateMs = typeof msg.sentAt === "number" && Number.isFinite(msg.sentAt) ? Date.now() - msg.sentAt : 0;
-          if (playing && msg.waiting !== true && lateMs >= LATE_HEARTBEAT_MS && lateMs <= LATE_HEARTBEAT_MAX_MS) {
+          if (playing && msg.waiting !== true && lateMs > 0 && lateMs <= LATE_HEARTBEAT_MAX_MS) {
             reported += lateMs / 1000;
+          }
+          if (playing && msg.waiting !== true && lateMs >= LATE_HEARTBEAT_MS && lateMs <= LATE_HEARTBEAT_MAX_MS) {
             logEvent("Sync", "the host's heartbeat came late, counted on from when it was sent", {
               room: roomId.substring(0, 8),
               lateMs,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { exportUrl } from "./api";
 import type { Notes, ViewerData } from "./types";
 import { bytes, clock, duration, rate, short } from "./format";
-import { Icon } from "./icons";
+import { ChannelIcon, Icon } from "./icons";
 import { usePlaceNames } from "./names";
 import { SplitBar } from "./viz";
 
@@ -138,9 +138,12 @@ export function PlaceName({ kind, id }: { kind: "guild" | "channel"; id: string 
   if (!id) return <span className="muted">{kind === "guild" ? "Direct message" : "—"}</span>;
   const name = kind === "guild" ? names.guild(id) : names.channel(id);
   const what = kind === "guild" ? "Discord server" : "Discord channel";
+  // A channel with Discord's icon for its kind beside it: voice or text, as Discord shows it.
+  const channelKind = kind === "channel" ? names.channelKind(id) : null;
+  const icon = channelKind ? <ChannelIcon kind={channelKind} /> : null;
   return name
-    ? <span className="place-name" title={`${what} ID ${id}`}>{name}</span>
-    : <span className="mono" title={`${what} ID ${id}`}>{short(id, 10)}</span>;
+    ? <span className={`place-name${icon ? " with-icon" : ""}`} title={`${what} ID ${id}`}>{icon}{name}</span>
+    : <span className={`mono${icon ? " with-icon" : ""}`} title={`${what} ID ${id}`}>{icon}{short(id, 10)}</span>;
 }
 
 /** Where a session or a launch was: "Movie Night · Film Club", by name where known. */

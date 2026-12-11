@@ -262,7 +262,7 @@ console.log("\n— the history, from the live room —");
   check("  the last so many hours, or 21 September to 1 October: as asked",
     [byHours.lastHours, byHours.bucket, byHours.to - byHours.from, fromTo.lastHours, fromTo.bucket, fromTo.from, fromTo.to],
     [6, "hour", 6 * 3_600_000, null, "day", Date.UTC(2026, 8, 21), Date.UTC(2026, 9, 2)]);
-  check("  and the names of the servers and channels it knows", await (await hget("/api/names")).json(), { guilds: {}, channels: {} });
+  check("  and the names of the servers and channels it knows", await (await hget("/api/names")).json(), { guilds: {}, channels: {}, channelTypes: {} });
   const csv = await hget("/api/export/history.csv");
   const csvBytes = Buffer.from(await csv.arrayBuffer());
   const csvLines = csvBytes.toString("utf8").replace(/^\uFEFF/, "").split("\r\n");

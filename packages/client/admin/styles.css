@@ -219,6 +219,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .dot.good { background: var(--good); }
 .dot.warn { background: var(--warn); }
 .dot.bad { background: var(--bad); }
+.dot.info { background: var(--info); }
 .queue { margin-top: 12px; }
 .queue summary { cursor: pointer; color: var(--accent); font-weight: 500; }
 
@@ -296,6 +297,9 @@ a:hover { text-decoration: underline; }
 .tabs { overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .tab { white-space: nowrap; }
 .where, .table td.mono { white-space: nowrap; overflow-wrap: normal; }
+/* A channel's name with Discord's icon for its kind (voice, text, stage) before it. */
+.with-icon { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: bottom; }
+.channel-icon { flex: none; color: var(--muted); }
 .table td.title-cell { min-width: 160px; }
 
 /* Graphs, downloads, the history file */
@@ -504,8 +508,20 @@ a.fact, .fact a { color: var(--accent); }
 .plays { list-style: none; margin: 12px 0 0; padding: 0; }
 .play-row {
   display: grid; align-items: center; gap: 16px; padding: 10px 8px; border-top: 1px solid var(--border); color: var(--text);
-  grid-template-columns: auto minmax(180px, 2.2fr) minmax(100px, 1fr) 76px minmax(110px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px;
+  /* Date, poster, title, viewers, played, progress, stream, data, how it went, chevron. */
+  grid-template-columns: 92px auto minmax(180px, 2.2fr) minmax(100px, 1fr) 76px minmax(110px, .8fr) minmax(110px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px;
 }
+.play-date { display: flex; flex-direction: column; gap: 2px; font-size: 13px; white-space: nowrap; }
+.play-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.play-title-line .play-title { min-width: 0; }
+.badges { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.kpi .progress { margin-top: 6px; }
+.badge.engagement { flex: none; padding: 1px 8px; font-size: 11.5px; }
+/* How much of the title a session got through: a thin bar and its share. */
+.progress { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.progress-track { position: relative; flex: 1; min-width: 40px; max-width: 120px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.progress-fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--accent); }
+.progress-pct { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 3ch; }
 .play-row:hover { background: var(--surface-2); text-decoration: none; }
 .plays li:first-child .play-row { border-top: 0; }
 .play-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -540,8 +556,9 @@ a.fact, .fact a { color: var(--accent); }
 .table th { text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
 
 @media (max-width: 1250px) {
-  .play-row { grid-template-columns: auto minmax(160px, 2fr) 76px minmax(120px, 1fr) minmax(120px, 1fr) 16px; }
-  .play-row > :nth-child(3), .play-row > :nth-child(5) { display: none; }
+  .play-row { grid-template-columns: 84px auto minmax(160px, 2fr) 76px minmax(100px, .8fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px; }
+  /* Viewers and the stream's kind give way. */
+  .play-row > :nth-child(4), .play-row > :nth-child(7) { display: none; }
 }
 @media (max-width: 900px) {
   /* The bar on top keeps its height while a page below it is still loading. */
@@ -567,9 +584,14 @@ a.fact, .fact a { color: var(--accent); }
   .stream-head { flex-direction: column; align-items: flex-start; }
   /* The title, its line with the host and where it was played across the row; how it went below them. */
   .play-row { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
-  .play-row > .poster { grid-row: span 2; align-self: start; }
-  .play-row > :nth-child(4), .play-row > :nth-child(6), .play-row > :nth-child(8) { display: none; }
-  .play-row > :nth-child(7) { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  .play-row > .poster { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
+  /* The date on a line of its own above the title; progress and how it went below. */
+  .play-row > .play-date { grid-column: 2; grid-row: 1; flex-direction: row; gap: 6px; font-size: 12.5px; }
+  .play-row > .play-main { grid-column: 2; grid-row: 2; }
+  .play-row > .progress-col { grid-column: 2; grid-row: 3; flex-direction: row; align-items: center; }
+  .play-row > .progress-col .play-label { display: none; }
+  .play-row > :nth-child(5), .play-row > :nth-child(8), .play-row > :nth-child(10) { display: none; }
+  .play-row > :nth-child(9) { grid-column: 2; grid-row: 4; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
   .event-head { grid-template-columns: 10px 62px 1fr; }
   .event-pos { display: none; }
   .event-detail { padding-left: 32px; }
@@ -751,10 +773,13 @@ a.fact, .fact a { color: var(--accent); }
   position: absolute; top: 3px; bottom: 3px; border-radius: 4px; overflow: hidden; display: flex; align-items: center;
   padding: 0 7px; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--on-fill);
 }
+/* A soft sheen, faded in rather than starting bright: a bright top edge read as a
+   line across the bar, the thin ones most of all, which have none. */
 .tl-seg::after, .tl-key::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(180deg, rgb(255 255 255 / .30), rgb(255 255 255 / .08) 45%, rgb(0 0 0 / .10));
+  background: linear-gradient(180deg, rgb(255 255 255 / .10), rgb(255 255 255 / .04) 50%, rgb(0 0 0 / .06));
 }
+.tl-seg.thin::after, .tl-seg.status::after { content: none; }
 .tl-seg-text { position: relative; z-index: 1; }
 /* A bar too narrow for a label: no padding, square ends, no ring. */
 .tl-seg.thin { padding: 0; border-radius: 1.5px; }

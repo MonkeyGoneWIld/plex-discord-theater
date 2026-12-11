@@ -36,6 +36,48 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
+/**
+ * The icon Discord shows beside a channel's name: a speaker for a voice
+ * channel, a hash for a text one, a broadcast for a stage, a megaphone for
+ * an announcement channel, bubbles for a forum.
+ */
+const CHANNEL: Record<string, { fill?: string[]; stroke?: string[]; label: string }> = {
+  voice: {
+    fill: ["M11.38 3.22A1 1 0 0 1 13 4v16a1 1 0 0 1-1.62.78L6.65 17H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2.65l4.73-3.78Z"],
+    stroke: ["M16 8.8a4.6 4.6 0 0 1 0 6.4", "M19 5.8a9 9 0 0 1 0 12.4"],
+    label: "Voice channel",
+  },
+  stage: {
+    fill: ["M12 13a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Z"],
+    stroke: ["M7.4 15a6.3 6.3 0 1 1 9.2 0", "M4.5 18a10 10 0 1 1 15 0", "M12 13v8"],
+    label: "Stage channel",
+  },
+  text: { stroke: ["M10 3 8 21", "M16.5 3l-2 18", "M4 8.5h17", "M3 15.5h17"], label: "Text channel" },
+  thread: { stroke: ["M10 3 8 21", "M16.5 3l-2 18", "M4 8.5h17", "M3 15.5h17"], label: "Thread" },
+  announcement: {
+    fill: ["M18 4.2a1 1 0 0 1 1.5.86v13.88a1 1 0 0 1-1.5.86L12 16H9.5L10.6 20.4a1 1 0 0 1-.97 1.24H8.1a1 1 0 0 1-.96-.73L5.8 16H5a3 3 0 0 1-3-3v-2a3 3 0 0 1 3-3h7l6-3.8Z"],
+    label: "Announcement channel",
+  },
+  forum: {
+    stroke: ["M4 4h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z", "M19 8h1a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-1v3l-4-3h-4"],
+    label: "Forum channel",
+  },
+};
+
+export function ChannelIcon({ kind, size = 14 }: { kind: string; size?: number }) {
+  const c = CHANNEL[kind];
+  if (!c) return null;
+  return (
+    <svg className="icon channel-icon" width={size} height={size} viewBox="0 0 24 24" role="img" aria-label={c.label} focusable="false">
+      <title>{c.label}</title>
+      {(c.fill ?? []).map((d, i) => <path key={`f${i}`} d={d} fill="currentColor" />)}
+      {(c.stroke ?? []).map((d, i) => (
+        <path key={`s${i}`} d={d} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      ))}
+    </svg>
+  );
+}
+
 /** The dashboard's mark: a play button on the app's amber, plain enough to read in a browser tab. */
 export function Logo({ size = 28 }: { size?: number }) {
   return (

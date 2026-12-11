@@ -13,7 +13,7 @@ import type { PlaceNames } from "./types";
  * opened, so Activity, which stays open, showed a new channel's ID until
  * the page was left and opened again.
  */
-let known: PlaceNames = { guilds: {}, channels: {} };
+let known: PlaceNames = { guilds: {}, channels: {}, channelTypes: {} };
 let askedAt = 0;
 let asking = false;
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -36,6 +36,23 @@ function ask(within = FRESH_MS): void {
 export interface Names {
   guild(id: string | null | undefined): string | null;
   channel(id: string | null | undefined): string | null;
+  /** A channel's kind, as Discord marks it with an icon; null until an Activity in it has said. */
+  channelKind(id: string | null | undefined): ChannelKind | null;
+}
+
+export type ChannelKind = "voice" | "stage" | "text" | "announcement" | "thread" | "forum";
+
+/** Discord's channel types (ChannelTypes) to the icon it shows beside each. */
+export function channelKindOf(type: number | undefined): ChannelKind | null {
+  switch (type) {
+    case 2: return "voice";
+    case 13: return "stage";
+    case 0: return "text";
+    case 5: return "announcement";
+    case 10: case 11: case 12: return "thread";
+    case 15: case 16: return "forum";
+    default: return null;
+  }
 }
 
 export function usePlaceNames(): Names {
@@ -62,5 +79,6 @@ export function usePlaceNames(): Names {
   return {
     guild: (id) => name(known.guilds, id),
     channel: (id) => name(known.channels, id),
+    channelKind: (id) => (id ? channelKindOf(known.channelTypes?.[id]) : null),
   };
 }

@@ -29,7 +29,7 @@ function check(name: string, actual: unknown, expected: unknown) {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const { Recorder, flowSeries } = await import("../src/admin/recorder.js");
+const { Recorder, flowSeries, engagementOf } = await import("../src/admin/recorder.js");
 const { zoneClock } = await import("../src/admin/zone.js");
 const { setAdminHooks, adminHooks } = await import("../src/services/admin-hooks.js");
 type Overview = import("../src/admin/data.js").Overview;
@@ -656,10 +656,12 @@ console.log("\n— loading the start, buffering, a seek; the host changing the a
   nr.place({ at: n, kind: "guild", id: G, name: "  Film\nClub  " });
   nr.place({ at: n, kind: "guild", id: "not-an-id", name: "Nope" });
   nr.place({ at: n, kind: "guild", id: "323456789012345678", name: "   " });
-  say("722", { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: C, guildId: G, name: "Movie Night" } },
+  say("722", { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: C, guildId: G, name: "Movie Night", type: 2 } },
     { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: "423456789012345678", guildId: G, name: "Elsewhere" } });
-  check("the names of servers and channels: cleaned; nothing for a bad ID, an empty name, or a channel no Activity runs in",
-    nr.placeNames(), { guilds: { [G]: "Film Club" }, channels: { [C]: "Movie Night" } });
+  check("the names of servers and channels: cleaned; nothing for a bad ID, an empty name, or a channel no Activity runs in; a voice channel known as one",
+    nr.placeNames(), { guilds: { [G]: "Film Club" }, channels: { [C]: "Movie Night" }, channelTypes: { [C]: 2 } });
+  say("722", { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: C, guildId: G, name: "Movie Night" } });
+  check("  its type kept when a later look doesn't say it", nr.placeNames().channelTypes, { [C]: 2 });
 
   // 17 November: the host's subtitles were each viewer's own change in the
   // events; a stream "ended" with nothing to say why; a skip of the intro was
@@ -1117,5 +1119,19 @@ console.log("\n— server load over any period, and zoomed into a stretch of it 
 for (const ws of sockets) ws.terminate();
 closeWebSocketServer();
 server.close();
+console.log("\n— how far a session got through its title, as Tracearr has it —");
+{
+  const at = (lastPosS: number | null, playedS: number, more: Partial<Parameters<typeof engagementOf>[0]> = {}) =>
+    engagementOf({ endedAt: 1, endCause: null, lastPosS, playedS, durationS: 6000, ...more });
+  check("90% or past: watched; half: engaged; a fifth: sampled; less: abandoned",
+    [at(5500, 5000), at(3100, 3000), at(1300, 1300), at(600, 600)].map((e) => e.engagement),
+    ["watched", "engaged", "sampled", "abandoned"]);
+  check("  its progress where it stopped, of the length", [at(3000, 3000).progress, at(9000, 3000).progress], [0.5, 1]);
+  check("  under a minute played is abandoned, even skipped far in", at(4000, 40).engagement, "abandoned");
+  check("  finished counts as watched though it stopped short", at(5200, 5200, { endCause: "finished" }), { progress: 0.9, engagement: "watched" });
+  check("  still running: watching; length unknown: nothing said",
+    [at(100, 100, { endedAt: null }).engagement, at(100, 100, { durationS: null })], ["watching", { progress: null, engagement: null }]);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

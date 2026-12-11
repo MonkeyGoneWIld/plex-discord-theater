@@ -191,7 +191,15 @@ export interface Play {
   lastPosS: number | null;
   playedS: number;
   peakViewers: number;
+  /** The title's length, seconds, once Plex has said. */
+  durationS?: number | null;
+  /** Where it stopped, of the title's length, 0 to 1; null when the length isn't known. */
+  progress?: number | null;
+  /** How far it got, as Tracearr says it (the server's engagementOf). */
+  engagement?: Engagement | null;
 }
+
+export type Engagement = "watching" | "watched" | "engaged" | "sampled" | "abandoned";
 
 export interface PlaySummary extends Play {
   viewers: number;
@@ -470,6 +478,8 @@ export interface UploadRates {
 }
 
 export interface Graphs {
+  /** Sessions by how far they got through their title; unknown where its length isn't known. */
+  engagement?: Record<Engagement | "unknown", number>;
   /** How long each processing step took, by transcode or not where that is said. */
   processing?: Array<{ kind: string; encode: boolean | null; count: number; failed: number; avgMs: number | null; p50Ms: number | null;
     p95Ms: number | null; maxMs: number | null }>;
@@ -514,7 +524,12 @@ export interface Graphs {
 }
 
 /** Discord servers' and channels' names, by id. */
-export interface PlaceNames { guilds: Record<string, string>; channels: Record<string, string> }
+export interface PlaceNames {
+  guilds: Record<string, string>;
+  channels: Record<string, string>;
+  /** Channels' Discord types, where an Activity in them said: 0 text, 2 voice, 13 stage, … */
+  channelTypes?: Record<string, number>;
+}
 
 export interface HistorySummary {
   path: string;

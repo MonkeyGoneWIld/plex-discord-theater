@@ -274,7 +274,8 @@ export function useDiscord(): DiscordState {
         const channelId = sdk.channelId;
         if (channelId) {
           sdk.commands.getChannel({ channel_id: channelId }).then((ch) => {
-            if (ch?.name) logEvent("Discord", "channel", { channelId, guildId: sdk.guildId ?? null, name: ch.name });
+            // Its type too (0 text, 2 voice, 13 stage): the dashboard shows Discord's icon for it.
+            if (ch?.name) logEvent("Discord", "channel", { channelId, guildId: sdk.guildId ?? null, name: ch.name, type: ch.type });
           }).catch(() => {});
         }
 

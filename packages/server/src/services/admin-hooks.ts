@@ -78,6 +78,8 @@ export interface PlaceEvent {
   id: string;
   name: string;
   guildId?: string | null;
+  /** A channel's Discord type: 0 text, 2 voice, 13 stage, … (ChannelTypes). */
+  channelType?: number | null;
 }
 
 /** What the bot's port sent since the last one (services/upload-meter.ts). */

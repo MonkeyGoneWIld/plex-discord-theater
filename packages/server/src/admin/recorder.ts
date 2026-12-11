@@ -558,6 +558,10 @@ export class Recorder {
     const has = (table: string, col: string) =>
       (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
     if (!has("plays", "end_cause")) this.db.exec("ALTER TABLE plays ADD COLUMN end_cause TEXT");
+    // A channel's Discord type, for its voice or text icon (ChannelTypes: 0 text, 2 voice, 13 stage).
+    if (!has("places", "channel_type")) this.db.exec("ALTER TABLE places ADD COLUMN channel_type INTEGER");
+    // The title's length, from Plex, for how much of it a session watched (engagementOf).
+    if (!has("plays", "duration_s")) this.db.exec("ALTER TABLE plays ADD COLUMN duration_s REAL");
     if (!has("play_viewers", "up_bytes")) this.db.exec("ALTER TABLE play_viewers ADD COLUMN up_bytes INTEGER NOT NULL DEFAULT 0");
     if (Number(this.db.pragma("user_version", { simple: true })) < 2) this.db.transaction(() => mendHistory(this.db))();
     this.db.pragma("user_version = 2");
@@ -1318,10 +1322,12 @@ export class Recorder {
     if (this.closed) return;
     const name = cleanName(e.name);
     if (!name || !/^\d{1,20}$/.test(e.id)) return;
-    this.st(`INSERT INTO places (id, kind, name, guild_id, updated_at) VALUES (?, ?, ?, ?, ?)
+    const type = Number.isInteger(e.channelType) && (e.channelType as number) >= 0 ? e.channelType : null;
+    this.st(`INSERT INTO places (id, kind, name, guild_id, channel_type, updated_at) VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name,
-               guild_id = COALESCE(excluded.guild_id, guild_id), updated_at = excluded.updated_at`)
-      .run(e.id, e.kind, name, e.guildId ?? null, e.at);
+               guild_id = COALESCE(excluded.guild_id, guild_id), channel_type = COALESCE(excluded.channel_type, channel_type),
+               updated_at = excluded.updated_at`)
+      .run(e.id, e.kind, name, e.guildId ?? null, type, e.at);
   }
 
   /** A voice channel's name, as the Activity in it read it: kept for a channel an Activity runs in. */
@@ -1329,7 +1335,9 @@ export class Recorder {
     const id = String(entry.data.channelId ?? "");
     const inst = [...this.instances().values()].find((i) => i.channelId === id);
     if (!inst) return;
-    this.place({ at: entry.t, kind: "channel", id, name: String(entry.data.name ?? ""), guildId: inst.guildId });
+    const type = Number(entry.data.type);
+    this.place({ at: entry.t, kind: "channel", id, name: String(entry.data.name ?? ""), guildId: inst.guildId,
+      channelType: Number.isInteger(type) ? type : null });
   }
 
   /** What the bot's port sent, from its sockets (services/upload-meter.ts). */
@@ -1339,10 +1347,12 @@ export class Recorder {
   }
 
   /** The names of Discord servers and channels, by id. */
-  placeNames(): { guilds: Record<string, string>; channels: Record<string, string> } {
-    const out = { guilds: {} as Record<string, string>, channels: {} as Record<string, string> };
-    for (const r of this.st("SELECT id, kind, name FROM places").all() as Array<{ id: string; kind: string; name: string }>) {
+  placeNames(): { guilds: Record<string, string>; channels: Record<string, string>; channelTypes: Record<string, number> } {
+    const out = { guilds: {} as Record<string, string>, channels: {} as Record<string, string>, channelTypes: {} as Record<string, number> };
+    for (const r of this.st("SELECT id, kind, name, channel_type FROM places").all() as
+      Array<{ id: string; kind: string; name: string; channel_type: number | null }>) {
       (r.kind === "guild" ? out.guilds : out.channels)[r.id] = r.name;
+      if (r.kind === "channel" && r.channel_type !== null) out.channelTypes[r.id] = r.channel_type;
     }
     return out;
   }
@@ -1505,15 +1515,32 @@ export class Recorder {
       // their Discord ID to show.
       const here = new Set(room.clients.map((c) => c.userId));
       const names: Record<string, string> = {};
-      const gone = [room.discord.hostUserId, room.heldFor?.hostUserId, ...room.away.map((a) => a.userId), ...room.streams.map((s) => s.ownerUserId)];
+      // A viewer who dropped stays in the peer-to-peer list, as sender or
+      // receiver: by name there too, not their ID.
+      const gone = [room.discord.hostUserId, room.heldFor?.hostUserId, ...room.away.map((a) => a.userId), ...room.streams.map((s) => s.ownerUserId),
+        ...(room.shares ?? []).flatMap((s) => [s.from, s.to]), ...(play ? [...play.viewers.keys()] : [])];
       for (const id of gone) {
         if (!id || here.has(id) || names[id]) continue;
-        const name = this.nameOf(id);
+        const name = this.nameOf(id) ?? (play
+          ? (this.st("SELECT username FROM play_viewers WHERE play_id = ? AND user_id = ?").get(play.id, id) as { username: string | null } | undefined)?.username ?? null
+          : null);
         if (name) names[id] = name;
       }
       room.names = names;
     }
     return ov;
+  }
+
+  /** Titles of sessions whose length isn't known yet, most recent first. */
+  missingDurations(limit = 100): string[] {
+    return (this.st(`SELECT rating_key AS k FROM plays WHERE duration_s IS NULL GROUP BY rating_key ORDER BY MAX(id) DESC LIMIT ?`)
+      .all(limit) as Array<{ k: string }>).map((r) => String(r.k));
+  }
+
+  /** A title's length, seconds, for every session of it that doesn't have it. */
+  setDuration(ratingKey: string, durationS: number): void {
+    if (!(durationS > 0)) return;
+    this.st("UPDATE plays SET duration_s = ? WHERE rating_key = ? AND duration_s IS NULL").run(durationS, ratingKey);
   }
 
   history(opts: { limit?: unknown; before?: unknown; q?: unknown } = {}): PlaySummary[] {
@@ -2032,6 +2059,17 @@ export class Recorder {
       if (w) Object.assign(w, { plays: int(r.plays), playedS: Math.round(int(r.played)) });
     }
 
+    // How far each session got through its title (engagementOf), counted.
+    const engagement = { watched: 0, engaged: 0, sampled: 0, abandoned: 0, watching: 0, unknown: 0 };
+    for (const r of rows(`SELECT ended_at, end_cause, last_pos_s, played_s, duration_s FROM plays
+        WHERE started_at >= @from AND started_at < @to`)) {
+      const e = engagementOf({
+        endedAt: (r.ended_at as number | null) ?? null, endCause: (r.end_cause as string | null) ?? null,
+        lastPosS: (r.last_pos_s as number | null) ?? null, playedS: Number(r.played_s), durationS: (r.duration_s as number | null) ?? null,
+      }).engagement;
+      engagement[e ?? "unknown"] += 1;
+    }
+
     const titles = rows(`SELECT p.rating_key AS k, MAX(p.title) AS title, COUNT(DISTINCT p.id) AS plays,
         COUNT(DISTINCT v.user_id) AS people, COALESCE(SUM(v.watched_s), 0) AS watched
       FROM plays p LEFT JOIN play_viewers v ON v.play_id = p.id WHERE p.started_at >= @from AND p.started_at < @to
@@ -2162,7 +2200,7 @@ export class Recorder {
     const requestDays = rows(`SELECT ${bucketOf("at")} AS d, outcome, COUNT(*) AS n FROM requests WHERE at >= @from AND at < @to GROUP BY d, outcome`)
       .map((r) => ({ day: int(r.d) * size, outcome: String(r.outcome), requests: int(r.n) }));
 
-    return { days, lastHours, bucket, zone: zone.zone, from, to, totals, daily, hours, weekdays, titles,
+    return { engagement, days, lastHours, bucket, zone: zone.zone, from, to, totals, daily, hours, weekdays, titles,
       people: topPeople, sharers, pairs, servers, reasons, upload, reasonDays, heat, clients, problems: problemTitles,
       processing, processingDays, serverDays, requestDays };
   }
@@ -2332,6 +2370,8 @@ export interface Graphs {
   /** Titles whose streams needed a workaround, most recent first. */
   problems: Array<{ ratingKey: string; title: string | null; shortSound: number; earlyEnd: number; burned: number; toneMapped: number;
     sessions: number; lastAt: number; lastPlayId: number | null }>;
+  /** Sessions by how far they got through their title (engagementOf); unknown where its length isn't. */
+  engagement: Record<Engagement | "unknown", number>;
   /** The days it covers, or 0 for all time; and the hours it was asked for, if it was. */
   days: number;
   lastHours: number | null;
@@ -2506,7 +2546,43 @@ function playOf(r: Record<string, unknown>) {
     lastPosS: (r.last_pos_s as number | null) ?? null,
     playedS: Math.round(Number(r.played_s)),
     peakViewers: Number(r.peak_viewers),
+    durationS: (r.duration_s as number | null) ?? null,
+    ...engagementOf({
+      endedAt: (r.ended_at as number | null) ?? null,
+      endCause: (r.end_cause as string | null) ?? null,
+      lastPosS: (r.last_pos_s as number | null) ?? null,
+      playedS: Number(r.played_s),
+      durationS: (r.duration_s as number | null) ?? null,
+    }),
   };
+}
+
+/**
+ * How much of its title a session got through, as Tracearr has it: where it
+ * stopped, of the title's length. "watched" at 90% or past the end (or
+ * finished), "engaged" from half, "sampled" from a fifth, "abandoned" below
+ * that or under a minute played; "watching" while it runs; null when the
+ * title's length isn't known.
+ */
+export type Engagement = "watching" | "watched" | "engaged" | "sampled" | "abandoned";
+export const WATCHED_AT = 0.9;
+export const ENGAGED_AT = 0.5;
+export const SAMPLED_AT = 0.2;
+
+export function engagementOf(p: { endedAt: number | null; endCause: string | null; lastPosS: number | null; playedS: number;
+  durationS: number | null }): { progress: number | null; engagement: Engagement | null } {
+  const progress = p.durationS && p.durationS > 0 && p.lastPosS !== null
+    ? Math.max(0, Math.min(1, p.lastPosS / p.durationS))
+    : null;
+  if (p.endedAt === null) return { progress, engagement: "watching" };
+  if (p.endCause === "finished") return { progress: progress === null ? null : Math.max(progress, WATCHED_AT), engagement: "watched" };
+  if (progress === null) return { progress, engagement: null };
+  const engagement: Engagement = progress >= WATCHED_AT ? "watched"
+    : p.playedS < 60 ? "abandoned"
+      : progress >= ENGAGED_AT ? "engaged"
+        : progress >= SAMPLED_AT ? "sampled"
+          : "abandoned";
+  return { progress, engagement };
 }
 
 /** A play's shares as a list, most first. */

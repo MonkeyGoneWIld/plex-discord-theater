@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { api } from "./api";
-import type { HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep } from "./types";
-import { bytes, clock, dateTime, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
+import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep } from "./types";
+import { bytes, clock, dateTime, dayDate, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
 import {
   BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, groupOf, PlaceName, SectionNav, useLoad, Where, Who,
   type EventGroup,
@@ -42,6 +42,33 @@ function endText(p: Ending): string {
     : p.endReason === "server stopped" ? "Server shut down"
       : p.endReason === "server restarted" ? "Server restarted unexpectedly"
         : p.endReason ?? "Ended";
+}
+
+/** How far a session got, in a word, and its badge's tone: as Tracearr says it. */
+export const ENGAGEMENT: Record<Engagement, { label: string; tone: string; help: string }> = {
+  watching: { label: "Watching", tone: "good", help: "Still playing" },
+  watched: { label: "Watched", tone: "good", help: "90% or more, or played to the end" },
+  engaged: { label: "Engaged", tone: "info", help: "Half to 90%" },
+  sampled: { label: "Sampled", tone: "warn", help: "A fifth to half" },
+  abandoned: { label: "Abandoned", tone: "muted", help: "Under a fifth, or under a minute played" },
+};
+
+export function EngagementBadge({ e }: { e: Engagement | null | undefined }) {
+  if (!e) return null;
+  const { label, tone, help } = ENGAGEMENT[e];
+  return <span className={`badge ${tone} engagement`} title={help}><span className={`dot ${tone}`} />{label}</span>;
+}
+
+/** How much of the title the session got through: a bar and its share, as Tracearr shows it. */
+export function Progress({ progress }: { progress: number | null | undefined }) {
+  if (progress === null || progress === undefined) return <span className="muted">—</span>;
+  const shown = Math.round(progress * 100);
+  return (
+    <span className="progress" title={`${shown}% of the title`}>
+      <span className="progress-track"><span className="progress-fill" style={{ width: `${Math.max(shown, 1)}%` }} /></span>
+      <span className="progress-pct">{shown}%</span>
+    </span>
+  );
 }
 
 function EndBadge({ p }: { p: Ending }) {
@@ -102,11 +129,18 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
   return (
     <li>
       <a className="play-row" href={`#history/${p.id}`}>
+        <span className="play-date">
+          <strong>{dayDate(p.startedAt)}</strong>
+          <span className="play-label">{shortTime(p.startedAt)}</span>
+        </span>
         <Poster ratingKey={p.ratingKey} title={p.title} size="sm" />
         <span className="play-main">
-          <span className="play-title">{p.title ?? `Plex item ${p.ratingKey}`}</span>
+          <span className="play-title-line">
+            <span className="play-title">{p.title ?? `Plex item ${p.ratingKey}`}</span>
+            <EngagementBadge e={p.engagement} />
+          </span>
           <span className="play-sub wraps">
-            {sub ? `${sub} · ` : ""}{dayTime(p.startedAt)} · <span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
+            {sub ? `${sub} · ` : ""}<span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
           </span>
           <span className="play-sub"><Where guildId={p.guildId} channelId={p.channelId} /></span>
         </span>
@@ -120,6 +154,10 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         <span className="play-col">
           <strong>{clock(p.playedS)}</strong>
           <span className="play-label">Played</span>
+        </span>
+        <span className="play-col progress-col">
+          <Progress progress={p.progress} />
+          <span className="play-label">Progress</span>
         </span>
         <span className="play-col">
           {p.streams === 0 ? <span className="badge muted">No stream</span>
@@ -171,7 +209,10 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
                 <h3>{play.title ?? `Plex item ${play.ratingKey}`}</h3>
                 {titleLine(i) && <div className="session-sub">{titleLine(i)}</div>}
               </div>
-              <EndBadge p={play} />
+              <span className="badges">
+                {play.engagement && play.engagement !== "watching" && <EngagementBadge e={play.engagement} />}
+                <EndBadge p={play} />
+              </span>
             </div>
             <div className="facts">
               <span className="fact"><Icon name="users" size={14} />Host <strong><Who id={play.hostUserId} name={play.hostName} /></strong></span>
@@ -187,7 +228,8 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
             </div>
             <div className="session-kpis">
               <div className="kpi"><span className="kpi-label">Time played</span><span className="kpi-value">{clock(play.playedS)}</span>
-                <span className="kpi-sub">{clock(play.startPosS ?? 0)} → {clock(play.lastPosS ?? 0)}{i?.durationS ? ` of ${clock(i.durationS)}` : ""}</span></div>
+                <span className="kpi-sub">{clock(play.startPosS ?? 0)} → {clock(play.lastPosS ?? 0)}{i?.durationS ? ` of ${clock(i.durationS)}` : ""}</span>
+                {play.progress != null && <Progress progress={play.progress} />}</div>
               <div className="kpi"><span className="kpi-label">Viewers</span><span className="kpi-value">{viewers.length}</span>
                 <span className="kpi-sub">Peak of {play.peakViewers} at once</span></div>
               <div className="kpi"><span className="kpi-label">Streams</span><span className="kpi-value">{streams.length}</span>

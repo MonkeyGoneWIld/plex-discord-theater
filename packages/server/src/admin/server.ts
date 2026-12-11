@@ -214,7 +214,28 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     if (recorder) next();
     else res.status(503).json({ error: "History recording is off: no writable data folder" });
   };
-  app.get("/api/history", admin, recorded, (req: Request, res: Response) => {
+  // Each title's length, from Plex, for the sessions that don't have it yet:
+  // how much of it they watched (engagementOf). A few seconds at most, a
+  // page or graph at a time; what isn't found waits for the next.
+  let filling: Promise<void> | null = null;
+  const fillDurations = (): Promise<void> => {
+    filling ??= (async () => {
+      try {
+        const keys = recorder!.missingDurations(60).filter(okRatingKey);
+        for (let i = 0; i < keys.length; i += 6) {
+          await Promise.all(keys.slice(i, i + 6).map(async (k) => {
+            const info = await titles.info(k).catch(() => null);
+            if (info?.durationS) recorder!.setDuration(k, info.durationS);
+          }));
+        }
+      } finally {
+        filling = null;
+      }
+    })();
+    return Promise.race([filling, new Promise<void>((r) => setTimeout(r, 4_000))]);
+  };
+  app.get("/api/history", admin, recorded, async (req: Request, res: Response) => {
+    await fillDurations().catch(() => {});
     res.json({ plays: recorder!.history({ limit: req.query.limit, before: req.query.before, q: req.query.q }) });
   });
   app.get("/api/history/:id", admin, recorded, (req: Request, res: Response) => {
@@ -263,7 +284,8 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   app.get("/api/names", admin, recorded, (_req: Request, res: Response) => {
     res.json(recorder!.placeNames());
   });
-  app.get("/api/graphs", admin, recorded, (req: Request, res: Response) => {
+  app.get("/api/graphs", admin, recorded, async (req: Request, res: Response) => {
+    await fillDurations().catch(() => {});
     const q = req.query;
     res.json(recorder!.graphs({ days: q.days, hours: q.hours, from: q.from, to: q.to, zone: q.tz }));
   });

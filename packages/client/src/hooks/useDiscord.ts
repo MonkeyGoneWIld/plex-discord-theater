@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { DiscordSDK, Common } from "@discord/embedded-app-sdk";
-import { apiPost, setSessionToken } from "../lib/api";
+import { ApiError, apiPost, setSessionToken } from "../lib/api";
 import { initClientLogging, logEvent } from "../lib/log";
 import { checkCacheStorage } from "../lib/storageCheck";
 import { createPresenceSender } from "../lib/presence";
@@ -13,6 +13,10 @@ interface DiscordState {
   username: string | null;
   instanceId: string | null;
   error: string | null;
+  /** Why the server refused, when it said ("guild-not-permitted", "dm-not-permitted",
+   *  "not-through-discord"): the error screen explains these rather than
+   *  suggesting a connection problem. */
+  errorCode: string | null;
   /** Whether this launch context has a channel to invite into — false in a DM
    *  call, where there is no channel invite to create. */
   canInvite: boolean;
@@ -94,6 +98,7 @@ export function useDiscord(): DiscordState {
     username: null,
     instanceId: null,
     error: null,
+    errorCode: null,
     canInvite: false,
     smallInDiscord: false,
   });
@@ -285,6 +290,7 @@ export function useDiscord(): DiscordState {
           username: user.username,
           instanceId: sdk.instanceId,
           error: null,
+          errorCode: null,
           // guildId, not channelId. A (G)DM call *has* a channel id, so that
           // test passed there and offered a button that could only fail — the
           // SDK documents openInviteDialog as throwing INVALID_CHANNEL without
@@ -312,6 +318,7 @@ export function useDiscord(): DiscordState {
         setState((prev) => ({
           ...prev,
           error: message,
+          errorCode: err instanceof ApiError ? err.code : null,
         }));
       }
     };

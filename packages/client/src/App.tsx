@@ -103,7 +103,7 @@ function isFlatView(v: View): boolean {
 }
 
 export function App() {
-  const { isReady, isHost, userId, username, instanceId, error, canInvite, smallInDiscord, openInvite, openExternalLink, setPresence } =
+  const { isReady, isHost, userId, username, instanceId, error, errorCode, canInvite, smallInDiscord, openInvite, openExternalLink, setPresence } =
     useDiscord();
   const [viewStack, setViewStack] = useState<View[]>([{ kind: "library" }]);
   const view = viewStack[viewStack.length - 1];
@@ -947,6 +947,20 @@ export function App() {
   }, [effectiveIsHost, handleEpisodeShowClick]);
 
   if (error) {
+    // Refused on purpose — this server isn't allowed, a DM, or not through
+    // Discord — says so plainly, not as a connection that failed.
+    const refusal = errorCode === "guild-not-permitted" ? "This server isn't permitted"
+      : errorCode === "dm-not-permitted" ? "Not available in DMs"
+      : errorCode === "not-through-discord" ? "Open this in Discord"
+      : null;
+    if (refusal) {
+      return (
+        <div style={styles.center} role="alert">
+          <p style={styles.refusalTitle}>{refusal}</p>
+          <p style={styles.refusalText}>{error}</p>
+        </div>
+      );
+    }
     return (
       <div style={styles.center}>
         <p style={styles.error}>Failed to connect: {error}</p>
@@ -1521,6 +1535,19 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: "16px",
     color: "#888",
     fontWeight: 500,
+  },
+  refusalTitle: {
+    fontSize: "20px",
+    fontWeight: 700,
+    color: "#fff",
+    margin: 0,
+  },
+  refusalText: {
+    fontSize: "15px",
+    lineHeight: 1.5,
+    color: "#b5b5b5",
+    maxWidth: "440px",
+    margin: 0,
   },
   spinner: {
     width: "32px",

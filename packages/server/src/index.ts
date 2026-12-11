@@ -22,6 +22,7 @@ import presenceRoutes from "./routes/presence.js";
 import { startAdminServer } from "./admin/server.js";
 import { meterUpload } from "./services/upload-meter.js";
 import { requireAuth, closeSessionDb } from "./middleware/auth.js";
+import { proxyAuth, proxyAuthRequired, loadProxyAuthKey } from "./middleware/proxy-auth.js";
 import { hlsLimiters } from "./middleware/hls-limit.js";
 import * as thumbCache from "./services/thumb-cache.js";
 import { startCacheWarmer, stopCacheWarmer } from "./services/cache-warmer.js";
@@ -89,6 +90,10 @@ app.use(
     frameguard: false, // Allow Discord iframe embedding (X-Frame-Options superseded by frame-ancestors)
   }),
 );
+
+// Discord's signed proxy headers, before anything is answered — see proxy-auth.ts.
+void loadProxyAuthKey();
+app.use(proxyAuth);
 
 app.use(
   cors({
@@ -319,6 +324,7 @@ function reportIntegrations(): void {
         "every title re-encoded",
       ),
       on("Guild allowlist", allowedGuildCount > 0, "open to any Discord server"),
+      on("Proxy authentication", proxyAuthRequired, "reachable outside Discord; DISCORD_PROXY_AUTH=require once it's on in the Developer Portal"),
     ].join("   "),
   );
   const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;

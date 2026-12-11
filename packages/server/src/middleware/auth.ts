@@ -3,6 +3,7 @@ import crypto from "crypto";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
+import { guildAllowed, guildAllowlistOn, GUILD_NOT_PERMITTED } from "../services/guild-access.js";
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_SESSIONS = 10_000;
@@ -22,6 +23,15 @@ interface SessionEntry {
    *  at token-exchange time. Null when the lookup failed or the scope was denied,
    *  which callers must treat as "unverified", not as "no guilds". */
   guildIds: string[] | null;
+  /** The activity instances /register let this session into, with each one's
+   *  server. While ALLOWED_GUILD_IDS is set, a session is usable only once one
+   *  of them is an allowed server — see sessionPermitted. */
+  grants: SessionGrant[];
+}
+
+export interface SessionGrant {
+  instanceId: string;
+  guildId: string | null;
 }
 
 // Hot cache — avoids SQLite reads on every request
@@ -54,14 +64,21 @@ try {
   const message = err instanceof Error ? err.message : String(err);
   if (!message.includes("duplicate column")) throw err;
 }
+try {
+  db.exec(`ALTER TABLE sessions ADD COLUMN grants TEXT`);
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!message.includes("duplicate column")) throw err;
+}
 
 // Prepared statements for performance
 const insertStmt = db.prepare(
   "INSERT OR REPLACE INTO sessions (token, user_id, created_at, guild_ids) VALUES (?, ?, ?, ?)",
 );
 const selectStmt = db.prepare(
-  "SELECT user_id, created_at, guild_ids FROM sessions WHERE token = ?",
+  "SELECT user_id, created_at, guild_ids, grants FROM sessions WHERE token = ?",
 );
+const grantsStmt = db.prepare("UPDATE sessions SET grants = ? WHERE token = ?");
 const touchStmt = db.prepare("UPDATE sessions SET created_at = ? WHERE token = ?");
 const deleteStmt = db.prepare("DELETE FROM sessions WHERE token = ?");
 const deleteExpiredStmt = db.prepare("DELETE FROM sessions WHERE created_at < ?");
@@ -69,13 +86,31 @@ const countStmt = db.prepare("SELECT COUNT(*) as count FROM sessions");
 const deleteOldestStmt = db.prepare(
   "DELETE FROM sessions WHERE token IN (SELECT token FROM sessions ORDER BY created_at ASC LIMIT ?)"
 );
-const selectAllStmt = db.prepare("SELECT token, user_id, created_at, guild_ids FROM sessions");
+const selectAllStmt = db.prepare("SELECT token, user_id, created_at, guild_ids, grants FROM sessions");
 
 interface SessionRow {
   token: string;
   user_id: string | null;
   created_at: number;
   guild_ids: string | null;
+  grants: string | null;
+}
+
+/** At most this many instances per session: one sitting rarely opens more than a few. */
+const MAX_GRANTS = 20;
+
+function parseGrants(raw: string | null): SessionGrant[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((g) =>
+      g && typeof g.instanceId === "string" && (g.guildId === null || typeof g.guildId === "string")
+        ? [{ instanceId: g.instanceId, guildId: g.guildId }]
+        : []);
+  } catch {
+    return [];
+  }
 }
 
 /** Stored as JSON so the "we never found out" case stays distinct from "in no
@@ -99,6 +134,7 @@ for (const row of existingRows) {
     createdAt: row.created_at,
     userId: row.user_id,
     guildIds: parseGuildIds(row.guild_ids),
+    grants: parseGrants(row.grants),
   });
 }
 console.log(`[Auth] Loaded ${existingRows.length} sessions from SQLite`);
@@ -132,6 +168,7 @@ export function createSession(userId?: string, guildIds?: string[] | null): stri
         createdAt: row.created_at,
         userId: row.user_id,
         guildIds: parseGuildIds(row.guild_ids),
+        grants: parseGrants(row.grants),
       });
     }
   }
@@ -140,7 +177,7 @@ export function createSession(userId?: string, guildIds?: string[] | null): stri
   const now = Date.now();
   const guilds = guildIds ?? null;
   insertStmt.run(token, userId ?? null, now, guilds ? JSON.stringify(guilds) : null);
-  sessionCache.set(token, { createdAt: now, userId: userId ?? null, guildIds: guilds });
+  sessionCache.set(token, { createdAt: now, userId: userId ?? null, guildIds: guilds, grants: [] });
   return token;
 }
 
@@ -191,6 +228,7 @@ function getSession(token: string): SessionEntry | null {
     createdAt: row.created_at,
     userId: row.user_id,
     guildIds: parseGuildIds(row.guild_ids),
+    grants: parseGrants(row.grants),
   };
   sessionCache.set(token, session);
   renewIfStale(token, session, now);
@@ -215,12 +253,49 @@ export function isValidSession(token: string): boolean {
   return getSession(token) !== null;
 }
 
-/** The Discord user a request's session token belongs to, or null. */
-export function requestUserId(req: Request): string | null {
+/** /register let this session into `instanceId`, in `guildId` (null in a DM). */
+export function grantSession(token: string, instanceId: string, guildId: string | null): void {
+  const session = getSession(token);
+  if (!session) return;
+  const grants = [{ instanceId, guildId }, ...session.grants.filter((g) => g.instanceId !== instanceId)].slice(0, MAX_GRANTS);
+  session.grants = grants;
+  try {
+    grantsStmt.run(JSON.stringify(grants), token);
+  } catch {
+    // Kept in memory; a restart before the next /register asks for one again.
+  }
+}
+
+/**
+ * Whether a session may use the activity: always without an allowlist; with
+ * one, only once /register has let it into an instance in an allowed server.
+ */
+export function sessionPermitted(token: string): boolean {
+  const session = getSession(token);
+  if (!session) return false;
+  if (!guildAllowlistOn()) return true;
+  return session.grants.some((g) => guildAllowed(g.guildId));
+}
+
+/** Whether /register let this session into `instanceId`, somewhere allowed. */
+export function sessionHasInstance(token: string, instanceId: string): boolean {
+  const session = getSession(token);
+  if (!session) return false;
+  if (!guildAllowlistOn()) return true;
+  return session.grants.some((g) => g.instanceId === instanceId && guildAllowed(g.guildId));
+}
+
+/** The session token a request carries, in its header or (Safari's own player) its query. */
+export function requestToken(req: Request): string | undefined {
   const header = req.headers.authorization;
-  const token = header?.startsWith("Bearer ")
+  return header?.startsWith("Bearer ")
     ? header.slice(7)
     : (typeof req.query.token === "string" ? req.query.token : undefined);
+}
+
+/** The Discord user a request's session token belongs to, or null. */
+export function requestUserId(req: Request): string | null {
+  const token = requestToken(req);
   return token ? getSessionUserId(token) : null;
 }
 
@@ -229,10 +304,7 @@ export function requireAuth(
   res: Response,
   next: NextFunction,
 ): void {
-  const header = req.headers.authorization;
-  const token = header?.startsWith("Bearer ")
-    ? header.slice(7)
-    : (typeof req.query.token === "string" ? req.query.token : undefined);
+  const token = requestToken(req);
 
   if (!token) {
     res.status(401).json({ error: "Authentication required" });
@@ -241,6 +313,12 @@ export function requireAuth(
 
   if (!isValidSession(token)) {
     res.status(401).json({ error: "Invalid or expired session" });
+    return;
+  }
+
+  // Signed in, but not (yet) let into an allowed server: nothing here is theirs.
+  if (!sessionPermitted(token)) {
+    res.status(403).json(GUILD_NOT_PERMITTED);
     return;
   }
 

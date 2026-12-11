@@ -49,7 +49,7 @@ async function flush(): Promise<void> {
   const batch = drain();
   try {
     const token = getSessionToken();
-    await fetch(ENDPOINT, {
+    const res = await fetch(ENDPOINT, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -62,6 +62,10 @@ async function flush(): Promise<void> {
       body: JSON.stringify({ clientId, sentAt: Date.now(), entries: batch }),
       keepalive: true,
     });
+    // Refused until /register has let the session into an allowed server
+    // (ALLOWED_GUILD_IDS): kept for the next try rather than lost, so the
+    // first lines of a sitting still arrive once it's in.
+    if (res.status === 403) queue = [...batch, ...queue].slice(-MAX_QUEUE);
   } catch {
     // Server unreachable — put the batch back at the front so a transient
     // failure doesn't silently erase the window we most want to look at.

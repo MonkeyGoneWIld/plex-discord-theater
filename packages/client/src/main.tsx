@@ -1,3 +1,5 @@
+// First: the peer-to-peer libraries need Uint8Array.toHex, which some Android WebViews lack.
+import "./lib/hexPolyfill";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

@@ -119,15 +119,25 @@ export const BACKDROP_THUMB_H = 135;
 
 const BASE = "";
 
+/** An API refusal, with the server's `code` when it gave one ("guild-not-permitted"). */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string | null) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function throwApiError(res: Response, path: string): Promise<never> {
   let message: string | null = null;
+  let code: string | null = null;
   try {
     const body = await res.json();
     if (body?.error && typeof body.error === "string") message = body.error;
+    if (body?.code && typeof body.code === "string") code = body.code;
   } catch {
     // non-JSON body — use generic message
   }
-  throw new Error(message ?? `API error ${res.status}: ${path}`);
+  throw new ApiError(message ?? `API error ${res.status}: ${path}`, res.status, code);
 }
 
 function authHeaders(): Record<string, string> {

@@ -1,0 +1,125 @@
+/**
+ * The guild allowlist (ALLOWED_GUILD_IDS) holds everywhere, not only at
+ * /register, and Discord's proxy authentication keeps out anything that isn't
+ * Discord (11 December). Until then a session from /api/token used every route
+ * whether or not it had ever been let into an allowed server.
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+
+process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "guild-lock-"));
+process.env.ALLOWED_GUILD_IDS = "111111111111111111";
+process.env.DISCORD_PROXY_AUTH = "require";
+process.env.LOG_TO_FILE = "0";
+
+const { default: express } = await import("express");
+const { default: discordRoutes, closeInstanceDb } = await import("../src/routes/discord.js");
+const { createSession, requireAuth, sessionHasInstance } = await import("../src/middleware/auth.js");
+const { proxyAuth, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
+const { instanceLocation } = await import("../src/services/guild-access.js");
+
+let pass = 0;
+let fail = 0;
+function check(name: string, actual: unknown, expected: unknown) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) { pass++; console.log(`  ok   ${name}`); }
+  else { fail++; console.log(`  FAIL ${name}\n         expected ${e}\n         actual   ${a}`); }
+}
+
+// A key of our own standing in for the application's.
+const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+const rawPublic = (publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(-32).toString("hex");
+setProxyAuthKeyForTests(rawPublic);
+function signed(payload: Record<string, unknown>, sigEncoding: "hex" | "base64" = "hex"): Record<string, string> {
+  const bytes = Buffer.from(JSON.stringify(payload));
+  return {
+    "x-discord-proxy-payload": bytes.toString("base64"),
+    "x-signature-timestamp": String(payload.created_at),
+    "x-signature-ed25519": crypto.sign(null, bytes, privateKey).toString(sigEncoding),
+  };
+}
+const nowS = () => Math.floor(Date.now() / 1000);
+const fresh = (extra: Record<string, unknown> = {}) => signed({ created_at: nowS(), expires_at: nowS() + 300, ...extra });
+
+const ALLOWED = "111111111111111111";
+const OTHER = "222222222222222222";
+const CHANNEL = "333333333333333333";
+const inAllowed = `i-1000-gc-${ALLOWED}-${CHANNEL}`;
+const inOther = `i-1001-gc-${OTHER}-${CHANNEL}`;
+
+const app = express();
+app.use(proxyAuth);
+app.use(express.json());
+app.use("/api", discordRoutes);
+app.get("/api/plex/library", requireAuth, (_req, res) => { res.json({ ok: true }); });
+app.get("/api/health", (_req, res) => { res.json({ ok: true }); });
+const server = http.createServer(app);
+await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+async function call(method: string, url: string, token: string | null, headers: Record<string, string>, body?: unknown) {
+  const res = await fetch(`${origin}${url}`, {
+    method,
+    headers: { ...headers, "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: { code?: string } = {};
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, code: json.code ?? null };
+}
+
+// — Proxy authentication —
+check("not through Discord: refused", (await call("GET", "/api/plex/library", null, {})).status, 401);
+check("the health probe needs no signature", (await call("GET", "/api/health", null, {})).status, 200);
+const forged = fresh();
+forged["x-signature-ed25519"] = "00".repeat(64);
+check("a forged signature: refused", (await call("GET", "/api/plex/library", null, forged)).status, 401);
+check("an expired payload: refused",
+  (await call("GET", "/api/plex/library", null, signed({ created_at: nowS() - 900, expires_at: nowS() - 600 }))).status, 401);
+const mismatched = fresh();
+mismatched["x-signature-timestamp"] = String(nowS() - 5);
+check("a timestamp that isn't the payload's: refused", (await call("GET", "/api/plex/library", null, mismatched)).status, 401);
+check("a hex signature is read", checkProxyHeaders(fresh() as never, undefined).ok, true);
+check("…and a base64 one", checkProxyHeaders(signed({ created_at: nowS(), expires_at: nowS() + 60 }, "base64") as never).ok, true);
+
+// — The allowlist, through Discord —
+const member = createSession("u-member", [ALLOWED, OTHER]);
+check("signed in but not yet registered: no library",
+  await call("GET", "/api/plex/library", member, fresh()), { status: 403, code: "guild-not-permitted" });
+check("registering from a server not on the list: refused, and said why",
+  await call("POST", "/api/register", member, fresh(), { instanceId: inOther, userId: "u-member", guildId: OTHER, channelId: CHANNEL }),
+  { status: 403, code: "guild-not-permitted" });
+check("naming the allowed server for an instance in another: refused",
+  (await call("POST", "/api/register", member, fresh(), { instanceId: inOther, userId: "u-member", guildId: ALLOWED, channelId: CHANNEL })).status, 403);
+check("an instance id that names no server: refused",
+  (await call("POST", "/api/register", member, fresh(), { instanceId: "i-1002-made-up", userId: "u-member", guildId: ALLOWED, channelId: CHANNEL })).status, 403);
+check("a DM: refused with its own words",
+  (await call("POST", "/api/register", member, fresh(), { instanceId: "i-1003-pc-444444444444444444", userId: "u-member", guildId: null, channelId: "444444444444444444" })).code, "dm-not-permitted");
+check("still no library after all that", (await call("GET", "/api/plex/library", member, fresh())).status, 403);
+check("registering in the allowed server: let in",
+  (await call("POST", "/api/register", member, fresh(), { instanceId: inAllowed, userId: "u-member", guildId: ALLOWED, channelId: CHANNEL })).status, 200);
+check("and now the library opens", (await call("GET", "/api/plex/library", member, fresh())).status, 200);
+check("its socket may join that party", sessionHasInstance(member, inAllowed), true);
+check("but not another", sessionHasInstance(member, inOther), false);
+
+check("a payload naming another user can't use this session",
+  (await call("GET", "/api/plex/library", member, fresh({ user_id: "u-somebody-else" }))).status, 401);
+check("one naming its own user can", (await call("GET", "/api/plex/library", member, fresh({ user_id: "u-member" }))).status, 200);
+
+const outsider = createSession("u-outsider", [OTHER]);
+check("somebody else in the allowed server can't join with a session from elsewhere",
+  (await call("GET", "/api/plex/library", outsider, fresh())).status, 403);
+
+check("where an instance id says it is", instanceLocation(inAllowed), { guildId: ALLOWED, channelId: CHANNEL });
+check("a DM's says nowhere", instanceLocation("i-1003-pc-444444444444444444"), null);
+
+server.close();
+closeInstanceDb();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
-import { isValidSession, getSessionUserId } from "../middleware/auth.js";
+import { isValidSession, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
+import { proxyAuthRefusal } from "../middleware/proxy-auth.js";
 import { instanceHosts, updateInstanceHost, touchInstance } from "../routes/discord.js";
 import {
   declineRequest, dropRequest, handedOver, hostWentAway, mayReclaim, newHostRequests, startRequest, viewFor, whyNot,
@@ -2221,9 +2222,14 @@ export function attachWebSocketServer(server: Server): void {
 
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url || "/", `http://${req.headers.host}`);
+    // Through Discord's proxy only, when DISCORD_PROXY_AUTH asks for it.
+    if (proxyAuthRefusal(req.headers, url.searchParams.get("token") ?? undefined)) {
+      socket.destroy();
+      return;
+    }
     if (url.pathname === "/tracker") {
       const token = url.searchParams.get("token");
-      if (!token || !isValidSession(token)) {
+      if (!token || !sessionPermitted(token)) {
         socket.destroy();
         return;
       }
@@ -2240,7 +2246,7 @@ export function attachWebSocketServer(server: Server): void {
     // The join message also validates, but rejecting early avoids allocating
     // a WebSocket for unauthenticated connections.
     const wsToken = url.searchParams.get("token");
-    if (!wsToken || !isValidSession(wsToken)) {
+    if (!wsToken || !sessionPermitted(wsToken)) {
       socket.destroy();
       return;
     }
@@ -2358,6 +2364,14 @@ export function attachWebSocketServer(server: Server): void {
         if (!verifiedUserId || verifiedUserId !== userId) {
           sendTo(ws, { type: "error", message: "userId mismatch" });
           ws.close(1008, "userId mismatch");
+          return;
+        }
+
+        // Only a room /register let this session into (ALLOWED_GUILD_IDS):
+        // a session from one server can't walk into another's party.
+        if (!sessionHasInstance(token, instanceId)) {
+          sendTo(ws, { type: "error", message: "Not permitted in this server" });
+          ws.close(1008, "Not permitted");
           return;
         }
 

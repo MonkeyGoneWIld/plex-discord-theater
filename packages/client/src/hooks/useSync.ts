@@ -5,6 +5,7 @@ import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
 import { logEvent } from "../lib/log";
 import { takePlayCause, takeSeekCause } from "../lib/commandCause";
+import { answersSent, transportReply, type SentTransport } from "../lib/transportFence";
 import { fromMessage as fromHostRequest, type HostRequestView } from "../lib/hostRequest";
 
 const MAX_RECONNECT_ATTEMPTS = 20;
@@ -506,6 +507,13 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
    * heard it would otherwise say "not waiting" and let the picture go early.
    */
   const heldForAnswerAtRef = useRef(0);
+  /** The newest transport revision heard from the room. */
+  const knownRevisionRef = useRef<number | undefined>(undefined);
+  /**
+   * This player's own last pause, resume or play, until the room answers it:
+   * a reply sent before the room heard it must not undo it (lib/transportFence).
+   */
+  const sentTransportRef = useRef<SentTransport | null>(null);
   /** What this player last said of its picture being short — said again to a
    *  new connection, which the server knows nothing of. */
   const loadingRef = useRef(false);
@@ -576,6 +584,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           ...(cause ? { cause } : {}),
         });
         if (playing) heldForAnswerAtRef.current = Date.now();
+        sentTransportRef.current = { playing, revision: knownRevisionRef.current, at: Date.now() };
         setState((prev) => {
           // Restarting what is already running — a track change, or a seek that
           // needed a new transcode — rather than starting something. A rebuild
@@ -618,12 +627,14 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       },
       sendPause: (position: number, atOnce = true) => {
         send({ type: "pause", position });
+        sentTransportRef.current = { playing: false, revision: knownRevisionRef.current, at: Date.now() };
         if (!atOnce) return;
         setState((prev) => ({ ...prev, playing: false, position, positionAt: Date.now(), hostWaiting: false }));
       },
       sendResume: (position: number, waiting?: boolean, hold = false) => {
         send({ type: "resume", position, waiting: waiting === true });
         if (hold) heldForAnswerAtRef.current = Date.now();
+        sentTransportRef.current = { playing: true, revision: knownRevisionRef.current, at: Date.now() };
         setState((prev) => ({
           ...prev, playing: true, position, positionAt: Date.now(),
           // The room answers a resume with whether it is waiting; until then,
@@ -809,13 +820,26 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         // The server's time, for what other devices are shown — see serverClock.
         if (typeof msg.serverNow === "number") noteServerTime(msg.serverNow);
         if (typeof msg.transportRevision === "number") {
+          knownRevisionRef.current = Math.max(knownRevisionRef.current ?? msg.transportRevision, msg.transportRevision);
           setState((prev) => ({ ...prev, transportRevision: msg.transportRevision as number }));
         }
         switch (msg.type) {
           case "clock":
             if (typeof msg.t0 === "number" && typeof msg.serverNow === "number") noteRoundTrip(msg.t0, msg.serverNow);
             break;
-          case "transport-state":
+          case "transport-state": {
+            const revision = typeof msg.transportRevision === "number" ? msg.transportRevision : undefined;
+            const sent = sentTransportRef.current;
+            if (transportReply(sent, revision, Boolean(msg.playing), Date.now(), HOLD_ANSWER_GRACE_MS) === "stale") {
+              logEvent("Sync", "a reply from before this player's own pause or resume, not taken", {
+                said: msg.playing ? "playing" : "paused",
+                revision: revision ?? "none",
+                sentAtRevision: sent?.revision ?? "none",
+                sinceSentMs: sent ? Date.now() - sent.at : "n/a",
+              });
+              break;
+            }
+            if (answersSent(sent, revision)) sentTransportRef.current = null;
             setState((prev) => ({
               ...prev,
               playing: Boolean(msg.playing),
@@ -826,6 +850,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 : {}),
             }));
             break;
+          }
           case "state": {
             if (msg.sitting) adoptSitting(msg.sitting);
             const roster = (msg.participants as Participant[]) || [];

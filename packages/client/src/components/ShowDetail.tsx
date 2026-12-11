@@ -70,18 +70,25 @@ interface ShowDetailProps {
 const REVEAL_TIMEOUT_MS = 1000;
 
 /**
- * The second line of the play button: "Season 1 · Episode 3 — Title", plus the
- * time left when the episode is part-watched. Episodes Plex hasn't numbered
- * (extras, some specials) fall back to their title alone.
+ * The episode the play button starts, on the button: "S1 · E3", short enough
+ * to sit on the one line of a pill the size of the buttons beside it. Its
+ * title and the time left were a second line that made the button twice the
+ * height of its row (Dorohedoro, December); they are in its tooltip instead.
+ * Episodes Plex hasn't numbered (extras, some specials) show nothing here.
  */
-function episodeLine(
+function episodeCode(parentIndex: number | null | undefined, index: number | null | undefined): string | null {
+  return parentIndex != null && index != null ? `S${parentIndex} · E${index}` : null;
+}
+
+/** All of it, for the button's tooltip and screen readers: "Season 1, Episode 3 — Title · 12:04 left". */
+function episodeTip(
   parentIndex: number | null | undefined,
   index: number | null | undefined,
   title: string,
   remainingMs?: number,
 ): string {
   const head = parentIndex != null && index != null
-    ? `Season ${parentIndex} · Episode ${index} — ${title}`
+    ? `Season ${parentIndex}, Episode ${index} — ${title}`
     : title;
   return remainingMs != null && remainingMs > 0
     ? `${head} · ${formatTimecode(remainingMs)} left`
@@ -268,14 +275,17 @@ export function ShowDetail({
   const startFrom: PlexItem | null = nextUp ? historyEntryToItem(nextUp) : firstEpisode;
   const startLabel = !nextUp ? "Play"
     // Mid-episode reads as resuming; a fresh episode as continuing the show.
-    : nextUp.positionMs > 0 ? "Resume Watching" : "Continue Watching";
-  const startLine = nextUp
-    ? episodeLine(nextUp.parentIndex, nextUp.index, nextUp.title,
+    : nextUp.positionMs > 0 ? "Resume" : "Continue";
+  const startCode = nextUp
+    ? episodeCode(nextUp.parentIndex, nextUp.index)
+    : firstEpisode ? episodeCode(firstEpisode.parentIndex, firstEpisode.index) : null;
+  const startTip = nextUp
+    ? episodeTip(nextUp.parentIndex, nextUp.index, nextUp.title,
         nextUp.positionMs > 0 && nextUp.durationMs > 0
           ? nextUp.durationMs - nextUp.positionMs
           : undefined)
     : firstEpisode
-      ? episodeLine(firstEpisode.parentIndex, firstEpisode.index, firstEpisode.title)
+      ? episodeTip(firstEpisode.parentIndex, firstEpisode.index, firstEpisode.title)
       : null;
   /**
    * Still working out where the button starts from.
@@ -516,20 +526,19 @@ export function ShowDetail({
                             : undefined
                     }
                     disabled={!startFrom || starting}
+                    title={startTip ?? undefined}
+                    aria-label={startTip ? `${startLabel}: ${startTip}` : startLabel}
                     style={{
                       ...styles.resumeBtn,
                       ...(startFrom && !starting ? {} : styles.resumeBtnPending),
                     }}
                   >
-                    <svg width="20" height="20" viewBox="0 0 22 22" fill="none" style={{ flexShrink: 0 }}>
+                    <svg width="16" height="16" viewBox="0 0 22 22" fill="none" style={{ flexShrink: 0 }} aria-hidden="true">
                       <path d="M5 3.5L18 11L5 18.5V3.5Z" fill="currentColor"/>
                     </svg>
                     <span style={styles.resumeText}>
-                      <span style={styles.resumeLabel}>{startLabel}</span>
-                      {/* A non-breaking space while the episode is unknown. An
-                          empty span has no line box, so the button would be a
-                          line shorter until the text landed and then grow. */}
-                      <span style={styles.resumeEpisode}>{startLine ?? "\u00a0"}</span>
+                      {startLabel}
+                      {startCode && <span style={styles.resumeCode}>{startCode}</span>}
                     </span>
                   </button>
                 )}
@@ -773,32 +782,35 @@ const styles: Record<string, React.CSSProperties> = {
   resumeBtn: {
     display: "inline-flex",
     alignItems: "center",
-    gap: "12px",
-    alignSelf: "flex-start",
-    // Wider ends than the single-line pills beside it, because it carries two
-    // lines and a pill's radius follows its height. Left at its own size
-    // rather than squeezed to 44px: the episode line is the point of it.
-    padding: "12px 26px",
+    gap: "9px",
+    // One line, the height of the pills beside it (PlexMediaActions'
+    // labelledButton), and no wider than a short label needs: it used to be
+    // two lines with the episode's title and time left, twice their height
+    // and as wide as the column on a phone.
+    height: "44px",
+    padding: "0 22px 0 18px",
+    maxWidth: "min(100%, 240px)",
+    minWidth: 0,
+    flex: "0 1 auto",
     borderRadius: "999px",
     border: "none",
     background: "#e5a00d",
     color: "#000",
     cursor: "pointer",
     fontFamily: "inherit",
-    textAlign: "left" as const,
+    fontSize: "15px",
+    fontWeight: 700,
+    whiteSpace: "nowrap" as const,
     transition: "background 0.15s ease",
-    boxShadow: "0 4px 20px rgba(229,160,13,0.3)",
-    maxWidth: "100%",
+    boxShadow: "0 2px 10px rgba(229,160,13,0.22)",
   },
   /**
    * The action block's own spacing, matched to the gap above it.
    *
-   * The row gap only shows on a narrow screen, where the primary button takes
-   * the whole width and the watchlist and watched controls wrap underneath it.
-   * It was the one gap on the page that did not match its neighbours: 28px of
-   * air above the button and 10px below, so the controls read as stuck to its
-   * underside rather than as the next thing down. The column gap is untouched
-   * — side by side these are one row of buttons, not two blocks.
+   * The play button and the watchlist and watched pills are one height now,
+   * so on a narrow screen, where they wrap, the rows are one group of buttons
+   * 10px apart every way. (The 28px row gap was for the old two-line button,
+   * which took the whole width with the pills wrapped under it.)
    */
   startError: {
     color: "#d47777",
@@ -815,23 +827,17 @@ const styles: Record<string, React.CSSProperties> = {
     boxShadow: "none",
   },
   titleActions: {
-    display: "flex", alignItems: "center", flexWrap: "wrap", gap: "28px 10px",
+    display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px",
   },
   resumeText: {
-    display: "flex",
-    flexDirection: "column" as const,
-    gap: "2px",
     minWidth: 0,
-  },
-  resumeLabel: { fontSize: "15px", fontWeight: 700, lineHeight: 1.2 },
-  resumeEpisode: {
-    fontSize: "12px",
-    fontWeight: 600,
-    opacity: 0.75,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap" as const,
+    lineHeight: 1.2,
   },
+  /** The episode, after the word: lighter, so the word leads. */
+  resumeCode: { marginLeft: "8px", fontWeight: 600, opacity: 0.7, fontVariantNumeric: "tabular-nums" },
   summary: {
     fontSize: "15px",
     lineHeight: 1.6,

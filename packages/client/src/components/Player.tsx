@@ -8525,8 +8525,12 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
     // Held nowhere, here or in the engine's memory: on the next keyframe if
     // the place leaves a sliver of its segment (skipLanding), and the room
-    // goes there with it.
-    if (!wasBuffered && !pictureHeldAt(video, positionSeconds) && hlsRef.current) {
+    // goes there with it. Only a skip of this player's own, which tells the
+    // room where it landed: somebody else's has the room and everybody in it
+    // on the way to the place they asked for already. On 11 December a
+    // co-host's skip back to 943.00 had the host land on 945.25 and run the
+    // room from there, with the co-host starting 2.24 s behind it.
+    if (broadcast && !wasBuffered && !pictureHeldAt(video, positionSeconds) && hlsRef.current) {
       const landS = skipLanding(positionSeconds, levelFragments(hlsRef.current));
       if (landS !== positionSeconds) {
         logEvent("Seek", "landing on the next keyframe, so one segment is enough to start on", {

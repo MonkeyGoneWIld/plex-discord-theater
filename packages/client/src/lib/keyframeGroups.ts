@@ -116,6 +116,22 @@ export function loadInstead<F extends LoadableFragment>(
   return fragments[k];
 }
 
+const forgetters = new WeakMap<object, () => void>();
+
+/**
+ * Have the next load of a piece go through its group's keyframe piece, as
+ * after a skip: forgets what was appended last, and hls.js's own last
+ * fragment. For a piece that wouldn't parse — it was read without the piece
+ * before it (Coyote vs. Acme, 7 December: frag 1566, the second piece of the
+ * group at 5749.37 s, failed on every player at once).
+ */
+export function loadNextFromKeyframe(hls: unknown): void {
+  if (!hls || typeof hls !== "object") return;
+  forgetters.get(hls)?.();
+  const sc = (hls as { streamController?: { fragPrevious?: unknown } }).streamController;
+  if (sc && "fragPrevious" in sc) sc.fragPrevious = null;
+}
+
 /** The parts of hls.js's stream controller guardPieceLoads reaches into. */
 interface StreamController<F extends LoadableFragment> {
   fragPrevious?: F | null;
@@ -147,6 +163,7 @@ export function guardPieceLoads<F extends LoadableFragment>(
   // tenth of a second short near its end, and all four stopped there 43 s
   // later; on 6 November, the same at 712 s.
   let appended: F | null = null;
+  if (hls && typeof hls === "object") forgetters.set(hls, () => { appended = null; });
   const media = () => (hls as { media?: HTMLMediaElement | null }).media ?? null;
   const watched = new WeakSet<object>();
   const watch = () => {

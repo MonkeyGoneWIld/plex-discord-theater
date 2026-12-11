@@ -58,7 +58,7 @@ import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
 import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
-import { guardPieceLoads, keyframeGroups, leadInBytes, opensOnKeyframe } from "../lib/keyframeGroups";
+import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
 import { keepStats, stopKeepingSegments } from "../lib/segmentKeep";
 import { fragLoadFailure, freshUrl, mayEndAtBreak, waitsToPlay } from "../lib/segmentRetry";
 import { installTakeFromPeer } from "../lib/takeFromPeer";
@@ -367,6 +367,12 @@ const MEDIA_ERROR_RESET_MS = 60_000;
 const FATAL_ERROR_RESET_MS = 60_000;
 /** How close the playhead must come to a stream's break to have reached it — timeupdate fires about four times a second. */
 const BREAK_REACHED_SLACK_S = 0.3;
+/**
+ * How near the end, seconds of runtime, a stream that breaks may be ended
+ * there (brokenStreamCanEnd). The Queen's Gambit's broke 65 s short; Coyote
+ * vs. Acme's 7 minutes short was a piece read on its own, not a tail.
+ */
+const BREAK_TAIL_S = 180;
 /** How far short of a fragment, or of a stalled playhead, the picture may stop and still be what it ran out of. */
 const PICTURE_END_SLACK_S = 10;
 // After an in-place seek to an unbuffered position, how long to wait for
@@ -6520,6 +6526,24 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           }
           lastFatalErrorAtRef.current = Date.now();
 
+          // A copy's piece after its group's first that won't parse was read
+          // without the piece before it: it is never the end. Its group is
+          // loaded again from the keyframe piece, as after a skip. On 7
+          // December Coyote vs. Acme's frag 1566, the second piece of the group
+          // at 5749.37 s, failed on four players at once, and each ended the
+          // film there, 7 minutes before its end, as a broken tail.
+          if (
+            data.details === Hls.ErrorDetails.FRAG_PARSING_ERROR
+            && typeof data.frag?.start === "number"
+            && !opensOnKeyframe(data.frag.url)
+          ) {
+            logEvent("HLS", "a piece wouldn't parse on its own: loading its group again from the keyframe", {
+              frag: data.frag.sn,
+              fragStartS: Number(data.frag.start.toFixed(2)),
+            });
+            loadNextFromKeyframe(hls);
+            return;
+          }
           // Past the finished point, a fragment that won't parse is the blank
           // tail of a stream that stopped short — see endAtBreak. No recovery
           // brings it back, and each attempt detaches the picture.
@@ -9072,6 +9096,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     if (playbackEnded) return true;
     const at = Math.max(positionReached(), breakAtS);
     const duration = itemDurationS();
+    // Only in the last few minutes: a break with more left than that is
+    // rebuilt, never taken for the end. Coyote vs. Acme was ended 7 minutes
+    // early on 7 December, past 90% of it but with its credits still to come.
+    if (duration > 0 && duration - at > BREAK_TAIL_S) return false;
     const meta = itemMeta?.ratingKey === item.ratingKey ? itemMeta : null;
     return isWatchedThrough(at, duration, meta?.markers ?? [], playedThresholdRef.current)
       || (duration > 0 && at >= duration * playedThresholdRef.current);

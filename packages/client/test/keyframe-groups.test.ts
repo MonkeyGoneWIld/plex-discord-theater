@@ -8,7 +8,7 @@
  * What hls.js does with them is checked in the browser: a skip into the middle
  * of a group, in fMP4 and MPEG-TS, with hls.js 1.6.16.
  */
-import { guardPieceLoads, keyframeGroups, leadInBytes, loadInstead, opensOnKeyframe } from "../src/lib/keyframeGroups";
+import { guardPieceLoads, keyframeGroups, leadInBytes, loadInstead, loadNextFromKeyframe, opensOnKeyframe } from "../src/lib/keyframeGroups";
 import { safeBackCutS } from "../src/lib/bufferTrim";
 import { nextNeededSegment } from "../src/lib/nextNeeded";
 import { LAND_INTO_SEGMENT_S, landingBySize } from "../src/lib/roomWait";
@@ -125,6 +125,27 @@ console.log("\n— what hls.js loads after a skip —");
     handlers.get("hlsFragBuffered")?.("hlsFragBuffered", { frag: at(10) });
     c2.loadFragment(at(11), level, 44);
     check("  and when the browser no longer holds its end, from the first piece", loaded, [11, 8, 8]);
+  }
+  {
+    // 7 December: Coyote vs. Acme's frag 1566, the second piece of its group,
+    // wouldn't parse though it followed the piece before; it is loaded again
+    // from the group's keyframe piece rather than taken for the end.
+    const loaded: number[] = [];
+    const handlers = new Map<string, (e: string, data: { frag?: F }) => void>();
+    const media = { buffered: { length: 1, start: () => 32.91, end: () => at(11).start }, addEventListener: () => {} };
+    const c3 = {
+      fragPrevious: at(10) as F | null,
+      fragmentTracker: { removeFragment: () => {} },
+      loadFragment(frag: F) { loaded.push(frag.sn); },
+    };
+    const h3 = { streamController: c3, media, on: (event: string, fn: (e: string, data: { frag?: F }) => void) => handlers.set(event, fn) };
+    guardPieceLoads<F>(h3);
+    handlers.get("hlsFragBuffered")?.("hlsFragBuffered", { frag: at(10) });
+    c3.loadFragment(at(11), level, 44);
+    loadNextFromKeyframe(h3);
+    check("a piece that wouldn't parse is loaded again from its group's keyframe piece", [loaded, c3.fragPrevious], [[11], null]);
+    c3.loadFragment(at(11), level, 44);
+    check("  on the next try", loaded, [11, 8]);
   }
   check("nothing wrapped where hls.js isn't as expected", [guardPieceLoads({}), guardPieceLoads(null), guardPieceLoads({ streamController: { loadFragment() {} } })],
     [false, false, false]);

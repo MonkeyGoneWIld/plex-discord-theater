@@ -5557,7 +5557,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                     peerWatchReportedRef.current = true;
                     const Rtc = (window as { RTCPeerConnection?: { name?: string; prototype?: object } }).RTCPeerConnection;
                     logWarn("P2P", "the connection watcher saw nothing of this connection", {
-                      rtc: Rtc?.name ?? typeof Rtc,
+                      rtc: Rtc === null ? "null" : Rtc?.name ?? typeof Rtc,
                       hooked: !!(Rtc?.prototype as { pdtWatched?: boolean } | undefined)?.pdtWatched,
                       native: /\[native code\]/.test(String(Rtc)),
                     });
@@ -5590,13 +5590,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 });
                 hls.p2pEngine.addEventListener("onTrackerWarning", ({ warning }) => {
                   const what = warning instanceof Error ? warning.message : String(warning);
-                  // Discord on an iPhone has no WebRTC: this player plays from
-                  // the bot and shares with no one, which is all that warning
-                  // means (35 of them, 4–11 December). Said once, as what it is.
+                  // No WebRTC in this window: the player plays from the bot and
+                  // shares with no one, which is all that warning means. Discord
+                  // on an iPhone never had it; Discord's desktop app sets
+                  // RTCPeerConnection to null in activities since 1.0.9272 (9–10
+                  // December: 1.0.9271 still shared, and nothing of ours had
+                  // changed). Said once, as what it is.
                   if (/^Unsupported tracker protocol/.test(what)) {
                     if (once("tracker:no-webrtc")) {
-                      logEvent("P2P", "this player can't share with others: no WebRTC here", {
-                        rtc: typeof (window as { RTCPeerConnection?: unknown }).RTCPeerConnection,
+                      const Rtc = (window as { RTCPeerConnection?: unknown }).RTCPeerConnection;
+                      logWarn("P2P", "this player can't share with others: no WebRTC here", {
+                        rtc: Rtc === null ? "null" : typeof Rtc,
                       });
                     }
                     return;

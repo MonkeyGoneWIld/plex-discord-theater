@@ -22,6 +22,26 @@ export function waitsForRoom(aheadS: number): boolean {
   return aheadS > 0 && aheadS <= MAX_WAIT_FOR_ROOM_S;
 }
 
+/** A lead on the room shorter than this isn't worth starting late for. */
+export const LATE_START_MIN_S = 0.05;
+
+/**
+ * How long a paused follower holds before playing when the room starts again:
+ * its lead on the room, so it plays on from where it is just as the room gets
+ * there; 0 to play at once. Up to `upToS` — past it the follower waits for the
+ * room in the open (waitsForRoom).
+ *
+ * The lead is what a pause costs: the host's picture stops as it presses
+ * pause, everybody else's when the word reaches them, a quarter of a second
+ * on. Started with the host, a follower kept that lead, and every pause added
+ * another: on 11 December, four pauses in a minute left the viewer 0.28, 0.55,
+ * 0.84 and 1.12 s ahead of the host. Holding the moment longer while paused
+ * shows nothing, and nothing is played twice or passed over.
+ */
+export function lateStartS(aheadS: number, upToS: number): number {
+  return aheadS >= LATE_START_MIN_S && aheadS <= upToS ? aheadS : 0;
+}
+
 /**
  * What a follower stopped at `hereS` does about a room at `roomS`: keep
  * waiting, play on because the room has arrived (within `toleranceS`), or

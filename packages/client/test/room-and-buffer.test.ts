@@ -16,7 +16,7 @@
  * - A seek in front of a stream's first picture goes to it, and one waiting
  *   for its segment waits (lib/copyStart pictureAfterSeek).
  */
-import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom } from "../src/lib/roomWait";
+import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S } from "../src/lib/roomWait";
 import { coveredAheadS, forgetEvicted, heldRanges, type HeldSegment } from "../src/lib/bufferAhead";
 import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
@@ -41,6 +41,11 @@ check("a few seconds ahead waits", waitsForRoom(9.2), true);
 check("behind never waits", waitsForRoom(-3), false);
 check("level doesn't wait", waitsForRoom(0), false);
 check("too far ahead to be a freeze follows the room", waitsForRoom(MAX_WAIT_FOR_ROOM_S + 1), false);
+check("a paused viewer a pause's worth ahead starts that much later", lateStartS(0.28, 2), 0.28);
+check("level with the room it starts at once", lateStartS(0, 2), 0);
+check("behind the room it starts at once", lateStartS(-0.4, 2), 0);
+check("a lead too small to matter starts at once", lateStartS(LATE_START_MIN_S / 2, 2), 0);
+check("past the limit it is left to the open wait", lateStartS(2.5, 2), 0);
 check("waiting while the room is still behind", roomWaitOutcome(1117.7, 1108.6, 0.35), "wait");
 check("plays when the room arrives", roomWaitOutcome(1117.7, 1117.4, 0.35), "play");
 check("plays when the room has passed it", roomWaitOutcome(1117.7, 1119, 0.35), "play");

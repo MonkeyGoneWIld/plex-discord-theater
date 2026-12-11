@@ -43,9 +43,9 @@ import { carryTrackPrefs, describeWatched, endTrackSitting, isCommentary, mergeT
 import type { PlexItem, PlexMeta, SkipMarker } from "../lib/api";
 import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThrough";
 import { roomPositionNow } from "../hooks/useSync";
-import { nudgedRate } from "../lib/softSync";
+import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
-import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo } from "../lib/roomWait";
+import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo, lateStartS } from "../lib/roomWait";
 import { MAX_START_BACK_S, READY_AHEAD_S, READY_TOLERANCE_S, enoughToStart, landingShortOfEnd, nextSegmentInS, pictureStartFor, pictureAfterSeek } from "../lib/copyStart";
 import { pausesAtOnce } from "../lib/pressIntent";
 import { dropParkedPreview } from "../lib/previewKeep";
@@ -128,8 +128,13 @@ const NO_REPEAT_KEYS = new Set([" ", "m", "M", "i", "I"]);
  * threshold produced a stutter each, every few seconds, for the whole film.
  */
 const HARD_SYNC_DRIFT_S = 4;
-/** Inside this, we're in sync — don't touch the rate at all. */
-const SOFT_SYNC_DEAD_ZONE_S = 0.35;
+/**
+ * Within this of the room a viewer is in step: 0.15 s, where the nudge starts
+ * too (lib/softSync). A wait ahead of the room ends inside it, and a catch-up
+ * landing past the room by more waits there. It was 0.35 s, which left a
+ * viewer that far ahead every time a wait ended.
+ */
+const SYNC_TOLERANCE_S = NUDGE_START_S;
 /**
  * How long the host's picture has to be stopped before the room is told to
  * wait for it. Long enough to let a seek inside the buffer or a decoder hiccup
@@ -2529,6 +2534,35 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       atS: Number(wait.atS.toFixed(2)),
     });
   }, []);
+  /** A paused follower's start held back to the room's beat — see startWithRoom. */
+  const lateStartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelLateStart = useCallback(() => {
+    if (lateStartRef.current === null) return;
+    clearTimeout(lateStartRef.current);
+    lateStartRef.current = null;
+  }, []);
+  /**
+   * Start a paused follower `aheadS` ahead of the room: when the room gets to
+   * where it is (lib/roomWait lateStartS), or at once if it is level, behind,
+   * or further ahead than `upToS`. Still paused till then, so nothing shows;
+   * whatever stops or holds the room meanwhile stops this too.
+   */
+  const startWithRoom = useCallback((video: HTMLVideoElement, aheadS: number, upToS: number, why: string) => {
+    cancelLateStart();
+    const lateS = lateStartS(aheadS, upToS);
+    if (lateS === 0) {
+      video.play().catch(() => {});
+      return;
+    }
+    logEvent("Sync", "starting as the room gets here", { why, aheadS: Number(lateS.toFixed(2)), ...snapshot(video) });
+    lateStartRef.current = setTimeout(() => {
+      lateStartRef.current = null;
+      const sync = syncStateRef.current;
+      if (!sync?.playing || sync.hostWaiting || roomWaitRef.current || !video.paused) return;
+      video.play().catch(() => {});
+    }, lateS * 1000);
+  }, [cancelLateStart]);
+  useEffect(() => cancelLateStart, [cancelLateStart]);
   // Pending debounce for a seek-driven transcode restart, and whether one has
   // been committed but not yet produced a manifest. Both mean the video element
   // is not describing a live transcode.
@@ -3790,7 +3824,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       });
       resetPlaybackRate(v);
       v.currentTime = toS;
-      if (toS - roomS > SOFT_SYNC_DEAD_ZONE_S) {
+      if (toS - roomS > SYNC_TOLERANCE_S) {
         waitForRoom(v, roomS, onKey ? "caught up on the next keyframe past the room" : "caught up where the room will be when the seek is done");
       }
       return true;
@@ -7367,6 +7401,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
     const video = videoRef.current;
     if (!video) return;
+    // A new word from the room replaces whatever start was waiting on the last.
+    cancelLateStart();
 
     // Was this a full room snapshot (a join / reconnect) rather than someone's
     // command? Consumed here so it's answered exactly once.
@@ -7435,7 +7471,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     } else if (syncState.playing && staysAhead && aheadS > DRIFT_THRESHOLD_S) {
       waitForRoom(video, roomNow, "command");
     } else if (syncState.playing && video.paused && !roomWaitRef.current) {
-      video.play().catch(() => {});
+      // A follower stopped a little ahead of the room — the pause reached it a
+      // moment after the host's picture stopped — starts as the room gets here.
+      if (!amHost && !isNewSeek) startWithRoom(video, aheadS, DRIFT_THRESHOLD_S, "the room started again");
+      else video.play().catch(() => {});
     } else if (!syncState.playing && !video.paused) {
       video.pause();
     }
@@ -7636,19 +7675,23 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (syncState.playing && video.paused && !roomWaitRef.current) video.play().catch(() => {});
       return;
     }
-    // Stopped on purpose, for the room to catch up — see waitForRoom.
-    if (syncState.playing && video.paused && roomWaitRef.current) return;
+    // Stopped on purpose, for the room to catch up — see waitForRoom — or
+    // about to start as the room gets here (startWithRoom).
+    if (syncState.playing && video.paused && (roomWaitRef.current || lateStartRef.current !== null)) return;
     if (syncState.playing && video.paused) {
       // The host has started again from behind where this player stopped:
       // wait for it there, rather than run on ahead of it.
       const room = roomPositionNow(syncState);
       const ahead = syncState.ratingKey === itemRef.current.ratingKey ? video.currentTime - room : 0;
-      if (ahead > HARD_SYNC_DRIFT_S && waitsForRoom(ahead)) {
+      if (ahead > DRIFT_THRESHOLD_S && waitsForRoom(ahead)) {
         waitForRoom(video, room, "the host started again behind this player");
         return;
       }
       logEvent("Sync", "following room into play", snapshot(video));
-      video.play().catch(() => {});
+      // Only once something has been shown here: a joining player's start is
+      // placed by its own landing.
+      if (streamShownRef.current) startWithRoom(video, ahead, DRIFT_THRESHOLD_S, "the room started again");
+      else video.play().catch(() => {});
     } else if (!syncState.playing && !video.paused) {
       logEvent("Sync", "following room into pause", snapshot(video));
       resetPlaybackRate(video);
@@ -7968,12 +8011,15 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           waitedMs: wait.pictureAt - wait.since,
         });
       }
-      const outcome = roomWaitOutcome(here, room, SOFT_SYNC_DEAD_ZONE_S);
-      if (outcome === "play") {
+      const outcome = roomWaitOutcome(here, room, SYNC_TOLERANCE_S);
+      // The room arriving before the next look: started on its beat rather
+      // than up to a poll late, past the room, or a poll early, ahead of it.
+      const gapS = here - room;
+      if (outcome === "play" || (outcome === "wait" && gapS <= WAIT_FOR_ROOM_POLL_MS / 1000 + SYNC_TOLERANCE_S)) {
         stopWaitingForRoom("the room caught up");
         // Unless the host's picture has stopped meanwhile: then this holds
         // with it instead — the play-state effect resumes it with the host.
-        if (!sync.hostWaiting) video.play().catch(() => {});
+        if (!sync.hostWaiting) startWithRoom(video, gapS, Infinity, "the room arrives in a moment");
       } else if (outcome === "follow") {
         // Not a freeze any more: the room is somewhere else. Followed, the
         // way any other correction this large is.
@@ -8102,7 +8148,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const sync = syncStateRef.current;
       if (!sync || sync.playing) return;
       const backS = roomPositionNow(sync);
-      if (fromS > backS + SOFT_SYNC_DEAD_ZONE_S) {
+      if (fromS > backS + SYNC_TOLERANCE_S) {
         // Back to where what it jumped over begins, short of the room: what
         // comes before that it has shown already. It waits for the room there.
         logEvent("Sync", "room paused while waiting ahead: what was jumped over is in, back to where it begins", {

@@ -5590,6 +5590,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 });
                 hls.p2pEngine.addEventListener("onTrackerWarning", ({ warning }) => {
                   const what = warning instanceof Error ? warning.message : String(warning);
+                  // Discord on an iPhone has no WebRTC: this player plays from
+                  // the bot and shares with no one, which is all that warning
+                  // means (35 of them, 4–11 December). Said once, as what it is.
+                  if (/^Unsupported tracker protocol/.test(what)) {
+                    if (once("tracker:no-webrtc")) {
+                      logEvent("P2P", "this player can't share with others: no WebRTC here", {
+                        rtc: typeof (window as { RTCPeerConnection?: unknown }).RTCPeerConnection,
+                      });
+                    }
+                    return;
+                  }
                   if (once(`tracker:${what}`)) logWarn("P2P", "the connection that introduces players warned", { warning: what });
                 });
               },

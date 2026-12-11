@@ -54,6 +54,17 @@ export async function plexFetch(
   }
 }
 
+/**
+ * What to log for a failed call to Plex: a timeout in a line, as Plex not
+ * answering in time, rather than an abort's stack. 18 thumbnails at once on
+ * 5 December were each an "[ERROR] … AbortError" for a busy Plex.
+ */
+export function plexFailure(err: unknown): string | unknown {
+  return (err as { name?: string } | null)?.name === "AbortError"
+    ? `Plex didn't answer within ${PLEX_TIMEOUT_MS / 1000} s`
+    : err;
+}
+
 const PLEX_SEGMENT_TIMEOUT_MS = 8_000;
 
 /**

@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
 import { progressivePreview } from "../services/preview-stream.js";
 import { sendPlaylist } from "../services/send-playlist.js";
-import { plexFetch, plexFetchSegment, plexJSON, plexUrl } from "../services/plex.js";
+import { plexFailure, plexFetch, plexFetchSegment, plexJSON, plexUrl } from "../services/plex.js";
 import { isUhd, UHD_MIN_WIDTH, playableVersionOrder, resolutionLabel, channelLabel, editionOf, transcodeFrame, plexReencodeKbps, qualityKbps, pictureFacts, type PictureFacts, type PictureSource } from "../services/media-versions.js";
 import { startPrefetch, stopPrefetch, getCachedSegment, updatePrefetchPosition } from "../services/segment-prefetch.js";
 import {
@@ -537,7 +537,8 @@ router.get("/home", async (_req: Request, res: Response) => {
 
     res.json({ hubs });
   } catch (err) {
-    console.error("Home hubs error:", err);
+    if ((err as { name?: string } | null)?.name === "AbortError") console.warn("Home hubs error:", plexFailure(err));
+    else console.error("Home hubs error:", err);
     res.status(502).json({ error: "Failed to fetch home hubs" });
   }
 });
@@ -1601,8 +1602,20 @@ interface TmdbPart {
 const tmdbMovieCollectionCache = new LruMap<number, { id: number; name: string } | null>(2_000);
 const tmdbCollectionCache = new LruMap<number, { name: string; parts: TmdbPart[] } | null>(1_000);
 
+/**
+ * What TMDB said it doesn't have, and when: not asked again for a day. Its
+ * missing seasons came back 404 on every warm pass, the same ones each time
+ * (/tv/72844/season/2 43 times in a week to 11 December), and were all the
+ * TMDB warnings in the log.
+ */
+const tmdbNotFound = new LruMap<string, number>(5_000);
+const TMDB_NOT_FOUND_MS = 24 * 60 * 60 * 1000;
+
 async function tmdbGet<T>(path: string, params?: Record<string, string>): Promise<T | null> {
   if (!TMDB_API_KEY) return null;
+  const missKey = `${path}?${new URLSearchParams(params ?? {}).toString()}`;
+  const missedAt = tmdbNotFound.get(missKey);
+  if (missedAt !== undefined && Date.now() - missedAt < TMDB_NOT_FOUND_MS) return null;
   const url = new URL(`${TMDB_API_BASE}${path}`);
   url.searchParams.set("api_key", TMDB_API_KEY);
   for (const [k, v] of Object.entries(params ?? {})) url.searchParams.set(k, v);
@@ -1611,7 +1624,13 @@ async function tmdbGet<T>(path: string, params?: Record<string, string>): Promis
   try {
     const res = await fetch(url, { headers: { Accept: "application/json" }, signal: controller.signal });
     if (!res.ok) {
-      console.warn("[TMDB] request failed:", path, res.status);
+      if (res.status === 404) {
+        // Said once a day: it isn't there, and won't be asked for again until then.
+        if (missedAt === undefined) console.warn("[TMDB] not found:", path);
+        tmdbNotFound.set(missKey, Date.now());
+      } else {
+        console.warn("[TMDB] request failed:", path, res.status);
+      }
       return null;
     }
     return (await res.json()) as T;
@@ -2017,7 +2036,8 @@ router.get("/collections/:ratingKey", async (req: Request, res: Response) => {
 
     send({ collections, recommendations });
   } catch (err) {
-    console.error("Collections error:", err);
+    if ((err as { name?: string } | null)?.name === "AbortError") console.warn("Collections error:", plexFailure(err));
+    else console.error("Collections error:", err);
     // A saved answer past its age is still better than none.
     const stale = readDetailCache<RelatedPayload>("related", ratingKey);
     if (stale) {
@@ -2990,7 +3010,8 @@ router.get("/siblings/:ratingKey", async (req: Request, res: Response) => {
       next: end < leaves.length - 1 ? mapItem(leaves[end + 1]) : null,
     });
   } catch (err) {
-    console.error("Sibling episode error:", err);
+    if ((err as { name?: string } | null)?.name === "AbortError") console.warn("Sibling episode error:", plexFailure(err));
+    else console.error("Sibling episode error:", err);
     res.status(502).json({ error: "Failed to resolve sibling episodes" });
   }
 });
@@ -3968,7 +3989,8 @@ router.get("/preview/:partId/index", async (req: Request, res: Response) => {
     // The player going away mid-transfer — leaving the title, switching to
     // another — closes the stream under it. Nothing failed.
     if (res.destroyed || (err as NodeJS.ErrnoException | null)?.code === "ERR_STREAM_PREMATURE_CLOSE") return;
-    console.error("Preview index error:", err);
+    if ((err as { name?: string } | null)?.name === "AbortError") console.warn("Preview index error:", plexFailure(err));
+    else console.error("Preview index error:", err);
     if (res.headersSent) res.end();
     else res.status(502).end();
   }
@@ -4049,7 +4071,8 @@ router.get("/thumb/*", async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", THUMB_BROWSER_CACHE_CONTROL);
     res.send(result.data);
   } catch (err) {
-    console.error("Thumb proxy error:", err);
+    if ((err as { name?: string } | null)?.name === "AbortError") console.warn("Thumb proxy error:", plexFailure(err));
+    else console.error("Thumb proxy error:", err);
     res.status(502).end();
   }
 });

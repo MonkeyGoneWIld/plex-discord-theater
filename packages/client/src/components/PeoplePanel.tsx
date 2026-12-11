@@ -224,8 +224,8 @@ export function PeoplePanel({
 
         {isHost && (
           <p style={styles.hint}>
-            Co-hosts can play, pause and seek. Making someone host hands over full
-            control — you become a viewer.
+            Co-hosts can play, pause and seek. Making someone host hands them full
+            control, and you become a viewer.
           </p>
         )}
       </div>

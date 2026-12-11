@@ -1167,6 +1167,20 @@ console.log("\n— a skip inside the buffer —");
   await sleep(60);
   check("a co-host's skip isn't one the room goes straight on from", host.last("seek")?.ready, false);
   check("and the host is told it was a co-host's", host.last("seek")?.byHost, false);
+  // Only the host knows whether it has the place or has to rebuild for it:
+  // everybody, the co-host too, waits for its word rather than playing what
+  // their own stream has there (11 December, a skip before the host's stream).
+  check("the room waits for the host's word on the new place",
+    [host, a, b].map((c) => c.last("room-waiting")?.waiting), [true, true, true]);
+  check("from where the co-host sent it", near(a.last("room-waiting")?.position, 950, 0.05), "ok");
+  host.send({ type: "heartbeat", position: 950, playing: true, waiting: true, transportRevision: rev() });
+  await sleep(60);
+  check("the host loading it keeps it waiting", a.last("room-waiting")?.waiting, true);
+  host.send({ type: "heartbeat", position: 950, playing: true, waiting: false, transportRevision: rev() });
+  await sleep(60);
+  check("and it runs once the host has the picture there",
+    [a.last("room-waiting")?.waiting, b.last("room-waiting")?.waiting], [false, false]);
+  check("from the place the co-host sent it to", near(await clockOf("inst-inbuf"), 950, 0.3), "ok");
   [host, a, b].forEach((c) => c.close());
 }
 

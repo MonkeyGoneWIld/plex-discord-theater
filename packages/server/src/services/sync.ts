@@ -3341,9 +3341,18 @@ export function attachWebSocketServer(server: Server): void {
           // Otherwise the room starts from the new place with the host's
           // picture. Answered with "room-waiting" even when the host doesn't
           // wait, which is what a host holding for it is waiting to hear.
+          //
+          // Somebody else's skip waits for the host's word: only the host
+          // knows whether it has the new place or has to rebuild its stream
+          // for it, and it says at once (Player, answerSkipFromElsewhere).
+          // Running on before then, everybody else played what their own
+          // stream had there: on 11 December a co-host's skip to 15:19, before
+          // the start of the host's stream, had the co-host play from 15:53
+          // until the rebuild was announced.
           if (room.state.playing && !ready) {
             openGather(room);
-            updateWaiting(room, roomId, "a seek");
+            if (client.isHost) updateWaiting(room, roomId, "a seek");
+            else setHostWaiting(room, roomId, true, "somebody else's seek");
           }
           heard("seek", undefined, undefined, { cause: causeOf("seek", msg.cause) });
           break;

@@ -2646,6 +2646,34 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     });
     syncActionsRef.current?.sendHeartbeat(position, !v.paused || hostHeldRef.current, waiting);
   }, [hostPositionForRoom]);
+  /**
+   * The host's answer to a skip somebody else made — a co-host's. The room
+   * waits for it (services/sync.ts, the seek): only the host knows whether
+   * it has the new place, so it says at once, ready or not. Rebuilding its
+   * stream for it, it isn't, and the rebuilt stream's announcement goes on
+   * from there. Judged as the hold for the room judges it (readyToGo, see
+   * steerHost), so the word given here is not taken back a moment later.
+   * Ready is said even when nothing changed since the last word, since the
+   * room is waiting to hear it; not ready arms the word the hold gives once
+   * the picture is in.
+   */
+  const answerSkipFromElsewhere = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const rebuilding = restartTimerRef.current !== null || isRestartPending();
+    const ready = !rebuilding && !!readyToGo(v)?.ready;
+    if (!ready) {
+      reportHostPicture(true);
+      return;
+    }
+    hostToldWaitingRef.current = false;
+    const position = hostPositionForRoom();
+    logEvent("Sync", "host's picture ready where the room was sent", {
+      ...snapshot(v),
+      posS: Number(position.toFixed(2)),
+    });
+    syncActionsRef.current?.sendHeartbeat(position, true, false);
+  }, [hostPositionForRoom, reportHostPicture, isRestartPending, readyToGo]);
   // Set once the master manifest for the current session actually goes out, so
   // teardown can tell a real session from an id the server never heard about.
   const sessionRegisteredRef = useRef(false);
@@ -3638,8 +3666,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         v.pause();
       }
       hostHeldRef.current = true;
-      const r = readyToGo(v);
-      noteReadiness(r);
+      // Not ready while the stream is being rebuilt: what the element holds
+      // is the stream being left, at the place being left.
+      const rebuilding = restartTimerRef.current !== null || isRestartPending();
+      const r = rebuilding ? null : readyToGo(v);
+      if (!rebuilding) noteReadiness(r);
       reportHostPicture(!r?.ready);
       return;
     }
@@ -7556,6 +7587,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         }
       }
     }
+    // Somebody else's skip, with the room running: it waits for this host's
+    // word on the new place — see answerSkipFromElsewhere. After the seek
+    // above, so the word is about where it went.
+    if (amHost && isNewSeek && syncState.playing) answerSkipFromElsewhere();
   }, [syncState?.commandSeq]);
 
   /**

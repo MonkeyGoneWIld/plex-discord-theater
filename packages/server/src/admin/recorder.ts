@@ -283,6 +283,10 @@ export interface PlaySummary {
   cacheBytes: number;
   p2pBytes: number;
   stalls: number;
+  /** The title's length, how far through it the session got (0 to 1), and that in a word: see engagementOf. */
+  durationS: number | null;
+  progress: number | null;
+  engagement: Engagement | null;
 }
 
 const SCHEMA = `
@@ -509,6 +513,44 @@ function parse(v: unknown): unknown {
 }
 
 /** A search: as typed, and as a LIKE pattern whose wildcards are only characters. */
+/** The history's search and filters, as the dashboard and its exports send them. */
+export interface HistoryQuery {
+  limit?: unknown;
+  before?: unknown;
+  q?: unknown;
+  /** watching, watched, engaged, sampled, abandoned, or unknown (the title's length isn't known). */
+  engagement?: unknown;
+  /** direct, transcode, or none (no stream started). */
+  stream?: unknown;
+  /** none or some. */
+  buffering?: unknown;
+  /** alone (one viewer) or together (more). */
+  company?: unknown;
+  guild?: unknown;
+  /** Started at or after, and before: ms since 1970. */
+  since?: unknown;
+  until?: unknown;
+}
+
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | null =>
+  typeof v === "string" && (allowed as readonly string[]).includes(v) ? v as T : null;
+const msOf = (v: unknown): number | null => {
+  const n = Number(v);
+  return v !== undefined && v !== null && v !== "" && Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+};
+
+function historyFilters(o: HistoryQuery) {
+  return {
+    engagement: oneOf(o.engagement, ["watching", "watched", "engaged", "sampled", "abandoned", "unknown"] as const),
+    stream: oneOf(o.stream, ["direct", "transcode", "none"] as const),
+    buffering: oneOf(o.buffering, ["none", "some"] as const),
+    company: oneOf(o.company, ["alone", "together"] as const),
+    guild: typeof o.guild === "string" && /^\d{5,25}$/.test(o.guild) ? o.guild : null,
+    since: msOf(o.since),
+    until: msOf(o.until),
+  };
+}
+
 function search(q: unknown): { q: string | null; like: string | null } {
   const text = typeof q === "string" && q.trim() ? q.trim().slice(0, 100) : null;
   return { q: text, like: text ? `%${text.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null };
@@ -1543,11 +1585,12 @@ export class Recorder {
     this.st("UPDATE plays SET duration_s = ? WHERE rating_key = ? AND duration_s IS NULL").run(durationS, ratingKey);
   }
 
-  history(opts: { limit?: unknown; before?: unknown; q?: unknown } = {}): PlaySummary[] {
+  history(opts: HistoryQuery = {}): PlaySummary[] {
     const before = Number.isInteger(Number(opts.before)) && Number(opts.before) > 0 ? Number(opts.before) : null;
     const { q, like } = search(opts.q);
+    const f = historyFilters(opts);
     const rows = this.st(`
-      SELECT p.*, ${HOST_NAME},
+      SELECT * FROM (SELECT p.*, ${HOST_NAME}, ${ENGAGEMENT_SQL} AS engagement_sql,
         (SELECT COUNT(*) FROM play_viewers v WHERE v.play_id = p.id) AS viewers,
         (SELECT json_group_array(COALESCE(v.username, v.user_id)) FROM play_viewers v WHERE v.play_id = p.id) AS names,
         (SELECT COUNT(*) FROM play_streams s WHERE s.play_id = p.id) AS streams,
@@ -1559,13 +1602,29 @@ export class Recorder {
         (SELECT COALESCE(SUM(v.stalls), 0) FROM play_viewers v WHERE v.play_id = p.id) AS stalls
       FROM plays p
       WHERE (@before IS NULL OR p.id < @before)
+        AND (@since IS NULL OR p.started_at >= @since) AND (@until IS NULL OR p.started_at < @until)
+        AND (@guild IS NULL OR p.guild_id = @guild)
         AND (@like IS NULL OR p.title LIKE @like ESCAPE '\\' OR p.rating_key = @q OR p.guild_id = @q
-             OR p.channel_id = @q OR EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id
+             OR p.channel_id = @q OR p.end_by LIKE @like ESCAPE '\\'
+             OR EXISTS (SELECT 1 FROM places pl WHERE pl.id IN (p.guild_id, p.channel_id) AND pl.name LIKE @like ESCAPE '\\')
+             OR EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id
                AND (v.username LIKE @like ESCAPE '\\' OR v.user_id = @q)))
-      ORDER BY p.id DESC LIMIT @limit`).all({ before, like, q, limit: page(opts.limit) }) as Array<Record<string, unknown>>;
+      ) p
+      WHERE (@engagement IS NULL OR COALESCE(p.engagement_sql, 'unknown') = @engagement)
+        AND (@stream IS NULL OR (@stream = 'none' AND p.streams = 0) OR (@stream = 'transcode' AND p.reencoded > 0)
+             OR (@stream = 'direct' AND p.streams > 0 AND p.reencoded = 0))
+        AND (@buffering IS NULL OR (@buffering = 'none' AND p.stalls = 0) OR (@buffering = 'some' AND p.stalls > 0))
+        AND (@company IS NULL OR (@company = 'alone' AND p.viewers <= 1) OR (@company = 'together' AND p.viewers > 1))
+      ORDER BY p.id DESC LIMIT @limit`).all({ before, like, q, limit: page(opts.limit), ...f }) as Array<Record<string, unknown>>;
     return rows.map((r) => ({ ...playOf(r), viewers: Number(r.viewers), names: (parse(r.names) as string[] | null) ?? [],
       streams: Number(r.streams), reencoded: Number(r.reencoded), bytes: Number(r.bytes), botBytes: Number(r.bot),
       cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls) }));
+  }
+
+  /** The servers sessions were watched in, most sessions first: the history's server filter. */
+  historyServers(): Array<{ guildId: string; plays: number }> {
+    return (this.st(`SELECT guild_id AS g, COUNT(*) AS n FROM plays WHERE guild_id IS NOT NULL GROUP BY guild_id ORDER BY n DESC LIMIT 50`)
+      .all() as Array<{ g: string; n: number }>).map((r) => ({ guildId: String(r.g), plays: Number(r.n) }));
   }
 
   /** One play, whole: its viewers, streams and every line of its history. */
@@ -2568,6 +2627,17 @@ export type Engagement = "watching" | "watched" | "engaged" | "sampled" | "aband
 export const WATCHED_AT = 0.9;
 export const ENGAGED_AT = 0.5;
 export const SAMPLED_AT = 0.2;
+
+/** engagementOf in SQL, over a play row p: for filtering the history by it. */
+const ENGAGEMENT_SQL = `CASE
+  WHEN p.ended_at IS NULL THEN 'watching'
+  WHEN p.end_cause = 'finished' THEN 'watched'
+  WHEN p.duration_s IS NULL OR p.duration_s <= 0 OR p.last_pos_s IS NULL THEN NULL
+  WHEN p.last_pos_s * 1.0 / p.duration_s >= ${WATCHED_AT} THEN 'watched'
+  WHEN p.played_s < 60 THEN 'abandoned'
+  WHEN p.last_pos_s * 1.0 / p.duration_s >= ${ENGAGED_AT} THEN 'engaged'
+  WHEN p.last_pos_s * 1.0 / p.duration_s >= ${SAMPLED_AT} THEN 'sampled'
+  ELSE 'abandoned' END`;
 
 export function engagementOf(p: { endedAt: number | null; endCause: string | null; lastPosS: number | null; playedS: number;
   durationS: number | null }): { progress: number | null; engagement: Engagement | null } {

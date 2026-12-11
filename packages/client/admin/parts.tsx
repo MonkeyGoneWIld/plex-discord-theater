@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { exportUrl } from "./api";
+import { exportUrl, type HistoryFilters } from "./api";
 import type { Notes, ViewerData } from "./types";
 import { bytes, clock, duration, rate, short } from "./format";
 import { ChannelIcon, Icon } from "./icons";
@@ -157,12 +157,13 @@ export function Where({ guildId, channelId }: { guildId: string | null; channelI
 }
 
 /** A list as a file: CSV for a spreadsheet, JSON for a script; the search's results, or everything. */
-export function Downloads({ kind, q }: { kind: "history" | "people" | "usage" | "requests"; q?: string }) {
+export function Downloads({ kind, q, filters }: { kind: "history" | "people" | "usage" | "requests"; q?: string; filters?: HistoryFilters }) {
+  const narrowed = Boolean(q) || Object.values(filters ?? {}).some((v) => v !== undefined && v !== "");
   return (
     <span className="downloads">
-      <span className="muted small"><Icon name="download" size={14} /> {q ? "Export results" : "Export"}</span>
-      <a className="button ghost small" href={exportUrl(kind, "csv", q)} download>CSV</a>
-      <a className="button ghost small" href={exportUrl(kind, "json", q)} download>JSON</a>
+      <span className="muted small"><Icon name="download" size={14} /> {narrowed ? "Export results" : "Export"}</span>
+      <a className="button ghost small" href={exportUrl(kind, "csv", q, filters)} download>CSV</a>
+      <a className="button ghost small" href={exportUrl(kind, "json", q, filters)} download>JSON</a>
     </span>
   );
 }

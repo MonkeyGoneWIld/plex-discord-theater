@@ -505,12 +505,58 @@ a.fact, .fact a { color: var(--accent); }
 .stream-viewers { display: flex; align-items: center; gap: 8px; flex: none; }
 .stream-detail { padding: 4px 16px 14px; }
 
-.plays { list-style: none; margin: 12px 0 0; padding: 0; }
-.play-row {
-  display: grid; align-items: center; gap: 16px; padding: 10px 8px; border-top: 1px solid var(--border); color: var(--text);
-  /* Date, poster, title, viewers, played, progress, stream, data, how it went, chevron. */
-  grid-template-columns: 84px auto minmax(180px, 2.2fr) minmax(100px, 1fr) 76px minmax(120px, .9fr) minmax(110px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px;
+/* The history's search, its filters below it; the filters fold away behind a button on a phone. */
+.history-tools { display: flex; flex-direction: column; gap: 12px; }
+.history-search { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.search-field {
+  position: relative; flex: 1 1 320px; display: flex; align-items: center; min-width: 0;
+  color: var(--muted);
 }
+.search-field > .icon { position: absolute; left: 11px; pointer-events: none; }
+.search-field input {
+  width: 100%; height: 38px; padding: 0 64px 0 36px; font-size: 14px; color: var(--text); border-radius: 8px;
+  background: var(--surface-2); border-color: var(--border);
+}
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-clear {
+  position: absolute; right: 6px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border-radius: 6px; background: transparent; color: var(--muted);
+}
+.search-clear:hover { background: var(--surface-3); color: var(--text); }
+.search-busy {
+  position: absolute; right: 38px; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--surface-3); border-top-color: var(--accent); animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.filters-toggle { display: none; align-items: center; gap: 6px; height: 38px; }
+.filters-toggle.on { border-color: var(--accent); }
+.filters-count {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 600;
+}
+.history-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.history-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.history-filters select, .history-filters input {
+  height: 34px; min-width: 150px; max-width: 240px; padding: 0 10px; font-size: 13.5px; color: var(--text); border-radius: 8px;
+}
+.history-filters label.set select, .history-filters label.set input { border-color: var(--accent); }
+.filters-reset { height: 34px; }
+
+.content.wide { max-width: 1960px; }
+.plays { list-style: none; margin: 14px 0 0; padding: 0; container-type: inline-size; transition: opacity .15s; }
+.plays.updating { opacity: .6; }
+.play-row {
+  display: grid; align-items: center; gap: 20px; padding: 12px 12px; border-top: 1px solid var(--border); color: var(--text);
+  border-radius: 8px;
+  /* Date, poster, title, viewers, played, progress, stream, data, how it went, chevron; the phone's last line takes no column until a phone shows it. */
+  grid-template-columns: 92px auto minmax(220px, 2.4fr) minmax(120px, 1fr) 80px minmax(160px, 1.1fr) minmax(130px, .9fr) minmax(120px, .9fr) minmax(150px, 1.1fr) 16px;
+}
+.play-meta, .play-foot { display: none; }
+.play-meta { flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
+.play-meta .icon { flex: none; }
+.play-foot { align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0; font-size: 12.5px; }
+.play-foot .progress { flex: 1 1 140px; max-width: 220px; }
+.play-foot .progress-track { max-width: none; }
 .play-date { display: flex; flex-direction: column; gap: 2px; font-size: 13px; white-space: nowrap; }
 .badges { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .kpi .progress { margin-top: 6px; }
@@ -521,7 +567,8 @@ a.fact, .fact a { color: var(--accent); }
 .progress-fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--accent); }
 .progress-pct { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 3ch; }
 .play-row:hover { background: var(--surface-2); text-decoration: none; }
-.plays li:first-child .play-row { border-top: 0; }
+.plays li:first-child .play-row { border-top-color: transparent; }
+.plays li:hover + li .play-row { border-top-color: transparent; }
 .play-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .play-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .play-sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -553,18 +600,41 @@ a.fact, .fact a { color: var(--accent); }
 .crumbs a { display: inline-flex; align-items: center; gap: 4px; }
 .table th { text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
 
-@media (max-width: 1440px) {
-  /* Viewers and the stream's kind give way first, then the data (1180), then the time played (1040). */
-  .play-row { grid-template-columns: 84px auto minmax(160px, 2fr) 76px minmax(120px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px; }
-  .play-row > :nth-child(4), .play-row > :nth-child(7) { display: none; }
+/* Columns give way by the list's own width: the data first, then the stream's kind, then the time played;
+   below 860 the date, viewers and time played move under the title, and below 640 it is the phone's card. */
+@container (max-width: 1320px) {
+  .play-row { grid-template-columns: 92px auto minmax(200px, 2.4fr) minmax(120px, 1fr) 80px minmax(150px, 1.1fr) minmax(130px, .9fr) minmax(140px, 1.1fr) 16px; }
+  .play-row > .data-col { display: none; }
 }
-@media (max-width: 1180px) {
-  .play-row { grid-template-columns: 80px auto minmax(140px, 2fr) 70px minmax(115px, 1fr) minmax(110px, 1fr) 16px; gap: 14px; }
-  .play-row > :nth-child(8) { display: none; }
+@container (max-width: 1120px) {
+  .play-row { grid-template-columns: 88px auto minmax(180px, 2.4fr) minmax(110px, 1fr) 76px minmax(140px, 1.1fr) minmax(140px, 1.1fr) 16px; gap: 16px; }
+  .play-row > .stream-col { display: none; }
 }
-@media (max-width: 1040px) {
-  .play-row { grid-template-columns: 76px auto minmax(120px, 2fr) minmax(110px, 1fr) minmax(100px, 1fr) 16px; gap: 12px; }
-  .play-row > :nth-child(5) { display: none; }
+@container (max-width: 980px) {
+  .play-row { grid-template-columns: 84px auto minmax(180px, 2.4fr) minmax(110px, 1fr) minmax(140px, 1.1fr) minmax(130px, 1.1fr) 16px; }
+  .play-row > .played-col { display: none; }
+}
+@container (max-width: 860px) {
+  .play-row { grid-template-columns: auto minmax(180px, 2.4fr) minmax(140px, 1.1fr) minmax(130px, 1fr) 16px; gap: 14px; }
+  .play-row > .play-date, .play-row > .viewers-col { display: none; }
+  .play-meta { display: flex; }
+}
+@container (max-width: 640px) {
+  /* A card: the poster beside the title, when, who and where, then how far it got and how it went on one line. */
+  .play-row { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 6px; align-items: start; }
+  .play-row > .poster { grid-row: 1 / span 3; }
+  .play-row > .progress-col, .play-row > .chev { display: none; }
+  .play-row > .play-main { grid-column: 2; grid-row: 1; gap: 1px; }
+  .play-row > .play-foot { display: flex; grid-column: 2; grid-row: 2; flex-wrap: nowrap; margin-top: 3px; }
+  .play-row > .play-foot .progress { flex: 1 1 auto; max-width: none; }
+  .play-row > .health-col {
+    grid-column: 2; grid-row: 3; flex-direction: row; align-items: baseline; gap: 8px; font-size: 12.5px; min-width: 0;
+  }
+  .play-row > .health-col .health { flex: none; }
+  .play-row > .health-col .play-label.wraps { display: block; white-space: nowrap; }
+  .play-row .play-sub.wraps { display: block; white-space: nowrap; }
+  .play-meta { flex-wrap: nowrap; gap: 10px; white-space: nowrap; overflow: hidden; }
+  .played-word { display: none; }
 }
 @media (max-width: 900px) {
   /* The bar on top keeps its height while a page below it is still loading. */
@@ -588,16 +658,12 @@ a.fact, .fact a { color: var(--accent); }
   .poster.lg { width: 96px; height: 144px; }
   .session-block { padding: 12px 16px 14px; }
   .stream-head { flex-direction: column; align-items: flex-start; }
-  /* The title, its line with the host and where it was played across the row; how it went below them. */
-  .play-row { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
-  .play-row > .poster { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
-  /* The date on a line of its own above the title; progress and how it went below. */
-  .play-row > .play-date { grid-column: 2; grid-row: 1; flex-direction: row; gap: 6px; font-size: 12.5px; }
-  .play-row > .play-main { grid-column: 2; grid-row: 2; }
-  .play-row > .progress-col { grid-column: 2; grid-row: 3; flex-direction: row; align-items: center; }
-  .play-row > .progress-col .play-label { display: none; }
-  .play-row > :nth-child(5), .play-row > :nth-child(8), .play-row > :nth-child(10) { display: none; }
-  .play-row > :nth-child(9) { grid-column: 2; grid-row: 4; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  /* On a phone the filters fold away behind a button, two to a line when open. */
+  .filters-toggle { display: inline-flex; }
+  .history-filters { display: none; }
+  .history-filters.open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .history-filters select, .history-filters input { min-width: 0; max-width: none; width: 100%; }
+  .filters-reset { grid-column: 1 / -1; justify-self: start; }
   .event-head { grid-template-columns: 10px 62px 1fr; }
   .event-pos { display: none; }
   .event-detail { padding-left: 32px; }

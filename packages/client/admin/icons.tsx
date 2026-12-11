@@ -22,6 +22,9 @@ const PATHS: Record<string, string[]> = {
   signout: ["M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5", "M10 12H3", "m6 8-4 4 4 4"],
   chevron: ["m9 6 6 6-6 6"],
   back: ["M15 6 9 12l6 6"],
+  search: ["M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z", "m20 20-4-4"],
+  close: ["M6 6l12 12", "M18 6 6 18"],
+  filter: ["M4 6h16", "M7 12h10", "M10 18h4"],
 };
 
 export type IconName = keyof typeof PATHS;

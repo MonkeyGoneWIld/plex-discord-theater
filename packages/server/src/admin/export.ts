@@ -1,4 +1,4 @@
-import type { Recorder } from "./recorder.js";
+import type { HistoryQuery, Recorder } from "./recorder.js";
 
 /**
  * The admin page's lists as files: CSV for a spreadsheet, JSON for a script.
@@ -65,11 +65,12 @@ function* map<T, U>(it: Iterable<T>, f: (t: T) => U): Generator<U> {
   for (const t of it) yield f(t);
 }
 
-export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" | "json", q: unknown): string {
+export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" | "json", q: unknown,
+  filters: Omit<HistoryQuery, "q" | "before" | "limit"> = {}): string {
   const query = typeof q === "string" && q.trim() ? q.trim() : null;
   switch (kind) {
     case "history": {
-      const plays = byId((before) => recorder.history({ q: query, before, limit: PAGE }));
+      const plays = byId((before) => recorder.history({ ...filters, q: query, before, limit: PAGE }));
       if (format === "json") {
         const all = [...map(plays, (p) => {
           const d = recorder.play(p.id);
@@ -80,10 +81,11 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
       return toCsv(
         ["id", "started_utc", "ended_utc", "title", "plex_item", "server_id", "channel_id", "room", "host_id", "host_name",
           "viewers", "viewer_names", "played_s", "from_s", "to_s", "most_watching", "streams", "reencoded", "bytes",
-          "stalls", "end_reason", "ended_by"],
+          "stalls", "end_reason", "ended_by", "title_length_s", "progress_pct", "engagement"],
         map(plays, (p) => [p.id, iso(p.startedAt), iso(p.endedAt), p.title, p.ratingKey, p.guildId, p.channelId, p.roomId,
           p.hostUserId, p.hostName, p.viewers, p.names.join("; "), Math.round(p.playedS), p.startPosS, p.lastPosS,
-          p.peakViewers, p.streams, p.reencoded, p.bytes, p.stalls, p.endReason, p.endBy]),
+          p.peakViewers, p.streams, p.reencoded, p.bytes, p.stalls, p.endReason, p.endBy, p.durationS,
+          p.progress === null ? null : Math.round(p.progress * 100), p.engagement]),
       );
     }
     case "people": {

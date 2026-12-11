@@ -1,5 +1,6 @@
-import { Fragment, useState } from "react";
-import { api } from "./api";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { api, type HistoryFilters } from "./api";
+import { usePlaceNames } from "./names";
 import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep } from "./types";
 import { bytes, clock, dateTime, dayDate, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
 import {
@@ -83,15 +84,87 @@ export function History({ id, onError }: { id: string | null; onError: (e: unkno
   return <PlayList onError={onError} />;
 }
 
+/** The history's filters as the page holds them: "" is no filter. */
+interface Filters {
+  engagement: string;
+  stream: string;
+  buffering: string;
+  company: string;
+  guild: string;
+  /** today, 7, 30, 90 (days back), or between (from and to below). */
+  when: string;
+  from: string;
+  to: string;
+}
+const NO_FILTERS: Filters = { engagement: "", stream: "", buffering: "", company: "", guild: "", when: "", from: "", to: "" };
+
+const DAY_MS = 86_400_000;
+
+/** A yyyy-mm-dd from a date field as local midnight. */
+function localDay(value: string): number | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : undefined;
+}
+
+/** The filters as the server takes them, the period worked out as they were chosen. */
+function asQuery(f: Filters): HistoryFilters {
+  const out: HistoryFilters = {
+    engagement: f.engagement || undefined, stream: f.stream || undefined, buffering: f.buffering || undefined,
+    company: f.company || undefined, guild: f.guild || undefined,
+  };
+  if (f.when === "today") {
+    const d = new Date();
+    out.since = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  } else if (f.when === "7" || f.when === "30" || f.when === "90") {
+    out.since = Date.now() - Number(f.when) * DAY_MS;
+  } else if (f.when === "between") {
+    out.since = localDay(f.from);
+    const to = localDay(f.to);
+    out.until = to === undefined ? undefined : to + DAY_MS;
+  }
+  return out;
+}
+
+function activeFilters(f: Filters): number {
+  return [f.engagement, f.stream, f.buffering, f.company, f.guild, f.when].filter(Boolean).length;
+}
+
+function Choice({ label, value, onChange, options }: {
+  label: string; value: string; onChange: (v: string) => void; options: Array<[string, string]>;
+}) {
+  return (
+    <label className={value ? "set" : undefined}>
+      <span>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function PlayList({ onError }: { onError: (e: unknown) => void }) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [open, setOpen] = useState(false);
   // Pages before this one, by the id each started before: to come back.
   const [pages, setPages] = useState<Array<number | undefined>>([undefined]);
   const before = pages[pages.length - 1];
-  const { data, busy } = useLoad(() => api.history({ q: query, before, limit: PAGE }), [query, before], onError);
+  const asked = useMemo(() => asQuery(filters), [filters]);
+  // The search runs as it's typed, a moment after the last key.
+  useEffect(() => {
+    const text = q.trim();
+    if (text === query) return;
+    const t = setTimeout(() => { setQuery(text); setPages([undefined]); }, 300);
+    return () => clearTimeout(t);
+  }, [q, query]);
+  const { data, busy } = useLoad(() => api.history({ q: query, before, limit: PAGE, ...asked }), [query, before, asked], onError);
+  const names = usePlaceNames();
   const plays = data?.plays ?? [];
   const info = useTitles(plays.map((p) => p.ratingKey));
+  const set = (k: keyof Filters) => (v: string) => { setFilters((f) => ({ ...f, [k]: v })); setPages([undefined]); };
+  const active = activeFilters(filters);
+  const servers = data?.servers ?? [];
   return (
     <>
       <div className="page-head">
@@ -99,19 +172,69 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
       </div>
       <MiniChart kind="plays" onError={onError} />
       <section className="card">
-        <form className="toolbar" onSubmit={(e) => { e.preventDefault(); setQuery(q); setPages([undefined]); }}>
-          <label className="grow">
-            <span>Search by title, viewer, Discord user ID, server or channel</span>
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sessions" />
-          </label>
-          <button type="submit">Search</button>
-          {query && <button type="button" className="ghost" onClick={() => { setQ(""); setQuery(""); setPages([undefined]); }}>Clear</button>}
-          <Downloads kind="history" q={query} />
-        </form>
+        <div className="history-tools">
+          <form className="history-search" role="search" onSubmit={(e) => { e.preventDefault(); setQuery(q.trim()); setPages([undefined]); }}>
+            <label className="search-field">
+              <Icon name="search" size={16} />
+              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search sessions"
+                placeholder="Search by title, viewer, Discord user ID, server or channel" />
+              {busy && data && <span className="search-busy" aria-hidden="true" />}
+              {q && (
+                <button type="button" className="search-clear" aria-label="Clear the search"
+                  onClick={() => { setQ(""); setQuery(""); setPages([undefined]); }}>
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </label>
+            <button type="button" className={`ghost filters-toggle${open ? " on" : ""}`} aria-expanded={open}
+              onClick={() => setOpen(!open)}>
+              <Icon name="filter" size={15} />Filters{active > 0 && <span className="filters-count">{active}</span>}
+            </button>
+            <Downloads kind="history" q={query} filters={asked} />
+          </form>
+          <div className={`history-filters${open ? " open" : ""}`}>
+            <Choice label="Progress" value={filters.engagement} onChange={set("engagement")} options={[
+              ["", "Any"], ["watching", "Watching now"], ["watched", "Watched"], ["engaged", "Engaged"], ["sampled", "Sampled"],
+              ["abandoned", "Abandoned"], ["unknown", "Length unknown"],
+            ]} />
+            <Choice label="Stream" value={filters.stream} onChange={set("stream")} options={[
+              ["", "Any"], ["direct", "Direct play or stream"], ["transcode", "Transcoded"], ["none", "No stream"],
+            ]} />
+            <Choice label="Buffering" value={filters.buffering} onChange={set("buffering")} options={[
+              ["", "Any"], ["none", "None"], ["some", "Some"],
+            ]} />
+            <Choice label="Viewers" value={filters.company} onChange={set("company")} options={[
+              ["", "Any"], ["alone", "One viewer"], ["together", "Two or more"],
+            ]} />
+            <Choice label="Server" value={filters.guild} onChange={set("guild")} options={[
+              ["", "All servers"],
+              ...servers.map((g): [string, string] => [g.guildId, `${names.guild(g.guildId) ?? g.guildId} (${g.plays})`]),
+            ]} />
+            <Choice label="Started" value={filters.when} onChange={set("when")} options={[
+              ["", "Any time"], ["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"],
+              ["between", "Between dates"],
+            ]} />
+            {filters.when === "between" && (
+              <>
+                <label className="set"><span>From</span>
+                  <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => set("from")(e.target.value)} />
+                </label>
+                <label className="set"><span>To</span>
+                  <input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => set("to")(e.target.value)} />
+                </label>
+              </>
+            )}
+            {active > 0 && (
+              <button type="button" className="link filters-reset" onClick={() => { setFilters(NO_FILTERS); setPages([undefined]); }}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        </div>
         {busy && !data ? <p className="empty">Loading…</p> : plays.length === 0 ? (
-          <p className="empty">{query ? "No sessions match this search." : "No sessions have been recorded yet."}</p>
+          <p className="empty">{query || active ? "No sessions match this search and these filters." : "No sessions have been recorded yet."}</p>
         ) : (
-          <ol className="plays">
+          <ol className={`plays${busy ? " updating" : ""}`}>
             {plays.map((p) => <PlayRow key={p.id} p={p} sub={titleLine(info(p.ratingKey))} />)}
           </ol>
         )}
@@ -126,6 +249,8 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
 
 function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
   const stallTone = p.stalls === 0 ? "good" : p.stalls > 5 ? "bad" : "warn";
+  const viewers = `${p.viewers} ${p.viewers === 1 ? "viewer" : "viewers"}`;
+  const buffering = p.stalls === 0 ? "No buffering" : `${p.stalls} buffering ${p.stalls === 1 ? "event" : "events"}`;
   return (
     <li>
       <a className="play-row" href={`#history/${p.id}`}>
@@ -136,6 +261,11 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         <Poster ratingKey={p.ratingKey} title={p.title} size="sm" />
         <span className="play-main">
           <span className="play-title">{p.title ?? `Plex item ${p.ratingKey}`}</span>
+          <span className="play-meta">
+            <span>{dayDate(p.startedAt)}, {shortTime(p.startedAt)}</span>
+            <span className="with-icon"><Icon name="users" size={13} />{viewers}</span>
+            <span className="with-icon"><Icon name="clock" size={13} />{clock(p.playedS)}<span className="played-word">&nbsp;played</span></span>
+          </span>
           <span className="play-sub wraps">
             {sub ? `${sub} · ` : ""}<span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
           </span>
@@ -146,17 +276,17 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
             {p.names.slice(0, 5).map((n) => <Avatar key={n} id={n} name={n} />)}
             {p.names.length > 5 && <span className="avatar more">+{p.names.length - 5}</span>}
           </span>
-          <span className="play-label">{p.viewers} {p.viewers === 1 ? "viewer" : "viewers"}</span>
+          <span className="play-label">{viewers}</span>
         </span>
-        <span className="play-col">
+        <span className="play-col played-col">
           <strong>{clock(p.playedS)}</strong>
           <span className="play-label">Played</span>
         </span>
         <span className="play-col progress-col">
           <Progress progress={p.progress} />
-          {p.engagement ? <EngagementBadge e={p.engagement} /> : <span className="play-label">Progress</span>}
+          {p.engagement ? <EngagementBadge e={p.engagement} /> : <span className="play-label">Length unknown</span>}
         </span>
-        <span className="play-col">
+        <span className="play-col stream-col">
           {p.streams === 0 ? <span className="badge muted">No stream</span>
             : p.reencoded > 0 ? <span className="badge warn">{p.reencoded === p.streams ? "Transcode" : `${p.reencoded} of ${p.streams} transcoded`}</span>
               : <span className="badge good">Direct play / stream</span>}
@@ -166,9 +296,13 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
           <strong>{bytes(p.bytes)}</strong>
           <SplitBar server={p.botBytes} cache={p.cacheBytes} peers={p.p2pBytes} legend={false} />
         </span>
-        <span className="play-col">
-          <span className={`health ${stallTone}`}><span className={`dot ${stallTone}`} />{p.stalls === 0 ? "No buffering" : `${p.stalls} buffering ${p.stalls === 1 ? "event" : "events"}`}</span>
+        <span className="play-col health-col">
+          <span className={`health ${stallTone}`}><span className={`dot ${stallTone}`} />{buffering}</span>
           <span className="play-label wraps">{endText(p)}</span>
+        </span>
+        <span className="play-foot">
+          <Progress progress={p.progress} />
+          <EngagementBadge e={p.engagement} />
         </span>
         <span className="chev"><Icon name="chevron" size={16} /></span>
       </a>

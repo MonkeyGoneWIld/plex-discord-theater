@@ -43,7 +43,8 @@ export const api = {
     return call<LogResult>(`/api/logs?${p}`);
   },
   settings: () => call<SettingsView>("/api/settings"),
-  history: (q: { q?: string; before?: number; limit?: number }) => call<{ plays: PlaySummary[] }>(`/api/history${qs(q)}`),
+  history: (q: { q?: string; before?: number; limit?: number } & HistoryFilters) =>
+    call<{ plays: PlaySummary[]; servers?: Array<{ guildId: string; plays: number }> }>(`/api/history${qs({ ...q })}`),
   play: (id: number) => call<PlayDetail>(`/api/history/${id}`),
   people: (q: { q?: string; offset?: number; limit?: number }) => call<{ people: PersonSummary[] }>(`/api/people${qs(q)}`),
   person: (id: string) => call<PersonDetail>(`/api/people/${encodeURIComponent(id)}`),
@@ -63,7 +64,18 @@ export const api = {
   }),
 };
 
-/** A list as a file to download: history, people, usage or requests, as CSV or JSON, honouring a search. */
-export function exportUrl(kind: "history" | "people" | "usage" | "requests", format: "csv" | "json", q?: string): string {
-  return `/api/export/${kind}.${format}${qs({ q })}`;
+/** The history's filters, as the server takes them: see HistoryQuery there. */
+export interface HistoryFilters {
+  engagement?: string;
+  stream?: string;
+  buffering?: string;
+  company?: string;
+  guild?: string;
+  since?: number;
+  until?: number;
+}
+
+/** A list as a file to download: history, people, usage or requests, as CSV or JSON, honouring a search and the history's filters. */
+export function exportUrl(kind: "history" | "people" | "usage" | "requests", format: "csv" | "json", q?: string, filters: HistoryFilters = {}): string {
+  return `/api/export/${kind}.${format}${qs({ q, ...filters })}`;
 }

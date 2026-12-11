@@ -255,7 +255,11 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   }
   app.get("/api/history", admin, recorded, async (req: Request, res: Response) => {
     await fillDurations().catch(() => {});
-    res.json({ plays: recorder!.history({ limit: req.query.limit, before: req.query.before, q: req.query.q }) });
+    const { limit, before, q, engagement, stream, buffering, company, guild, since, until } = req.query;
+    res.json({
+      plays: recorder!.history({ limit, before, q, engagement, stream, buffering, company, guild, since, until }),
+      servers: recorder!.historyServers(),
+    });
   });
   app.get("/api/history/:id", admin, recorded, (req: Request, res: Response) => {
     const id = Number(req.params.id);
@@ -352,7 +356,8 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const format = m[2] as "csv" | "json";
     res.setHeader("Content-Type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${exportName(m[1], format)}"`);
-    res.send(exportFile(recorder!, m[1] as ExportKind, format, req.query.q));
+    const { engagement, stream, buffering, company, guild, since, until } = req.query;
+    res.send(exportFile(recorder!, m[1] as ExportKind, format, req.query.q, { engagement, stream, buffering, company, guild, since, until }));
   });
   // What each cache holds. Without the history, titles are named only where
   // the details cache knows them, and Discord's cache isn't known.

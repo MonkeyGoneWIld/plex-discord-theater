@@ -155,7 +155,7 @@ export function App() {
             <Icon name="alert" size={16} /> {problem} <button className="link" onClick={() => setProblem(null)}>Dismiss</button>
           </div>
         )}
-        <main className="content">
+        <main className={`content${tab === "history" && !id ? " wide" : ""}`}>
           {tab === "activity" && <NowPlaying data={data} />}
           {tab === "history" && <History key={id ?? ""} id={id} onError={onError} />}
           {tab === "graphs" && <GraphsTab onError={onError} />}

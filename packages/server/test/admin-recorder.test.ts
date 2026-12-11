@@ -270,6 +270,29 @@ check("  found by a viewer's name, or a title", [rec.history({ q: "robi" }).map(
   [["Ghost Stories"], ["Paprika"]]);
 check("  a page at a time", rec.history({ limit: 1, before: list[0].id }).map((p) => p.title), ["Paprika"]);
 check("  a search's wildcards are only characters", rec.history({ q: "%" }).length, 0);
+{
+  const titles = (ps: Array<{ title: string | null }>) => ps.map((p) => p.title);
+  check("  filtered by stream: transcoded, direct, none", [
+    titles(rec.history({ stream: "transcode" })), titles(rec.history({ stream: "direct" })), titles(rec.history({ stream: "none" })),
+  ], [
+    titles(list.filter((p) => p.reencoded > 0)), titles(list.filter((p) => p.streams > 0 && p.reencoded === 0)), titles(list.filter((p) => p.streams === 0)),
+  ]);
+  check("  by buffering, and by watched alone or together", [
+    titles(rec.history({ buffering: "some" })), titles(rec.history({ buffering: "none" })),
+    titles(rec.history({ company: "together" })), titles(rec.history({ company: "alone" })),
+  ], [
+    titles(list.filter((p) => p.stalls > 0)), titles(list.filter((p) => p.stalls === 0)),
+    titles(list.filter((p) => p.viewers > 1)), titles(list.filter((p) => p.viewers <= 1)),
+  ]);
+  check("  by when it started", titles(rec.history({ since: list[1].startedAt, until: list[0].startedAt })),
+    titles(list.filter((p) => p.startedAt >= list[1].startedAt && p.startedAt < list[0].startedAt)));
+  check("  a filter it doesn't know is no filter", rec.history({ stream: "everything", engagement: "x", guild: "'; --" }).length, list.length);
+  rec.setDuration(list[2].ratingKey, 800);
+  const now = rec.history();
+  check("  by how far it got, the same as each row says",
+    now.map((p) => rec.history({ engagement: p.engagement ?? "unknown" }).some((x) => x.id === p.id)), now.map(() => true));
+  check("  and a length found gives the row its progress", [now[2].durationS, now[2].progress !== null], [800, true]);
+}
 
 console.log("\n— title requests —");
 let named: (v: string | null) => void = () => {};

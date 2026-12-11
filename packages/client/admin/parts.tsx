@@ -92,9 +92,9 @@ export function streamLines(s: { decision: string | null; notes: Notes; kbps?: n
 
 // ─── A viewer's numbers ───────────────────────────────────────────
 
-/** What a viewer received, and from where: the server, Discord's cache, other viewers. */
+/** What a viewer received, and from where: the server, Discord's cache (and other viewers, in an old play). */
 export function DataCell({ d, legend = false }: { d: ViewerData; legend?: boolean | "compact" }) {
-  const total = d.httpBytes + d.p2pBytes;
+  const total = d.httpBytes + (d.p2pBytes ?? 0);
   return (
     <div className="data-cell">
       <strong className="nowrap">{bytes(total)}</strong>

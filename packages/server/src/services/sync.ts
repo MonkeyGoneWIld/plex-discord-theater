@@ -9,7 +9,6 @@ import {
 } from "./hostRequests.js";
 import { plexFetch } from "./plex.js";
 import { durationFor, sessionNeeds, sessionWithheld, getPlexTranscodeKey, getSessionClientId, getSessionRatingKey, markTranscodeStopped, notifyPlexStopped, isSessionStopping, markSessionStopping, clearSessionStopping, terminatePlexSession, pingPlexTranscode, stopTranscodeSession, protectSession, releaseSession } from "../routes/plex.js";
-import { createTracker, handleTrackerSocket, destroyTracker } from "./tracker.js";
 import { recordProgress, shouldRecordHistory } from "./watch-history.js";
 import { pushProgressToPlex } from "./plex-accounts.js";
 import { episodesInSameFile } from "./episode-files.js";
@@ -49,9 +48,9 @@ const AWAY_HOLD_MS = Number(process.env.PDT_AWAY_HOLD_MS) || 15_000;
 
 /**
  * The only thing a WebSocket message may be bigger than, and only a little: a
- * queue of a hundred titles is about 50 KB, and a tracker announce with its
- * offers a few. Left to the library it was 100 MB, which one signed-in client
- * could send a few of at once and run the bot out of memory, ending every room.
+ * queue of a hundred titles is about 50 KB. Left to the library it was 100 MB,
+ * which one signed-in client could send a few of at once and run the bot out
+ * of memory, ending every room.
  */
 const WS_MAX_PAYLOAD_BYTES = 1024 * 1024;
 
@@ -1295,7 +1294,6 @@ export function sessionHostUserId(sessionId: string): string | null {
 }
 
 let wss: WebSocketServer | null = null;
-let trackerWss: WebSocketServer | null = null;
 let cleanupInterval: ReturnType<typeof setInterval> | null = null;
 
 function getOrCreateRoom(instanceId: string): Room {
@@ -2211,14 +2209,7 @@ function endRoomStream(room: Room, roomId: string, why: string, leftName: string
 export function attachWebSocketServer(server: Server): void {
   wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 
-  // Dedicated WSS for the P2P tracker — keeps tracker traffic isolated
-  trackerWss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
-  createTracker();
   startPlexReports(ffmpegStreamsNow, durationFor);
-
-  trackerWss.on("connection", (ws) => {
-    handleTrackerSocket(ws);
-  });
 
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url || "/", `http://${req.headers.host}`);
@@ -2227,22 +2218,11 @@ export function attachWebSocketServer(server: Server): void {
       socket.destroy();
       return;
     }
-    if (url.pathname === "/tracker") {
-      const token = url.searchParams.get("token");
-      if (!token || !sessionPermitted(token)) {
-        socket.destroy();
-        return;
-      }
-      trackerWss!.handleUpgrade(req, socket, head, (ws) => {
-        trackerWss!.emit("connection", ws, req);
-      });
-      return;
-    }
     if (url.pathname !== "/ws") {
       socket.destroy();
       return;
     }
-    // Validate session token at upgrade time (mirrors /tracker auth).
+    // Validate session token at upgrade time.
     // The join message also validates, but rejecting early avoids allocating
     // a WebSocket for unauthenticated connections.
     const wsToken = url.searchParams.get("token");
@@ -3857,14 +3837,6 @@ export function closeWebSocketServer(): void {
     wss.close();
     wss = null;
   }
-  if (trackerWss) {
-    for (const client of trackerWss.clients) {
-      client.close(1001, "Server shutting down");
-    }
-    trackerWss.close();
-    trackerWss = null;
-  }
-  destroyTracker();
   for (const sessionId of [...sessionPingIntervals.keys()]) {
     stopSessionPing(sessionId);
   }

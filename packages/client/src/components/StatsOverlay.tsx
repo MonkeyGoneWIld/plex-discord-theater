@@ -7,7 +7,6 @@ import { codecFamily, codecName, splitCodecs } from "../lib/codecName";
 import { audioDetails, audioSummary, engineText, fileLines, playbackMode, type StreamNotes } from "../lib/streamNotes";
 import type { StreamTrack } from "../lib/api";
 import { previewDetails, previewSummary, type PreviewStatus } from "../lib/previewStatus";
-import { sideShare } from "../lib/sideShare";
 import { edgeTotals } from "../lib/segmentParts";
 import { discordCacheShare } from "../lib/discordCache";
 import { subtitleDetails, subtitleSummary, type SubtitleLoadStatus, type SubtitleShown } from "../lib/subtitleStatus";
@@ -16,27 +15,11 @@ import {
   speedHealth, stallsHealth, startSummary, subtitleHealth, syncSummary, type Health, type SyncInfo,
 } from "../lib/statsHealth";
 
-/**
- * Cumulative P2P delivery counters, accumulated in the Player from the
- * p2p-media-loader engine events and read here each poll. Lives outside this
- * component so counts survive the overlay being closed/reopened and reflect
- * the whole session, not just since the panel was opened.
- */
-export interface P2PStats {
-  p2pBytes: number;
-  httpBytes: number;
-  uploadBytes: number;
-  /** Of uploadBytes, what went to each other player, by the key in its peer id (lib/peerSpeeds). */
-  uploadTo: Map<string, number>;
-  peers: Set<string>;
-}
-
-/** The last segment in, as the P2P engine timed it — see Player. */
+/** The last segment in, as the segment loader timed it — see Player. */
 export interface LastSegment {
   bytes: number;
-  /** From the engine first asking for it to its last byte. */
+  /** From the loader first asking for it to its last byte. */
   ms: number;
-  fromPeer: boolean;
   /** Out of what this device kept or the browser's cache, not the network. */
   fromCache?: boolean;
 }
@@ -45,13 +28,12 @@ interface StatsOverlayProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   hlsRef: React.RefObject<Hls | null>;
   sessionId: string | null;
-  p2pStatsRef: React.RefObject<P2PStats>;
   /** The server's own account of the stream — see StreamNotes. */
   notes: StreamNotes | null;
   /** This viewer's quality ceiling, kbps, 0 for none. */
   quality: number;
-  /** Seconds downloaded past the playhead, the browser's buffer and the P2P
-   *  engine's together — see lib/bufferAhead. */
+  /** Seconds downloaded past the playhead, the browser's buffer and the
+   *  segment loader's together — see lib/bufferAhead. */
   downloadedAheadS?: () => number;
   /** The subtitle on screen, how it is shown, and whether drawing it failed. */
   subtitle?: { track: StreamTrack | null; shown: SubtitleShown; failed: boolean };
@@ -87,7 +69,7 @@ interface Snapshot {
   /** The level's bitrate, bits a second; 0 unknown. */
   levelBps: number;
   /** The connection's speed while in use, bits a second, and whether it is
-   *  only hls.js's estimate (no P2P engine to measure with). */
+   *  only hls.js's estimate (nothing of the loader's to measure with). */
   speedBps: number | null;
   speedEstimated: boolean;
   /** Seconds downloaded past the playhead, of which in the browser's own buffer. */
@@ -115,7 +97,7 @@ const FRAMES_WINDOW = 10;
 const SPEED_WINDOW_MS = 8_000;
 
 /** The rows that open to more. */
-type Section = "playback" | "video" | "audio" | "subtitles" | "sync" | "connection" | "peers" | "thumbnails";
+type Section = "playback" | "video" | "audio" | "subtitles" | "sync" | "connection" | "cache" | "thumbnails";
 /** Which are open — the viewer's own, kept across streams. */
 const OPEN_KEY = "pdt:statsOpen";
 function loadOpen(): Set<Section> {
@@ -148,63 +130,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** What one kind of data came from, and went to: other viewers (peers) and the server. */
-export interface Traffic {
-  fromPeers: number;
-  fromServer: number;
-  toPeers: number;
-}
-
-/**
- * Where this player's data came from and went, kind by kind — the video, its
- * subtitles, the seek bar's previews — and all of it together for the bar.
- *
- * It said "players" for some peers and "peers" for others, and "Extras shared
- * with" for the subtitles and previews: two meshes, as the code has them, that
- * a viewer has no reason to tell apart. The bar was the video's alone. Now
- * every peer is a peer, the bar is everything received, and the table has a
- * line for each kind.
- *
- * A table because the three figures side by side are the point, and because
- * written out as sentences they did not fit: on 28 October each kind's line ran
- * to sixty characters in a column with room for forty-five.
- */
-export function peerTraffic(kinds: Array<[string, Traffic, string, boolean?]>): {
-  total: Traffic;
-  /** The share of everything received that came from peers, 0 to 100. */
-  fromPeersPct: number;
-  table: React.ReactNode;
-} {
-  const total = kinds.reduce((t, [, k]) => ({
-    fromPeers: t.fromPeers + k.fromPeers, fromServer: t.fromServer + k.fromServer, toPeers: t.toPeers + k.toPeers,
-  }), { fromPeers: 0, fromServer: 0, toPeers: 0 });
-  const received = total.fromPeers + total.fromServer;
-  const fromPeersPct = received > 0 ? Math.round((total.fromPeers / received) * 100) : 0;
-  // A kind's fourth part keeps its row with nothing in yet.
-  const used = kinds.filter(([, k, , always]) => always || k.fromPeers + k.fromServer + k.toPeers > 0);
-  const head = (text: string, title: string) => <span style={styles.shareHead} title={title}>{text}</span>;
-  return {
-    total,
-    fromPeersPct,
-    table: used.length ? (
-      <div style={styles.shareTable} data-share-table="">
-        <span />
-        {head("From peers", "Received from other viewers")}
-        {head("From server", "Received from the server")}
-        {head("To peers", "Sent to other viewers")}
-        {used.map(([label, k, title]) => (
-          <div key={label} style={styles.shareRow}>
-            <span style={styles.shareLabel} title={title}>{label}</span>
-            <span style={styles.shareValue}>{formatBytes(k.fromPeers)}</span>
-            <span style={styles.shareValue}>{formatBytes(k.fromServer)}</span>
-            <span style={styles.shareValue}>{formatBytes(k.toPeers)}</span>
-          </div>
-        ))}
-      </div>
-    ) : null,
-  };
 }
 
 const GRAPH_W = 300;
@@ -264,7 +189,7 @@ function Bar({ parts, children }: { parts: Array<[number, string]>; children?: R
 }
 
 export function StatsOverlay({
-  videoRef, hlsRef, sessionId, p2pStatsRef, notes, quality, downloadedAheadS, subtitle, subtitleStatusRef,
+  videoRef, hlsRef, sessionId, notes, quality, downloadedAheadS, subtitle, subtitleStatusRef,
   previewPartId = null, previewStatusRef, lastSegmentRef, downloadMeter, syncInfo, runtimeS = null, visible, onClose,
 }: StatsOverlayProps) {
   // Read by the poll, which is set up once.
@@ -278,7 +203,7 @@ export function StatsOverlay({
   const lastSegmentPropRef = useRef(lastSegmentRef);
   lastSegmentPropRef.current = lastSegmentRef;
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  // Force a re-render each tick so P2P counters (read from a ref) stay live.
+  // Force a re-render each tick so counters read from refs stay live.
   const [, setTick] = useState(0);
 
   // FPS is derived from the delta in decoded frames between polls.
@@ -492,7 +417,6 @@ export function StatsOverlay({
   if (!visible) return null;
 
   const history = historyRef.current;
-  const p2p = p2pStatsRef.current;
 
   // The server's word on the stream beats the playlist-type guess, which can't
   // say why or at what rate.
@@ -537,7 +461,7 @@ export function StatsOverlay({
 
   const bufferState = bufferHealth(snap?.aheadS ?? null, snap?.toEnd);
   // One number: everything downloaded ahead, in the browser's buffer or the
-  // P2P engine's. Where it is held makes no difference to anyone watching —
+  // segment loader's. Where it is held makes no difference to anyone watching —
   // a skip into either plays at once.
   const bufferText = snap?.aheadS == null
     ? "—"
@@ -558,38 +482,19 @@ export function StatsOverlay({
   const thumbsLoading = thumbs && (thumbs.state === "waiting" || thumbs.state === "downloading");
 
   const lastSegment = lastSegmentText(lastSegmentRef?.current ?? null) ?? snap?.lastFrag ?? null;
-  // Where the last segment came from, not the room's way of sharing them: it
-  // said "P2P mesh" with every segment coming from the server (18 Oct).
+  // Where the last segment came from.
   const last = lastSegmentRef?.current ?? null;
-  const delivery = !last ? "—"
-    : last.fromPeer ? "Peer (WebRTC)"
-    : last.fromCache ? "Local cache"
-    : "Server (HTTP)";
+  const delivery = !last ? "—" : last.fromCache ? "Local cache" : "Server (HTTP)";
   const graphMax = (values: Array<number | null>, floor: number, also = 0) =>
     Math.max(floor, also, ...values.filter((v): v is number => v !== null)) * 1.15;
 
   // What is playing, then where it is against the room and how it arrives,
   // then the seek bar's frames.
   // `extra` is shown under the details when the row is open: what doesn't read
-  // as label and value, such as the Peers table.
+  // as label and value.
   type Row = { label: string; value: string; health?: Health; section?: Section; details?: Array<[string, string, Health?]>; extra?: React.ReactNode; visual?: React.ReactNode; keep?: string };
-  // The video by its P2P engine; subtitles and previews by lib/sideShare.
-  const side = (...kinds: Array<"pgs" | "styled" | "previews" | "text">): Traffic => kinds.map((k) => sideShare.statsFor(k))
-    .reduce((t, k) => ({ fromPeers: t.fromPeers + k.fromPlayers, fromServer: t.fromServer + k.fromBot, toPeers: t.toPeers + k.sent }),
-      { fromPeers: 0, fromServer: 0, toPeers: 0 });
-  const traffic = peerTraffic([
-    ["Video", { fromPeers: p2p.p2pBytes, fromServer: p2p.httpBytes, toPeers: p2p.uploadBytes }, "The picture and sound", true],
-    // Shown from the start, at 0 B, when the title has them: a row that came
-    // and went with its first bytes read as one that was missing.
-    ["Subtitles", side("text", "pgs", "styled"), "Subtitles: their text, pictures, scripts and fonts", !!subtitle?.track],
-    ["Previews", side("previews"), "The seek bar's preview pictures", previewPartId !== null],
-  ]);
-  const received = traffic.total.fromPeers + traffic.total.fromServer;
   // What came over HTTP, from Discord's cache or the server (lib/discordCache).
   const cache = discordCacheShare(edgeTotals());
-  // Other viewers this player is connected to, for the video or the rest:
-  // mostly the same people, on two connections.
-  const connected = Math.max(p2p.peers.size, sideShare.playerCount());
   const rows: Row[] = [
     {
       label: "Playback", value: mode ?? "—", health: modeHealth(mode), section: "playback",
@@ -658,22 +563,8 @@ export function StatsOverlay({
       ],
       visual: <Graph values={history.speed} max={graphMax(history.speed, 1_000_000, streamBps ?? 0)} health={speedState} height={26} level={streamBps} />,
     },
-    {
-      label: "Peers", section: "peers" as Section,
-      value: `${connected} connected · ${traffic.fromPeersPct}% from peers`,
-      extra: traffic.table,
-      visual: received > 0 ? (
-        <>
-          <Bar parts={[[traffic.fromPeersPct, PEERS], [100 - traffic.fromPeersPct, SERVER]]} />
-          <div style={styles.legend}>
-            <span style={{ color: PEERS }}>From peers {formatBytes(traffic.total.fromPeers)}</span>
-            <span style={{ color: SERVER_TEXT }}>From server {formatBytes(traffic.total.fromServer)}</span>
-          </div>
-        </>
-      ) : null,
-    },
     ...(cache ? [{
-      label: "Discord cache", section: "peers" as Section,
+      label: "Discord cache", section: "cache" as Section,
       value: `${cache.pct}% · ${formatBytes(cache.fromCache)} of ${formatBytes(cache.fromCache + cache.fromServer)}`,
       details: [
         ["From Discord's cache", `${formatBytes(cache.fromCache)} · ${cache.hits} of ${cache.downloads} downloads`],
@@ -772,7 +663,7 @@ const BANDS: Array<{ label: string; rows: string[]; background: string; border: 
     background: "rgba(255,255,255,0.035)", border: "rgba(255,255,255,0.16)", color: "rgba(255,255,255,0.55)",
   },
   {
-    label: "Sync and network", rows: ["Sync", "Buffer", "Connection", "Peers", "Discord cache"],
+    label: "Sync and network", rows: ["Sync", "Buffer", "Connection", "Discord cache"],
     background: "rgba(106,162,232,0.07)", border: "rgba(106,162,232,0.42)", color: "#6aa2e8",
   },
   {
@@ -789,7 +680,6 @@ function splitState(summary: string): { value: string; keep?: string } {
 
 /** Where the buffer graph's scale starts, so a few seconds don't fill it. */
 const BUFFER_GRAPH_FLOOR_S = 40;
-const PEERS = HEALTH_COLORS.info.line;
 const SERVER = "#3c5a80";
 const SERVER_TEXT = "#8aa3c2";
 /** Discord's own cache: its blurple. */
@@ -983,34 +873,5 @@ const styles: Record<string, React.CSSProperties> = {
   valueKeep: {
     flexShrink: 0,
     whiteSpace: "pre",
-  },
-  // The Peers table: a label column that gives way first, then three figures
-  // that never break. Smaller than the lines above it so a phone's narrower
-  // panel still has room for all four.
-  shareTable: {
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr) auto auto auto",
-    columnGap: "10px",
-    rowGap: "1px",
-    fontSize: "11px",
-    padding: "3px 0 1px",
-    fontVariantNumeric: "tabular-nums",
-  },
-  shareRow: {
-    display: "contents",
-  },
-  shareHead: {
-    color: "rgba(255,255,255,0.4)",
-    textAlign: "right",
-    whiteSpace: "nowrap",
-  },
-  shareLabel: {
-    color: "rgba(255,255,255,0.4)",
-    overflowWrap: "anywhere",
-    minWidth: 0,
-  },
-  shareValue: {
-    textAlign: "right",
-    whiteSpace: "nowrap",
   },
 };

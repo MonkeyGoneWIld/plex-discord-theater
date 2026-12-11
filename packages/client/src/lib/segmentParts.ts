@@ -9,7 +9,7 @@
  *
  * So a segment whose size the playlist states (`n=` on its URL — the server's
  * direct-stream.ts) is asked for in parts (`part=i&parts=k`), and handed to the
- * P2P engine as the single response it asked for: the parts in order, each
+ * segment loader as the single response it asked for: the parts in order, each
  * passed on as it arrives once those before it are in.
  *
  * A segment is always split the same way, whatever else is downloading — its
@@ -204,7 +204,7 @@ export function edgeCacheOf(key: string): string | undefined {
 export function edgeTotals(): { hit: number; of: number; hitBytes: number; bytes: number } {
   return { ...edgeSum };
 }
-/** A new stream: its Discord cache figures start from nothing, as its peer figures do. */
+/** A new stream: its Discord cache figures start from nothing. */
 export function resetEdgeTotals(): void {
   Object.assign(edgeSum, { hit: 0, of: 0, hitBytes: 0, bytes: 0 });
 }
@@ -214,8 +214,7 @@ const pumps = new Set<() => void>();
 /**
  * Have `fetch` — once installSegmentParts has wrapped it — fetch this request
  * in parts, `atOnce` of them at a time (all of them, unless it says). `key`
- * names the segment for segmentProgress; the engine's own name for it, its
- * URL, is what the P2P engine patch looks it up by.
+ * names the segment for segmentProgress: its URL, as the segment loader names it.
  */
 export function fetchInPartsLater(request: Request, key: string, bytes: number, atOnce?: PartsAtOnce): Request {
   const parts = partsFor(bytes);
@@ -285,8 +284,8 @@ export function installSegmentParts(target: { fetch: Fetch } = window): void {
  * so — and kept as it is handed on.
  */
 /**
- * The status of the last answer that wasn't a segment, by its URL. The P2P
- * engine's error for one says only "http-error", with the status text for its
+ * The status of the last answer that wasn't a segment, by its URL. A failed
+ * download's error says only "http-error", with the status text for its
  * message — empty over HTTP/2 — so its log never said what came back
  * (Verity, 18 November: the same segment refused again and again, and no
  * telling by whom or how).

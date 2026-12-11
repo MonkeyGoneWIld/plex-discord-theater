@@ -72,9 +72,8 @@ in the voice channel, don't count.
 | One | The stream's bandwidth |
 | Two or more | The stream's bandwidth × `THEATER_SHARED_BASE` × (1 + `THEATER_EXTRA_VIEWER_FACTOR` × (viewers − 1)), at most × `THEATER_MAX_WEIGHT`. With neither of the first two set: the stream's bandwidth × viewers × `THEATER_BANDWIDTH_FACTOR` |
 
-Discord's proxy caches each segment for the other viewers it serves, and the
-players pass segments to each other, so a stream's later viewers cost your
-upload far less than its first. For example, three 20 Mbps streams with 3, 2
+Discord's proxy caches each segment for the other viewers it serves, so a
+stream's later viewers often cost your upload less than its first. For example, three 20 Mbps streams with 3, 2
 and 1 viewers reserve `20×1.2 + 20×1.1 + 20 = 66 Mbps` with a base of 1 and a
 factor of 0.1, or `20×3×0.8 + 20×2×0.8 + 20 = 100 Mbps` with only
 `THEATER_BANDWIDTH_FACTOR` at 0.8. The manager adds other remote Plex sessions,

@@ -3956,10 +3956,6 @@ router.get("/preview/:partId/index", async (req: Request, res: Response) => {
       res.setHeader("Content-Type", `application/x-plex-preview-v${version}`);
       res.setHeader("Cache-Control", "private, max-age=86400");
       res.setHeader("X-Accel-Buffering", "no");
-      // Which previews these are — Plex's or made here, by size — so players
-      // pass later passes between them only when they are the same ones
-      // (the client's lib/sideShare).
-      if (declared) res.setHeader("X-Preview-Version", `${from}-${declared}`);
       // Passes are a v2 layout; a v1 request always gets the whole stream.
       const onePass = version === 2 ? pass : undefined;
       logEvent("Preview", "transfer started", { partId, transfer, transport: `progressive-v${version}`, pass: onePass, from });
@@ -6533,8 +6529,8 @@ async function serveMeasured(
     if (part) res.send(part);
     return;
   }
-  // The rest of one the P2P engine began elsewhere: it resumes from where the
-  // other download stopped, and a whole segment back would start it over.
+  // A byte range of one, as a browser asks to complete what its cache holds of
+  // it: a whole segment back would start it over.
   const range = typeof req.headers.range === "string"
     ? req.headers.range.match(/^bytes=(\d+)-(\d*)$/)
     : null;

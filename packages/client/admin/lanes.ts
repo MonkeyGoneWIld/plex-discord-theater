@@ -91,7 +91,7 @@ export function viewerStatusOf(events: PlayEvent[], userId: string, lastSeen: nu
   return [...buffering, ...loading, ...away].sort((a, b) => a.from - b.from);
 }
 
-/** [time, server, Discord cache, peers], in bits a second. */
+/** [time, server, Discord cache, other viewers (a play from before December 2026)], in bits a second. */
 export type DeliveryPoint = [number, number, number, number];
 
 /**
@@ -105,7 +105,7 @@ export function deliveryOf(health: Record<string, HealthPoint[]> | undefined, fl
   { points: DeliveryPoint[]; stepMs: number } {
   const users = Object.values(health ?? {}).filter((h) => h.length > 1);
   if (users.length > 0) {
-    // Each viewer's rates, held from one sample to the next: [from, to, server, cache, peers] in bits a second.
+    // Each viewer's rates, held from one sample to the next: [from, to, server, cache, other viewers] in bits a second.
     const spans = users.map((pts) => {
       const out: Array<[number, number, number, number, number]> = [];
       for (let i = 1; i < pts.length; i++) {

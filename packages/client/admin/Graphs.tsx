@@ -5,7 +5,6 @@ import { bytes, clock, dayDate, dayTime, duration, hourLabel, shortTime, zoneLab
 import { reasonText, SectionNav, useLoad } from "./parts";
 import { PROCESSING_HELP, PROCESSING_NAMES, PROCESSING_ORDER } from "./processing";
 import { usePlaceNames } from "./names";
-import { ShareList } from "./viz";
 import { clientName } from "./clients";
 import { Bars, byteUnit, ChartCard, COLORS, Columns, count, hours, Lines, SeriesTable, type Series } from "./charts";
 
@@ -310,7 +309,7 @@ function GraphsBody({ g }: { g: GraphData }) {
   const { by, rows } = bucketed(withExtras(g, reasonsOver.daily, servers.extra), g.bucket);
   const per = by === "hour" ? "per hour" : by === "day" ? "per day" : by === "week" ? "per week" : "per month";
   const t = g.totals;
-  const unit = byteUnit(Math.max(0, ...rows.map((r) => r.botBytes + r.edgeHitBytes + r.p2pBytes)));
+  const unit = byteUnit(Math.max(0, ...rows.map((r) => r.botBytes + r.edgeHitBytes)));
   const inUnit = (n: number) => `${n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${unit.label}`;
   const unitAxis = (n: number) => `${count(n)} ${unit.label}`;
   const chartRows = rows.map((r) => {
@@ -320,7 +319,6 @@ function GraphsBody({ g }: { g: GraphData }) {
       watchedH: r.watchedS / 3600,
       bot: r.botBytes / unit.div,
       hit: r.edgeHitBytes / unit.div,
-      p2p: r.p2pBytes / unit.div,
       fsCopy: x.fsCopyN ? x.fsCopySum / x.fsCopyN : null,
       fsEnc: x.fsEncN ? x.fsEncSum / x.fsEncN : null,
     };
@@ -329,7 +327,6 @@ function GraphsBody({ g }: { g: GraphData }) {
   const data: Series[] = [
     { key: "bot", label: "Server", color: COLORS[0] },
     { key: "hit", label: "Discord cache", color: COLORS[1] },
-    { key: "p2p", label: "Peers", color: COLORS[2] },
   ];
   const streams: Series[] = [
     { key: "copies", label: "Direct play / direct stream", color: COLORS[0] },
@@ -343,8 +340,6 @@ function GraphsBody({ g }: { g: GraphData }) {
   const weekRows = [1, 2, 3, 4, 5, 6, 0].map((w) => ({ ...g.weekdays[w], label: WEEKDAYS[w].slice(0, 3), title: WEEKDAYS[w] }));
   const titleRows = g.titles.map((x) => ({ ...x, name: x.title ?? `Plex item ${x.ratingKey}` }));
   const peopleRows = g.people.map((x) => ({ ...x, name: x.username ?? x.userId }));
-  const sharerRows = (g.sharers ?? []).map((x) => ({ ...x, name: x.username ?? x.userId }));
-  const pairRows = (g.pairs ?? []).map((x) => ({ ...x, name: `${x.fromName ?? x.from} → ${x.toName ?? x.to}` }));
   const serverRows = g.servers.map((x) => ({ ...x, name: guild(x.guildId) }));
   const reasonRows = g.reasons.map((x) => ({ ...x, reason: reasonText(x.reason) }));
   const rowLabel = by === "hour" ? "Hour" : by === "day" ? "Day" : by === "week" ? "Week of" : "Month";
@@ -371,7 +366,7 @@ function GraphsBody({ g }: { g: GraphData }) {
           sub={`${hours(t.playedS)} of playback${e && ended ? ` · ${share(e.watched / ended)} watched through` : ""}`} />
         <Tile label="Watch time" value={hours(t.watchedS)} sub="Combined across all viewers" />
         <Tile label="Users" value={count(t.people)} sub={`${count(t.launches)} launches · ${count(t.requests)} requests`} />
-        <Tile label="Data delivered" value={bytes(t.httpBytes + t.p2pBytes)}
+        <Tile label="Data delivered" value={bytes(t.httpBytes)}
           sub={`${share(t.hitShare)} of HTTP traffic served by Discord's cache`} />
         <Tile label="Transcoded streams" value={t.streams ? share(t.reencodes / t.streams) : "—"}
           sub={`${count(t.reencodes)} of ${count(t.streams)} streams`} />
@@ -427,8 +422,7 @@ function GraphsBody({ g }: { g: GraphData }) {
       <StatsGroup id="audience" title="Users, titles and servers">
         <div className="charts">
           <ChartCard title="Most active users" sub="By watch time" series={one("watchedS", "Watch time")}
-            table={<TopTable rows={peopleRows} cols={[["Sessions", "plays", count], ["Watch time", "watchedS", hours], ["Data received", "bytes", bytes],
-              ["Sent to peers", "upBytes", bytes]]} />}>
+            table={<TopTable rows={peopleRows} cols={[["Sessions", "plays", count], ["Watch time", "watchedS", hours], ["Data received", "bytes", bytes]]} />}>
             {peopleRows.length === 0 ? <p className="muted">No data for this period.</p>
               : <Bars rows={peopleRows} nameKey="name" valueKey="watchedS" label="Watch time" fmt={hours}
                 onPick={(r) => { location.hash = `people/${String(r.userId)}`; }} />}
@@ -461,18 +455,6 @@ function GraphsBody({ g }: { g: GraphData }) {
           </ChartCard>
         </div>
         <Upload g={g} rows={rows} per={per} label={rowLabel} />
-        <div className="charts">
-          <ChartCard title="Top peer-to-peer sharers" sub="By data sent to other viewers" series={[{ key: "upBytes", label: "Sent to peers", color: COLORS[2] }]}
-            table={<TopTable rows={sharerRows} cols={[["Sessions", "plays", count], ["Sent to peers", "upBytes", bytes], ["Received from peers", "p2pBytes", bytes]]} />}>
-            {sharerRows.length === 0 ? <p className="muted">No data was shared between viewers in this period.</p>
-              : <Bars rows={sharerRows} nameKey="name" valueKey="upBytes" label="Sent to peers" fmt={bytes} color={COLORS[2]}
-                onPick={(r) => { location.hash = `people/${String(r.userId)}`; }} />}
-          </ChartCard>
-          <ChartCard title="Peer-to-peer transfers" sub="Data sent from one viewer to another" series={one("bytes", "Sent")}
-            table={<TopTable rows={pairRows} cols={[["Sent", "bytes", bytes]]} />}>
-            <ShareList shares={g.pairs ?? []} empty="No data was shared between viewers in this period." />
-          </ChartCard>
-        </div>
       </StatsGroup>
 
       <StatsGroup id="streams" title="Streams and processing">
@@ -776,15 +758,14 @@ export function MiniChart({ kind, onError }: { kind: "plays" | "people" | "data"
       </ChartCard>
     );
   }
-  const unit = byteUnit(Math.max(0, ...rows.map((r) => r.botBytes + r.edgeHitBytes + r.p2pBytes)));
+  const unit = byteUnit(Math.max(0, ...rows.map((r) => r.botBytes + r.edgeHitBytes)));
   const inUnit = (n: number) => `${n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${unit.label}`;
   const unitAxis = (n: number) => `${count(n)} ${unit.label}`;
   const s: Series[] = [
     { key: "bot", label: "Server", color: COLORS[0] },
     { key: "hit", label: "Discord cache", color: COLORS[1] },
-    { key: "p2p", label: "Peers", color: COLORS[2] },
   ];
-  const dataRows = rows.map((r) => ({ ...r, bot: r.botBytes / unit.div, hit: r.edgeHitBytes / unit.div, p2p: r.p2pBytes / unit.div }));
+  const dataRows = rows.map((r) => ({ ...r, bot: r.botBytes / unit.div, hit: r.edgeHitBytes / unit.div }));
   return (
     <ChartCard title="Data delivered per day, by source" sub={more} series={s}
       table={<SeriesTable rows={dataRows} label="Day" labelKey="label" series={s} fmt={inUnit} />}>

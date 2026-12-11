@@ -10,16 +10,11 @@
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "^2.5.0",
-    "bittorrent-tracker": "^11.2.2",
-    "events": "^3.3.0",
     "hls.js": "^1.5.0",
     "jassub": "2.5.18",
-    "p2p-media-loader-hlsjs": "^2.2.2",
-    "process": "^0.11.10",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "recharts": "^3.10.1",
-    "vite-plugin-node-polyfills": "^0.25.0"
+    "recharts": "^3.10.1"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

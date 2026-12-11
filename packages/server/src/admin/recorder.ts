@@ -57,8 +57,6 @@ const ROLE_WHY_MS = 10_000;
 const ISSUE_WAIT_MS = 30_000;
 /** What a viewer had been doing in the room before a session: what their client and role were as it opened. */
 const LEAD_KINDS = ["joined", "came back", "switched client", "role", "left"];
-/** Players whose key is remembered, for who sent whom what: the most recent kept. */
-const MAX_PEER_KEYS = 500;
 /** How often the room's position in the title is written down, for the session's charts. */
 const POSITION_EVERY_MS = 10_000;
 /** A player that has said nothing for this long says nothing of how it is now. */
@@ -93,9 +91,6 @@ interface ViewerTotals {
   streamAt: number;
   watchedS: number;
   httpBytes: number;
-  p2pBytes: number;
-  /** What their player sent to other viewers' players. */
-  upBytes: number;
   edgeBytes: number;
   edgeHitBytes: number;
   stalls: number;
@@ -137,25 +132,23 @@ interface OpenPlay {
   flow: FlowSample[];
   /** Whether a player has said the title reached its end: said once. */
   reachedEnd: boolean;
-  /** What each viewer's player sent another's, by "from|to": for Now Playing. */
-  shares: Map<string, number>;
   /** The workarounds its streams needed, said once a play each. */
   issues: Set<string>;
 }
 
 /** Everything a play's players have had by one moment, by where it came from. */
-export interface FlowSample { t: number; bot: number; hit: number; p2p: number }
+export interface FlowSample { t: number; bot: number; hit: number }
 
 /** How much of a room's delivery is kept for its graph, each point's spacing, and what a point averages over. */
 export const FLOW_KEEP_MS = 10 * 60_000;
 export const FLOW_STEP_MS = 10_000;
 export const FLOW_WINDOW_MS = 30_000;
 
-/** A room's delivery over the last minutes: [time, from the server, from Discord's cache, from other viewers], bits a second. */
+/** A room's delivery over the last minutes: [time, from the server, from Discord's cache], bits a second. */
 export interface RoomFlow {
   stepS: number;
   windowS: number;
-  points: Array<[number, number, number, number]>;
+  points: Array<[number, number, number]>;
 }
 
 /**
@@ -182,7 +175,7 @@ export function flowSeries(samples: FlowSample[], now: number): RoomFlow {
     const prev = at(g - FLOW_WINDOW_MS) ?? samples[0];
     const seconds = Math.max(FLOW_STEP_MS, cur.t - prev.t) / 1000;
     const bps = (a: number, b: number) => Math.max(0, Math.round(((a - b) * 8) / seconds));
-    points.push([g, bps(cur.bot, prev.bot), bps(cur.hit, prev.hit), bps(cur.p2p, prev.p2p)]);
+    points.push([g, bps(cur.bot, prev.bot), bps(cur.hit, prev.hit)]);
   }
   return out;
 }
@@ -221,14 +214,9 @@ const tracksOf = (key: string) => key.split(/[@/]/)[0];
 /** One page load of a player, from its log lines. */
 interface PlayerState {
   session: string;
-  p2p: number;
   http: number;
   edge: number;
   edgeHit: number;
-  /** What it has sent to other players, in all and to each by their player key; and of that, what was put down to whom. */
-  up: number;
-  upTo: Map<string, number>;
-  upCredited: Map<string, number>;
   sampled: boolean;
   waitingSince: number | null;
   waitingAfterSeek: boolean;
@@ -579,8 +567,6 @@ export class Recorder {
   private readonly userRoom = new Map<string, string>();
   private readonly names = new Map<string, { username: string | null; written: number }>();
   private readonly launched = new Set<string>();
-  /** Whose each player is, by the key its peer id starts with: for who sent whom what. */
-  private readonly peerKeys = new Map<string, string>();
   /** Workarounds said of a title before its play opened (streamIssue). */
   private pendingIssues: StreamIssueEvent[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -1004,7 +990,7 @@ export class Recorder {
       .run(roomId, ratingKey, title, guildId, channelId, hostUserId, at, at, posS, posS).lastInsertRowid);
     const play: OpenPlay = {
       id, ratingKey, events: 0, errorEvents: 0, playedS: 0, peak: 0, lastTick: at, startedAt: at, playAt: 0, seekAt: 0,
-      posAt: 0, posPlaying: null, streams: new Map(), viewers: new Map(), flow: [], reachedEnd: false, shares: new Map(),
+      posAt: 0, posPlaying: null, streams: new Map(), viewers: new Map(), flow: [], reachedEnd: false,
       issues: new Set(),
     };
     this.open.set(roomId, play);
@@ -1045,7 +1031,7 @@ export class Recorder {
       .run(play.id, c.userId, c.username, c.role, at, at);
     let v = play.viewers.get(c.userId);
     if (!v) {
-      v = { joinedAt: at, streamAt: at, watchedS: 0, httpBytes: 0, p2pBytes: 0, upBytes: 0, edgeBytes: 0, edgeHitBytes: 0, stalls: 0, stalledMs: 0,
+      v = { joinedAt: at, streamAt: at, watchedS: 0, httpBytes: 0, edgeBytes: 0, edgeHitBytes: 0, stalls: 0, stalledMs: 0,
         errors: 0, dirty: false };
       play.viewers.set(c.userId, v);
     }
@@ -1056,10 +1042,10 @@ export class Recorder {
     for (const [userId, v] of play.viewers) {
       if (!v.dirty) continue;
       v.dirty = false;
-      this.st(`UPDATE play_viewers SET watched_s = ?, http_bytes = ?, p2p_bytes = ?, up_bytes = ?, edge_bytes = ?,
+      this.st(`UPDATE play_viewers SET watched_s = ?, http_bytes = ?, edge_bytes = ?,
                  edge_hit_bytes = ?, stalls = ?, stalled_ms = ?, errors = ?
                WHERE play_id = ? AND user_id = ?`)
-        .run(v.watchedS, Math.round(v.httpBytes), Math.round(v.p2pBytes), Math.round(v.upBytes), Math.round(v.edgeBytes),
+        .run(v.watchedS, Math.round(v.httpBytes), Math.round(v.edgeBytes),
           Math.round(v.edgeHitBytes), v.stalls, Math.round(v.stalledMs), v.errors, play.id, userId);
     }
   }
@@ -1085,16 +1071,16 @@ export class Recorder {
   }
 
   /** A minute's traffic, added to what it has. */
-  private traffic(at: number, add: { sent?: number; bot?: number; hit?: number; p2p?: number; viewers?: number; streams?: number;
+  private traffic(at: number, add: { sent?: number; bot?: number; hit?: number; viewers?: number; streams?: number;
     feedKbps?: number }): void {
-    this.st(`INSERT INTO traffic (minute, sent_bytes, bot_bytes, hit_bytes, p2p_bytes, viewers, streams, feed_kbps)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    this.st(`INSERT INTO traffic (minute, sent_bytes, bot_bytes, hit_bytes, viewers, streams, feed_kbps)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (minute) DO UPDATE SET sent_bytes = sent_bytes + excluded.sent_bytes,
                bot_bytes = bot_bytes + excluded.bot_bytes, hit_bytes = hit_bytes + excluded.hit_bytes,
-               p2p_bytes = p2p_bytes + excluded.p2p_bytes, viewers = MAX(viewers, excluded.viewers),
+               viewers = MAX(viewers, excluded.viewers),
                streams = MAX(streams, excluded.streams), feed_kbps = MAX(feed_kbps, excluded.feed_kbps)`)
       .run(Math.floor(at / 60_000), Math.round(add.sent ?? 0), Math.round(add.bot ?? 0), Math.round(add.hit ?? 0),
-        Math.round(add.p2p ?? 0), add.viewers ?? 0, add.streams ?? 0, Math.round(add.feedKbps ?? 0));
+        add.viewers ?? 0, add.streams ?? 0, Math.round(add.feedKbps ?? 0));
   }
 
   private remember(userId: string | null, username: string | null, at = this.now()): void {
@@ -1169,7 +1155,7 @@ export class Recorder {
   private player(key: string, t: number): PlayerState {
     let p = this.players.get(key);
     if (!p) {
-      p = { session: "", p2p: 0, http: 0, edge: 0, edgeHit: 0, up: 0, upTo: new Map(), upCredited: new Map(), sampled: false,
+      p = { session: "", http: 0, edge: 0, edgeHit: 0, sampled: false,
         waitingSince: null, waitingAfterSeek: false, waitingReady: null, played: false, lastAt: t, driftS: null, aheadS: null, health: [] };
       this.players.set(key, p);
     }
@@ -1187,50 +1173,32 @@ export class Recorder {
 
   /**
    * The player's Health sample, every 10 seconds: what its stream has taken
-   * from the network (httpMB, counting what Discord's proxy answered) and from
-   * peers (p2pMB), since its player started, and what Discord's cache handed
-   * it (edgeHitMB of edgeMB), since its stream started. Counted by the change.
+   * from the network (httpMB, counting what Discord's proxy answered) since
+   * its player started, and what Discord's cache handed it (edgeHitMB of
+   * edgeMB), since its stream started. Counted by the change.
    */
   private sample(key: string, userId: string, entry: ClientLogEntry): void {
     const d = entry.data;
-    const p2p = num(d.p2pMB) * 1e6;
     const http = num(d.httpMB) * 1e6;
-    if (!Number.isFinite(p2p) || !Number.isFinite(http)) return;
+    if (!Number.isFinite(http)) return;
     const edge = Number.isFinite(num(d.edgeMB)) ? num(d.edgeMB) * 1e6 : 0;
     const edgeHit = Number.isFinite(num(d.edgeHitMB)) ? num(d.edgeHitMB) * 1e6 : 0;
     const session = String(d.session ?? "");
-    const up = Number.isFinite(num(d.upMB)) ? num(d.upMB) * 1e6 : 0;
-    const upTo = new Map<string, number>();
-    if (d.upTo && typeof d.upTo === "object") {
-      for (const [k, mb] of Object.entries(d.upTo as Record<string, unknown>)) {
-        if (/^[0-9A-Za-z]{8}$/.test(k) && Number.isFinite(num(mb)) && num(mb) > 0) upTo.set(k, num(mb) * 1e6);
-      }
-    }
-    if (typeof d.peerKey === "string" && /^[0-9A-Za-z]{8}$/.test(d.peerKey)) {
-      this.peerKeys.set(d.peerKey, userId);
-      while (this.peerKeys.size > MAX_PEER_KEYS) this.peerKeys.delete(this.peerKeys.keys().next().value as string);
-    }
     const p = this.player(key, entry.t);
     // The last minutes' sync and buffer are the stream's now playing: not those of the title or stream before it.
     if (p.sampled && session !== p.session) p.health = [];
     const baseline = !p.sampled && entry.t - this.startedAt < BASELINE_WINDOW_MS;
     // A new player (a new stream, a rebuild) counts from zero again.
-    const restarted = p.sampled && (session !== p.session || p2p < p.p2p || http < p.http);
+    const restarted = p.sampled && (session !== p.session || http < p.http);
     // The Discord cache figures start again with each stream too (and with
     // the page, on a player from before they did).
     const pageReloaded = restarted || edge < p.edge || edgeHit < p.edgeHit;
-    // What it sent the others starts again with each stream as well.
-    const upRestarted = restarted || up < p.up;
-    if (upRestarted) p.upCredited = new Map();
     const delta = {
       http: baseline ? 0 : restarted ? http : http - p.http,
-      p2p: baseline ? 0 : restarted ? p2p : p2p - p.p2p,
       edge: baseline ? 0 : pageReloaded ? edge : edge - p.edge,
       edgeHit: baseline ? 0 : pageReloaded ? edgeHit : edgeHit - p.edgeHit,
-      up: baseline ? 0 : upRestarted ? up : up - p.up,
     };
-    Object.assign(p, { session, p2p, http, edge, edgeHit, up, upTo, sampled: true });
-    if (baseline) p.upCredited = new Map(upTo);
+    Object.assign(p, { session, http, edge, edgeHit, sampled: true });
     const paused = d.paused === true || d.paused === "true";
     if (!paused && num(d.playedS) > 0) p.played = true;
     const drift = num(d.driftS);
@@ -1242,12 +1210,9 @@ export class Recorder {
     const now = this.viewerNow(userId);
     if (!now) return;
     now.v.httpBytes += Math.max(0, delta.http);
-    now.v.p2pBytes += Math.max(0, delta.p2p);
     now.v.edgeBytes += Math.max(0, delta.edge);
     now.v.edgeHitBytes += Math.max(0, delta.edgeHit);
-    now.v.upBytes += Math.max(0, delta.up);
     now.v.dirty = true;
-    this.shares(now.play, userId, p);
     const got = Math.max(0, delta.http);
     const hit = Math.min(got, Math.max(0, delta.edgeHit));
     const real = (v: unknown, places = 1) => {
@@ -1255,38 +1220,18 @@ export class Recorder {
       return Number.isFinite(n) ? Math.round(n * 10 ** places) / 10 ** places : null;
     };
     const whole = (v: unknown) => (Number.isFinite(num(v)) ? Math.round(num(v)) : null);
-    this.st(`INSERT INTO play_health (play_id, user_id, at, drift_s, ahead_s, buffer_s, bot_bytes, hit_bytes, p2p_bytes, up_bytes,
-               frames_shown, frames_dropped, heap_mb, peers, rate_x) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    this.st(`INSERT INTO play_health (play_id, user_id, at, drift_s, ahead_s, buffer_s, bot_bytes, hit_bytes,
+               frames_shown, frames_dropped, heap_mb, rate_x) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(now.play.id, userId, entry.t, p.driftS, p.aheadS, real(d.bufAheadS), Math.round(got - hit), Math.round(hit),
-        Math.round(Math.max(0, delta.p2p)), Math.round(Math.max(0, delta.up)), whole(d.framesShown), whole(d.framesDropped),
-        real(d.heapUsedMB), whole(d.peers), d.rateX === undefined ? null : real(d.rateX, 3));
-    if (got || delta.p2p > 0) {
-      this.traffic(entry.t, { bot: got - hit, hit, p2p: Math.max(0, delta.p2p) });
-      this.st(`INSERT INTO play_flow (play_id, minute, bot_bytes, hit_bytes, p2p_bytes) VALUES (?, ?, ?, ?, ?)
+        whole(d.framesShown), whole(d.framesDropped), real(d.heapUsedMB), d.rateX === undefined ? null : real(d.rateX, 3));
+    if (got) {
+      this.traffic(entry.t, { bot: got - hit, hit });
+      this.st(`INSERT INTO play_flow (play_id, minute, bot_bytes, hit_bytes) VALUES (?, ?, ?, ?)
                ON CONFLICT (play_id, minute) DO UPDATE SET bot_bytes = bot_bytes + excluded.bot_bytes,
-                 hit_bytes = hit_bytes + excluded.hit_bytes, p2p_bytes = p2p_bytes + excluded.p2p_bytes`)
-        .run(now.play.id, Math.floor(entry.t / 60_000), Math.round(got - hit), Math.round(hit), Math.round(Math.max(0, delta.p2p)));
+                 hit_bytes = hit_bytes + excluded.hit_bytes`)
+        .run(now.play.id, Math.floor(entry.t / 60_000), Math.round(got - hit), Math.round(hit));
     }
     this.position(now.play, userId, entry.t, num(d.posS), !paused);
-  }
-
-  /**
-   * What a player sent each other player since it was last put down, to whom
-   * by their player's key: kept back for a key whose owner hasn't said yet.
-   */
-  private shares(play: OpenPlay, from: string, p: PlayerState): void {
-    for (const [k, total] of p.upTo) {
-      const to = this.peerKeys.get(k);
-      if (!to) continue;
-      const add = total - (p.upCredited.get(k) ?? 0);
-      p.upCredited.set(k, total);
-      if (to === from || !(add > 0)) continue;
-      const pair = `${from}|${to}`;
-      play.shares.set(pair, (play.shares.get(pair) ?? 0) + add);
-      this.st(`INSERT INTO play_shares (play_id, from_user, to_user, bytes) VALUES (?, ?, ?, ?)
-               ON CONFLICT (play_id, from_user, to_user) DO UPDATE SET bytes = bytes + excluded.bytes`)
-        .run(play.id, from, to, Math.round(add));
-    }
   }
 
   /** A player reaching the title's end, or the break it was ended at: said once a play. */
@@ -1531,11 +1476,10 @@ export class Recorder {
   private sampleFlow(roomId: string, at: number): void {
     const play = this.open.get(roomId);
     if (!play) return;
-    const s: FlowSample = { t: at, bot: 0, hit: 0, p2p: 0 };
+    const s: FlowSample = { t: at, bot: 0, hit: 0 };
     for (const v of play.viewers.values()) {
       s.bot += Math.max(0, v.httpBytes - v.edgeHitBytes);
       s.hit += v.edgeHitBytes;
-      s.p2p += v.p2pBytes;
     }
     play.flow.push(s);
     const oldest = at - FLOW_KEEP_MS - FLOW_WINDOW_MS - FLOW_STEP_MS;
@@ -1547,7 +1491,6 @@ export class Recorder {
       const play = this.open.get(room.id);
       room.playId = play?.id ?? null;
       room.flow = play ? flowSeries(play.flow, ov.at) : null;
-      room.shares = play ? sharesOf(play.shares) : [];
       for (const c of room.clients) {
         const v = play?.viewers.get(c.userId);
         if (v) c.data = viewerData(v);
@@ -1557,10 +1500,8 @@ export class Recorder {
       // their Discord ID to show.
       const here = new Set(room.clients.map((c) => c.userId));
       const names: Record<string, string> = {};
-      // A viewer who dropped stays in the peer-to-peer list, as sender or
-      // receiver: by name there too, not their ID.
       const gone = [room.discord.hostUserId, room.heldFor?.hostUserId, ...room.away.map((a) => a.userId), ...room.streams.map((s) => s.ownerUserId),
-        ...(room.shares ?? []).flatMap((s) => [s.from, s.to]), ...(play ? [...play.viewers.keys()] : [])];
+        ...(play ? [...play.viewers.keys()] : [])];
       for (const id of gone) {
         if (!id || here.has(id) || names[id]) continue;
         const name = this.nameOf(id) ?? (play
@@ -1768,7 +1709,7 @@ export class Recorder {
     const row = this.st(`${PEOPLE_SELECT} WHERE pe.user_id = @userId`).get({ userId }) as Record<string, unknown> | undefined;
     if (!row) return null;
     const plays = (this.st(`SELECT p.*, ${HOST_NAME}, v.role AS v_role, v.first_seen AS v_first, v.last_seen AS v_last, v.watched_s AS v_watched,
-        v.http_bytes AS v_http, v.p2p_bytes AS v_p2p, v.up_bytes AS v_up, v.edge_bytes AS v_edge, v.edge_hit_bytes AS v_hit,
+        v.http_bytes AS v_http, v.edge_bytes AS v_edge, v.edge_hit_bytes AS v_hit,
         v.stalls AS v_stalls, v.stalled_ms AS v_stalled, v.errors AS v_errors
       FROM play_viewers v JOIN plays p ON p.id = v.play_id WHERE v.user_id = ? ORDER BY p.id DESC LIMIT 500`)
       .all(userId) as Array<Record<string, unknown>>)
@@ -1778,8 +1719,8 @@ export class Recorder {
         firstSeen: Number(r.v_first),
         lastSeen: Number(r.v_last),
         ...viewerData({
-          watchedS: Number(r.v_watched), httpBytes: Number(r.v_http), p2pBytes: Number(r.v_p2p),
-          upBytes: Number(r.v_up ?? 0), edgeBytes: Number(r.v_edge), edgeHitBytes: Number(r.v_hit), stalls: Number(r.v_stalls),
+          watchedS: Number(r.v_watched), httpBytes: Number(r.v_http),
+          edgeBytes: Number(r.v_edge), edgeHitBytes: Number(r.v_hit), stalls: Number(r.v_stalls),
           stalledMs: Number(r.v_stalled), errors: Number(r.v_errors), dirty: false,
         }),
       }));
@@ -1790,12 +1731,6 @@ export class Recorder {
         guildId: (r.guild_id as string | null) ?? null, channelId: (r.channel_id as string | null) ?? null,
         launches: Number(r.launches), joins: Number(r.joins), first: Number(r.first), last: Number(r.last),
       }));
-    // Whom their player sent the most, and who sent theirs the most.
-    const pairs = (dir: "from_user" | "to_user", other: "from_user" | "to_user") =>
-      (this.st(`SELECT s.${other} AS id, (SELECT username FROM people WHERE user_id = s.${other}) AS name,
-          SUM(s.bytes) AS bytes, COUNT(DISTINCT s.play_id) AS plays
-        FROM play_shares s WHERE s.${dir} = ? GROUP BY s.${other} ORDER BY bytes DESC LIMIT 20`).all(userId) as Array<Record<string, unknown>>)
-        .map((r) => ({ userId: String(r.id), username: (r.name as string | null) ?? null, bytes: Number(r.bytes), plays: Number(r.plays) }));
     // Every client they have been seen on, with what its player plays, and
     // how long they were host, co-host and viewer in their sessions.
     const seen = (this.st(`SELECT at, kind, room_id, play_id, detail FROM events WHERE user_id = ?
@@ -1832,7 +1767,6 @@ export class Recorder {
       for (const k of Object.keys(roles) as Array<keyof typeof roles>) roles[k] += t[k];
     }
     return { person: personOf(row), plays, requests: this.requests({ userId, limit: 500 }), places,
-      sentTo: pairs("from_user", "to_user"), gotFrom: pairs("to_user", "from_user"),
       clients: [...clients.values()].sort((a, b) => b.last - a.last)
         .map(({ plays: ps, ...c }) => ({ ...c, sessions: ps.size })),
       roleS: { host: Math.round(roles.host), coHost: Math.round(roles["co-host"]), viewer: Math.round(roles.viewer) } };
@@ -1906,23 +1840,23 @@ export class Recorder {
   }
 
   /**
-   * What players were given over HTTP, how much of it Discord's cache answered
-   * and how much came from other viewers, by when the play started: the last
+   * What players were given over HTTP and how much of it Discord's cache
+   * answered, by when the play started: the last
    * day, week, and all of it; and the titles that took the most.
    */
   discordCache(now = this.now()) {
     const sums = (since: number | null) => {
       const r = this.st(`SELECT COALESCE(SUM(v.http_bytes), 0) AS http, COALESCE(SUM(v.edge_bytes), 0) AS edge,
-          COALESCE(SUM(v.edge_hit_bytes), 0) AS hit, COALESCE(SUM(v.p2p_bytes), 0) AS p2p, COUNT(DISTINCT p.id) AS plays
+          COALESCE(SUM(v.edge_hit_bytes), 0) AS hit, COUNT(DISTINCT p.id) AS plays
         FROM play_viewers v JOIN plays p ON p.id = v.play_id WHERE (@since IS NULL OR p.started_at >= @since)`)
         .get({ since }) as Record<string, number>;
       return cacheSums(r);
     };
     const titles = (this.st(`SELECT p.rating_key, MAX(p.title) AS title, COUNT(DISTINCT p.id) AS plays,
         COALESCE(SUM(v.http_bytes), 0) AS http, COALESCE(SUM(v.edge_bytes), 0) AS edge,
-        COALESCE(SUM(v.edge_hit_bytes), 0) AS hit, COALESCE(SUM(v.p2p_bytes), 0) AS p2p
+        COALESCE(SUM(v.edge_hit_bytes), 0) AS hit
       FROM play_viewers v JOIN plays p ON p.id = v.play_id
-      GROUP BY p.rating_key ORDER BY SUM(v.http_bytes + v.p2p_bytes) DESC LIMIT 50`).all() as Array<Record<string, unknown>>)
+      GROUP BY p.rating_key ORDER BY SUM(v.http_bytes) DESC LIMIT 50`).all() as Array<Record<string, unknown>>)
       .map((r) => ({ ratingKey: String(r.rating_key), title: (r.title as string | null) ?? null, ...cacheSums(r as Record<string, number>) }));
     return { day: sums(now - 86_400_000), week: sums(now - 7 * 86_400_000), all: sums(null), titles };
   }
@@ -2021,7 +1955,7 @@ export class Recorder {
     });
     each(`SELECT ${bucketOf("p.started_at")} AS d, COUNT(DISTINCT v.user_id) AS people,
         SUM(v.watched_s) AS watched, SUM(v.http_bytes) AS http, SUM(v.edge_bytes) AS edge, SUM(v.edge_hit_bytes) AS hit,
-        SUM(MAX(0, v.http_bytes - v.edge_hit_bytes)) AS bot, SUM(v.p2p_bytes) AS p2p,
+        SUM(MAX(0, v.http_bytes - v.edge_hit_bytes)) AS bot,
         SUM(v.stalls) AS stalls, SUM(v.stalled_ms) AS stalled, SUM(v.errors) AS errors
       FROM play_viewers v JOIN plays p ON p.id = v.play_id WHERE p.started_at >= @from AND p.started_at < @to GROUP BY d`, (g, r) => {
       g.people = int(r.people);
@@ -2030,7 +1964,6 @@ export class Recorder {
       g.edgeBytes = int(r.edge);
       g.edgeHitBytes = int(r.hit);
       g.botBytes = int(r.bot);
-      g.p2pBytes = int(r.p2p);
       g.stalls = int(r.stalls);
       g.stalledMs = int(r.stalled);
       g.errors = int(r.errors);
@@ -2054,7 +1987,7 @@ export class Recorder {
     const totals = {
       plays: sum("plays"), playedS: sum("playedS"), watchedS: sum("watchedS"), people: int(people.n),
       httpBytes: sum("httpBytes"), edgeBytes: edge, edgeHitBytes: sum("edgeHitBytes"), botBytes: sum("botBytes"),
-      p2pBytes: sum("p2pBytes"), hitShare: edge > 0 ? sum("edgeHitBytes") / edge : null,
+      hitShare: edge > 0 ? sum("edgeHitBytes") / edge : null,
       stalls: sum("stalls"), stalledMs: sum("stalledMs"), errors: sum("errors"),
       streams: sum("streams"), copies: sum("copies"), reencodes: sum("reencodes"),
       requests: sum("requests"), launches: sum("launches"),
@@ -2136,25 +2069,11 @@ export class Recorder {
       .map((r) => ({ ratingKey: String(r.k), title: (r.title as string | null) ?? null, plays: int(r.plays),
         people: int(r.people), watchedS: Math.round(int(r.watched)) }));
     const topPeople = rows(`SELECT v.user_id AS id, COALESCE(pe.username, MAX(v.username)) AS name, COUNT(*) AS plays,
-        SUM(v.watched_s) AS watched, SUM(v.http_bytes + v.p2p_bytes) AS bytes, SUM(v.p2p_bytes) AS got, SUM(v.up_bytes) AS up
+        SUM(v.watched_s) AS watched, SUM(v.http_bytes + v.p2p_bytes) AS bytes
       FROM play_viewers v JOIN plays p ON p.id = v.play_id LEFT JOIN people pe ON pe.user_id = v.user_id
       WHERE p.started_at >= @from AND p.started_at < @to GROUP BY v.user_id ORDER BY watched DESC, plays DESC LIMIT 10`)
       .map((r) => ({ userId: String(r.id), username: (r.name as string | null) ?? null, plays: int(r.plays),
-        watchedS: Math.round(int(r.watched)), bytes: int(r.bytes), p2pBytes: int(r.got), upBytes: int(r.up) }));
-    // Who sent the others the most, and what went between whom.
-    const sharers = rows(`SELECT v.user_id AS id, COALESCE(pe.username, MAX(v.username)) AS name, COUNT(*) AS plays,
-        SUM(v.up_bytes) AS up, SUM(v.p2p_bytes) AS got
-      FROM play_viewers v JOIN plays p ON p.id = v.play_id LEFT JOIN people pe ON pe.user_id = v.user_id
-      WHERE p.started_at >= @from AND p.started_at < @to GROUP BY v.user_id HAVING SUM(v.up_bytes) > 0
-      ORDER BY up DESC LIMIT 10`)
-      .map((r) => ({ userId: String(r.id), username: (r.name as string | null) ?? null, plays: int(r.plays),
-        upBytes: int(r.up), p2pBytes: int(r.got) }));
-    const pairs = rows(`SELECT s.from_user AS f, s.to_user AS t, SUM(s.bytes) AS bytes,
-        (SELECT username FROM people WHERE user_id = s.from_user) AS fn, (SELECT username FROM people WHERE user_id = s.to_user) AS tn
-      FROM play_shares s JOIN plays p ON p.id = s.play_id WHERE p.started_at >= @from AND p.started_at < @to
-      GROUP BY s.from_user, s.to_user ORDER BY bytes DESC LIMIT 12`)
-      .map((r) => ({ from: String(r.f), fromName: (r.fn as string | null) ?? null, to: String(r.t),
-        toName: (r.tn as string | null) ?? null, bytes: int(r.bytes) }));
+        watchedS: Math.round(int(r.watched)), bytes: int(r.bytes) }));
     const servers = rows(`SELECT p.guild_id AS g, COUNT(DISTINCT p.id) AS plays, COUNT(DISTINCT v.user_id) AS people,
         COALESCE(SUM(v.watched_s), 0) AS watched
       FROM plays p LEFT JOIN play_viewers v ON v.play_id = p.id WHERE p.started_at >= @from AND p.started_at < @to
@@ -2260,7 +2179,7 @@ export class Recorder {
       .map((r) => ({ day: int(r.d) * size, outcome: String(r.outcome), requests: int(r.n) }));
 
     return { engagement, days, lastHours, bucket, zone: zone.zone, from, to, totals, daily, hours, weekdays, titles,
-      people: topPeople, sharers, pairs, servers, reasons, upload, reasonDays, heat, clients, problems: problemTitles,
+      people: topPeople, servers, reasons, upload, reasonDays, heat, clients, problems: problemTitles,
       processing, processingDays, serverDays, requestDays };
   }
 
@@ -2378,7 +2297,6 @@ export interface GraphDay {
   edgeBytes: number;
   edgeHitBytes: number;
   botBytes: number;
-  p2pBytes: number;
   stalls: number;
   stalledMs: number;
   errors: number;
@@ -2394,7 +2312,7 @@ export interface GraphDay {
 
 function emptyDay(day: number): GraphDay {
   return { day, plays: 0, playedS: 0, peakViewers: 0, people: 0, watchedS: 0, httpBytes: 0, edgeBytes: 0, edgeHitBytes: 0,
-    botBytes: 0, p2pBytes: 0, stalls: 0, stalledMs: 0, errors: 0, streams: 0, copies: 0, reencodes: 0, requests: 0, launches: 0,
+    botBytes: 0, stalls: 0, stalledMs: 0, errors: 0, streams: 0, copies: 0, reencodes: 0, requests: 0, launches: 0,
     sentBytes: 0, peakKbps: 0 };
 }
 
@@ -2456,10 +2374,7 @@ export interface Graphs {
   hours: Array<{ hour: number; plays: number; playedS: number }>;
   weekdays: Array<{ weekday: number; plays: number; playedS: number }>;
   titles: Array<{ ratingKey: string; title: string | null; plays: number; people: number; watchedS: number }>;
-  people: Array<{ userId: string; username: string | null; plays: number; watchedS: number; bytes: number; p2pBytes: number; upBytes: number }>;
-  /** Who sent other viewers the most, and what went between whom. */
-  sharers: Array<{ userId: string; username: string | null; plays: number; upBytes: number; p2pBytes: number }>;
-  pairs: Array<{ from: string; fromName: string | null; to: string; toName: string | null; bytes: number }>;
+  people: Array<{ userId: string; username: string | null; plays: number; watchedS: number; bytes: number }>;
   servers: Array<{ guildId: string | null; plays: number; people: number; watchedS: number }>;
   reasons: Array<{ reason: string; streams: number }>;
 }
@@ -2492,7 +2407,7 @@ const HOST_NAME = "(SELECT pe.username FROM people pe WHERE pe.user_id = p.host_
 const PEOPLE_SELECT = `
   SELECT pe.user_id, pe.username, pe.first_seen, pe.last_seen,
     COALESCE(v.plays, 0) AS plays, COALESCE(v.watched_s, 0) AS watched_s, COALESCE(v.http, 0) AS http,
-    COALESCE(v.p2p, 0) AS p2p, COALESCE(v.up, 0) AS up, COALESCE(v.edge, 0) AS edge, COALESCE(v.hit, 0) AS hit,
+    COALESCE(v.edge, 0) AS edge, COALESCE(v.hit, 0) AS hit,
     COALESCE(v.stalls, 0) AS stalls, COALESCE(v.stalled_ms, 0) AS stalled_ms, COALESCE(v.errors, 0) AS errors,
     (SELECT COUNT(*) FROM plays p WHERE p.host_user_id = pe.user_id) AS hosted,
     (SELECT COUNT(*) FROM usage u WHERE u.user_id = pe.user_id AND u.kind = 'launch') AS launches,
@@ -2501,7 +2416,7 @@ const PEOPLE_SELECT = `
       ORDER BY lv.last_seen DESC LIMIT 1) AS last_title
   FROM people pe
   LEFT JOIN (SELECT user_id, COUNT(*) AS plays, SUM(watched_s) AS watched_s, SUM(http_bytes) AS http,
-      SUM(p2p_bytes) AS p2p, SUM(up_bytes) AS up, SUM(edge_bytes) AS edge, SUM(edge_hit_bytes) AS hit, SUM(stalls) AS stalls,
+      SUM(edge_bytes) AS edge, SUM(edge_hit_bytes) AS hit, SUM(stalls) AS stalls,
       SUM(stalled_ms) AS stalled_ms, SUM(errors) AS errors
     FROM play_viewers GROUP BY user_id) v ON v.user_id = pe.user_id`;
 
@@ -2529,7 +2444,7 @@ function personOf(r: Record<string, unknown>): PersonSummary {
     requests: Number(r.requests),
     lastTitle: (r.last_title as string | null) ?? null,
     ...viewerData({
-      watchedS: Number(r.watched_s), httpBytes: Number(r.http), p2pBytes: Number(r.p2p), upBytes: Number(r.up ?? 0),
+      watchedS: Number(r.watched_s), httpBytes: Number(r.http),
       edgeBytes: Number(r.edge),
       edgeHitBytes: Number(r.hit), stalls: Number(r.stalls), stalledMs: Number(r.stalled_ms), errors: Number(r.errors),
       dirty: false,
@@ -2556,29 +2471,32 @@ export interface PlaceGuild extends Omit<PlaceChannel, "channelId" | "names"> {
 }
 
 function cacheSums(r: Record<string, number>) {
-  const http = Number(r.http), edge = Number(r.edge), hit = Number(r.hit), p2p = Number(r.p2p);
+  const http = Number(r.http), edge = Number(r.edge), hit = Number(r.hit);
   return {
     plays: r.plays === undefined ? undefined : Number(r.plays),
     httpBytes: http,
     edgeBytes: edge,
     edgeHitBytes: hit,
-    p2pBytes: p2p,
     botBytes: Math.max(0, http - hit),
     /** Of what Discord's proxy answered with a cache status, the share its cache had. */
     hitShare: edge > 0 ? hit / edge : null,
   };
 }
 
-function viewerData(v: Omit<ViewerTotals, "joinedAt" | "streamAt">): ViewerData {
+/**
+ * A viewer's totals for the dashboard. `p2pBytes` and `upBytes` are a play's
+ * from before December 2026, when players still shared video between them:
+ * kept for the history, given only where there were any.
+ */
+function viewerData(v: Omit<ViewerTotals, "joinedAt" | "streamAt"> & { p2pBytes?: number; upBytes?: number }): ViewerData {
   return {
     watchedS: Math.round(v.watchedS),
     httpBytes: Math.round(v.httpBytes),
-    p2pBytes: Math.round(v.p2pBytes),
-    upBytes: Math.round(v.upBytes),
+    ...(v.p2pBytes ? { p2pBytes: Math.round(v.p2pBytes) } : {}),
+    ...(v.upBytes ? { upBytes: Math.round(v.upBytes) } : {}),
     edgeBytes: Math.round(v.edgeBytes),
     edgeHitBytes: Math.round(v.edgeHitBytes),
-    // Everything not from peers came over HTTP; what Discord's cache didn't
-    // answer of it, the bot sent.
+    // What Discord's cache didn't answer, the bot sent.
     botBytes: Math.round(Math.max(0, v.httpBytes - v.edgeHitBytes)),
     stalls: v.stalls,
     stalledMs: Math.round(v.stalledMs),
@@ -2653,14 +2571,6 @@ export function engagementOf(p: { endedAt: number | null; endCause: string | nul
         : progress >= SAMPLED_AT ? "sampled"
           : "abandoned";
   return { progress, engagement };
-}
-
-/** A play's shares as a list, most first. */
-function sharesOf(m: Map<string, number>): Array<{ from: string; to: string; bytes: number }> {
-  return [...m].map(([pair, bytes]) => {
-    const [from, to] = pair.split("|");
-    return { from, to, bytes: Math.round(bytes) };
-  }).filter((s) => s.bytes > 0).sort((a, b) => b.bytes - a.bytes);
 }
 
 /** Where in the title, over time: [at, position in seconds, 1 if playing]. */

@@ -534,30 +534,68 @@ a.fact, .fact a { color: var(--accent); }
   display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
   background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 600;
 }
-.history-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
-.history-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
-.history-filters select, .history-filters input {
-  height: 34px; min-width: 150px; max-width: 240px; padding: 0 10px; font-size: 13.5px; color: var(--text); border-radius: 8px;
+/* The filters: a pill each, its name and then its choice, all the same height and the same distance apart.
+   The browser's own list opens from anywhere on a pill; one that is set takes the accent and a cross to clear it. */
+.history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.filter-pill {
+  position: relative; display: inline-flex; align-items: center; height: 32px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 13px;
+  transition: border-color .12s, background-color .12s;
 }
-.history-filters label.set select, .history-filters label.set input { border-color: var(--accent); }
-.filters-reset { height: 34px; }
+.filter-pill:hover { border-color: color-mix(in oklab, var(--text) 22%, var(--border)); }
+.filter-pill:has(select:focus-visible), .filter-pill:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.filter-pill > label { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px 0 12px; cursor: pointer; white-space: nowrap; min-width: 0; }
+.filter-name { color: var(--muted); }
+.filter-value { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.filter-caret { display: inline-grid; color: var(--muted); transform: rotate(90deg); }
+.filter-pill select {
+  position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit;
+  opacity: 0; cursor: pointer; appearance: none;
+}
+.filter-pill select:focus { outline: none; }
+.filter-pill.set { border-color: color-mix(in oklab, var(--accent) 55%, var(--border)); background: color-mix(in oklab, var(--accent) 13%, var(--surface-2)); }
+.filter-pill.set:hover { border-color: var(--accent); }
+.filter-pill.set .filter-value { color: var(--accent); }
+.filter-pill.set > label { padding-right: 6px; }
+.filter-clear {
+  display: grid; place-items: center; width: 22px; height: 22px; margin-right: 5px; padding: 0; border-radius: 5px;
+  background: transparent; color: var(--muted);
+}
+.filter-clear:hover { background: color-mix(in oklab, var(--accent) 24%, transparent); color: var(--text); }
+/* Between two dates: the two fields inside one pill. */
+.filter-dates > label { padding: 0 4px 0 12px; }
+.filter-dates > label + label { padding-left: 4px; }
+.filter-dates input {
+  height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--accent);
+  font-size: 13px; font-weight: 600;
+}
+.filter-dates input:focus { outline: none; }
+.filters-reset { height: 32px; padding: 0 4px; font-size: 13px; }
 
 .content.wide { max-width: 1960px; }
 .plays { list-style: none; margin: 14px 0 0; padding: 0; container-type: inline-size; transition: opacity .15s; }
 .plays.updating { opacity: .6; }
 .play-row {
-  display: grid; align-items: center; gap: 20px; padding: 12px 12px; border-top: 1px solid var(--border); color: var(--text);
+  display: grid; align-items: center; column-gap: 24px; padding: 12px; border-top: 1px solid var(--border); color: var(--text);
   border-radius: 8px;
-  /* Date, poster, title, viewers, played, progress, stream, data, how it went, chevron; the phone's last line takes no column until a phone shows it. */
-  grid-template-columns: 92px auto minmax(220px, 2.4fr) minmax(120px, 1fr) 80px minmax(160px, 1.1fr) minmax(130px, .9fr) minmax(120px, .9fr) minmax(150px, 1.1fr) 16px;
+  /* Started, poster, title, viewers, played, progress, stream, data, buffering, chevron. Every column but the
+     title's is as wide as what it holds, so they stand the same distance apart at any width and the title takes
+     the rest; the phone's last line takes no column until a phone shows it. */
+  grid-template-columns: 76px 44px minmax(260px, 1fr) 120px 76px 160px 150px 112px 168px 16px;
 }
+/* The columns' names, on the same grid, a rule under them. */
+.plays-head .play-row { padding-top: 0; padding-bottom: 10px; border-top: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.plays-head .play-row > * { font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.plays-head .play-row:hover { background: none; }
+.plays-head .head-title { grid-column: span 2; }
+.plays-head + li .play-row { border-top-color: transparent; }
 .play-meta, .play-foot { display: none; }
 .play-meta { flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
 .play-meta .icon { flex: none; }
 .play-foot { align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0; font-size: 12.5px; }
 .play-foot .progress { flex: 1 1 140px; max-width: 220px; }
 .play-foot .progress-track { max-width: none; }
-.play-date { display: flex; flex-direction: column; gap: 2px; font-size: 13px; white-space: nowrap; }
+.play-date { display: flex; flex-direction: column; gap: 3px; font-size: 13px; white-space: nowrap; }
 .badges { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .kpi .progress { margin-top: 6px; }
 .badge.engagement { flex: none; padding: 1px 8px; font-size: 11.5px; }
@@ -568,7 +606,7 @@ a.fact, .fact a { color: var(--accent); }
 .progress-pct { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 3ch; }
 .play-row:hover { background: var(--surface-2); text-decoration: none; }
 .plays li:first-child .play-row { border-top-color: transparent; }
-.plays li:hover + li .play-row { border-top-color: transparent; }
+.plays li:not(.plays-head):hover + li .play-row { border-top-color: transparent; }
 .play-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .play-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .play-sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -600,26 +638,29 @@ a.fact, .fact a { color: var(--accent); }
 .crumbs a { display: inline-flex; align-items: center; gap: 4px; }
 .table th { text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
 
-/* Columns give way by the list's own width: the data first, then the stream's kind, then the time played;
-   below 860 the date, viewers and time played move under the title, and below 640 it is the phone's card. */
-@container (max-width: 1320px) {
-  .play-row { grid-template-columns: 92px auto minmax(200px, 2.4fr) minmax(120px, 1fr) 80px minmax(150px, 1.1fr) minmax(130px, .9fr) minmax(140px, 1.1fr) 16px; }
+/* Columns give way by the list's own width, all the same distance apart at each width: the data first, then
+   the stream's kind, then the time played; below 970 the date, viewers and time played move under the title,
+   and below 740 it is the phone's card. */
+@container (max-width: 1430px) {
+  .play-row { grid-template-columns: 76px 44px minmax(260px, 1fr) 120px 76px 160px 150px 168px 16px; }
   .play-row > .data-col { display: none; }
 }
-@container (max-width: 1120px) {
-  .play-row { grid-template-columns: 88px auto minmax(180px, 2.4fr) minmax(110px, 1fr) 76px minmax(140px, 1.1fr) minmax(140px, 1.1fr) 16px; gap: 16px; }
+@container (max-width: 1290px) {
+  .play-row { grid-template-columns: 76px 44px minmax(240px, 1fr) 120px 76px 160px 168px 16px; column-gap: 20px; }
   .play-row > .stream-col { display: none; }
 }
-@container (max-width: 980px) {
-  .play-row { grid-template-columns: 84px auto minmax(180px, 2.4fr) minmax(110px, 1fr) minmax(140px, 1.1fr) minmax(130px, 1.1fr) 16px; }
+@container (max-width: 1070px) {
+  .play-row { grid-template-columns: 76px 44px minmax(240px, 1fr) 120px 160px 168px 16px; }
   .play-row > .played-col { display: none; }
 }
-@container (max-width: 860px) {
-  .play-row { grid-template-columns: auto minmax(180px, 2.4fr) minmax(140px, 1.1fr) minmax(130px, 1fr) 16px; gap: 14px; }
+@container (max-width: 970px) {
+  .play-row { grid-template-columns: 44px minmax(240px, 1fr) 160px 168px 16px; }
   .play-row > .play-date, .play-row > .viewers-col { display: none; }
   .play-meta { display: flex; }
 }
-@container (max-width: 640px) {
+@container (max-width: 740px) {
+  .plays-head { display: none; }
+  .plays-head + li .play-row { border-top-color: transparent; }
   /* A card: the poster beside the title, when, who and where, then how far it got and how it went on one line. */
   .play-row { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 6px; align-items: start; }
   .play-row > .poster { grid-row: 1 / span 3; }
@@ -661,9 +702,7 @@ a.fact, .fact a { color: var(--accent); }
   /* On a phone the filters fold away behind a button, two to a line when open. */
   .filters-toggle { display: inline-flex; }
   .history-filters { display: none; }
-  .history-filters.open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .history-filters select, .history-filters input { min-width: 0; max-width: none; width: 100%; }
-  .filters-reset { grid-column: 1 / -1; justify-self: start; }
+  .history-filters.open { display: flex; }
   .event-head { grid-template-columns: 10px 62px 1fr; }
   .event-pos { display: none; }
   .event-detail { padding-left: 32px; }

@@ -6,9 +6,9 @@ export type Notes = Record<string, string | number>;
 export interface ViewerData {
   watchedS: number;
   httpBytes: number;
-  p2pBytes: number;
-  /** What their player sent other viewers' players. */
-  upBytes: number;
+  /** From other viewers' players, and what theirs sent them: a play from before December 2026 only, when players still shared video. */
+  p2pBytes?: number;
+  upBytes?: number;
   edgeBytes: number;
   edgeHitBytes: number;
   botBytes: number;
@@ -113,26 +113,17 @@ export interface Room {
   playId?: number | null;
   /** Names of people it mentions who have left it. */
   names?: Record<string, string>;
-  /** Delivery over the last minutes: [time, server, Discord cache, peers], bits a second. */
-  flow?: { stepS: number; windowS: number; points: Array<[number, number, number, number]> } | null;
-  /** What each viewer's player has sent another's in its session, most first. */
-  shares?: Share[];
+  /** Delivery over the last minutes: [time, server, Discord cache], bits a second. */
+  flow?: { stepS: number; windowS: number; points: Array<[number, number, number]> } | null;
 }
 
-/** What one viewer's player sent another's, by user id. */
+/** What one viewer's player sent another's, by user id: a play from before December 2026. */
 export interface Share {
   from: string;
   to: string;
   bytes: number;
 }
 
-/** One person's sharing with another, on a person's page. */
-export interface SharePartner {
-  userId: string;
-  username: string | null;
-  bytes: number;
-  plays: number;
-}
 
 /** A title's poster and running time (admin/titles.ts). */
 export interface TitleInfo {
@@ -265,9 +256,9 @@ export interface PlayDetail {
   track?: TrackPoint[];
   /** What of the title each viewer watched: [from, to] in seconds of it, by user id. */
   watched?: Record<string, Array<[number, number]>>;
-  /** What each viewer's player sent another's, most first. */
+  /** What each viewer's player sent another's, most first: a play from before December 2026. */
   shares?: Share[];
-  /** What its players had, minute by minute: [minute's start, server, Discord's cache, other viewers] bytes. */
+  /** What its players had, minute by minute: [minute's start, server, Discord's cache, other viewers (an old play's)] bytes. */
   flow?: Array<[number, number, number, number]>;
   /** Each viewer's own position over the session, by user id. */
   positions?: Record<string, TrackPoint[]>;
@@ -358,9 +349,6 @@ export interface PersonDetail {
   plays: PersonPlay[];
   requests: TitleRequest[];
   places: PersonPlace[];
-  /** Whom their player sent the most, and whose sent theirs the most. */
-  sentTo?: SharePartner[];
-  gotFrom?: SharePartner[];
   /** Every client they were seen on, latest first, with what its player plays. */
   clients?: Array<{ device: string; caps: string[] | null; av1Encode: boolean; first: number; last: number; sessions: number }>;
   /** Seconds as host, co-host and viewer, in all their sessions. */
@@ -422,7 +410,6 @@ export interface CacheSums {
   httpBytes: number;
   edgeBytes: number;
   edgeHitBytes: number;
-  p2pBytes: number;
   botBytes: number;
   hitShare: number | null;
 }
@@ -452,7 +439,6 @@ export interface GraphDay {
   edgeBytes: number;
   edgeHitBytes: number;
   botBytes: number;
-  p2pBytes: number;
   stalls: number;
   stalledMs: number;
   errors: number;
@@ -502,10 +488,7 @@ export interface Graphs {
   hours: Array<{ hour: number; plays: number; playedS: number }>;
   weekdays: Array<{ weekday: number; plays: number; playedS: number }>;
   titles: Array<{ ratingKey: string; title: string | null; plays: number; people: number; watchedS: number }>;
-  people: Array<{ userId: string; username: string | null; plays: number; watchedS: number; bytes: number; p2pBytes?: number; upBytes?: number }>;
-  /** Who sent other viewers the most, and between whom the most went. */
-  sharers?: Array<{ userId: string; username: string | null; plays: number; upBytes: number; p2pBytes: number }>;
-  pairs?: Array<{ from: string; fromName: string | null; to: string; toName: string | null; bytes: number }>;
+  people: Array<{ userId: string; username: string | null; plays: number; watchedS: number; bytes: number }>;
   servers: Array<{ guildId: string | null; plays: number; people: number; watchedS: number }>;
   reasons: Array<{ reason: string; streams: number }>;
   reasonDays?: Array<{ day: number; reason: string; streams: number }>;

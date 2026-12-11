@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import Hls from "hls.js";
-import { HlsJsP2PEngine } from "p2p-media-loader-hlsjs";
 import { Controls, PlayerTopBar, type ControlsHandle } from "./Controls";
 import { StatsOverlay } from "./StatsOverlay";
-import type { P2PStats } from "./StatsOverlay";
 import { TrackSwitcher } from "./TrackSwitcher";
 import { QueuePanel } from "./QueuePanel";
 import { NextUpButton } from "./NextUpButton";
@@ -52,7 +50,7 @@ import { MAX_START_BACK_S, READY_AHEAD_S, READY_TOLERANCE_S, enoughToStart, land
 import { pausesAtOnce } from "../lib/pressIntent";
 import { dropParkedPreview } from "../lib/previewKeep";
 import { LOOK_AHEAD_S, RECENT_STOPS_MS, comingInBytesPerS, readiness, type Readiness } from "../lib/readyCushion";
-import { bufferedRanges, coveredAheadS, forgetEvicted, heldRanges, JOIN_TOLERANCE_S, type HeldSegment } from "../lib/bufferAhead";
+import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldSegment } from "../lib/bufferAhead";
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
@@ -61,11 +59,8 @@ import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../l
 import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
 import { keepStats, stopKeepingSegments } from "../lib/segmentKeep";
 import { fragLoadFailure, freshUrl, mayEndAtBreak, waitsToPlay } from "../lib/segmentRetry";
-import { installTakeFromPeer } from "../lib/takeFromPeer";
-import { peerIdPrefix, playerKeyOf } from "../lib/peerSpeeds";
+import { SegmentLoader, type ListedFragment } from "../lib/segmentLoader";
 import { notePlayCause, noteSeekCause, type PlayCause } from "../lib/commandCause";
-import { connectionsSeen, watchPeerConnections } from "../lib/peerConnections";
-import { RTC_CONFIG, joinSideSwarm, sideShare, trackerAnnounce } from "../lib/sideShare";
 import { axisZoomScale, zoomKey } from "../lib/videoZoom";
 import { useVideoZoom } from "../lib/useVideoZoom";
 import { useMediaQuery, PHONE_QUERY } from "../lib/useMediaQuery";
@@ -451,7 +446,7 @@ const LOADING_SCREEN_AFTER_MS = 500;
  *  moment; past this it lands as though nothing were held. */
 const CACHE_LOOK_MS = 300;
 /**
- * The P2P engine's memory, MiB: what has been downloaded, ahead of the
+ * The segment loader's memory, MiB (lib/segmentLoader): what has been downloaded, ahead of the
  * playhead and behind it, kept here as well as in the browser's own buffer,
  * which Chrome holds to about 150 MB of video whatever a page asks. Anything
  * in here goes into that buffer in milliseconds, so this is what a skip or a
@@ -459,7 +454,7 @@ const CACHE_LOOK_MS = 300;
  *
  * Discord's desktop window dies around 3 GB, so 2 GB leaves about a gigabyte
  * for everything else — the browser's buffer, the page, the artwork. A phone
- * has less to give, and keeps 1 GB, as the engine itself would there. At 10
+ * has less to give, and keeps 1 GB. At 10
  * Mbps 2 GB is about 25 minutes of film; at 25 Mbps about 10.
  */
 const ENGINE_MEMORY_MIB = /Android|iPhone|iPad|iPod/i.test(typeof navigator === "undefined" ? "" : navigator.userAgent) ? 1024 : 2048;
@@ -470,18 +465,12 @@ const engineMemoryMiB = () => engineMemoryCutMiB ?? (globalThis as { __pdtEngine
 /**
  * The share of the page's memory past which it gives some back: nothing more
  * kept for the page after this one (lib/segmentKeep), and half as much kept
- * by the P2P engine, which lets go of what has been watched first. On 14
+ * by the segment loader, which lets go of what has been watched first. On 14
  * October Troy's page reached 3.85 GB of its 4.29 two hours in, still
- * climbing, 1.5 GB more than the engine may keep — the window is the whole
+ * climbing, 1.5 GB more than the loader may keep — the window is the whole
  * page, and running out takes the film with it.
  */
 const MEMORY_SHORT_SHARE = 0.75;
-
-/** Where the P2P engine keeps segments, for its size: not part of its API. */
-type EngineStorage = { currentStorageUsage?: number; segmentMemoryStorageLimit?: number; cache?: Map<unknown, unknown> };
-function engineStorageOf(hls: Hls | null): EngineStorage | undefined {
-  return (hls as unknown as { p2pEngine?: { core?: { segmentStorage?: EngineStorage } } } | null)?.p2pEngine?.core?.segmentStorage;
-}
 
 // Don't bother flushing slivers — avoids issuing a remove on every tick for a
 // second or two of overshoot.
@@ -496,7 +485,7 @@ const BUFFER_TRIM_SLACK_S = 10;
  * It was 15 MB, which kept eight seconds of Spider-Man: Far from Home, and in
  * practice three to six once the buffer filled — so every press of the back
  * key loaded again, and the room waited for it. Ahead gives the room up: the
- * P2P engine keeps fetching its own 150 seconds ahead into memory whatever
+ * segment loader keeps fetching its own 150 seconds ahead into memory whatever
  * the browser's buffer holds (lib/bufferAhead).
  */
 const MSE_BACK_BUDGET_BYTES = 60_000_000;
@@ -977,12 +966,6 @@ interface PlayerProps {
    *  tile in a call's grid (useDiscord). The picture is copied onto a canvas
    *  then, as in this player's PiP — see the <video>. */
   smallInDiscord?: boolean;
-  /**
-   * Whether the players share segments with each other (P2P), as they always
-   * do in the app. Off only in the DOM fixtures under test/, whose streams
-   * reach plain hls.js over XHR from a server of their own.
-   */
-  peerToPeer?: boolean;
 }
 
 const PIP_DEFAULT_ASPECT = 16 / 9;
@@ -1048,7 +1031,7 @@ function defaultPipDock(): PipDock {
  */
 const PIP_MIN_WATCHED_SHARE = 0.25;
 
-export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, onSharePresenceDetails, subtitles, resumePosition, mediaIndex, audioStreamId, subtitleStreamId, onBack, onFinished, onInvite, syncState, syncActions, onPlayNext, presentation = "full", onMinimize, onRestore, smallInDiscord = false, peerToPeer = true }: PlayerProps) {
+export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, onSharePresenceDetails, subtitles, resumePosition, mediaIndex, audioStreamId, subtitleStreamId, onBack, onFinished, onInvite, syncState, syncActions, onPlayNext, presentation = "full", onMinimize, onRestore, smallInDiscord = false }: PlayerProps) {
   const isPip = presentation === "pip";
   /** isPip, for the health sample's timer. */
   const isPipRef = useRef(isPip);
@@ -1059,9 +1042,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sessionIdRef = useRef<string | null>(null);
-  /** Who this is, for its peer ids (lib/peerSpeeds) — read when a stream starts, which it doesn't restart. */
-  const selfUserIdRef = useRef(selfUserId);
-  selfUserIdRef.current = selfUserId;
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [buffering, setBuffering] = useState(true);
@@ -1558,14 +1538,15 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       video.removeEventListener("ended", update);
     };
   }, [item.ratingKey]);
-  // Cumulative P2P delivery counters, filled from the p2p-media-loader engine
-  // events below and read by the StatsOverlay each poll.
-  const p2pStatsRef = useRef<P2PStats>({ p2pBytes: 0, httpBytes: 0, uploadBytes: 0, uploadTo: new Map(), peers: new Set() });
-  // Rolling record of the p2p-media-loader engine's fragment-loader activity,
-  // filled from its onSegment* events below. A silent mid-video stall parks the
-  // buffer with no error thrown, and the health sample alone can't say whether
-  // the engine stopped fetching segments or hls.js stopped appending them. This
-  // captures the last thing the engine actually did so the stall watchdog can
+  /** Bytes of video received on this stream, for the health log. */
+  const receivedRef = useRef(0);
+  /** The stream's segment loader (lib/segmentLoader), for the health log. */
+  const segmentLoaderRef = useRef<SegmentLoader | null>(null);
+  // Rolling record of the segment loader's activity, filled from its
+  // onSegment* events below. A silent mid-video stall parks the buffer with
+  // no error thrown, and the health sample alone can't say whether the loader
+  // stopped fetching segments or hls.js stopped appending them. This captures
+  // the last thing the loader actually did so the stall watchdog can
   // attribute the freeze to one side or the other.
   const engineLoaderRef = useRef({
     lastStartSeg: -1, lastLoadedSeg: -1, lastErrorSeg: -1,
@@ -1581,17 +1562,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    *  when the stream they are for started. */
   const downloadSamplesRef = useRef<Array<[number, number]>>([]);
   const downloadSinceRef = useRef(0);
-  /** The segments the engine is fetching, by URL, as [start, end] in film
+  /** The segments the loader is fetching, by URL, as [start, end] in film
    *  time — see the in-place seek's watchdog. */
   const inFlightRef = useRef(new Map<string, [number, number]>());
   /**
    * How fast each of a stream's first segments came, bits a second by URL,
-   * timed from when the engine asked for it — what the "segment in" log
+   * timed from when the loader asked for it — what the "segment in" log
    * says, and what a copy's start goes by (see the keyframe start).
    */
   const firstSegmentSpeedRef = useRef(new Map<string, number>());
-  /** The last segment in: how big, how long from the engine asking for it,
-   *  and from where — for Stats for nerds. */
+  /** The last segment in: how big, how long from the loader asking for it,
+   *  and whether it was in the browser's cache — for Stats for nerds. */
   const lastSegmentRef = useRef<LastSegment | null>(null);
   /**
    * How long the last segment to come over the connection took, and how fast
@@ -1619,8 +1600,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   /**
    * What has come in, and for how long anything was coming in at all — the
    * speed of the connection while it is in use, which Stats for nerds plots.
-   * hls.js's own estimate is the P2P engine's guess, handed over with every
-   * segment, and read 5 Mbps through whole evenings of stalls; and what
+   * hls.js's own estimate is a guess, worked out from what it was handed, and
+   * read 5 Mbps through whole evenings of stalls; and what
    * arrives in a window drops to nothing whenever the buffer is full.
    */
   const downloadMeterRef = useRef({ bytes: 0, activeMs: 0, inFlight: 0, activeSince: 0 });
@@ -1656,14 +1637,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const manifestParsedAtRef = useRef(0);
   const pictureShownRef = useRef(false);
   /**
-   * The segments the P2P engine holds, by URL, as [start, end] in film time:
+   * The segments the loader holds, by URL, as [start, end] in film time:
    * everything it has fetched, which it keeps until the playhead has passed
    * it, whatever the browser's own buffer can take. See downloadedAheadS.
    */
   const engineHeldRef = useRef(new Map<string, HeldSegment>());
   /**
    * Whether the picture at `t` is held here: in the browser's buffer, or in
-   * the engine's memory, which hands it over the moment it is asked — a
+   * the loader's memory, which hands it over the moment it is asked — a
    * rewind past what the browser kept plays from there in a moment, without
    * loading anything (lib/bufferAhead).
    */
@@ -2845,8 +2826,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const [followSessionId, setFollowSessionId] = useState<string | null>(
     isHost ? null : roomSessionId,
   );
-  /** The connection watcher's blind spot has been reported — see onPeerConnect. */
-  const peerWatchReportedRef = useRef(false);
   /**
    * A switch heard before its stream was up — the new tracks first, the
    * stream a moment later, once whoever drives it has it running — and so
@@ -4135,18 +4114,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     return () => window.clearInterval(id);
   }, []);
 
-  // Picture subtitles, styled subtitles' fonts and previews from
-  // the other players on this title when they have them, as the film's
-  // segments are (lib/sideShare).
-  useEffect(() => {
-    if (!peerToPeer) return;
-    return joinSideSwarm(item.ratingKey, { announce: [trackerAnnounce(getSessionToken())], rtcConfig: RTC_CONFIG });
-  }, [peerToPeer, item.ratingKey]);
-  // Alone in the room: what can wait isn't held for other players.
-  const othersInRoom = (syncState?.participants ?? []).filter((p) => p.userId !== selfUserId).length;
-  useEffect(() => {
-    sideShare.setRoomOthers(othersInRoom);
-  }, [othersInRoom]);
 
   // Where Plex counts a title with no credits marker as watched, as a share of
   // its runtime. Only read when the host presses Back, so nothing waits on it;
@@ -4441,7 +4408,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // What is really arriving, over the last three minutes of this stream
       // (lib/bufferingOffer, connectionKbps) — measured every second, which
       // keeps the samples to those minutes. hls.js's own estimate times
-      // fragments the P2P engine hands over from memory, and read 5000 kbps —
+      // fragments the segment loader hands over from memory, and read 5000 kbps —
       // its default — through whole evenings of stalls.
       const measuredKbps = connectionKbps(downloadSamplesRef.current, now, downloadSinceRef.current) ?? 0;
       // Up, and no longer needed: the buffer has caught up. Checked whatever the
@@ -4742,7 +4709,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // good transcode and rebuffered for five seconds over a value it no longer
     // reads. subtitlesOnRef carries the real answer, and a genuine track change
     // rebuilds through the stream assignment.
-    const deps = { ratingKey: item.ratingKey, followSessionId, retryKey, peerToPeer };
+    const deps = { ratingKey: item.ratingKey, followSessionId, retryKey };
     const prev = hlsDepsRef.current;
     const changed = prev
       ? (Object.keys(deps) as Array<keyof typeof deps>).filter((k) => deps[k] !== prev[k])
@@ -4773,7 +4740,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const shownBeforeS = videoRef.current && videoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
       ? videoRef.current.currentTime : lastGoodPositionRef.current;
     destroyLocal();
-    // Stats for nerds' Discord cache row is this stream's, as its Peers table is.
+    // Stats for nerds' Discord cache row is this stream's.
     resetEdgeTotals();
 
     // A stream's current driver normally decides who creates a session. A new
@@ -4964,7 +4931,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       offsetS: startOffset,
       lastGoodPosS: lastGoodPositionRef.current,
       subtitles: subtitlesOnRef.current,
-      ...(peerToPeer ? {} : { p2p: false }),
       roomPosS: syncStateRef.current?.position ?? "none",
     });
     // A new stream: the loading screen starts over from "Starting the stream".
@@ -5126,8 +5092,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         if (keptForScreen && startOffset > 0) hlsConfig.startPosition = startOffset;
 
         let hls: Hls;
-        /** This stream's P2P engine, in P2P mode. */
-        let p2pEngine: HlsJsP2PEngine | null = null;
         // Downloads from the bot at once — see simultaneousHttpDownloads.
         let inParts = false;
         /** There is picture enough at the playhead to start on. */
@@ -5136,9 +5100,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const applyHttpSlots = () => {
           // Easing off the bot for another player short of picture: one.
           const slots = easingOffRef.current ? 1 : !inParts ? 3 : startCovered ? 2 : 1;
-          if (!mounted || !p2pEngine || slots === httpSlots) return;
+          if (!mounted || slots === httpSlots) return;
           httpSlots = slots;
-          p2pEngine.applyDynamicConfig({ core: { simultaneousHttpDownloads: slots } });
+          if (segmentLoaderRef.current) segmentLoaderRef.current.slots = slots;
         };
         applyDownloadsRef.current = applyHttpSlots;
         /** Seconds held from `t` without a gap: the browser's buffer and the engine's memory. */
@@ -5194,425 +5158,228 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
          *  LEVEL_LOADED. */
         let skipLandingAt: number | null = null;
 
-        if (peerToPeer) {
-          // Peers share segments via WebRTC. Copied segments come
-          // in parts (lib/segmentParts), and the one the picture waits on is
-          // taken from another player when our own download of it crawls
-          // (p2pCorePatch.ts, lib/takeFromPeer).
-          installSegmentParts();
-          // Whether this player reaches the others, and why not — see lib/peerConnections.
-          watchPeerConnections();
-          installTakeFromPeer((took) => logEvent("P2P", took.started
-            ? "taking the segment the picture waits on from another player, our own download of it is crawling"
-            : "no other player could send the segment the picture waits on after all, back to the bot", {
-            seg: took.segment,
-            gotMB: (took.received / 1e6).toFixed(2),
-            ofMB: took.total === undefined ? "?" : (took.total / 1e6).toFixed(2),
-            afterS: (took.ms / 1000).toFixed(1),
-            peerMbps: took.peerBitsPerS > 0 ? (took.peerBitsPerS / 1e6).toFixed(1) : "unmeasured",
-            ...(took.remembered ? { measured: "in an earlier stream" } : {}),
-          }));
-          const HlsWithP2P = HlsJsP2PEngine.injectMixin(Hls);
-          hls = new HlsWithP2P({
-            ...hlsConfig,
-            p2p: {
-              core: {
-                swarmId: `pdt-${sessionId}`,
-                announceTrackers: [trackerAnnounce(token)],
-                // Who this player is, for the others to know it again in the
-                // next stream, and after a pop-out (lib/peerSpeeds).
-                trackerClientVersionPrefix: peerIdPrefix(selfUserIdRef.current),
-                // The engine keeps every segment it downloads so it can serve
-                // peers, and left to itself it will hold 4 GiB before evicting
-                // anything: its desktop default. Worse, for VOD it only evicts
-                // *at* the limit — `if (!isMemoryLimitReached && !isLiveStream)
-                // return;` — so there is no steady-state trimming to save us on
-                // the way up. Discord runs this in an Electron renderer that
-                // dies around 3 GB, so the tab was always going to lose that
-                // race: ~45 minutes in, "RangeError: Array buffer allocation
-                // failed", fatal hls.js error, transcode restart. Bounding the
-                // media element's own buffer didn't touch this, because this
-                // cache is separate from the SourceBuffer.
-                //
-                // ENGINE_MEMORY_MIB clears the 150s high-demand window at the
-                // 40 Mbps a copied Blu-ray can run to (~750 MB) — segments ahead
-                // of the playhead are never evicted, so the limit has to clear
-                // that or eviction runs on every append for nothing — and the
-                // rest is what has been watched, kept for going back to. It was
-                // 1 GiB, and before that 512 MiB, sized for re-encodes that
-                // peaked at 20 Mbps.
-                segmentMemoryStorageLimit: engineMemoryMiB(),
-                // This engine owns the fragment loader, so hls.js's buffer targets
-                // are only advisory. With no peers connected, high-demand is the
-                // *only* thing that triggers an HTTP fetch: p2p-downloadable is
-                // gated on a peer already holding the segment, and http-downloadable
-                // is read solely by loadRandomThroughHttp, which early-returns when
-                // there are no peers. So this window decides how far ahead a solo
-                // viewer buffers — at the old 15s it capped the buffer at 15s no
-                // matter what hls.js was configured for.
-                //
-                // It must be STRICTLY GREATER than maxBufferLength (120), not equal.
-                // hls.js requests fragments to fill up to maxBufferLength; the engine
-                // fetches a requested fragment only if it falls inside high-demand
-                // (no peers ⇒ no other path). When the two are equal, the fragment
-                // that would top the buffer off sits exactly at the window edge, and
-                // because hls.js measures its buffer and the engine measures its
-                // window from currentTime sampled a beat apart, that fragment lands
-                // just outside high-demand often enough to matter. The engine then
-                // neither HTTP-fetches nor P2P-fetches it, the request hangs, hls.js
-                // waits on a fragment that never arrives, and the buffer drains to a
-                // hard stall with no error thrown — permanent "Loading…" mid-video,
-                // all clients stuck at the same segment. 150 keeps every fragment
-                // hls.js can ask for (≤120s ahead) comfortably inside the window with
-                // a 30s / 10-segment margin, and matches the server's 150s prefetch
-                // lead (segment-prefetch LEAD_SEGMENTS×3s). The effective buffer is
-                // still 120s — maxBufferLength binds the append; high-demand only
-                // guarantees the next fragment is already fetched.
-                //
-                // Inside this window the engine fetches from the bot whenever it
-                // has a download free, and from another player only when it
-                // hasn't — so other players add speed and never take it away.
-                // Players that took segments from each other instead, to share
-                // more, filled their buffers only as fast as the slowest link
-                // between them, which is the opposite of what a buffer is for.
-                highDemandTimeWindow: 150,
-                p2pDownloadTimeWindow: 150,
-                // Was 6, i.e. inverted below high-demand (library default is 3000).
-                // Only consulted when peers exist, but it must not be the smaller of
-                // the two or it makes no sense — keep it ≥ high-demand.
-                httpDownloadTimeWindow: 150,
-                simultaneousP2PDownloads: 3,
-                // Three at once. A single download from the bot, through
-                // Discord's proxy, runs anywhere from ~7 to ~25 Mbps, and the
-                // total grows with how many run together; two held a 30 Mbps
-                // copy to filling its buffer barely faster than it played, and
-                // sometimes slower. The next segment due is always first in
-                // line: the engine takes a download from the furthest-ahead
-                // one to start it.
-                //
-                // For a copied stream, whose segments each come in up to four
-                // parts (lib/segmentParts): one until there is picture enough
-                // to start on, then two — set when its playlist loads. A
-                // copy's first segment is a whole keyframe interval, 7 to 36
-                // MB, and it is the one the picture waits on: sharing the
-                // connection with the segments after it, it came in last, and
-                // the stream started with 20s buffered, having waited for all
-                // of it. Often the start needs the second as well, and that
-                // one shared too: Avatar's second segment, 8 MB, took nine
-                // seconds beside the two after it while its first, 21 MB on
-                // its own, had taken five. Alone, a segment comes in all its
-                // parts at once — as many downloads as two beside each other.
-                simultaneousHttpDownloads: 3,
-                // How long a download from the bot may go without a byte before
-                // the engine calls it off and asks again. Its default, 3s, is
-                // shorter than Plex can take over the first bytes of a segment
-                // it is still making — and asking again only starts that same
-                // wait over, three times, before giving up on it. A request
-                // that has really died is still caught, after this.
-                httpNotReceivingBytesTimeoutMs: 15_000,
-                rtcConfig: RTC_CONFIG,
-                httpRequestSetup: async (url, _byteRange, signal, requestByteRange) => {
-                  const headers: Record<string, string> = {};
-                  if (token) headers["Authorization"] = `Bearer ${token}`;
-                  // One that failed before, past the caches: see failedSegs.
-                  const failed = failedSegs.get(url) ?? 0;
-                  const asked = failed ? freshUrl(url, failed) : url;
-                  const init: RequestInit = failed ? { headers, signal, cache: "reload" } : { headers, signal };
-                  if (requestByteRange) {
-                    // The rest of a segment begun elsewhere, in one piece.
-                    const end = requestByteRange.end != null ? requestByteRange.end : "";
-                    headers["Range"] = `bytes=${requestByteRange.start}-${end}`;
-                    return new Request(asked, init);
-                  }
-                  // A copied segment, whose size its URL carries, comes in
-                  // parts — always the same ones, for a page after this one
-                  // to find in the browser's cache (lib/segmentParts) — as
-                  // many of them at once as partsAtOnce says. Any whole
-                  // segment comes from what this page or the one before kept,
-                  // if it is there, and is kept (lib/segmentKeep).
-                  const request = keepLater(new Request(asked, init));
-                  const bytes = segmentBytesOf(url);
-                  if (!bytes) return request;
-                  partsAsked.set(url, partsFor(bytes));
-                  return fetchInPartsLater(request, url, bytes, () => partsAtOnce(url));
-                },
-              },
-              onHlsJsCreated: (hls) => {
-                // Reset counters for the new stream/session.
-                const stats = p2pStatsRef.current;
-                stats.p2pBytes = 0;
-                stats.httpBytes = 0;
-                stats.uploadBytes = 0;
-                stats.uploadTo = new Map();
-                stats.peers = new Set();
-
-                const eng = engineLoaderRef.current;
-                hls.p2pEngine.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength, downloadSource }) => {
-                  failedSegs.delete(segmentUrl);
-                  if (downloadSource === "p2p") stats.p2pBytes += bytesLength;
-                  else stats.httpBytes += bytesLength;
-                  eng.lastLoadedSeg = segIndexFromUrl(segmentUrl);
-                  eng.lastEventAt = Date.now();
-                  eng.loaded++;
-                });
-                // onSegmentStart/Error/Abort are the loader's own account of what
-                // it tried, independent of hls.js. If a freeze shows the engine's
-                // lastStartSeg stuck at the buffer edge with no matching load, the
-                // engine stopped fetching (window/peer wedge); if it started and
-                // errored, the fetch itself failed; if it loaded past the edge but
-                // the media buffer didn't grow, the wedge is in hls.js's appending.
-                hls.p2pEngine.addEventListener("onSegmentStart", ({ segment }) => {
-                  eng.lastStartSeg = segment.externalId ?? segIndexFromUrl(segment.url);
-                  eng.lastEventAt = Date.now();
-                  eng.starts++;
-                });
-                hls.p2pEngine.addEventListener("onSegmentError", ({ segment, error, downloadSource }) => {
-                  // A stream already torn down: its engine retries the
-                  // segments it had queued against a session that no longer
-                  // exists for a few seconds, three times each. That was most
-                  // of a day's warnings, and none of it was a real failure.
-                  if ((hlsRef.current as unknown) !== hls) return;
-                  eng.lastErrorSeg = segment.externalId ?? segIndexFromUrl(segment.url);
-                  // The engine's RequestError isn't an Error; its type is what
-                  // says what happened ("http-error", "aborted"…).
-                  // It is an Error, with the message left empty: the type is
-                  // the whole story.
-                  eng.lastError = (error as { type?: string } | null)?.type ??
-                    (error instanceof Error ? error.message : String(error));
-                  eng.lastEventAt = Date.now();
-                  eng.errors++;
-                  const aborted = (error as { type?: string } | null)?.type === "abort";
-                  if (!aborted) eng.lastErrorAt = eng.lastEventAt;
-                  if (!aborted && downloadSource !== "p2p") failedSegs.set(segment.url, (failedSegs.get(segment.url) ?? 0) + 1);
-                  if (failedSegs.size > 200) failedSegs.delete(failedSegs.keys().next().value!);
-                  // What the answer was — "part 3 of 8: HTTP 410", "… bytes,
-                  // expected …" — which the type alone never said.
-                  const message = error instanceof Error ? error.message : "";
-                  const status = downloadSource === "http" && !aborted ? refusedStatus(segment.url) : undefined;
-                  logWarn("P2P", "segment error", {
-                    seg: eng.lastErrorSeg, source: downloadSource, error: eng.lastError,
-                    ...(message && message !== eng.lastError ? { message } : {}),
-                    ...(status !== undefined ? { httpStatus: status } : {}),
-                    ...(failedSegs.get(segment.url) ? { failures: failedSegs.get(segment.url) } : {}),
-                  });
-                });
-                hls.p2pEngine.addEventListener("onSegmentAbort", () => {
-                  eng.aborts++;
-                  eng.lastEventAt = Date.now();
-                });
-                // The download meter: bytes, and time with anything in flight.
-                const meter = downloadMeterRef.current;
-                if (meter.inFlight > 0) meter.activeMs += performance.now() - meter.activeSince;
-                meter.inFlight = 0;
-                const meterStart = () => {
-                  if ((hlsRef.current as unknown) !== hls) return;
-                  if (meter.inFlight === 0) meter.activeSince = performance.now();
-                  meter.inFlight++;
-                };
-                const meterEnd = () => {
-                  if ((hlsRef.current as unknown) !== hls || meter.inFlight === 0) return;
-                  meter.inFlight--;
-                  if (meter.inFlight === 0) meter.activeMs += performance.now() - meter.activeSince;
-                };
-                hls.p2pEngine.addEventListener("onSegmentStart", meterStart);
-                hls.p2pEngine.addEventListener("onSegmentLoaded", meterEnd);
-                hls.p2pEngine.addEventListener("onSegmentError", meterEnd);
-                hls.p2pEngine.addEventListener("onSegmentAbort", meterEnd);
-                hls.p2pEngine.addEventListener("onChunkDownloaded", (bytesLength) => {
-                  if ((hlsRef.current as unknown) === hls) meter.bytes += bytesLength;
-                  eng.lastChunkAt = Date.now();
-                  // What is arriving, for the loading screen and the quality
-                  // hint — see lib/loadingMessage.
-                  if ((hlsRef.current as unknown) === hls) downloadSamplesRef.current.push([eng.lastChunkAt, bytesLength]);
-                });
-                hls.p2pEngine.addEventListener("onChunkUploaded", (bytesLength, peerId) => {
-                  stats.uploadBytes += bytesLength;
-                  // To whom, for the Theater Dashboard: the player its peer id names.
-                  const to = playerKeyOf(peerId);
-                  if (to) stats.uploadTo.set(to, (stats.uploadTo.get(to) ?? 0) + bytesLength);
-                });
-                // What the engine holds, by film time — see downloadedAheadS.
-                // Everything it fetches ahead stays in its memory until the
-                // playhead has passed it, whatever the browser's own buffer can
-                // take, so this is the buffer a skip forward lands in.
-                // Every segment's real download time, from the engine first
-                // asking for it to its last byte. hls.js is handed a made-up
-                // one, worked out from the engine's bandwidth estimate (see
-                // the keyframe start), which is what Stats for nerds showed.
-                const askedAt = new Map<string, number>();
-                let segmentKeptAt = 0;
-                lastSegmentRef.current = null;
-                hls.p2pEngine.addEventListener("onSegmentStart", ({ segment }) => {
-                  if (!askedAt.has(segment.url)) askedAt.set(segment.url, performance.now());
-                });
-                hls.p2pEngine.addEventListener("onSegmentAbort", ({ segment }) => {
-                  askedAt.delete(segment.url);
-                });
-                hls.p2pEngine.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength, downloadSource }) => {
-                  const asked = askedAt.get(segmentUrl);
-                  askedAt.delete(segmentUrl);
-                  if (asked === undefined || (hlsRef.current as unknown) !== hls) return;
-                  const ms = performance.now() - asked;
-                  lastSegmentRef.current = {
-                    bytes: bytesLength, ms, fromPeer: downloadSource === "p2p",
-                    fromCache: downloadSource !== "p2p" && cameFromCache(bytesLength, ms),
-                  };
-                  // Out of the browser's cache: nothing to go by for the
-                  // connection, and not for the meter either, which would
-                  // have it coming in at a few Gbps.
-                  if (downloadSource !== "p2p" && cameFromCache(bytesLength, ms)) {
-                    downloadMeterRef.current.bytes = Math.max(0, downloadMeterRef.current.bytes - bytesLength);
-                    return;
-                  }
-                  // Nor while easing off for another player: slow on purpose.
-                  if (easingOffRef.current) return;
-                  networkSegmentMsRef.current = ms;
-                  networkBytesPerSRef.current = comingInBytesPerS(meterReadingsRef.current, Date.now()) ?? (bytesLength * 1000) / Math.max(1, ms);
-                  if (downloadSource !== "p2p") {
-                    const kept = botSegmentsRef.current;
-                    // Its bytes' time: the wait for the bot's first answer isn't the connection's.
-                    kept.push({ at: Date.now(), bytes: bytesLength, ms: transferMs(ms, firstByteMs(segmentUrl)) });
-                    while (kept.length && Date.now() - kept[0].at > LAND_FASTEST_WITHIN_MS) kept.shift();
-                  }
-                  // For the page after this one, at most every ten seconds.
-                  if (Date.now() - segmentKeptAt > 10_000) {
-                    segmentKeptAt = Date.now();
-                    rememberSegmentMs(ms, Date.now(), networkBytesPerSRef.current);
-                  }
-                });
-                const segmentTimes = new Map<string, [number, number]>();
-                const held = engineHeldRef.current;
-                held.clear();
-                // What is being fetched, by film time — see SEEK_TARGET_ARRIVING_MAX_MS.
-                const inFlight = inFlightRef.current;
-                inFlight.clear();
-                hls.p2pEngine.addEventListener("onSegmentStart", ({ segment }) => {
-                  if ((hlsRef.current as unknown) === hls) inFlight.set(segment.url, [segment.startTime, segment.endTime]);
-                });
-                hls.p2pEngine.addEventListener("onSegmentAbort", ({ segment }) => {
-                  if ((hlsRef.current as unknown) === hls) inFlight.delete(segment.url);
-                });
-                hls.p2pEngine.addEventListener("onSegmentError", ({ segment }) => {
-                  if ((hlsRef.current as unknown) === hls) inFlight.delete(segment.url);
-                });
-                hls.p2pEngine.addEventListener("onSegmentLoaded", ({ segmentUrl }) => {
-                  if ((hlsRef.current as unknown) === hls) inFlight.delete(segmentUrl);
-                });
-                hls.p2pEngine.addEventListener("onSegmentStart", ({ segment }) => {
-                  segmentTimes.set(segment.url, [segment.startTime, segment.endTime]);
-                });
-                hls.p2pEngine.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
-                  if ((hlsRef.current as unknown) !== hls) return;
-                  const times = segmentTimes.get(segmentUrl);
-                  segmentTimes.delete(segmentUrl);
-                  if (!times) return;
-                  held.set(segmentUrl, [times[0], times[1], bytesLength]);
-                  // What the engine has let go to make room, it no longer has.
-                  forgetEvicted(held, video.currentTime, engineMemoryMiB() * 1024 * 1024);
-                  // The segment beside it may be the one the picture needs now:
-                  // the rest of its parts at once (partsAtOnce).
-                  pumpSegmentParts();
-                });
-                p2pEngine = hls.p2pEngine;
-                // The first few segments of a stream, timed: what its start
-                // waited on, and where each came from.
-                const streamAskedAt = performance.now();
-                const firstAsked = new Map<string, number>();
-                let timedSegments = 0;
-                const speeds = firstSegmentSpeedRef.current;
-                speeds.clear();
-                hls.p2pEngine.addEventListener("onSegmentStart", ({ segment }) => {
-                  if (timedSegments < 4 && !firstAsked.has(segment.url)) firstAsked.set(segment.url, performance.now());
-                });
-                hls.p2pEngine.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength, downloadSource }) => {
-                  if ((hlsRef.current as unknown) !== hls || timedSegments >= 4) return;
-                  timedSegments++;
-                  const now = performance.now();
-                  const asked = firstAsked.get(segmentUrl);
-                  const bytes = segmentBytesOf(segmentUrl);
-                  const parts = partsAsked.get(segmentUrl) ?? (bytes ? partsFor(bytes) : 1);
-                  if (asked !== undefined && now > asked) speeds.set(segmentUrl, (bytesLength * 8 * 1000) / (now - asked));
-                  const firstByte = firstByteMs(segmentUrl);
-                  logEvent("Load", "segment in", {
-                    seg: segIndexFromUrl(segmentUrl),
-                    MB: (bytesLength / 1e6).toFixed(2),
-                    from: downloadSource === "p2p" ? "another player" : parts > 1 ? `the bot, in ${parts}` : "the bot",
-                    ...(downloadSource !== "p2p" && parts > 1 ? { partsAtOnce: partsPeak(segmentUrl) ?? "?" } : {}),
-                    // How long the bot took to answer its first part, of tookS.
-                    ...(downloadSource !== "p2p" && parts > 1 && firstByte !== undefined ? { firstByteS: (firstByte / 1000).toFixed(1) } : {}),
-                    tookS: asked === undefined ? "?" : ((now - asked) / 1000).toFixed(1),
-                    Mbps: asked === undefined ? "?" : ((bytesLength * 8) / ((now - asked) * 1000)).toFixed(1),
-                    sinceStreamS: ((now - streamAskedAt) / 1000).toFixed(1),
-                    ...(downloadSource !== "p2p" && asked !== undefined && cameFromCache(bytesLength, now - asked) ? { cache: "the browser's" } : {}),
-                    // What Discord's cache said of it (lib/segmentParts edgeCacheOf).
-                    ...(downloadSource !== "p2p" && edgeCacheOf(segmentUrl) ? { edge: edgeCacheOf(segmentUrl) } : {}),
-                  });
-                });
-                hls.p2pEngine.addEventListener("onPeerConnect", ({ peerId }) => {
-                  stats.peers.add(peerId);
-                  logEvent("P2P", "another player joined this stream", { players: stats.peers.size + 1 });
-                  // Connected, and lib/peerConnections never saw it: say what
-                  // this window's WebRTC is, once, so the next log says why.
-                  if (connectionsSeen() === 0 && !peerWatchReportedRef.current) {
-                    peerWatchReportedRef.current = true;
-                    const Rtc = (window as { RTCPeerConnection?: { name?: string; prototype?: object } }).RTCPeerConnection;
-                    logWarn("P2P", "the connection watcher saw nothing of this connection", {
-                      rtc: Rtc === null ? "null" : Rtc?.name ?? typeof Rtc,
-                      hooked: !!(Rtc?.prototype as { pdtWatched?: boolean } | undefined)?.pdtWatched,
-                      native: /\[native code\]/.test(String(Rtc)),
-                    });
-                  }
-                });
-                hls.p2pEngine.addEventListener("onPeerClose", ({ peerId }) => {
-                  if (stats.peers.delete(peerId)) {
-                    logEvent("P2P", "another player left this stream", { players: stats.peers.size + 1 });
-                  }
-                });
-                // Said where it can be read: in the bot's log, not this console.
-                hls.p2pEngine.addEventListener("onTrackerError", ({ error }) => {
-                  logWarn("P2P", "the connection that introduces players failed", {
-                    error: error instanceof Error ? error.message : String(error),
-                  });
-                });
-                // And why two players in one swarm don't reach each other. On
-                // 12 October jordan and casey sat in one for ten minutes,
-                // each fetching every segment from the bot under the film's
-                // bitrate, and nothing said why. Each kind once a stream.
-                const p2pTrouble = new Set<string>();
-                const once = (what: string) => {
-                  if (p2pTrouble.has(what) || p2pTrouble.size >= 20) return false;
-                  p2pTrouble.add(what);
-                  return true;
-                };
-                hls.p2pEngine.addEventListener("onPeerError", ({ error }) => {
-                  const what = error instanceof Error ? error.message : String(error);
-                  if (once(`peer:${what}`)) logWarn("P2P", "a connection to another player failed", { error: what });
-                });
-                hls.p2pEngine.addEventListener("onTrackerWarning", ({ warning }) => {
-                  const what = warning instanceof Error ? warning.message : String(warning);
-                  // No WebRTC in this window: the player plays from the bot and
-                  // shares with no one, which is all that warning means. Discord
-                  // on an iPhone never had it; Discord's desktop app sets
-                  // RTCPeerConnection to null in activities since 1.0.9272 (9–10
-                  // December: 1.0.9271 still shared, and nothing of ours had
-                  // changed). Said once, as what it is.
-                  if (/^Unsupported tracker protocol/.test(what)) {
-                    if (once("tracker:no-webrtc")) {
-                      const Rtc = (window as { RTCPeerConnection?: unknown }).RTCPeerConnection;
-                      logWarn("P2P", "this player can't share with others: no WebRTC here", {
-                        rtc: Rtc === null ? "null" : typeof Rtc,
-                      });
-                    }
-                    return;
-                  }
-                  if (once(`tracker:${what}`)) logWarn("P2P", "the connection that introduces players warned", { warning: what });
-                });
-              },
-            },
+        // Segments come from the bot a few at once, ahead of the picture, and
+        // stay in memory until it has passed them (lib/segmentLoader). Copied
+        // segments come in parts (lib/segmentParts).
+        installSegmentParts();
+        const loader = new SegmentLoader({
+          requestFor: (url, signal) => {
+            const headers: Record<string, string> = {};
+            if (token) headers["Authorization"] = `Bearer ${token}`;
+            // One that failed before, past the caches: see failedSegs.
+            const failed = failedSegs.get(url) ?? 0;
+            const asked = failed ? freshUrl(url, failed) : url;
+            const init: RequestInit = failed ? { headers, signal, cache: "reload" } : { headers, signal };
+            // A copied segment, whose size its URL carries, comes in parts —
+            // always the same ones, for a page after this one to find in the
+            // browser's cache (lib/segmentParts) — as many of them at once as
+            // partsAtOnce says. Any whole segment comes from what this page or
+            // the one before kept, if it is there, and is kept (lib/segmentKeep).
+            const request = keepLater(new Request(asked, init));
+            const bytes = segmentBytesOf(url);
+            if (!bytes) return request;
+            partsAsked.set(url, partsFor(bytes));
+            return fetchInPartsLater(request, url, bytes, () => partsAtOnce(url));
+          },
+          fragments: () => (hls ? levelFragments(hls) as ListedFragment[] | null : null),
+          playhead: () => (video.readyState === HTMLMediaElement.HAVE_NOTHING ? null : video.currentTime),
+          held: engineHeldRef.current,
+          // What it keeps: the window ahead at the 40 Mbps a copied Blu-ray
+          // can run to (~750 MB), and the rest what has been watched, for
+          // going back to. Discord runs the page in an Electron renderer that
+          // dies around 3 GB (ENGINE_MEMORY_MIB).
+          memoryLimitBytes: () => engineMemoryMiB() * 1024 * 1024,
+          // The window must be STRICTLY GREATER than maxBufferLength (120):
+          // hls.js and this loader measure from currentTime a beat apart, and
+          // the fragment that tops the buffer off, sitting on the window's
+          // edge, would wait on nothing. 150 matches the server's prefetch
+          // lead (segment-prefetch LEAD_SEGMENTS × 3 s).
+          windowS: 150,
+        });
+        segmentLoaderRef.current = loader;
+        // Three at once. A single download from the bot, through Discord's
+        // proxy, runs anywhere from ~7 to ~25 Mbps, and the total grows with
+        // how many run together. For a copied stream, whose segments each
+        // come in parts, one until there is picture enough to start on, then
+        // two (applyHttpSlots): its first segment is a whole keyframe
+        // interval, and sharing the connection with the ones after it, it
+        // came in last.
+        loader.slots = httpSlots;
+        hls = new Hls({ ...hlsConfig, fLoader: loader.fragmentLoader() });
+        const lookAtQueue = () => loader.schedule();
+        video.addEventListener("seeking", lookAtQueue);
+        hls.on(Hls.Events.DESTROYING, () => {
+          video.removeEventListener("seeking", lookAtQueue);
+          loader.destroy();
+          if (segmentLoaderRef.current === loader) segmentLoaderRef.current = null;
+        });
+        {
+          // Reset counters for the new stream/session.
+          receivedRef.current = 0;
+          const eng = engineLoaderRef.current;
+          loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
+            failedSegs.delete(segmentUrl);
+            receivedRef.current += bytesLength;
+            eng.lastLoadedSeg = segIndexFromUrl(segmentUrl);
+            eng.lastEventAt = Date.now();
+            eng.loaded++;
           });
-        } else {
-          // The DOM fixtures' streams: plain hls.js — see peerToPeer.
-          hls = new Hls(hlsConfig);
+          // onSegmentStart/Error/Abort are the loader's own account of what
+          // it tried, independent of hls.js. If a freeze shows the loader's
+          // lastStartSeg stuck at the buffer edge with no matching load, it
+          // stopped fetching; if it started and errored, the fetch itself
+          // failed; if it loaded past the edge but the media buffer didn't
+          // grow, the wedge is in hls.js's appending.
+          loader.addEventListener("onSegmentStart", ({ segment }) => {
+            eng.lastStartSeg = typeof segment.externalId === "number" ? segment.externalId : segIndexFromUrl(segment.url);
+            eng.lastEventAt = Date.now();
+            eng.starts++;
+          });
+          loader.addEventListener("onSegmentError", ({ segment, error }) => {
+            // A stream already torn down: nothing to say.
+            if ((hlsRef.current as unknown) !== hls) return;
+            eng.lastErrorSeg = typeof segment.externalId === "number" ? segment.externalId : segIndexFromUrl(segment.url);
+            eng.lastError = error.type;
+            eng.lastEventAt = Date.now();
+            eng.errors++;
+            eng.lastErrorAt = eng.lastEventAt;
+            failedSegs.set(segment.url, (failedSegs.get(segment.url) ?? 0) + 1);
+            if (failedSegs.size > 200) failedSegs.delete(failedSegs.keys().next().value!);
+            // What the answer was — "part 3 of 8: HTTP 410", "… bytes,
+            // expected …" — which the type alone never said.
+            const status = error.status ?? refusedStatus(segment.url);
+            logWarn("Load", "segment error", {
+              seg: eng.lastErrorSeg, error: error.type,
+              ...(error.message && error.message !== error.type ? { message: error.message } : {}),
+              ...(status !== undefined ? { httpStatus: status } : {}),
+              ...(failedSegs.get(segment.url) ? { failures: failedSegs.get(segment.url) } : {}),
+            });
+          });
+          loader.addEventListener("onSegmentAbort", () => {
+            eng.aborts++;
+            eng.lastEventAt = Date.now();
+          });
+          // The download meter: bytes, and time with anything in flight.
+          const meter = downloadMeterRef.current;
+          if (meter.inFlight > 0) meter.activeMs += performance.now() - meter.activeSince;
+          meter.inFlight = 0;
+          const meterStart = () => {
+            if ((hlsRef.current as unknown) !== hls) return;
+            if (meter.inFlight === 0) meter.activeSince = performance.now();
+            meter.inFlight++;
+          };
+          const meterEnd = () => {
+            if ((hlsRef.current as unknown) !== hls || meter.inFlight === 0) return;
+            meter.inFlight--;
+            if (meter.inFlight === 0) meter.activeMs += performance.now() - meter.activeSince;
+          };
+          loader.addEventListener("onSegmentStart", meterStart);
+          loader.addEventListener("onSegmentLoaded", meterEnd);
+          loader.addEventListener("onSegmentError", meterEnd);
+          loader.addEventListener("onSegmentAbort", meterEnd);
+          loader.addEventListener("onChunkDownloaded", (bytesLength) => {
+            if ((hlsRef.current as unknown) === hls) meter.bytes += bytesLength;
+            eng.lastChunkAt = Date.now();
+            // What is arriving, for the loading screen and the quality
+            // hint — see lib/loadingMessage.
+            if ((hlsRef.current as unknown) === hls) downloadSamplesRef.current.push([eng.lastChunkAt, bytesLength]);
+          });
+          // Every segment's real download time, from the loader first
+          // asking for it to its last byte, for Stats for nerds and the
+          // speed a landing goes by.
+          const askedAt = new Map<string, number>();
+          let segmentKeptAt = 0;
+          lastSegmentRef.current = null;
+          loader.addEventListener("onSegmentStart", ({ segment }) => {
+            if (!askedAt.has(segment.url)) askedAt.set(segment.url, performance.now());
+          });
+          loader.addEventListener("onSegmentAbort", ({ segment }) => {
+            askedAt.delete(segment.url);
+          });
+          loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
+            const asked = askedAt.get(segmentUrl);
+            askedAt.delete(segmentUrl);
+            if (asked === undefined || (hlsRef.current as unknown) !== hls) return;
+            const ms = performance.now() - asked;
+            lastSegmentRef.current = { bytes: bytesLength, ms, fromCache: cameFromCache(bytesLength, ms) };
+            // Out of the browser's cache: nothing to go by for the
+            // connection, and not for the meter either, which would
+            // have it coming in at a few Gbps.
+            if (cameFromCache(bytesLength, ms)) {
+              downloadMeterRef.current.bytes = Math.max(0, downloadMeterRef.current.bytes - bytesLength);
+              return;
+            }
+            // Nor while easing off for another player: slow on purpose.
+            if (easingOffRef.current) return;
+            networkSegmentMsRef.current = ms;
+            networkBytesPerSRef.current = comingInBytesPerS(meterReadingsRef.current, Date.now()) ?? (bytesLength * 1000) / Math.max(1, ms);
+            const kept = botSegmentsRef.current;
+            // Its bytes' time: the wait for the bot's first answer isn't the connection's.
+            kept.push({ at: Date.now(), bytes: bytesLength, ms: transferMs(ms, firstByteMs(segmentUrl)) });
+            while (kept.length && Date.now() - kept[0].at > LAND_FASTEST_WITHIN_MS) kept.shift();
+            // For the page after this one, at most every ten seconds.
+            if (Date.now() - segmentKeptAt > 10_000) {
+              segmentKeptAt = Date.now();
+              rememberSegmentMs(ms, Date.now(), networkBytesPerSRef.current);
+            }
+          });
+          // What the loader holds, by film time — see downloadedAheadS. It
+          // keeps the map itself (held, above): everything it fetches stays
+          // until the playhead has passed it, whatever the browser's own
+          // buffer can take, so this is the buffer a skip forward lands in.
+          engineHeldRef.current.clear();
+          // What is being fetched, by film time — see SEEK_TARGET_ARRIVING_MAX_MS.
+          const inFlight = inFlightRef.current;
+          inFlight.clear();
+          loader.addEventListener("onSegmentStart", ({ segment }) => {
+            if ((hlsRef.current as unknown) === hls) inFlight.set(segment.url, [segment.startTime, segment.endTime]);
+          });
+          loader.addEventListener("onSegmentAbort", ({ segment }) => {
+            if ((hlsRef.current as unknown) === hls) inFlight.delete(segment.url);
+          });
+          loader.addEventListener("onSegmentError", ({ segment }) => {
+            if ((hlsRef.current as unknown) === hls) inFlight.delete(segment.url);
+          });
+          loader.addEventListener("onSegmentLoaded", ({ segmentUrl }) => {
+            if ((hlsRef.current as unknown) === hls) inFlight.delete(segmentUrl);
+            // The segment beside it may be the one the picture needs now:
+            // the rest of its parts at once (partsAtOnce).
+            pumpSegmentParts();
+          });
+          // The first few segments of a stream, timed: what its start
+          // waited on, and how each came.
+          const streamAskedAt = performance.now();
+          const firstAsked = new Map<string, number>();
+          let timedSegments = 0;
+          const speeds = firstSegmentSpeedRef.current;
+          speeds.clear();
+          loader.addEventListener("onSegmentStart", ({ segment }) => {
+            if (timedSegments < 4 && !firstAsked.has(segment.url)) firstAsked.set(segment.url, performance.now());
+          });
+          loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
+            if ((hlsRef.current as unknown) !== hls || timedSegments >= 4) return;
+            timedSegments++;
+            const now = performance.now();
+            const asked = firstAsked.get(segmentUrl);
+            const bytes = segmentBytesOf(segmentUrl);
+            const parts = partsAsked.get(segmentUrl) ?? (bytes ? partsFor(bytes) : 1);
+            if (asked !== undefined && now > asked) speeds.set(segmentUrl, (bytesLength * 8 * 1000) / (now - asked));
+            const firstByte = firstByteMs(segmentUrl);
+            logEvent("Load", "segment in", {
+              seg: segIndexFromUrl(segmentUrl),
+              MB: (bytesLength / 1e6).toFixed(2),
+              from: parts > 1 ? `the bot, in ${parts}` : "the bot",
+              ...(parts > 1 ? { partsAtOnce: partsPeak(segmentUrl) ?? "?" } : {}),
+              // How long the bot took to answer its first part, of tookS.
+              ...(parts > 1 && firstByte !== undefined ? { firstByteS: (firstByte / 1000).toFixed(1) } : {}),
+              tookS: asked === undefined ? "?" : ((now - asked) / 1000).toFixed(1),
+              Mbps: asked === undefined ? "?" : ((bytesLength * 8) / ((now - asked) * 1000)).toFixed(1),
+              sinceStreamS: ((now - streamAskedAt) / 1000).toFixed(1),
+              ...(asked !== undefined && cameFromCache(bytesLength, now - asked) ? { cache: "the browser's" } : {}),
+              // What Discord's cache said of it (lib/segmentParts edgeCacheOf).
+              ...(edgeCacheOf(segmentUrl) ? { edge: edgeCacheOf(segmentUrl) } : {}),
+            });
+          });
         }
 
         hlsRef.current = hls;
@@ -5724,8 +5491,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               });
               hls.stopLoad();
               video.currentTime = landS;
-              // After everything else has had this playlist: the P2P engine
-              // learns its segments from it.
+              // After everything else has had this playlist: the segment
+              // loader reads its segments from it.
               setTimeout(() => {
                 if (mounted && hlsRef.current === hls) hls.startLoad(video.currentTime);
               }, 0);
@@ -5837,8 +5604,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 wait.atS = landS;
                 wait.guess = false;
                 if (Math.abs(video.currentTime - landS) > 0.01) video.currentTime = landS;
-                // After everything else has had this playlist: the P2P engine
-                // learns its segments from it.
+                // After everything else has had this playlist: the segment
+                // loader reads its segments from it.
                 hls.startLoad(landS);
               })();
             }
@@ -6066,9 +5833,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             // A stream this client started part-way in — resuming, a seek
             // restart, a quality change. hls.js would move the element there
             // itself, but only once the first segment is in, and until then
-            // the element says 0:00. The P2P engine takes its idea of where
-            // playback is from the element, so it saw the segments being asked
-            // for as fourteen minutes away and fetched everything but them:
+            // the element says 0:00. The segment loader takes its idea of
+            // where playback is from the element: a loader that went by it saw
+            // the segments being asked for as fourteen minutes away and
+            // fetched everything but them:
             // the host of a resumed Deadpool sat on a black screen for half a
             // minute while the viewer, who lands on the room's clock here
             // already, was playing. Land on it here too.
@@ -6412,8 +6180,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
          * Only what is *fetched into* the browser's buffer is held back. What
          * is already in it stays (frontBufferFlushThreshold is left at the full
          * two minutes, or hls.js would flush past the lowered target), and the
-         * P2P engine goes on downloading its full window ahead into its own
-         * memory regardless — see lib/bufferAhead — so the picture is there
+         * segment loader goes on downloading its full window ahead into its
+         * own memory regardless — see lib/bufferAhead — so the picture is there
          * for a skip forward either way.
          */
         let bufferFullCount = 0;
@@ -6938,13 +6706,13 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
          * heavy copy — the buffer refuses the segment, and hls.js empties it
          * all and loads again: casey's rewind of twenty seconds on 13
          * October took 2.7 s that way, with the room waiting, for picture the
-         * P2P engine had in memory all along. So what it holds ahead of the
-         * place the skip goes to, and well behind it, goes first. The engine
-         * keeps all of it (ENGINE_MEMORY_MIB), and hands it back in a moment
-         * when the picture gets there — P2P mode only, with the engine there.
+         * segment loader had in memory all along. So what it holds ahead of
+         * the place the skip goes to, and well behind it, goes first. The
+         * loader keeps all of it (ENGINE_MEMORY_MIB), and hands it back in a
+         * moment when the picture gets there.
          */
         const freeRoomFor = (t: number) => {
-          if (!p2pEngine || isPositionBuffered(video, t)) return;
+          if (isPositionBuffered(video, t)) return;
           const ranges = bufferedRanges(video.buffered);
           // A skip, not hls.js stepping over a gap a moment wide.
           if (ranges.length === 0 || ranges.some(([start, end]) => t >= start - 0.5 && t <= end + 0.5)) return;
@@ -7135,7 +6903,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           }
         }
 
-        const stats = p2pStatsRef.current;
         const amHost = isHostRef.current;
         // Where the room is *now*. `position` alone is the last heartbeat, up to
         // five seconds old, so measuring against it made a client in perfect
@@ -7205,7 +6972,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             logWarn("Audio", "no sound decoded while the picture played", { ...audioDelta, ...route, ...snapshot(v) });
           }
         }
-        const engine = engineStorageOf(hlsRef.current);
+        const kept = segmentLoaderRef.current?.storage();
         const edge = edgeTotals();
         logEvent("Health", "sample", {
           session: sessionIdRef.current?.substring(0, 8) ?? "none",
@@ -7233,16 +7000,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           ...(isPipRef.current ? { minimized: true } : {}),
           ...(audioDelta ?? {}),
           ...routeOf(v),
-          peers: stats.peers.size,
-          p2pMB: stats.p2pBytes / 1e6,
-          httpMB: stats.httpBytes / 1e6,
-          // What this player sent the others, in all and to each by their
-          // player key, and its own key: the dashboard's who shared with whom.
-          peerKey: playerKeyOf(peerIdPrefix(selfUserIdRef.current)),
-          ...(stats.uploadBytes > 0 ? {
-            upMB: Number((stats.uploadBytes / 1e6).toFixed(3)),
-            upTo: Object.fromEntries([...stats.uploadTo].map(([k, b]) => [k, Number((b / 1e6).toFixed(3))])),
-          } : {}),
+          // Received on this stream: the dashboard's data received.
+          httpMB: receivedRef.current / 1e6,
           // What Discord's cache has handed this page, of all it answered
           // (lib/segmentParts edgeTotals): the rest came from the bot.
           ...(edge.of ? {
@@ -7251,12 +7010,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             edgeMB: (edge.bytes / 1e6).toFixed(1),
           } : {}),
           ...heapSample(),
-          // Where the memory is: what the engine counts as kept (MiB as MB),
-          // and what is being kept for the page after this one.
-          ...(engine?.currentStorageUsage != null ? {
-            engineMB: Math.round(engine.currentStorageUsage * 1.048576),
-            engineSegments: engine.cache?.size ?? "?",
-          } : {}),
+          // Where the memory is: what the segment loader keeps, and what is
+          // being kept for the page after this one.
+          ...(kept ? { engineMB: Math.round(kept.bytes / 1e6), engineSegments: kept.segments } : {}),
           ...keepStats(),
           ...snapshot(v),
         });
@@ -7264,11 +7020,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         if (mem && engineMemoryCutMiB === null && mem.usedJSHeapSize > mem.jsHeapSizeLimit * MEMORY_SHORT_SHARE) {
           engineMemoryCutMiB = Math.round(engineMemoryMiB() / 2);
           stopKeepingSegments();
-          if (engine) engine.segmentMemoryStorageLimit = engineMemoryCutMiB;
-          logWarn("Health", "memory running short: keeping nothing more for the page after this one, and half as much in the P2P engine", {
+          logWarn("Health", "memory running short: keeping nothing more for the page after this one, and half as much in the segment loader", {
             ...heapSample(),
             engineMiB: engineMemoryCutMiB,
-            ...(engine?.currentStorageUsage != null ? { engineMB: Math.round(engine.currentStorageUsage * 1.048576) } : {}),
+            ...(kept ? { engineMB: Math.round(kept.bytes / 1e6) } : {}),
             ...keepStats(),
           });
         }
@@ -7293,8 +7048,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           logWarn("Stall", "playhead wedged with buffer spent", {
             session: sessionIdRef.current?.substring(0, 8) ?? "none",
             role: amHost ? "host" : "viewer",
-            peers: stats.peers.size,
-            // Engine side: has it fetched anything past the buffer edge?
+            // Loader side: has it fetched anything past the buffer edge?
             engStartSeg: eng.lastStartSeg,
             engLoadedSeg: eng.lastLoadedSeg,
             engErrorSeg: eng.lastErrorSeg,
@@ -7316,9 +7070,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
        * The case this exists for: hls.js sitting in FRAG_LOADING on a fragment
        * its loader never delivers. Seen once in a night of logs, at a host
        * handover — stream ownership moves between two clients, the incoming
-       * one's source flips from peer to origin mid-flight, and the fragment
-       * under the playhead falls into the gap. The engine had already loaded
-       * three segments past it and was idle; hls.js was still waiting for the
+       * one's source flipped mid-flight, and the fragment under the playhead
+       * fell into the gap. The loader had already loaded three segments past
+       * it and was idle; hls.js was still waiting for the
        * one it asked for. Twenty-five seconds, ended by nothing in particular.
        *
        * In order, cheapest first, because there is no buffer left to protect at
@@ -7590,7 +7344,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     };
     // setRestartPending is a stable useCallback with no deps; listing it keeps
     // the lint rule honest without changing when this effect runs.
-  }, [item.ratingKey, subtitles, destroyLocal, followSessionId, retryKey, peerToPeer, setRestartPending]);
+  }, [item.ratingKey, subtitles, destroyLocal, followSessionId, retryKey, setRestartPending]);
 
   // Viewer: respond to explicit host commands (play/pause/resume/seek)
   // Does NOT fire on heartbeats — both clients share the same HLS stream
@@ -9958,7 +9712,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           videoRef={videoRef}
           hlsRef={hlsRef}
           sessionId={sessionIdRef.current}
-          p2pStatsRef={p2pStatsRef}
           notes={streamNotes}
           quality={quality}
           downloadedAheadS={downloadedAheadS}

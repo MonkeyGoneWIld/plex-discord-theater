@@ -129,16 +129,32 @@ function activeFilters(f: Filters): number {
   return [f.engagement, f.stream, f.buffering, f.company, f.guild, f.when].filter(Boolean).length;
 }
 
+/**
+ * A filter as a pill: its name, then what it is set to. The choice is the
+ * browser's own list, opened from anywhere on the pill; a filter that is set
+ * takes the accent colour and a cross that clears it. An option can say what
+ * the pill shows for it, shorter than its line in the list.
+ */
 function Choice({ label, value, onChange, options }: {
-  label: string; value: string; onChange: (v: string) => void; options: Array<[string, string]>;
+  label: string; value: string; onChange: (v: string) => void; options: Array<[string, string, string?]>;
 }) {
+  const chosen = options.find(([v]) => v === value) ?? options[0];
   return (
-    <label className={value ? "set" : undefined}>
-      <span>{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-      </select>
-    </label>
+    <span className={`filter-pill${value ? " set" : ""}`}>
+      <label>
+        <span className="filter-name">{label}</span>
+        <span className="filter-value">{chosen[2] ?? chosen[1]}</span>
+        {!value && <span className="filter-caret"><Icon name="chevron" size={13} /></span>}
+        <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+          {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+        </select>
+      </label>
+      {value && (
+        <button type="button" className="filter-clear" aria-label={`Clear the ${label.toLowerCase()} filter`} onClick={() => onChange("")}>
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -207,26 +223,31 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
               ["", "Any"], ["alone", "One viewer"], ["together", "Two or more"],
             ]} />
             <Choice label="Server" value={filters.guild} onChange={set("guild")} options={[
-              ["", "All servers"],
-              ...servers.map((g): [string, string] => [g.guildId, `${names.guild(g.guildId) ?? g.guildId} (${g.plays})`]),
+              ["", "All servers", "All"],
+              ...servers.map((g): [string, string, string] => {
+                const name = names.guild(g.guildId) ?? g.guildId;
+                return [g.guildId, `${name} (${g.plays} ${g.plays === 1 ? "session" : "sessions"})`, name];
+              }),
             ]} />
             <Choice label="Started" value={filters.when} onChange={set("when")} options={[
               ["", "Any time"], ["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"],
               ["between", "Between dates"],
             ]} />
             {filters.when === "between" && (
-              <>
-                <label className="set"><span>From</span>
-                  <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => set("from")(e.target.value)} />
+              <span className="filter-pill set filter-dates">
+                <label><span className="filter-name">From</span>
+                  <input type="date" value={filters.from} max={filters.to || undefined} aria-label="Started from"
+                    onChange={(e) => set("from")(e.target.value)} />
                 </label>
-                <label className="set"><span>To</span>
-                  <input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => set("to")(e.target.value)} />
+                <label><span className="filter-name">to</span>
+                  <input type="date" value={filters.to} min={filters.from || undefined} aria-label="Started up to"
+                    onChange={(e) => set("to")(e.target.value)} />
                 </label>
-              </>
+              </span>
             )}
             {active > 0 && (
               <button type="button" className="link filters-reset" onClick={() => { setFilters(NO_FILTERS); setPages([undefined]); }}>
-                Clear filters
+                Clear all
               </button>
             )}
           </div>
@@ -235,6 +256,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
           <p className="empty">{query || active ? "No sessions match this search and these filters." : "No sessions have been recorded yet."}</p>
         ) : (
           <ol className={`plays${busy ? " updating" : ""}`}>
+            <PlaysHead />
             {plays.map((p) => <PlayRow key={p.id} p={p} sub={titleLine(info(p.ratingKey))} />)}
           </ol>
         )}
@@ -244,6 +266,25 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
         </div>
       </section>
     </>
+  );
+}
+
+/** The columns' names, over the rows and on the same grid; the phone's card has none. */
+function PlaysHead() {
+  return (
+    <li className="plays-head" aria-hidden="true">
+      <span className="play-row">
+        <span className="play-date">Started</span>
+        <span className="head-title">Title</span>
+        <span className="play-col viewers-col">Viewers</span>
+        <span className="play-col played-col">Played</span>
+        <span className="play-col progress-col">Progress</span>
+        <span className="play-col stream-col">Stream</span>
+        <span className="play-col data-col">Data</span>
+        <span className="play-col health-col">Buffering</span>
+        <span />
+      </span>
+    </li>
   );
 }
 
@@ -280,7 +321,7 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         </span>
         <span className="play-col played-col">
           <strong>{clock(p.playedS)}</strong>
-          <span className="play-label">Played</span>
+          <span className="play-label">{p.durationS ? `of ${clock(p.durationS)}` : "Length unknown"}</span>
         </span>
         <span className="play-col progress-col">
           <Progress progress={p.progress} />
@@ -319,7 +360,8 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
   const nameOf = (userId: string | null) => viewers.find((v) => v.userId === userId)?.username ?? userId;
   const server = viewers.reduce((s, v) => s + v.botBytes, 0);
   const cache = viewers.reduce((s, v) => s + Math.min(v.edgeHitBytes, v.httpBytes), 0);
-  const peers = viewers.reduce((s, v) => s + v.p2pBytes, 0);
+  // From other viewers: a play from before December 2026 only, when players still shared video.
+  const peers = viewers.reduce((s, v) => s + (v.p2pBytes ?? 0), 0);
   const stalls = viewers.reduce((s, v) => s + v.stalls, 0);
   const stalledMs = viewers.reduce((s, v) => s + v.stalledMs, 0);
   const errors = viewers.reduce((s, v) => s + v.errors, 0);
@@ -381,7 +423,7 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
 
       <SectionNav sections={[
         ["timeline", "Timeline"], ["viewers", "Viewers"], ["moments", "Key moments"], ["coverage", "Viewing coverage"],
-        ["streams", "Streams"], ["processing", "Media processing"], ...((data.shares?.length ?? 0) > 0 ? [["sharing", "Peer-to-peer sharing"] as [string, string]] : []),
+        ["streams", "Streams"], ["processing", "Media processing"], ...((data.shares?.length ?? 0) > 0 ? [["sharing", "Sharing between viewers"] as [string, string]] : []),
         ["events", "Event log"],
       ]} />
 
@@ -426,7 +468,8 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
 
       {(data.shares?.length ?? 0) > 0 && (
         <section className="card" id="sec-sharing">
-          <BlockHead title="Peer-to-peer sharing" />
+          <BlockHead title="Sharing between viewers" />
+          <p className="muted small">Recorded before December 2026, when players still shared video with each other.</p>
           <ShareList shares={data.shares ?? []} nameOf={(id) => nameOf(id) ?? id} />
         </section>
       )}
@@ -500,12 +543,14 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
   const [open, setOpen] = useState<string | null>(null);
   const whole = [...lead, ...events];
   const pausers = new Map(pausesByPerson(pausesOf(events, end)).map((p) => [p.userId ?? "", p]));
+  // What each sent other viewers: a play from before December 2026 only.
+  const shared = viewers.some((v) => (v.upBytes ?? 0) > 0);
   return (
     <div className="table-wrap">
       <table className="table viewers">
         <thead>
           <tr>
-            <th>Viewer</th><th>Streams</th><th>Watched</th><th>Data received</th><th className="num">Sent to peers</th><th>Buffering</th>
+            <th>Viewer</th><th>Streams</th><th>Watched</th><th>Data received</th>{shared && <th className="num">Sent to viewers</th>}<th>Buffering</th>
             <th>Pauses</th><th>Loading</th><th className="num">Away</th>
             <th aria-label="Details" />
           </tr>
@@ -541,7 +586,7 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                   <td className="nowrap">{streams.length ? streams.join(", ") : "—"}</td>
                   <td className="nowrap">{clock(v.watchedS)}</td>
                   <td><DataCell d={v} /></td>
-                  <td className="num">{v.upBytes > 0 ? bytes(v.upBytes) : "—"}</td>
+                  {shared && <td className="num">{(v.upBytes ?? 0) > 0 ? bytes(v.upBytes ?? 0) : "—"}</td>}
                   <td><BufferingCell d={v} /></td>
                   <td className="nowrap">{paused ? <>{paused.count}<span className="muted"> · {duration(paused.totalMs)}</span></> : <span className="muted">None</span>}</td>
                   <td className="nowrap small">{loads.start || loads.seek ? <>
@@ -553,7 +598,7 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                 </tr>
                 {shown && (
                   <tr className="detail-row">
-                    <td colSpan={10}>
+                    <td colSpan={shared ? 10 : 9}>
                       <div className="detail-groups quad">
                       <section className="detail-group">
                       <h5>User and client</h5>
@@ -602,8 +647,8 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                       <dl className="grid">
                         <dt>Received from the server</dt><dd>{bytes(v.botBytes)}</dd>
                         <dt>Received from Discord's cache</dt><dd>{bytes(Math.min(v.edgeHitBytes, v.httpBytes))}</dd>
-                        <dt>Received from other viewers</dt><dd>{bytes(v.p2pBytes)}</dd>
-                        <dt>Sent to other viewers</dt><dd>{bytes(v.upBytes)}</dd>
+                        {(v.p2pBytes ?? 0) > 0 && <><dt>Received from other viewers</dt><dd>{bytes(v.p2pBytes ?? 0)}</dd></>}
+                        {(v.upBytes ?? 0) > 0 && <><dt>Sent to other viewers</dt><dd>{bytes(v.upBytes ?? 0)}</dd></>}
                       </dl>
                       </section>
                       </div>
@@ -625,7 +670,7 @@ function loadText(s: LoadStats | null): string {
   return s.count === 1 ? `Once, ${duration(s.avgMs)}` : `${s.count} times, ${duration(s.avgMs)} on average, ${duration(s.longestMs)} at most`;
 }
 
-/** A viewer's player over the session, from its samples every 10 seconds: sync, buffers, frames, rate, peers, memory. */
+/** A viewer's player over the session, from its samples every 10 seconds: sync, buffers, frames, rate, memory (and peers, in an old play). */
 function PlayerHealth({ h }: { h: HealthSummary }) {
   if (h.samples === 0) return <><dt>Player health</dt><dd className="muted">Not recorded for this session</dd></>;
   const secs = (s: number) => duration(s * 1000);
@@ -646,7 +691,7 @@ function PlayerHealth({ h }: { h: HealthSummary }) {
       <dt>Playback rate</dt>
       <dd>{h.rateMin === null || h.rateMax === null ? "Not reported"
         : h.rateMin === 1 && h.rateMax === 1 ? "1× throughout" : `${rate(h.rateMin)} – ${rate(h.rateMax)} while correcting sync`}</dd>
-      <dt>Peers</dt><dd>{h.peersMax === null ? "Not reported" : h.peersMax === 0 ? "None" : `Up to ${h.peersMax}`}</dd>
+      {(h.peersMax ?? 0) > 0 && <><dt>Peer connections</dt><dd>Up to {h.peersMax}</dd></>}
       <dt>Player memory</dt><dd>{h.memoryMaxMb === null ? "Not reported" : `${Math.round(h.memoryMaxMb)} MB at most (JavaScript heap)`}</dd>
     </>
   );

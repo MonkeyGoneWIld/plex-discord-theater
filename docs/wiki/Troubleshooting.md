@@ -267,7 +267,7 @@ subtitles by 50 ms at a time, and the reset button restores their timing.
 The video keeps playing while it reconnects.
 
 If it never reconnects, your reverse proxy probably doesn't pass WebSocket
-connections. It must for `/ws` and `/tracker`. See
+connections. It must for `/ws`. See
 [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy#nginx).
 
 ### Session expired

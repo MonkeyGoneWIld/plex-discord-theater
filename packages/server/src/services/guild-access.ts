@@ -7,7 +7,7 @@
  * were all open to a server that wasn't on the list, or to someone who never
  * opened the activity at all. Now a session is usable only once /register has
  * tied it to an allowed server (see grantSession in middleware/auth.ts), and
- * every route, socket and tracker connection asks sessionPermitted.
+ * every route and socket asks sessionPermitted.
  */
 
 export const ALLOWED_GUILD_IDS: ReadonlySet<string> = new Set(

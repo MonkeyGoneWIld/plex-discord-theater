@@ -79,13 +79,11 @@ own. Choosing the same as the host again puts them back on the host's stream.
 
 ### How a full room is delivered
 
-Video reaches viewers through Discord's proxy, which caches each piece.
-Viewers on the same stream also pass pieces to each other, peer to peer. So the
-second and later viewers of a stream get most of their video from Discord's
-cache and from each other, not from your server.
+Video reaches viewers through Discord's proxy, which caches each piece. Once
+one viewer has fetched a piece, other viewers who reach Discord through the
+same place can get it from Discord's cache rather than from your server.
 
-The player's **Stats for nerds** shows this under **Peers** and **Discord
-cache**. The [Dashboard](Dashboard) shows it for every session, live and in
+The player's **Stats for nerds** shows this under **Discord cache**. The [Dashboard](Dashboard) shows it for every session, live and in
 its history.
 
 ## Quality

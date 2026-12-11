@@ -1,8 +1,3 @@
-// First: what the page has of WebRTC before anything of ours runs (lib/webrtcReport).
-import { webrtcReport } from "./lib/webrtcReport";
-// Then: the peer-to-peer libraries need Uint8Array.toHex, which some Android WebViews lack.
-import "./lib/hexPolyfill";
-import { logEvent } from "./lib/log";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -22,8 +17,6 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
  * entire effect.
  */
 document.addEventListener("touchstart", () => {}, { passive: true });
-
-logEvent("P2P", "WebRTC in this page as it opened", { ...webrtcReport() });
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

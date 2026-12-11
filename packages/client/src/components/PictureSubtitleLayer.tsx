@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { cachedPgsBytes, fetchPgsBytes, fetchPgsStatus, type PgsStatus } from "../lib/api";
-import { pgsKey, sideShare } from "../lib/sideShare";
 import { logEvent, logWarn } from "../lib/log";
 import { PgsReader, decodeRle, displayAt, mergeDisplays, type PgsDisplay, type PgsObject } from "../lib/pgs";
 import type { CoveredSpan } from "../lib/subtitleCues";
@@ -223,6 +222,8 @@ export function PictureSubtitleLayer({
 
     /** Whether the pieces the browser kept from before have been looked for. */
     let lookedInCache = false;
+    /** Bytes of it fetched from the bot, for the log. */
+    let fromBot = 0;
     /** Every piece of a made subtitle the browser kept, nearest first. */
     const readCached = async () => {
       const s = latest;
@@ -233,17 +234,11 @@ export function PictureSubtitleLayer({
         (a.fromS <= t ? t - a.fromS : a.fromS - t + NEAR_S) - (b.fromS <= t ? t - b.fromS : b.fromS - t + NEAR_S));
       for (const p of order) {
         if (!p.done || readOf(p) > 0 || had(p)) continue;
-        const bytes = sideShare.peek(pgsKey(streamId, s.v, p.id)) ??
-          await cachedPgsBytes(streamId, ratingKey, mediaIndex, p.id, s.v);
+        const bytes = await cachedPgsBytes(streamId, ratingKey, mediaIndex, p.id, s.v);
         if (cancelled) return;
         if (!bytes) continue;
-        // For the other players on the title to have from here.
-        sideShare.put(pgsKey(streamId, s.v, p.id), bytes);
         take(p, bytes, true);
       }
-      // What is left, for the players on the title to divide between them.
-      const v = s.v;
-      sideShare.need(s.pieces.filter((p) => readOf(p) === 0 && !had(p)).map((p) => pgsKey(streamId, v, p.id)));
     };
 
     /** Read pieces, nearest first, AT_ONCE at a time, while there are any
@@ -259,22 +254,7 @@ export function PictureSubtitleLayer({
           reading.add(k);
           let bytes: Uint8Array;
           try {
-            // All of a made one's piece: from another player that has it when
-            // one does (lib/sideShare), the bot as well for the one the
-            // picture is in; one further off, divided between the players
-            // that need it. Pieces still being cut grow: from the bot.
-            const t = where();
-            const urgent = p.fromS <= t + NEAR_S && (p.toS === null || t < p.toS);
-            if (whole && !urgent) await sideShare.awaitTurn(pgsKey(streamId, whole, p.id), quit.signal);
-            if (cancelled) return;
-            bytes = whole
-              ? await sideShare.get(pgsKey(streamId, whole, p.id), {
-                bytes: p.bytes,
-                urgent,
-                http: (signal, onBytes) => fetchPgsBytes(streamId, ratingKey, mediaIndex, p.id, 0, whole, signal, onBytes),
-              })
-              : await fetchPgsBytes(streamId, ratingKey, mediaIndex, p.id, from, whole, undefined,
-                (n) => sideShare.countBot("pgs", n));
+            bytes = await fetchPgsBytes(streamId, ratingKey, mediaIndex, p.id, from, whole, undefined, (n) => { fromBot += n; });
           } finally {
             reading.delete(k);
           }
@@ -352,10 +332,9 @@ export function PictureSubtitleLayer({
       clearInterval(watch);
       setWaiting(false);
       Object.assign(status, { state: "complete", covered: null, completeMs: Date.now() - startedAt });
-      const shared = sideShare.statsFor("pgs");
       logEvent("Subtitles", "drawing a picture subtitle here rather than burning it in", {
         streamId, lines: status.lines, ms: Date.now() - startedAt, made: s.v !== null,
-        fromPlayersMB: (shared.fromPlayers / 1e6).toFixed(1), fromBotMB: (shared.fromBot / 1e6).toFixed(1),
+        fromBotMB: (fromBot / 1e6).toFixed(1),
       });
     };
 

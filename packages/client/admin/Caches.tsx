@@ -81,7 +81,7 @@ function SumTile({ label, s }: { label: string; s: CacheSums }) {
       <div className="tile-value">{share(s.hitShare)}</div>
       <div className="tile-sub">of HTTP data was served by Discord's cache</div>
       <div className="small nowrap">Received over HTTP {bytes(s.httpBytes)}</div>
-      <SplitBar server={s.botBytes} cache={Math.min(s.edgeHitBytes, s.httpBytes)} peers={s.p2pBytes} />
+      <SplitBar server={s.botBytes} cache={Math.min(s.edgeHitBytes, s.httpBytes)} />
     </div>
   );
 }
@@ -110,7 +110,7 @@ function Discord({ d }: { d: CachesResult["discord"] }) {
         <div className="table-wrap">
           <table className="table">
             <thead>
-              <tr><th>Title</th><th>Sessions</th><th>Over HTTP</th><th>Discord cache</th><th>Cache share</th><th>Server</th><th>Peers</th></tr>
+              <tr><th>Title</th><th>Sessions</th><th>Over HTTP</th><th>Discord cache</th><th>Cache share</th><th>Server</th></tr>
             </thead>
             <tbody>
               {titles.map((t) => (
@@ -121,7 +121,6 @@ function Discord({ d }: { d: CachesResult["discord"] }) {
                   <td className="nowrap">{bytes(t.edgeHitBytes)}</td>
                   <td>{share(t.hitShare)}</td>
                   <td className="nowrap">{bytes(t.botBytes)}</td>
-                  <td className="nowrap">{bytes(t.p2pBytes)}</td>
                 </tr>
               ))}
             </tbody>

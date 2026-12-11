@@ -22,12 +22,10 @@
 //   - once the host goes on, they are back together within a few seconds;
 //   - the loading screen says "Loading…" or "Buffering…" and nothing else —
 //     or "Catching up to host · N s" while one waits ahead of the room.
-// With P2P on, the viewer's segments should carry the host through instead.
 //
-// "Start-up" and "Host's downloads crawl" play a copied film instead (see
-// sync-room-server.ts), every download held to a speed as Discord's proxy
-// holds them: its first segment, ~10 MB, comes in parts and is in within a
-// few seconds, and a host whose downloads crawl takes it from the viewer.
+// "Start-up" plays a copied film instead (see sync-room-server.ts), every
+// download held to a speed as Discord's proxy holds them: its first segment,
+// ~10 MB, comes in parts and is in within a few seconds.
 //
 // "Messages" goes through everything the two are told while a film plays —
 // switches of tracks and quality, a skip, a pause, another title — each
@@ -149,7 +147,7 @@ function Runner() {
       return h.pos;
     };
     try {
-      await api("/api/test/reset?p2p=0");
+      await api("/api/test/reset");
       setHostOn(false);
       setFrames(nextFrames);
       await waitFor(() => latest.get("u-viewer")?.joined, 60_000, "the viewer to join");
@@ -200,7 +198,7 @@ function Runner() {
     latest.clear();
     events.clear();
     try {
-      await api("/api/test/reset?p2p=0");
+      await api("/api/test/reset");
       setHostOn(false);
       setFrames(nextFrames);
       await waitFor(() => latest.get("u-viewer")?.joined, 60_000, "the viewer to join");
@@ -284,54 +282,19 @@ function Runner() {
     setLines([...out]);
     try {
       const flows = { "u-host": 6000, "u-viewer": 6000 };
-      const inParts = await startOnce("p2p=0&stream=copy", flows);
+      const inParts = await startOnce("stream=copy", flows);
       say(`in parts: started ${inParts.startS.toFixed(1)}s after play, host ${inParts.hostAheadS.toFixed(1)}s buffered, viewer ${inParts.viewerAheadS.toFixed(1)}s, ${inParts.apartMs} ms apart`);
       await pause(3_000);
       const inStepS = apartNow();
       for (const e of inParts.segments) say(`    segment ${e.data.seg}: ${e.data.MB} MB from ${e.data.from} in ${e.data.tookS}s (${e.data.Mbps} Mbps)`);
       say(`    sent: ${inParts.sent.join(", ")}`);
-      const whole = await startOnce("p2p=0&stream=copy&parts=0", flows);
+      const whole = await startOnce("stream=copy&parts=0", flows);
       say(`whole: started ${whole.startS.toFixed(1)}s after play, host ${whole.hostAheadS.toFixed(1)}s buffered, viewer ${whole.viewerAheadS.toFixed(1)}s, ${whole.apartMs} ms apart`);
       for (const e of whole.segments) say(`    segment ${e.data.seg}: ${e.data.MB} MB from ${e.data.from} in ${e.data.tookS}s (${e.data.Mbps} Mbps)`);
-      const shared = await startOnce("p2p=1&stream=copy", flows);
-      const took = (events.get("u-host") ?? []).concat(events.get("u-viewer") ?? []).filter((e) => e.tag === "P2P" && /taking the segment/.test(e.msg));
-      say(`in parts, with P2P: started ${shared.startS.toFixed(1)}s after play, ${shared.apartMs} ms apart, ${took.length} segments taken from the other player`);
       say(`${inParts.startS < whole.startS / 2 ? "PASS" : "FAIL"} in parts it starts in under half the time`);
-      say(`${shared.startS < inParts.startS + 1.5 ? "PASS" : "FAIL"} and players sharing segments start no later`);
       say(`${inParts.startS < 8 ? "PASS" : "FAIL"} and within eight seconds`);
       say(`${inStepS < 1 ? "PASS" : "FAIL"} the viewer in step with the room seconds after it starts (${inStepS.toFixed(2)}s apart)`);
       say(`${inParts.hostAheadS < 15 ? "PASS" : "FAIL"} without a pile of buffer it waited for first (${inParts.hostAheadS.toFixed(1)}s)`);
-    } catch (err) {
-      say(`FAIL ${String(err)}`);
-    } finally {
-      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
-      (window as unknown as { events?: typeof events }).events = events;
-      setRunning(false);
-    }
-  }
-
-  /**
-   * The host's downloads crawling at 0.8 Mbps each while the viewer's run at
-   * 8: the host takes the first segment from the viewer instead of waiting on
-   * its own, as the Count of Monte Cristo's host should have.
-   */
-  async function runHostCrawls() {
-    setRunning(true);
-    const out: string[] = ["— the host's downloads crawl, the viewer's don't —"];
-    const say = (line: string) => { out.push(line); setLines([...out]); };
-    setLines([...out]);
-    try {
-      const r = await startOnce("p2p=1&stream=copy", { "u-host": 800, "u-viewer": 8000 });
-      say(`started ${r.startS.toFixed(1)}s after play, ${r.apartMs} ms apart`);
-      for (const e of r.segments) say(`    host's segment ${e.data.seg}: ${e.data.MB} MB from ${e.data.from} in ${e.data.tookS}s`);
-      const took = (events.get("u-host") ?? []).filter((e) => e.tag === "P2P" && /taking the segment/.test(e.msg));
-      say(`${took.length > 0 ? "PASS" : "FAIL"} the host takes the segment it waits on from the viewer (${took.map((e) => `seg ${e.data.seg} after ${e.data.afterS}s`).join(", ") || "never"})`);
-      say(`${r.startS < 12 ? "PASS" : "FAIL"} so the room starts within twelve seconds, not the ~30 its own downloads would take`);
-      say(`    the viewer started ${r.apartMs} ms after the host, the room waiting for nobody but it`);
-      await pause(8_000);
-      const h = latest.get("u-host")!;
-      const v = latest.get("u-viewer")!;
-      say(`${Math.abs(v.pos - h.pos) < 1 && !h.paused && !v.paused ? "PASS" : "FAIL"} and play on together (${Math.abs(v.pos - h.pos).toFixed(2)}s apart)`);
     } catch (err) {
       say(`FAIL ${String(err)}`);
     } finally {
@@ -354,18 +317,18 @@ function Runner() {
    * it once sat six seconds on nothing and then rebuilt the stream anyway
    * (The Bourne Identity, 11 October).
    */
-  async function runCopySkipInPlace(p2p: boolean, uploadKbps = 30_000, skipS = 60) {
+  async function runCopySkipInPlace(uploadKbps = 30_000, skipS = 60) {
     setRunning(true);
     const slow = uploadKbps < 20_000;
     // Three minutes is past the two Plex's transcodes are restarted beyond
     // (FAR_SEEK_THRESHOLD_S), in a copy listed to its end, as the ffmpeg
     // engine's are a minute in.
     const far = skipS > 120;
-    const out: string[] = [`— the host skipping ${skipS}s ahead inside a copy, ${p2p ? "with" : "without"} P2P, everything at ${uploadKbps / 1000} Mbps —`];
+    const out: string[] = [`— the host skipping ${skipS}s ahead inside a copy, everything at ${uploadKbps / 1000} Mbps —`];
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      await startOnce(`p2p=${p2p ? 1 : 0}&stream=${far ? "copy4long" : "copy4"}&event=1&eventS=${far ? 300 : 120}`, {}, uploadKbps);
+      await startOnce(`stream=${far ? "copy4long" : "copy4"}&event=1&eventS=${far ? 300 : 120}`, {}, uploadKbps);
       await pause(slow ? 20_000 : 8_000);
       const from = latest.get("u-host")!.pos;
       const skippedAt = Date.now();
@@ -429,7 +392,7 @@ function Runner() {
     try {
       // One connection a little faster than the two streams together, so
       // neither holds much more than the next segment or two.
-      await startOnce(`p2p=0&stream=copy&event=1&fresh=1&eventS=${rebuilt ? 40 : 120}`, {}, 24_000);
+      await startOnce(`stream=copy&event=1&fresh=1&eventS=${rebuilt ? 40 : 120}`, {}, 24_000);
       // Seven and a half seconds into a segment: past what is held by a
       // minute or more, a skip lands two or three seconds from the end of
       // one, and rebuilt, a moment nearer for the time the new stream takes.
@@ -503,7 +466,7 @@ function Runner() {
     try {
       hostQuery = "&resume=77.5";
       const began = Date.now();
-      const started = await startOnce("p2p=0&stream=copy&event=1&fresh=1", {}, 24_000);
+      const started = await startOnce("stream=copy&event=1&fresh=1", {}, 24_000);
       const landed = (events.get("u-host") ?? []).find((e) => /landing on the next keyframe/.test(e.msg));
       say(`${landed && Math.abs(Number(landed.data.toS) - 80) < 0.5 ? "PASS" : "FAIL"} the host lands on the next keyframe (${landed ? `${landed.data.fromS}s → ${landed.data.toS}s` : "not said"})`);
       const hostAt = firstPlayAt("u-host");
@@ -550,7 +513,7 @@ function Runner() {
         // Downloads slow enough that the picture takes a few seconds to start,
         // as it does on a real connection: the frames from the title's page
         // are on the seek bar meanwhile.
-        await startOnce("p2p=0&previews=1&previewDelayMs=2500", ahead ? { "u-host": 1200, "u-viewer": 1200 } : {});
+        await startOnce("previews=1&previewDelayMs=2500", ahead ? { "u-host": 1200, "u-viewer": 1200 } : {});
         await waitFor(() => !!said("u-host", /^frame index ready$/) && !!said("u-viewer", /^frame index ready$/), 20_000, "both seek bars' frames");
         say(ahead ? "on the title's page first:" : "straight to Play, as before:");
         const firstSent = (await api("/api/test/previews")) as Sent[];
@@ -597,7 +560,7 @@ function Runner() {
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      await startOnce("p2p=0&previews=1", {});
+      await startOnce("previews=1", {});
       await pause(3_000);
       hostKey(" ");
       await waitFor(() => !!latest.get("u-host")?.paused && !!latest.get("u-viewer")?.paused, 10_000, "both to pause");
@@ -639,7 +602,7 @@ function Runner() {
     try {
       latest.clear();
       events.clear();
-      await api("/api/test/reset?p2p=0&stream=copy4&event=1&eventS=120");
+      await api("/api/test/reset?stream=copy4&event=1&eventS=120");
       await api("/api/test/flow?user=u-viewer&kbps=3000");
       viewerQuery = "&latejoin";
       setHostOn(false);
@@ -693,7 +656,7 @@ function Runner() {
       latest.clear();
       events.clear();
       // Segments at addresses no earlier run had: none is in the browser's cache.
-      await api("/api/test/reset?p2p=0&stream=copy4&event=1&eventS=120&fresh=1");
+      await api("/api/test/reset?stream=copy4&event=1&eventS=120&fresh=1");
       if (kbps) await api(`/api/test/flow?user=u-viewer&kbps=${kbps}`);
       viewerQuery = "&latejoin&newcomer";
       setHostOn(false);
@@ -772,7 +735,7 @@ function Runner() {
     const after = (user: string, t: number, msg: RegExp) => (events.get(user) ?? []).filter((e) => e.t >= t && msg.test(e.msg));
     try {
       // Five minutes of film for the slow one, which runs past the two of copy4.
-      await startOnce(`p2p=0&stream=${slow ? "copy4long" : "copy4"}&event=1&eventS=200&hevc=1`, {}, 40_000);
+      await startOnce(`stream=${slow ? "copy4long" : "copy4"}&event=1&eventS=200&hevc=1`, {}, 40_000);
       await pause(15_000);
       await api("/api/test/nohevc?user=u-host");
       // ~8.4 Mbps a stream: a little faster than it plays.
@@ -865,7 +828,7 @@ function Runner() {
     try {
       latest.clear();
       events.clear();
-      await api("/api/test/reset?p2p=0&stream=copy4&event=1&eventS=120");
+      await api("/api/test/reset?stream=copy4&event=1&eventS=120");
       await api("/api/test/flow?user=u-viewer&kbps=6000");
       viewerQuery = "&latejoin&followRole";
       hostQuery = "&followRole";
@@ -930,7 +893,7 @@ function Runner() {
     let sampler = 0;
     try {
       // A new stream's playlist a second and a half in coming, as Plex starting a copy.
-      await startOnce("p2p=0&stream=copy4&event=1&eventS=20&manifestMs=1500", {}, 60_000);
+      await startOnce("stream=copy4&event=1&eventS=20&manifestMs=1500", {}, 60_000);
       await pause(3_000);
       const samples: Sample[] = [];
       sampler = window.setInterval(() => {
@@ -1002,9 +965,7 @@ function Runner() {
     const popped = who === "host" ? "u-host" : "u-viewer";
     const other = who === "host" ? "u-viewer" : "u-host";
     try {
-      // Without peers when slow, or the other player would hand it what the
-      // server holds back.
-      await startOnce(`p2p=${slowBack ? 0 : 1}&stream=copy4&event=1&eventS=200&previews=1`, {}, 40_000);
+      await startOnce(`stream=copy4&event=1&eventS=200&previews=1`, {}, 40_000);
       await pause(15_000);
       const before = latest.get(popped)!.pos;
       // "long": longer than the room's clock used to run on without the
@@ -1108,7 +1069,7 @@ function Runner() {
     try {
       latest.clear();
       events.clear();
-      await api("/api/test/reset?p2p=0&stream=copy4&event=1&eventS=200&previews=1");
+      await api("/api/test/reset?stream=copy4&event=1&eventS=200&previews=1");
       // The viewer's frame waits to be told to join, and never is.
       viewerQuery = "&latejoin";
       setHostOn(false);
@@ -1163,7 +1124,7 @@ function Runner() {
     const samples: Sample[] = [];
     let sampler = 0;
     try {
-      await startOnce("p2p=1&stream=copy&event=1", {}, 60_000);
+      await startOnce("stream=copy&event=1", {}, 60_000);
       await pause(4_000);
       const from = latest.get("u-host")!.pos;
       sampler = window.setInterval(() => {
@@ -1227,7 +1188,7 @@ function Runner() {
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      await startOnce("p2p=0&stream=copy&event=1", {}, 60_000);
+      await startOnce("stream=copy&event=1", {}, 60_000);
       await pause(4_000);
       const from = latest.get("u-host")!.pos;
       for (let i = 0; i < 6; i++) hostKey("ArrowRight");
@@ -1300,10 +1261,10 @@ function Runner() {
     try {
       const fast = { "u-host": 12_000, "u-viewer": 12_000 };
       hostQuery = "&resume=41";
-      const covered = await startOnce("p2p=0&stream=copy4&event=1", fast, 60_000);
+      const covered = await startOnce("stream=copy4&event=1", fast, 60_000);
       say(`fast, resumed at 0:41, 3s before its first segment ends: started ${covered.startS.toFixed(1)}s after play, at ${firstPlayAt("u-host").toFixed(2)}s`);
       hostQuery = "&resume=43.4";
-      const late = await startOnce("p2p=0&stream=copy4&event=1", fast, 60_000);
+      const late = await startOnce("stream=copy4&event=1", fast, 60_000);
       const hostAt = firstPlayAt("u-host");
       const viewerAt = firstPlayAt("u-viewer");
       const snap = hostSaid(/starting on the first segment's keyframe/);
@@ -1321,7 +1282,7 @@ function Runner() {
       say(`${fastStops === 0 ? "PASS" : "FAIL"} and neither stops in the five seconds after (${fastStops} samples)`);
 
       const slow = { "u-host": 6000, "u-viewer": 6000 };
-      const slowly = await startOnce("p2p=0&stream=copy4&event=1", slow, 20_000);
+      const slowly = await startOnce("stream=copy4&event=1", slow, 20_000);
       const slowHostAt = firstPlayAt("u-host");
       const slowViewerAt = firstPlayAt("u-viewer");
       const held = hostSaid(/not starting on the first segment's keyframe/);
@@ -1351,7 +1312,7 @@ function Runner() {
     setLines([...out]);
     let sampler: ReturnType<typeof sampleBoth> | null = null;
     try {
-      await startOnce("p2p=0", {});
+      await startOnce("", {});
       await pause(10_000);
       const from = latest.get("u-host")!.pos;
       sampler = sampleBoth();
@@ -1385,7 +1346,7 @@ function Runner() {
 
   /**
    * The host going back, in a copied film: twenty seconds, which the browser
-   * keeps, and fifty, which the P2P engine still holds in its memory. Both
+   * keeps, and fifty, which the segment loader still holds in its memory. Both
    * play straight on — no loading screen, nobody stopping, the room not
    * waiting — as a skip inside the buffer does.
    */
@@ -1420,7 +1381,7 @@ function Runner() {
       say(`${Math.abs(v.pos - h.pos) < 0.5 ? "PASS" : "FAIL"} together (${Math.abs(v.pos - h.pos).toFixed(2)}s apart)`);
     };
     try {
-      await startOnce("p2p=0&stream=copy", {});
+      await startOnce("stream=copy", {});
       await pause(34_000);
       say(`after half a minute, kept behind the playhead: host ${backBuffer("u-host").toFixed(0)}s, viewer ${backBuffer("u-viewer").toFixed(0)}s`);
       await rewind(2);
@@ -1452,7 +1413,7 @@ function Runner() {
       return h && v && !h.paused && !v.paused && h.ready >= 3 && v.ready >= 3;
     };
     try {
-      await startOnce("p2p=0&stream=copy&event=1", {}, 60_000);
+      await startOnce("stream=copy&event=1", {}, 60_000);
       await pause(3_000);
       hostKey("ArrowRight");
       await pause(3_000);
@@ -1513,7 +1474,7 @@ function Runner() {
       viewerQuery = viewerInSdr ? "" : "&hdrScreen";
       // A copy with a keyframe every four seconds, a new one's playlist a
       // second and a half in coming, as Plex's are.
-      await startOnce("p2p=0&stream=copy4&event=1&hevc=1&hdr=1&manifestMs=1500", {}, 0, "",
+      await startOnce("stream=copy4&event=1&hevc=1&hdr=1&manifestMs=1500", {}, 0, "",
         // Its stream is mapped for its screen, as the bot's is.
         viewerInSdr ? async () => { await api("/api/test/nohdr?user=u-viewer"); } : undefined);
       await pause(12_000);
@@ -1668,7 +1629,7 @@ function Runner() {
       }
     };
     try {
-      await phase("starting the film", () => startOnce("p2p=0&stream=copy4&event=1", {}), { host: ["Loading…"], viewer: ["Loading…"] });
+      await phase("starting the film", () => startOnce("stream=copy4&event=1", {}), { host: ["Loading…"], viewer: ["Loading…"] });
       await pause(3_000);
       await phase("the host switches audio", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Audio", "Français (AAC Stereo)"]); },
         { host: ["Switching audio…"], viewer: ["Host is switching audio…"] });
@@ -1774,7 +1735,7 @@ function Runner() {
       localStorage.setItem("pdt:subtitlePref", JSON.stringify({ off: true }));
       // What is checked is the page's text, which the subtitle layer updates
       // once a frame: kept going when the browser isn't drawing this one.
-      await startOnce("p2p=0&stream=copy4&event=1&subPace=3", {}, 0, "&timerFrames");
+      await startOnce("stream=copy4&event=1&subPace=3", {}, 0, "&timerFrames");
       await pause(2_000);
       press("host", ["Audio & Subtitles", "Subtitles", "English (in the file)"]);
       await pause(1_500);
@@ -1813,7 +1774,7 @@ function Runner() {
     try {
       latest.clear();
       events.clear();
-      await api("/api/test/reset?p2p=0&stream=copy4long&event=1&eventS=300");
+      await api("/api/test/reset?stream=copy4long&event=1&eventS=300");
       // Twice the film's own speed, for everybody together.
       await api("/api/test/upload?kbps=16000");
       viewerQuery = "&latejoin";
@@ -1920,7 +1881,7 @@ function Runner() {
     const popped = who === "host" ? "u-host" : "u-viewer";
     const other = who === "host" ? "u-viewer" : "u-host";
     try {
-      await startOnce(`p2p=0&stream=copy4&event=1&eventS=200&cache=${browserLetGo ? "none" : "1"}`, {}, 40_000);
+      await startOnce(`stream=copy4&event=1&eventS=200&cache=${browserLetGo ? "none" : "1"}`, {}, 40_000);
       await pause(15_000);
       // Every segment it had whole before it popped out: all of one split's parts.
       const before = (await api("/api/test/served") as Served[]).filter((s) => s.user === popped && !s.cut);
@@ -2003,7 +1964,7 @@ function Runner() {
     try {
       // A list long enough to outlast the check: forty seconds of it, and the
       // host stops at its end whatever the viewer does.
-      await startOnce("p2p=0&stream=copy4&event=1&eventS=200", {}, 40_000);
+      await startOnce("stream=copy4&event=1&eventS=200", {}, 40_000);
       await pause(3_000);
       const choseAt = Date.now();
       const started = (t: number) => after(t, /^starting a stream for these tracks$/);
@@ -2068,7 +2029,7 @@ function Runner() {
     try {
       for (const [plexS, fileWins] of [[3600, true], [200, false]] as const) {
         // The whole two minutes listed, and said to be all there is.
-        await startOnce(`p2p=0&stream=copy4&event=1&eventS=200&endlist=1&plexS=${plexS}`, {}, 40_000);
+        await startOnce(`stream=copy4&event=1&eventS=200&endlist=1&plexS=${plexS}`, {}, 40_000);
         await pause(8_000);
         const h = latest.get("u-host");
         const pos = h?.pos ?? NaN;
@@ -2101,7 +2062,7 @@ function Runner() {
     setLines([...out]);
     const viewerSaid = () => events.get("u-viewer") ?? [];
     try {
-      await startOnce("p2p=0&stream=copy4long&event=1&eventS=300", {}, 40_000);
+      await startOnce("stream=copy4long&event=1&eventS=300", {}, 40_000);
       await pause(10_000);
       // Slow from the skip — each part of a segment 1.2 s after the last, a
       // segment every ten seconds or so — until it has gone past the room;
@@ -2163,12 +2124,12 @@ function Runner() {
       if (at === "start") {
         // From a resume point, as 1917 was: the viewer lands on the room's clock.
         hostQuery = "&resume=120";
-        await startOnce("p2p=0&stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000, "", async () => {
+        await startOnce("stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000, "", async () => {
           from = Date.now();
           await slowFirstSegment(from);
         });
       } else {
-        await startOnce("p2p=0&stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000);
+        await startOnce("stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000);
         await pause(10_000);
         from = Date.now();
         await slowFirstSegment(from);
@@ -2225,7 +2186,7 @@ function Runner() {
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      await startOnce("p2p=0&stream=copy4&event=1&eventS=200", {}, 40_000);
+      await startOnce("stream=copy4&event=1&eventS=200", {}, 40_000);
       await pause(2_000);
       const win = hostFrame.current?.contentWindow as (Window & typeof globalThis) | null | undefined;
       if (!win) throw new Error("no host frame");
@@ -2299,7 +2260,7 @@ function Runner() {
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      await startOnce("p2p=0&stream=copy4&event=1&eventS=200", {}, 40_000);
+      await startOnce("stream=copy4&event=1&eventS=200", {}, 40_000);
       // Both well into it, with plenty of it in hand.
       await pause(15_000);
       const switchedAt = Date.now();
@@ -2335,19 +2296,19 @@ function Runner() {
   /**
    * What the host's page holds in memory over a long copy, beyond what it has
    * downloaded — read after a garbage collection, which the runner allows
-   * (--js-flags=--expose-gc), so that what is counted is what is kept. The P2P
-   * engine keeps everything downloaded, up to its limit; nothing else should
-   * grow with it. On 14 October Troy's page held 1.5 GB more than the engine
+   * (--js-flags=--expose-gc), so that what is counted is what is kept. The
+   * segment loader keeps everything downloaded, up to its limit; nothing else should
+   * grow with it. On 14 October Troy's page held 1.5 GB more than the loader
    * may keep after 9 GB downloaded, and climbing; on 11 October a page held
    * 150 to 260 MB more after as much, and flat.
    */
   async function runMemory(engineMiB = 0, query = "", skips = false, kbps = 0) {
     setRunning(true);
-    const out: string[] = [`— the players' memory over a long copy${engineMiB ? `, the P2P engine kept to ${engineMiB} MiB` : ""}${skips ? ", the host skipping ahead" : ""}${kbps ? `, downloads at ${kbps / 1000} Mbps` : ""}${query ? ` (${query})` : ""} —`];
+    const out: string[] = [`— the players' memory over a long copy${engineMiB ? `, the segment loader kept to ${engineMiB} MiB` : ""}${skips ? ", the host skipping ahead" : ""}${kbps ? `, downloads at ${kbps / 1000} Mbps` : ""}${query ? ` (${query})` : ""} —`];
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      await startOnce(`p2p=0&stream=copy4long&event=1&eventS=300&cache=1${query}`, kbps ? { "u-host": kbps, "u-viewer": kbps } : {}, 0, engineMiB ? `&engineMiB=${engineMiB}` : "");
+      await startOnce(`stream=copy4long&event=1&eventS=300&cache=1${query}`, kbps ? { "u-host": kbps, "u-viewer": kbps } : {}, 0, engineMiB ? `&engineMiB=${engineMiB}` : "");
       const win = hostFrame.current?.contentWindow as unknown as { gc?: () => void; performance: Performance & { memory?: { usedJSHeapSize: number } } } | null;
       const heldMB = () => { win?.gc?.(); return (win?.performance.memory?.usedJSHeapSize ?? 0) / 1e6; };
       // Both players: frames of one site share a page's memory, and what it
@@ -2405,7 +2366,7 @@ function Runner() {
     try {
       latest.clear();
       events.clear();
-      await api("/api/test/reset?p2p=0");
+      await api("/api/test/reset");
       viewerQuery = "&latejoin";
       setHostOn(false);
       setFrames(nextFrames(currentGen));
@@ -2466,7 +2427,7 @@ function Runner() {
     events.clear();
     const { samples, stop } = sampleBoth();
     try {
-      await api("/api/test/reset?p2p=0");
+      await api("/api/test/reset");
       // The viewer's connection a little faster than the stream, so its buffer stays short.
       await api("/api/test/pace?user=u-viewer&ms=2600");
       setHostOn(false);
@@ -2533,7 +2494,7 @@ function Runner() {
     events.clear();
     const { samples, stop } = sampleBoth();
     try {
-      await api("/api/test/reset?p2p=0");
+      await api("/api/test/reset");
       setHostOn(false);
       setFrames(nextFrames);
       await waitFor(() => latest.get("u-viewer")?.joined, 60_000, "the viewer to join");
@@ -2588,7 +2549,7 @@ function Runner() {
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     try {
-      const r = await startOnce("p2p=0&stream=copy4", {}, 14_000);
+      const r = await startOnce("stream=copy4", {}, 14_000);
       say(`started ${r.startS.toFixed(1)}s after play, host ${r.hostAheadS.toFixed(1)}s in hand, viewer ${r.viewerAheadS.toFixed(1)}s, ${r.apartMs} ms apart`);
       say(`    the viewer started ${r.apartMs} ms after the host, the room waiting for nobody but it`);
       say(`${r.hostAheadS >= 6 ? "PASS" : "FAIL"} with more in hand than the three seconds it used to start on (${r.hostAheadS.toFixed(1)}s)`);
@@ -2615,9 +2576,9 @@ function Runner() {
     }
   }
 
-  async function run(p2p: boolean) {
+  async function run() {
     setRunning(true);
-    const out: string[] = [`— ${p2p ? "with" : "without"} P2P —`];
+    const out: string[] = ["— the host's stream held back —"];
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     const samples: Sample[] = [];
@@ -2625,7 +2586,7 @@ function Runner() {
     latest.clear();
     events.clear();
     try {
-      await api(`/api/test/reset?p2p=${p2p ? 1 : 0}`);
+      await api("/api/test/reset");
       // The host's connection: one 3s segment every 2.6s, a little faster
       // than it plays. And its stream slow to start.
       await api("/api/test/pace?user=u-host&ms=2600");
@@ -2652,15 +2613,10 @@ function Runner() {
 
       await pause(12_000);
       say("… holding the host's stream back for 8s");
-      // (Without P2P, then for 25s: see below.)
+      // (Then for 25s: see below.)
       await api("/api/test/stall?user=u-host&ms=8000");
       const stallFrom = samples.length;
-      if (p2p) {
-        await pause(20_000);
-        window.clearInterval(sampler);
-        const stopped = samples.slice(stallFrom).filter((s) => !s.host.paused && s.host.ready < 3).length;
-        say(`${stopped <= 2 ? "PASS" : "FAIL"} the viewer's segments carry the host through its stall (stopped in ${stopped} samples)`);
-      } else {
+      {
         // What it went on with is picture enough to ride a hold like that out
         // (lib/readyCushion); a longer one stops it.
         await pause(12_000);
@@ -2682,7 +2638,7 @@ function Runner() {
       const during = samples.slice(stallFrom);
       const maxAhead = Math.max(...during.map((s) => s.viewer.pos - s.host.pos));
       say(`${maxAhead < 1.5 ? "PASS" : "FAIL"} the viewer is never more than a moment ahead of the host (at most ${maxAhead.toFixed(2)}s)`);
-      if (!p2p) {
+      {
         const held = during.some((s) => s.viewer.paused && s.viewer.waiting);
         say(`${held ? "PASS" : "FAIL"} the viewer holds while the host's picture is stopped`);
         const toldWhy = during.some((s) => /Loading…|Buffering…/.test(s.viewer.text));
@@ -2713,8 +2669,7 @@ function Runner() {
   return (
     <>
       <div className="bar">
-        <button disabled={running} onClick={() => void run(false)}>{running ? "Running…" : "Run"}</button>
-        <button disabled={running} onClick={() => void run(true)}>Run with P2P</button>
+        <button disabled={running} onClick={() => void run()}>{running ? "Running…" : "Run"}</button>
         <button disabled={running} onClick={() => void runSeeks()}>Seeks and pauses</button>
         <button disabled={running} onClick={() => void runSlowViewer(5000)}>Slow viewer</button>
         <button disabled={running} onClick={() => void runSlowViewer(20000)}>Very slow viewer</button>
@@ -2722,12 +2677,10 @@ function Runner() {
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>
         <button disabled={running} onClick={() => void runStartup()}>Start-up</button>
-        <button disabled={running} onClick={() => void runHostCrawls()}>Host's downloads crawl</button>
         <button disabled={running} onClick={() => void runCopySkip()}>Skip in a copy</button>
-        <button disabled={running} onClick={() => void runCopySkipInPlace(false)}>Skip ahead inside a copy</button>
-        <button disabled={running} onClick={() => void runCopySkipInPlace(true)}>Skip ahead inside a copy, P2P</button>
-        <button disabled={running} onClick={() => void runCopySkipInPlace(false, 8_000)}>Skip ahead inside a copy, slow</button>
-        <button disabled={running} onClick={() => void runCopySkipInPlace(false, 30_000, 180)}>Skip far ahead inside a copy</button>
+        <button disabled={running} onClick={() => void runCopySkipInPlace()}>Skip ahead inside a copy</button>
+        <button disabled={running} onClick={() => void runCopySkipInPlace(8_000)}>Skip ahead inside a copy, slow</button>
+        <button disabled={running} onClick={() => void runCopySkipInPlace(30_000, 180)}>Skip far ahead inside a copy</button>
         <button disabled={running} onClick={() => void runSkipToSliver(false)}>Skip to a segment's last moments</button>
         <button disabled={running} onClick={() => void runSkipToSliver(true)}>Skip to a segment's last moments, rebuilt</button>
         <button disabled={running} onClick={() => void runStartAtSliver()}>Resume in a segment's last moments</button>

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { api } from "./api";
 import type { PersonSummary } from "./types";
 import { bytes, clock, dayTime, hoursMinutes } from "./format";
-import { ShareList } from "./viz";
 import { BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Where } from "./parts";
 import { MiniChart, PersonTrends } from "./lazy";
 import { RequestRows } from "./Requests";
@@ -62,7 +61,7 @@ function PeopleList({ onError }: { onError: (e: unknown) => void }) {
             <thead>
               <tr>
                 <th>User</th><th>Last seen</th><th>Sessions</th><th>Hosted</th><th>Launches</th>
-                <th>Watch time</th><th>Data received</th><th className="num">Sent to viewers</th><th>Buffering</th><th>Requests</th><th>Last watched</th>
+                <th>Watch time</th><th>Data received</th><th>Buffering</th><th>Requests</th><th>Last watched</th>
               </tr>
             </thead>
             <tbody>{people.map((p) => <PersonRow key={p.userId} p={p} />)}</tbody>
@@ -92,7 +91,6 @@ function PersonRow({ p }: { p: PersonSummary }) {
       <td>{p.launches || "—"}</td>
       <td className="nowrap">{hoursMinutes(p.watchedS)}</td>
       <td><DataCell d={p} /></td>
-      <td className="num">{p.upBytes > 0 ? bytes(p.upBytes) : "—"}</td>
       <td><BufferingCell d={p} /></td>
       <td>{p.requests || "—"}</td>
       <td>{p.lastTitle ?? "—"}</td>
@@ -104,8 +102,6 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
   const { data, busy } = useLoad(() => api.person(id), [id], onError);
   if (!data) return <p className="empty">{busy ? "Loading…" : "This user was not found."}</p>;
   const { person: p, plays, requests, places } = data;
-  const sentTo = (data.sentTo ?? []).map((s) => ({ from: p.userId, fromName: p.username, to: s.userId, toName: s.username, bytes: s.bytes }));
-  const gotFrom = (data.gotFrom ?? []).map((s) => ({ from: s.userId, fromName: s.username, to: p.userId, toName: p.username, bytes: s.bytes }));
   return (
     <>
       <div className="crumbs"><a href="#people">← Users</a></div>
@@ -128,7 +124,6 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
         </header>
         <div className="tiles person-tiles">
           <div className="tile"><div className="tile-label">Data received</div><DataCell d={p} legend /></div>
-          <div className="tile"><div className="tile-label">Sent to other viewers</div><strong>{bytes(p.upBytes)}</strong></div>
           <div className="tile"><div className="tile-label">Buffering</div><BufferingCell d={p} />
             {p.watchedS > 0 && p.stalls > 0 && <div className="muted small">{(p.stalls / (p.watchedS / 3600)).toFixed(1)} per hour watched</div>}</div>
           <div className="tile"><div className="tile-label">Requests</div><strong>{p.requests}</strong></div>
@@ -140,7 +135,7 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
       </section>
 
       <SectionNav sections={[["trends", "Trends"], ["sessions", "Sessions"], ["clients", "Clients"], ["places", "Servers and channels"],
-        ...(sentTo.length > 0 || gotFrom.length > 0 ? [["sharing", "Peer-to-peer sharing"] as [string, string]] : []), ["requests", "Requests"]]} />
+        ["requests", "Requests"]]} />
 
       {plays.length > 0 && <div id="sec-trends"><PersonTrends plays={plays} /></div>}
 
@@ -150,7 +145,7 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
           <div className="table-wrap">
             <table className="table rows">
               <thead>
-                <tr><th>Started</th><th>Title</th><th>Server · channel</th><th>Role</th><th>Watch time</th><th>Data received</th><th className="num">Sent to viewers</th><th>Buffering</th></tr>
+                <tr><th>Started</th><th>Title</th><th>Server · channel</th><th>Role</th><th>Watch time</th><th>Data received</th><th>Buffering</th></tr>
               </thead>
               <tbody>
                 {plays.map((pl) => {
@@ -163,7 +158,6 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
                       <td>{roleName(pl.role)}</td>
                       <td className="nowrap">{clock(pl.watchedS)}</td>
                       <td><DataCell d={pl} /></td>
-                      <td className="num">{pl.upBytes > 0 ? bytes(pl.upBytes) : "—"}</td>
                       <td><BufferingCell d={pl} /></td>
                     </tr>
                   );
@@ -218,22 +212,6 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
           </div>
         )}
       </section>
-
-      {(sentTo.length > 0 || gotFrom.length > 0) && (
-        <section className="card" id="sec-sharing">
-          <h3>Peer-to-peer sharing</h3>
-            <div className="charts">
-              <div>
-                <h5>Sent to</h5>
-                <ShareList shares={sentTo} empty="No data sent to other viewers." />
-              </div>
-              <div>
-                <h5>Received from</h5>
-                <ShareList shares={gotFrom} empty="No data received from other viewers." />
-              </div>
-            </div>
-        </section>
-      )}
 
       <section className="card" id="sec-requests">
         <h3>Requests ({requests.length})</h3>

@@ -901,7 +901,7 @@ export function fetchSubtitleCues(
   mediaIndex?: number,
   fresh = false,
   where?: { at: number; since?: string },
-  /** Told each answer's size as it comes (lib/sideShare countBot). */
+  /** Told each answer's size as it comes. */
   onBytes?: (bytes: number) => void,
 ): Promise<SubtitleAnswer> {
   const params = new URLSearchParams();
@@ -1020,7 +1020,7 @@ export async function fetchPgsBytes(
   const res = await fetch(`${BASE}${path}`, { headers: authHeaders(), cache: v ? "default" : "no-store", signal });
   if (!res.ok) await throwApiError(res, path);
   if (!onBytes || !res.body) return new Uint8Array(await res.arrayBuffer());
-  // Told as they come, for Stats for nerds (lib/sideShare countBot).
+  // Told as they come, for the log.
   const reader = res.body.getReader();
   const parts: Uint8Array[] = [];
   let length = 0;

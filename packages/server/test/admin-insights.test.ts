@@ -81,23 +81,23 @@ step(2_000);
 step(2_000);
 
 console.log("\n— live: each player's distance from the room, and what it has ahead —");
-say("111", health("SI1", { httpMB: 1, p2pMB: 0, driftS: "n/a(host)", downloadedAheadS: 42 }));
-say("222", health("SI2", { httpMB: 1, p2pMB: 0, edgeHitMB: "0.0", edgeMB: "0.0", driftS: -0.31, downloadedAheadS: 30 }));
+say("111", health("SI1", { httpMB: 1, driftS: "n/a(host)", downloadedAheadS: 42 }));
+say("222", health("SI2", { httpMB: 1, edgeHitMB: "0.0", edgeMB: "0.0", driftS: -0.31, downloadedAheadS: 30 }));
 step(10_000);
-say("222", health("SI2", { httpMB: 4, p2pMB: 1, edgeHitMB: "1.0", edgeMB: "2.0", driftS: 2.66, downloadedAheadS: 8.04 }));
+say("222", health("SI2", { httpMB: 4, edgeHitMB: "1.0", edgeMB: "2.0", driftS: 2.66, downloadedAheadS: 8.04 }));
 step(2_000);
 const r222 = live("222");
 check("a viewer's distance from the room and what it has downloaded ahead, the latest and the last minutes'",
   [r222?.driftS, r222?.aheadS, r222?.health?.map((h) => [h[1], h[2]])], [2.66, 8, [[-0.31, 30], [2.66, 8]]]);
 check("  the host's distance is nothing: the room follows them", [live("111")?.driftS, live("111")?.aheadS], [null, 42]);
 t += 11 * 60_000;
-say("222", health("SI2", { httpMB: 5, p2pMB: 1, edgeHitMB: "1.0", edgeMB: "2.0", driftS: 0, downloadedAheadS: 20 }));
+say("222", health("SI2", { httpMB: 5, edgeHitMB: "1.0", edgeMB: "2.0", driftS: 0, downloadedAheadS: 20 }));
 check("  only the last ten minutes are kept", live("222")?.health?.map((h) => h[2]), [20]);
 step(10_000);
-say("222", health("SI2", { httpMB: 5, p2pMB: 1, edgeHitMB: "1.0", edgeMB: "2.0", driftS: 0, downloadedAheadS: 140 }));
+say("222", health("SI2", { httpMB: 5, edgeHitMB: "1.0", edgeMB: "2.0", driftS: 0, downloadedAheadS: 140 }));
 step(10_000);
 // 19 November: the buffer's trend on Activity ran on from the episode before.
-say("222", health("SI4", { httpMB: 0, p2pMB: 0, edgeHitMB: "0.0", edgeMB: "0.0", driftS: 0.2, downloadedAheadS: 6 }));
+say("222", health("SI4", { httpMB: 0, edgeHitMB: "0.0", edgeMB: "0.0", driftS: 0.2, downloadedAheadS: 6 }));
 check("  a new stream's are its own, not run on from the one before", live("222")?.health?.map((h) => h[2]), [6]);
 
 console.log("\n— requests for host that came to nothing —");
@@ -123,9 +123,9 @@ console.log("\n— what the players had, minute by minute; each viewer's own pos
 const d = rec.play(pid)!;
 const flow = d.flow ?? [];
 const positions = d.positions ?? {};
-check("what came from the server, Discord's cache and other viewers, in the minute it came",
+check("what came from the server and Discord's cache, in the minute it came (nothing from other viewers any more)",
   [flow.length >= 1, flow.reduce((s, m) => s + m[1], 0), flow.reduce((s, m) => s + m[2], 0), flow.reduce((s, m) => s + m[3], 0),
-    flow.every((m) => m[0] % 60_000 === 0)], [true, 5e6, 1e6, 1e6, true]);
+    flow.every((m) => m[0] % 60_000 === 0)], [true, 5e6, 1e6, 0, true]);
 check("  each viewer's player's positions, by viewer", [Object.keys(positions).sort(), (positions["222"]?.length ?? 0) > 0],
   [["111", "222"], true]);
 

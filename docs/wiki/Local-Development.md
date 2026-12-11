@@ -74,14 +74,14 @@ packages/
   client/            The React app Discord shows
     src/components/  Player, controls, library and title pages, panels
     src/hooks/       Discord sign-in (useDiscord) and the room connection (useSync)
-    src/lib/         Playback helpers: quality, subtitles, previews, P2P, settings
+    src/lib/         Playback helpers: quality, subtitles, previews, segment loading, settings
     test/            Tests, and browser fixtures run by hand
     admin/           The dashboard, built into dist-admin/
   server/            Express and WebSocket server
     src/admin/       The dashboard's server, on its own port
     src/routes/      Plex, Discord sign-in, history, Plex accounts, Seerr,
                      presence, logs, the qBittorrent manager API
-    src/services/    Rooms, Plex, Direct Stream, subtitles, caches, P2P tracker
+    src/services/    Rooms, Plex, Direct Stream, subtitles, caches
     src/services/ffmpeg/  The FFmpeg engine
     src/middleware/  Sign-in checks and request limits
     test/            Tests
@@ -98,7 +98,7 @@ docs/                Screenshots, this wiki's source
 | Direct Stream | `services/direct-stream.ts` | Plex copying the video instead of transcoding it. The server builds the playlist from the segments as they arrive, and keeps them in memory and then on disk until the stream ends. |
 | FFmpeg engine | `services/ffmpeg/` | The server's own ffmpeg reads the library files directly. See [FFmpeg Engine](FFmpeg-Engine). |
 | Streams per room | `services/sync.ts` | A room has a stream for each combination of audio track, burned-in subtitle and quality in use, shared by everyone on it |
-| Peer-to-peer | `p2p-media-loader`, `services/tracker.ts` | Viewers on the same stream share segments. The library is patched as it is bundled, by `packages/client/p2pCorePatch.ts`. |
+| Segment loading | `client/src/lib/segmentLoader.ts` | Fetches up to 150 seconds ahead of the playhead, a few segments at once, retries a segment that fails or stalls, and keeps what has been played in memory for rewinds. Each request goes through Discord's proxy, so its cache can answer it. |
 | qBittorrent manager API | `routes/qbt-manager.ts` | See [qBittorrent Manager API](qBittorrent-Manager-API) |
 
 The two largest files are `packages/server/src/routes/plex.ts`, for the Plex
@@ -109,8 +109,8 @@ playback.
 
 | Layer | Technology |
 |---|---|
-| Client | React 19, hls.js, p2p-media-loader, Discord Embedded App SDK |
-| Server | Express, ws, better-sqlite3, bittorrent-tracker |
+| Client | React 19, hls.js, Discord Embedded App SDK |
+| Server | Express, ws, better-sqlite3 |
 | Build | Vite, TypeScript |
 | Image | Node.js 24 on Debian (trixie), jellyfin-ffmpeg 8.1.3, Intel's OpenCL runtime |
 
@@ -143,7 +143,7 @@ Start the client with `npm run dev -w packages/client`, then open one of:
 |---|---|
 | `/test/audio-boost.html`, `/test/breadcrumbs.html`, `/test/gop-trim.html`, `/test/host-toast.html`, `/test/library-loading.html`, `/test/pip-interactions.html`, `/test/season-detail.html`, `/test/settings-panel.html`, `/test/stats-panel.html`, `/test/subtitle-panel.html`, `/test/sync-player.html`, `/test/track-switcher.html` | Nothing more |
 | `/test/media-errors.html` | `node packages/client/test/media-errors-server.mjs`, which needs `ffmpeg` on the PATH the first time |
-| `/test/sync-room.html` | `npx tsx packages/client/test/sync-room-server.ts`, after the media-errors server has run once. It plays a room of players against the real sync server and P2P tracker. |
+| `/test/sync-room.html` | `npx tsx packages/client/test/sync-room-server.ts`, after the media-errors server has run once. It plays a room of players against the real sync server. |
 
 ## Releases
 

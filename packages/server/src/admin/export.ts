@@ -93,10 +93,10 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
       if (format === "json") return json("people", [...people], query);
       return toCsv(
         ["user_id", "username", "first_seen_utc", "last_seen_utc", "plays", "hosted", "launches", "requests", "watched_s",
-          "bytes", "from_bot_bytes", "discord_cache_bytes", "other_viewers_bytes", "stalls", "stalled_ms", "player_errors",
+          "bytes", "from_bot_bytes", "discord_cache_bytes", "stalls", "stalled_ms", "player_errors",
           "last_title"],
         map(people, (p) => [p.userId, p.username, iso(p.firstSeen), iso(p.lastSeen), p.plays, p.hosted, p.launches,
-          p.requests, Math.round(p.watchedS), p.httpBytes + p.p2pBytes, p.botBytes, p.edgeHitBytes, p.p2pBytes, p.stalls,
+          p.requests, Math.round(p.watchedS), p.httpBytes, p.botBytes, p.edgeHitBytes, p.stalls,
           p.stalledMs, p.errors, p.lastTitle]),
       );
     }

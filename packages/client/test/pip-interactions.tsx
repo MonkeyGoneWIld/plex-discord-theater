@@ -301,7 +301,7 @@ function Fixture() {
       <pre aria-live="polite">{results.join("\n")}</pre>
     </main>
     <div id="rect">{geometry}</div>
-    {!closed && <Player key={generation} item={current.item} resumePosition={current.resumePosition} isHost={host} selfUserId="self" subtitles={false} sharePresenceDetails={false} onSharePresenceDetails={() => {}} onBack={leave} syncState={state} presentation={mode} smallInDiscord={small} onMinimize={minimize} onRestore={restore} peerToPeer={false} />}
+    {!closed && <Player key={generation} item={current.item} resumePosition={current.resumePosition} isHost={host} selfUserId="self" subtitles={false} sharePresenceDetails={false} onSharePresenceDetails={() => {}} onBack={leave} syncState={state} presentation={mode} smallInDiscord={small} onMinimize={minimize} onRestore={restore} />}
   </>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);

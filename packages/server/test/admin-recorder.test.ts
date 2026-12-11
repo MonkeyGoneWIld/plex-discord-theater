@@ -145,21 +145,21 @@ check("  and the old session's row is ended", rec.play(play1.id)!.streams.map((s
 console.log("\n— what each player got, and from where —");
 const health = (o: Any, at: number) => ({ t: at, level: "LOG", tag: "Health", msg: "sample", data: { session: "S3", ...o } });
 rec.clientLog({ at: t, userId: "222", clientId: "pageA", entries: [
-  health({ httpMB: 4, p2pMB: 1, edge: "3/4 HIT", edgeHitMB: "1.0", edgeMB: "3.0" }, t),
-  health({ httpMB: 10, p2pMB: 3, edgeHitMB: "4.0", edgeMB: "8.0" }, t + 10_000),
+  health({ httpMB: 4, edge: "3/4 HIT", edgeHitMB: "1.0", edgeMB: "3.0" }, t),
+  health({ httpMB: 10, edgeHitMB: "4.0", edgeMB: "8.0" }, t + 10_000),
   // A new player (another stream): its counters start again, Discord's cache's too.
-  health({ session: "S9", httpMB: 2, p2pMB: 0, edgeHitMB: "0.0", edgeMB: "1.0" }, t + 20_000),
+  health({ session: "S9", httpMB: 2, edgeHitMB: "0.0", edgeMB: "1.0" }, t + 20_000),
 ] });
 // The host's player was playing before the recorder began: its first sample
 // only says where its counters stand.
 rec.clientLog({ at: t, userId: "111", clientId: "pageH", entries: [
-  health({ session: "S1", httpMB: 500, p2pMB: 0 }, started + 5_000),
-  health({ session: "S1", httpMB: 502, p2pMB: 0 }, started + 15_000),
+  health({ session: "S1", httpMB: 500 }, started + 5_000),
+  health({ session: "S1", httpMB: 502 }, started + 15_000),
 ] });
 step(2_000);
 const v222 = rec.play(play1.id)!.viewers.find((v) => v.userId === "222")!;
 check("a viewer's data, by the change in their player's counters, across a new player",
-  [v222.httpBytes, v222.p2pBytes, v222.edgeBytes, v222.edgeHitBytes, v222.botBytes], [12e6, 3e6, 9e6, 4e6, 8e6]);
+  [v222.httpBytes, v222.edgeBytes, v222.edgeHitBytes, v222.botBytes], [12e6, 9e6, 4e6, 8e6]);
 const v111 = rec.play(play1.id)!.viewers.find((v) => v.userId === "111")!;
 check("  a player from before the recorder: only what came after", v111.httpBytes, 2e6);
 
@@ -197,8 +197,8 @@ const live222 = ov.rooms[0].clients.find((c) => c.userId === "222")?.data;
 check("each viewer's play so far", [ov.rooms[0].playId, live222?.httpBytes, live222?.botBytes, live222?.stalls, live222?.watchedS],
   [play1.id, 12e6, 8e6, 1, 16]);
 const flow = ov.rooms[0].flow;
-check("  and the room's delivery over the last minutes: a point every 10 s, the server, Discord's cache and peers each",
-  [flow?.stepS, flow?.windowS, (flow?.points.length ?? 0) > 0, flow?.points.every((p) => p.length === 4 && p.every((n) => n >= 0))],
+check("  and the room's delivery over the last minutes: a point every 10 s, the server and Discord's cache each",
+  [flow?.stepS, flow?.windowS, (flow?.points.length ?? 0) > 0, flow?.points.every((p) => p.length === 3 && p.every((n) => n >= 0))],
   [10, 30, true, true]);
 {
   // 11 November: "Streams held for viewers who left moments ago:
@@ -216,11 +216,11 @@ check("  and the room's delivery over the last minutes: a point every 10 s, the 
 {
   // 1 Mbps from the server and 2 Mbps from Discord's cache, said every 10 s.
   const base = 1_800_000_000_000;
-  const samples = [0, 10, 20, 30, 40].map((s) => ({ t: base + s * 1000, bot: s * 125_000, hit: s * 250_000, p2p: 0 }));
+  const samples = [0, 10, 20, 30, 40].map((s) => ({ t: base + s * 1000, bot: s * 125_000, hit: s * 250_000 }));
   const series = flowSeries(samples, base + 43_000).points;
   check("  a rate is the change in what players have had, averaged over half a minute",
     [series.length, series[0], series[series.length - 1]],
-    [5, [base, 0, 0, 0], [base + 40_000, 1_000_000, 2_000_000, 0]]);
+    [5, [base, 0, 0], [base + 40_000, 1_000_000, 2_000_000]]);
   check("  nothing said yet: no points", flowSeries([], base).points, []);
 }
 
@@ -262,10 +262,10 @@ console.log("\n— the history's list —");
 const list = rec.history();
 check("newest first: viewers by name, streams, re-encoded ones, data and stalls",
   [list[2].names, list[2].streams, list[2].reencoded, list[2].bytes, list[2].stalls],
-  [["alex", "robin"], 3, 1, 2e6 + 15e6, 1]);
-check("  and where its data came from: the server, Discord's cache, other viewers",
-  [list[2].botBytes + list[2].cacheBytes + list[2].p2pBytes === list[2].bytes, list[2].cacheBytes > 0, list[2].p2pBytes],
-  [true, true, rec.play(list[2].id)!.viewers.reduce((s, v) => s + v.p2pBytes, 0)]);
+  [["alex", "robin"], 3, 1, 2e6 + 12e6, 1]);
+check("  and where its data came from: the server and Discord's cache",
+  [list[2].botBytes + list[2].cacheBytes === list[2].bytes, list[2].cacheBytes > 0, list[2].p2pBytes],
+  [true, true, 0]);
 check("  found by a viewer's name, or a title", [rec.history({ q: "robi" }).map((p) => p.title), rec.history({ q: "paprika" }).map((p) => p.title)],
   [["Ghost Stories"], ["Paprika"]]);
 check("  a page at a time", rec.history({ limit: 1, before: list[0].id }).map((p) => p.title), ["Paprika"]);
@@ -331,8 +331,8 @@ check("each server, and each of its channels: launches, joins, who, plays",
   [["G1", 1, 2, 2, 3, [["C1", 1, 2, ["robin", "alex"], 3]]]]);
 const dc = rec.discordCache();
 check("what Discord's cache handed players, of all they fetched, and what the bot sent",
-  [dc.all.httpBytes, dc.all.edgeHitBytes, dc.all.botBytes, dc.all.p2pBytes, dc.all.hitShare, dc.all.plays],
-  [14e6, 4e6, 10e6, 3e6, 4 / 9, 1]);
+  [dc.all.httpBytes, dc.all.edgeHitBytes, dc.all.botBytes, dc.all.hitShare, dc.all.plays],
+  [14e6, 4e6, 10e6, 4 / 9, 1]);
 check("  by title, the most first", dc.titles.map((x) => [x.title, x.httpBytes, x.plays]).slice(0, 1), [["Ghost Stories", 14e6, 1]]);
 const later = rec.discordCache(t + 2 * 86_400_000);
 check("  over the last day and week, by when each play began", [later.day.httpBytes, later.day.hitShare, later.week.httpBytes],
@@ -387,7 +387,7 @@ console.log("\n— a new stream's counters, Discord's cache's too —");
   const solo = new Recorder({ dbPath: path.join(process.env.THUMB_CACHE_DIR, "counters.sqlite"), now: () => at, instances: () => new Map(),
     source: () => ({ at, totals: {}, rooms: [one] }) as unknown as Overview });
   solo.tick(at);
-  const say = (session: string, o: Any, when: number) => ({ t: when, level: "LOG", tag: "Health", msg: "sample", data: { session, p2pMB: 0, ...o } });
+  const say = (session: string, o: Any, when: number) => ({ t: when, level: "LOG", tag: "Health", msg: "sample", data: { session, ...o } });
   solo.clientLog({ at, userId: "777", clientId: "pageS", entries: [
     say("SC1", { httpMB: 0, edgeHitMB: "0.0", edgeMB: "0.0" }, at),
     say("SC1", { httpMB: 4, edgeHitMB: "2.0", edgeMB: "4.0" }, at + 10_000),
@@ -438,8 +438,8 @@ open(room("GA", "A1", "Akira", "G7", [["111", "alex"], ["222", "robin"]], [
 for (let i = 0; i < 5; i++) gStep(2_000);
 const gHealth = (o: Any, at: number) => ({ t: at, level: "LOG", tag: "Health", msg: "sample", data: { session: "S71", ...o } });
 gr.clientLog({ at: g, userId: "222", clientId: "pageG", entries: [
-  gHealth({ httpMB: 0, p2pMB: 0, edgeHitMB: "0", edgeMB: "0" }, g - 8_000),
-  gHealth({ httpMB: 6, p2pMB: 1, edgeHitMB: "2.0", edgeMB: "4.0" }, g),
+  gHealth({ httpMB: 0, edgeHitMB: "0", edgeMB: "0" }, g - 8_000),
+  gHealth({ httpMB: 6, edgeHitMB: "2.0", edgeMB: "4.0" }, g),
 ] });
 gStep(2_000);
 close("GA");
@@ -460,8 +460,8 @@ check("  each play on the day it began: plays, people, launches, streams and how
   [dayOf(D), dayOf(D + 1)].map((x) => [x.plays, x.people, x.peakViewers, x.launches, x.streams, x.copies, x.reencodes, x.requests]),
   [[1, 2, 2, 1, 2, 1, 1, 0], [1, 1, 1, 1, 1, 1, 0, 1]]);
 check("  each viewer's watching, and their data and where it came from",
-  [dayOf(D).watchedS, dayOf(D).httpBytes, dayOf(D).edgeBytes, dayOf(D).edgeHitBytes, dayOf(D).botBytes, dayOf(D).p2pBytes],
-  [gr.play(gr.history({ q: "robin" })[0].id)!.viewers.reduce((s, v) => s + v.watchedS, 0), 6e6, 4e6, 2e6, 4e6, 1e6]);
+  [dayOf(D).watchedS, dayOf(D).httpBytes, dayOf(D).edgeBytes, dayOf(D).edgeHitBytes, dayOf(D).botBytes],
+  [gr.play(gr.history({ q: "robin" })[0].id)!.viewers.reduce((s, v) => s + v.watchedS, 0), 6e6, 4e6, 2e6, 4e6]);
 check("  the days without any, all naught", week.daily.slice(0, 5).every((x) => x.plays === 0 && x.launches === 0), true);
 check("  the totals: plays, people, launches, requests, Discord's share",
   [week.totals.plays, week.totals.people, week.totals.launches, week.totals.requests, week.totals.hitShare, week.totals.reencodes],
@@ -667,7 +667,7 @@ console.log("\n— loading the start, buffering, a seek; the host changing the a
 
   // Where in the title: the room's track, and a viewer's own from their player.
   const hs = (posS: number, at: number) => ({ t: at, level: "LOG", tag: "Health", msg: "sample",
-    data: { session: "SN2", httpMB: 0, p2pMB: 0, posS, paused: false, playedS: 10 } });
+    data: { session: "SN2", httpMB: 0, posS, paused: false, playedS: 10 } });
   say("722", hs(1_300, n - 20_000), hs(1_310, n - 10_000), hs(1_320, n));
   const where = nr.play(pid)!;
   check("where in the title it played: the room's track; each viewer's from their own player, or the room's while they were there",
@@ -716,32 +716,26 @@ console.log("\n— loading the start, buffering, a seek; the host changing the a
   check("a seek says what it came from", evs().filter((e) => e.kind === "seek").map((e) => (e.detail as Any).cause ?? null).at(-1), "skip intro");
   check("  a play that only rebuilt the stream is no start", evs().filter((e) => e.kind === "play").length, plays);
 
-  // Who sent whom what: each player's key from its own sample, what it sent from its own.
-  const up = (session: string, key: string, upMB: number, upTo: Any | null, at: number) => ({ t: at, level: "LOG", tag: "Health", msg: "sample",
-    data: { session, httpMB: 0, p2pMB: 0, peerKey: key, ...(upTo ? { upMB, upTo } : {}), posS: rn.positionS, paused: false } });
-  say("711", up("SN3", "Hostessk", 0, null, n));
-  say("733", up("SN3", "Sidekick", 0, null, n - 10_000), up("SN3", "Sidekick", 3, { Latecome: 2, Hostessk: 1 }, n));
+  // Sharing between players ended in December 2026: what a player from
+  // before says it shared is not counted any more.
+  const up = (session: string, at: number) => ({ t: at, level: "LOG", tag: "Health", msg: "sample",
+    data: { session, httpMB: 0, p2pMB: 3, peerKey: "Sidekick", upMB: 3, upTo: { Hostessk: 1 }, posS: rn.positionS, paused: false } });
+  say("733", up("SN3", n - 10_000), up("SN3", n));
   nStep(2_000);
-  check("what a player sent the others: in all, and to whom once their player has said who it is",
-    [nr.play(pid)!.viewers.find((v) => v.userId === "733")!.upBytes, nr.play(pid)!.shares], [3e6, [{ from: "733", to: "711", bytes: 1e6 }]]);
-  say("722", up("SN2", "Latecome", 0, null, n));
-  say("733", up("SN3", "Sidekick", 5, { Latecome: 3, Hostessk: 2 }, n + 10_000));
+  const v733 = () => nr.play(pid)!.viewers.find((v) => v.userId === "733")!;
+  check("what a player says it shared with others isn't counted",
+    [v733().p2pBytes ?? null, v733().upBytes ?? null, nr.play(pid)!.shares], [null, null, []]);
+  // A play from before keeps what was shared in its history.
+  {
+    const w = new Database(nPath);
+    w.prepare("UPDATE play_viewers SET p2p_bytes = 2000000, up_bytes = 1000000 WHERE play_id = ? AND user_id = '733'").run(pid);
+    w.prepare("INSERT INTO play_shares (play_id, from_user, to_user, bytes) VALUES (?, '733', '711', 1000000)").run(pid);
+    w.close();
+  }
   nStep(2_000);
-  check("  and what was kept back for a player not known yet, once it is",
-    nr.play(pid)!.shares, [{ from: "733", to: "722", bytes: 3e6 }, { from: "733", to: "711", bytes: 2e6 }]);
-  check("  on Now Playing too", nr.annotate({ at: n, totals: {}, rooms: [structuredClone(rn)] } as unknown as Overview).rooms[0].shares,
-    [{ from: "733", to: "722", bytes: 3e6 }, { from: "733", to: "711", bytes: 2e6 }]);
-  say("733", up("SN4", "Sidekick", 1, { Latecome: 1 }, n + 20_000));
-  nStep(2_000);
-  check("  a new stream's counters start again", [nr.play(pid)!.viewers.find((v) => v.userId === "733")!.upBytes, nr.play(pid)!.shares[0]],
-    [6e6, { from: "733", to: "722", bytes: 4e6 }]);
-  const sideP = nr.person("733")!;
-  check("  a person's: in all, and to whom", [sideP.person.upBytes, sideP.sentTo.map((s) => [s.username, s.bytes]), nr.person("722")!.gotFrom.map((s) => s.username)],
-    [6e6, [["latecomer", 4e6], ["hostess", 2e6]], ["sidekick"]]);
-  const g = nr.graphs({ days: 0 }, n);
-  check("  in the statistics: who sent the most, and between whom",
-    [g.sharers.map((s) => [s.username, s.upBytes]), g.pairs.map((p) => [p.fromName, p.toName, p.bytes])],
-    [[["sidekick", 6e6]], [["sidekick", "latecomer", 4e6], ["sidekick", "hostess", 2e6]]]);
+  check("  a play from before keeps what was shared in its history, through later writes",
+    [v733().p2pBytes, v733().upBytes, nr.play(pid)!.shares], [2e6, 1e6, [{ from: "733", to: "711", bytes: 1e6 }]]);
+  check("  and it is in the history list's data", nr.history({ q: "sidekick" })[0].p2pBytes > 0, true);
 
   // The end: the break it was ended at, then the host closing the finished title.
   say("711", { t: n, level: "LOG", tag: "HLS", msg: "reached the break, ending the title", data: { breakAtS: 7_002.5, posS: 7_001.9 } });

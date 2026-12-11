@@ -25,8 +25,8 @@ THEATER_STALE_SECONDS=30
 
 The weighting applies **only to variants with at least two viewers**. A
 single-viewer variant always reserves one stream's bandwidth. Discord's proxy
-caches each segment for the other viewers it serves, and the players share
-segments with each other, so later viewers of a variant cost little. With
+caches each segment for the other viewers it serves, so later viewers of a
+variant often cost less. With
 `THEATER_SHARED_BASE` or `THEATER_EXTRA_VIEWER_FACTOR` set (a manager newer
 than v1.2.5), a shared variant reserves
 `bandwidth × base × (1 + factor × (viewers − 1))`, at most

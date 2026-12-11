@@ -29,8 +29,7 @@ import { notePlayCause } from "./lib/commandCause";
 /**
  * The player, and everything only it needs, in a separate chunk.
  *
- * hls.js and the p2p-media-loader engine (with its bittorrent-tracker and Node
- * polyfills) are the bulk of this app's JavaScript, and none of it is used
+ * hls.js and the code around it are the bulk of this app's JavaScript, and none of it is used
  * until someone actually starts watching. Bundled together, the activity had to
  * download and parse the whole video stack before it could paint a library —
  * which is the first thing anyone sees and the moment their impression is

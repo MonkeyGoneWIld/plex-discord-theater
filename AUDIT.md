@@ -9,6 +9,11 @@ and is the first pass driven by production logs rather than by reading.
 
 Both packages typecheck clean and the production build succeeds.
 
+> **December 2026.** Peer-to-peer delivery between viewers has since been
+> removed: Discord no longer lets an Activity open WebRTC connections. The
+> passes below describe the code as it was when each was written, so they still
+> mention it.
+
 ---
 
 ## Round 4 — what the logs said
@@ -500,6 +505,8 @@ Discord Activity to test against.
 **Dependency advisories.** 12 outstanding, 4 high — `ip` (SSRF) via
 `bittorrent-tracker` → `p2p-media-loader`, `elliptic` via
 `vite-plugin-node-polyfills`, and `uuid` via `@discord/embedded-app-sdk` 1.9.0.
+(December 2026: `ip` and `elliptic` went with peer-to-peer delivery, which
+took `p2p-media-loader`, `bittorrent-tracker` and the Node polyfills with it.)
 All require major-version bumps of direct dependencies; the SDK upgrade to 2.x is
 the one worth doing on its own merits and needs its own testing pass.
 

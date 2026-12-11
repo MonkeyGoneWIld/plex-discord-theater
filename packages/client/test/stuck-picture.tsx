@@ -52,7 +52,7 @@ const state = { participants: [], queue: [], commandSeq: 0, stateSeq: 0, seekSeq
 createRoot(document.getElementById("root")!).render(
   <Player item={episode} isHost selfUserId="self" subtitles={false}
     sharePresenceDetails={false} onSharePresenceDetails={() => {}} onBack={() => {}}
-    syncState={state} syncActions={syncActions} presentation="full" peerToPeer={false} />,
+    syncState={state} syncActions={syncActions} presentation="full" />,
 );
 
 const startedAt = performance.now();

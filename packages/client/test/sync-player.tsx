@@ -1,5 +1,5 @@
 // One player in the sync-room fixture — see sync-room.tsx. The real Player
-// over real hls.js and the real P2P engine, in the real room: useSync against
+// over real hls.js and the real segment loader, in the real room: useSync against
 // the real sync server that sync-room-server.ts runs. ?user=u-host is the host.
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -52,7 +52,7 @@ if (new URLSearchParams(location.search).has("newcomer")) {
 // ?whisper plays it unmuted at a whisper instead, where the browser allows
 // that: a muted video in a page nobody can see is paused a few seconds in.
 const whisper = new URLSearchParams(location.search).has("whisper");
-// ?engineMiB=: the P2P engine's memory, smaller, so a short film fills it.
+// ?engineMiB=: the segment loader's memory, smaller, so a short film fills it.
 if (new URLSearchParams(location.search).has("engineMiB")) {
   (globalThis as { __pdtEngineMiB?: number }).__pdtEngineMiB = Number(new URLSearchParams(location.search).get("engineMiB"));
 }

@@ -45,8 +45,12 @@ const ASKED: Array<[string, number, string]> = [
 /** Writes the history into `dbPath`, ending before `now`. */
 export async function backfill(dbPath: string, now: number, days = 45): Promise<void> {
   const { Recorder } = await import("../src/admin/recorder.js");
-  /** A player's key, as its peer id carries it. */
-  const keyOf = (id: string) => `K${id.slice(0, 1)}${id.slice(-6)}`;
+  /**
+   * What players shared between them in plays from more than two weeks back,
+   * as plays from before December 2026 have it: written into the database at
+   * the end, as nothing records it any more.
+   */
+  const oldShares: Array<{ session: string; got: Array<[string, number]>; sent: Array<[string, string, number]> }> = [];
   let seed = 7;
   const rnd = () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
   const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
@@ -119,13 +123,13 @@ export async function backfill(dbPath: string, now: number, days = 45): Promise<
       people.forEach(([userId], i) => {
         const loadMs = 700 + Math.floor(rnd() * 3_500);
         rec.clientLog({ at: g + loadMs + 200, userId, clientId: `past-${n}-${i}`, entries: [
-          { t: g, level: "LOG", tag: "Health", msg: "sample", data: { session: "past", httpMB: 0, p2pMB: 0, edgeHitMB: "0", edgeMB: "0", peerKey: keyOf(userId) } },
+          { t: g, level: "LOG", tag: "Health", msg: "sample", data: { session: "past", httpMB: 0, edgeHitMB: "0", edgeMB: "0" } },
           { t: g + 100, level: "WARN", tag: "Video", msg: "waiting (buffer starved)", data: { posS: 0, paused: false, seeking: false, readyState: 0 } },
           { t: g + 100 + loadMs, level: "LOG", tag: "Video", msg: "playing", data: { posS: 0, paused: false, seeking: false, readyState: 3 } },
         ] as never });
       });
       const length = Math.round(minutes * (0.4 + rnd() * 0.6)) * 60_000;
-      // What each will have had by the end, and from the others: known now so each sample can say its share so far.
+      // What each will have had by the end (and, in an old play, from the others): known now so each sample can say its share so far.
       const had = people.map(() => (length / 1000) * (reencode ? 0.5 : 1.1) * (0.8 + rnd() * 0.4));
       const got = had.map((mb, i) => (i > 0 && rnd() < 0.4 ? mb * 0.2 : 0));
       const hits = people.map(() => 0.25 + rnd() * 0.5);
@@ -195,31 +199,32 @@ export async function backfill(dbPath: string, now: number, days = 45): Promise<
         if (detailed) {
           const share = Math.min(1, (g - start) / length);
           people.forEach(([userId], i) => rec.clientLog({ at: g, userId, clientId: `past-${n}-${i}`, entries: [{ t: g, level: "LOG", tag: "Health", msg: "sample", data: {
-            session: "past", httpMB: had[i] * share, p2pMB: got[i] * share, edgeHitMB: (had[i] * share * hits[i]).toFixed(1),
-            edgeMB: (had[i] * share * 0.9).toFixed(1), peerKey: keyOf(userId),
+            session: "past", httpMB: had[i] * share, edgeHitMB: (had[i] * share * hits[i]).toFixed(1),
+            edgeMB: (had[i] * share * 0.9).toFixed(1),
             posS: Math.max(0, (room.positionS as number) - (i ? 0.4 * i : 0)), paused: !room.playing, playedS: room.playing ? 10 : 0,
             // How far each viewer's player is from the room, and what it has ahead: the last viewer's runs short now and then.
             driftS: i === 0 ? "n/a(host)" : Math.round(Math.sin((g - start) / 40_000 + i) * (i === people.length - 1 ? 2.6 : 0.5) * 100) / 100,
             downloadedAheadS: Math.round((i === people.length - 1 ? 6 + Math.abs(Math.sin((g - start) / 90_000)) * 30 : 30 + Math.sin((g - start) / 60_000 + i) * 8) * 10) / 10,
-            bufAheadS: 20, peers: people.length - 1, heapUsedMB: 160 + i * 25,
+            bufAheadS: 20, heapUsedMB: 160 + i * 25,
             framesShown: room.playing ? 240 : 0, framesDropped: room.playing && i === people.length - 1 && ((g - start) / 10_000) % 9 === 0 ? 12 : 0,
           } }] as never }));
         }
       }
-      // Who sent what each had from the others: the one before them, or the host.
-      const sent = people.map(() => ({} as Record<string, number>));
+      // Who sent what each had from the others, in an old play: the one before them, or the host.
+      const sent: Array<[string, string, number]> = [];
       got.forEach((mb, i) => {
         if (mb <= 0) return;
         const from = rnd() < 0.6 ? 0 : i - 1;
-        sent[from][keyOf(people[i][0])] = (sent[from][keyOf(people[i][0])] ?? 0) + mb;
+        sent.push([people[from][0], people[i][0], mb * 1e6]);
       });
+      if (d < Math.floor(now / DAY) - 14) {
+        oldShares.push({ session: `past-${n}-0`, got: people.map(([userId], i) => [userId, got[i] * 1e6]), sent });
+      }
       people.forEach(([userId], i) => {
         const mb = had[i];
         const hit = hits[i];
-        const upMB = Object.values(sent[i]).reduce((a, b) => a + b, 0);
         const entries: Any[] = [{ t: g, level: "LOG", tag: "Health", msg: "sample", data: {
-          session: "past", httpMB: mb, p2pMB: got[i], edgeHitMB: (mb * hit).toFixed(1), edgeMB: (mb * 0.9).toFixed(1),
-          peerKey: keyOf(userId), ...(upMB > 0 ? { upMB, upTo: sent[i] } : {}),
+          session: "past", httpMB: mb, edgeHitMB: (mb * hit).toFixed(1), edgeMB: (mb * 0.9).toFixed(1),
         } }];
         if (rnd() < 0.25) {
           const at = start + Math.floor(rnd() * (g - start - 60_000)) + 30_000;
@@ -257,6 +262,22 @@ export async function backfill(dbPath: string, now: number, days = 45): Promise<
   // The server's load a minute at a time over the last week, as the System page charts it: busier while something played.
   const { default: Database } = await import("better-sqlite3");
   const db = new Database(dbPath);
+  db.transaction(() => {
+    const playOf = db.prepare("SELECT play_id FROM play_streams WHERE hls_session_id = ?");
+    const got = db.prepare("UPDATE play_viewers SET p2p_bytes = p2p_bytes + ? WHERE play_id = ? AND user_id = ?");
+    const up = db.prepare("UPDATE play_viewers SET up_bytes = up_bytes + ? WHERE play_id = ? AND user_id = ?");
+    const share = db.prepare(`INSERT INTO play_shares (play_id, from_user, to_user, bytes) VALUES (?, ?, ?, ?)
+      ON CONFLICT (play_id, from_user, to_user) DO UPDATE SET bytes = bytes + excluded.bytes`);
+    for (const o of oldShares) {
+      const row = playOf.get(o.session) as { play_id: number } | undefined;
+      if (!row) continue;
+      for (const [userId, bytes] of o.got) if (bytes > 0) got.run(Math.round(bytes), row.play_id, userId);
+      for (const [from, to, bytes] of o.sent) {
+        up.run(Math.round(bytes), row.play_id, from);
+        share.run(row.play_id, from, to, Math.round(bytes));
+      }
+    }
+  })();
   const busy = db.prepare(`SELECT p.started_at AS s, COALESCE(p.ended_at, p.updated_at) AS e,
       (SELECT COUNT(*) FROM play_streams x WHERE x.play_id = p.id) AS n,
       (SELECT COUNT(*) FROM play_streams x WHERE x.play_id = p.id AND x.decision = 'transcode') AS t,

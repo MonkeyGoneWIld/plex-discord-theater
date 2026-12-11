@@ -48,10 +48,10 @@ export interface ViewerData {
   watchedS: number;
   /** Over HTTP: from the bot, through Discord's proxy. */
   httpBytes: number;
-  /** From other viewers' players. */
-  p2pBytes: number;
-  /** What their player sent other viewers' players. */
-  upBytes: number;
+  /** From other viewers' players: a play from before December 2026, when players still shared video. */
+  p2pBytes?: number;
+  /** What their player sent other viewers' players, likewise. */
+  upBytes?: number;
   /** Of the HTTP, what Discord's proxy answered with a cache status… */
   edgeBytes: number;
   /** …and what its cache had already, so the bot didn't send it. */
@@ -85,12 +85,10 @@ export interface RoomView extends Omit<AdminRoom, "variants" | "clients"> {
   /** The names of people it mentions who aren't in it now: its host, who a stream is kept for. */
   names?: Record<string, string>;
   /** Its delivery over the last minutes, by source (admin/recorder.ts flowSeries). */
-  flow?: { stepS: number; windowS: number; points: Array<[number, number, number, number]> } | null;
-  /** What each viewer's player has sent another's in its play, most first. */
-  shares?: Share[];
+  flow?: { stepS: number; windowS: number; points: Array<[number, number, number]> } | null;
 }
 
-/** What one viewer's player sent another's. */
+/** What one viewer's player sent another's, in a play from before December 2026. */
 export interface Share {
   from: string;
   to: string;

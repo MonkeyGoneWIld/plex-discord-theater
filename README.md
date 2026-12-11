@@ -98,7 +98,6 @@ seasons.
 flowchart LR
   V1["Viewer in Discord"] <--> P["Discord's proxy and cache"]
   V2["Viewer in Discord"] <--> P
-  V1 <-. "viewers share video with each other" .-> V2
   P <--> T["Plex Discord Theater<br/>your Docker container"]
   T <--> X["Your Plex Media Server"]
 ```
@@ -110,9 +109,8 @@ flowchart LR
 - **Video** is sent as it is in the file whenever the viewer's device can play
   it. Otherwise it is transcoded, by Plex or by Theater's own FFmpeg engine,
   only for the viewers who need it.
-- **Delivery** is shared. Discord's proxy caches each piece of video, and
-  viewers on the same stream pass pieces to each other, so a full room costs
-  your upload far less than one stream per viewer.
+- **Delivery** is cached. Discord's proxy caches each piece of video, so part
+  of a room's video often comes from Discord's cache rather than your upload.
 
 ## For server owners
 

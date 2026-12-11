@@ -80,7 +80,7 @@ seconds of the bot being back; no reload is needed.
 | Viewers | Viewers watching now, and viewers connected |
 | Streams | Streams in progress by delivery method: direct play, direct stream and transcode |
 | Server upload | What the server is sending now, with its trend, against the bitrate the players require |
-| Current offload | The share of data served by Discord's cache and by peers |
+| Current offload | The share of data served by Discord's cache |
 | Buffering | Buffering events across active sessions |
 
 **Each session**, in this order:
@@ -92,15 +92,15 @@ seconds of the bot being back; no reload is needed.
    time and the time remaining; the host, how many are watching, the Discord
    server and channel by name, and when the room opened.
 2. **Figures.** Streams by delivery method, the bitrate the players require,
-   the data delivered with its split by source (server, Discord cache,
-   peers), and buffering in green, amber or red.
+   the data delivered with its split by source (server and Discord cache),
+   and buffering in green, amber or red.
 3. **Viewers.** Each viewer's role and client (the Discord desktop app, the
    Discord app on a phone, Vesktop, or a browser, with the operating system),
    status, stream, sync offset from the session position to a hundredth of a
    second (as the player's Stats show it), buffer in seconds
    with its trend over the last 10 minutes of the current stream on the
    timeline's 0 to 150 second scale (amber under 10 seconds), watch time, data received with
-   its split, data sent to peers, and buffering. Status is the player's last
+   its split, and buffering. Status is the player's last
    report: watching, loading (at the start or after a seek), buffering and
    for how long, out of sync (more than 2 seconds from the session
    position), away from Discord, or disconnected. Loading is not counted as
@@ -108,14 +108,11 @@ seconds of the bot being back; no reload is needed.
    client** (Discord user ID, when they joined, client, the formats the
    client can play, and its user agent), **Playback** (stream, quality limit,
    subtitle track by name, buffering and player errors) and **Data** (received
-   from the server, Discord's cache and other viewers, and sent to other
-   viewers).
+   from the server and from Discord's cache).
 4. **Streams.** Each stream, described below.
 5. **Session timeline.** The session's timeline as History draws it,
    refreshed every 10 seconds, with a link to the session in History. See
    [Session timeline](#session-timeline).
-6. **Peer-to-peer sharing.** Video data relayed from one viewer's player to
-   another, by sender and receiver, largest first.
 
 **Each stream** reads at a glance:
 
@@ -164,12 +161,12 @@ figures:
 | Section | Shows |
 |---|---|
 | Session timeline | See [Session timeline](#session-timeline) below. |
-| Viewers | Each viewer's role and client, the streams they were on, watch time, data received, data sent to peers, buffering, pauses, loading times and time away from Discord. Select a viewer for their details in four groups. **User and client:** Discord user ID, when they were first and last seen, their roles over the session and when each began, and each client they watched on with the formats it can play (a viewer who moved from their computer to their phone shows both). **Playback:** loading at the start and after seeks, time away from Discord, and each pause. **Player health:** from the player's reports every 10 seconds, the sync offset (average and largest; none for the host, whom the session follows), the buffer and the media element buffer in seconds (average and lowest), frames dropped out of frames rendered, the playback rate range while correcting sync, the most peers at once, and the player's peak memory. **Data:** received from the server, Discord's cache and other viewers, and sent to other viewers. A host is in the room before they choose a title, so what they joined on and as is taken from just before the session. |
+| Viewers | Each viewer's role and client, the streams they were on, watch time, data received, buffering, pauses, loading times and time away from Discord. Select a viewer for their details in four groups. **User and client:** Discord user ID, when they were first and last seen, their roles over the session and when each began, and each client they watched on with the formats it can play (a viewer who moved from their computer to their phone shows both). **Playback:** loading at the start and after seeks, time away from Discord, and each pause. **Player health:** from the player's reports every 10 seconds, the sync offset (average and largest; none for the host, whom the session follows), the buffer and the media element buffer in seconds (average and lowest), frames dropped out of frames rendered, the playback rate range while correcting sync, and the player's peak memory. **Data:** received from the server and from Discord's cache. A host is in the room before they choose a title, so what they joined on and as is taken from just before the session. |
 | Key moments | The significant events and their causes, newest first: a stream starting and why, the host changing a track and who followed, a viewer changing stream, quality or subtitles, a change of host or co-host and how it happened, Skip Intro and Skip Credits, a stream ending early, long buffering, and errors. This is where to look when a second stream started part way through. |
 | Viewing coverage | One bar per viewer across the title's runtime, and one for all viewers: the portions they watched, with buffering (a red bar) and player errors (a red diamond) where they happened in the title. For sessions recorded from this version on, each viewer's portions are coloured by how the video reached them: green for direct play or direct stream, amber for transcode. A viewer who joined onto the host's stream is shown on the stream the host was on; striped grey marks a portion whose delivery method was not recorded. The all-viewers bar is grey. Above them, a Seeks row draws each seek as an arc from where it left to where it landed, labelled as on the position line, and a tick where the title finished. |
 | Streams | Each stream, as on Activity |
 | Media processing | How long the server took to prepare the title and its streams. **Startup** totals file analysis, stream setup and the first segment; each of those has its own figure. Below, every step with its time, the stream it applies to, its duration, its result and its details: file analysis (reading the file's video, audio and subtitle tracks), stream setup (from the stream request to FFmpeg running), first segment (from FFmpeg start to the first playable segment, as a remux or a transcode), full-file remux or transcode (through to the end of the file), subtitle extraction (a whole track, or the lines around the current position), image subtitle conversion (PGS), external subtitle loading, seek preview generation, and a stream that stopped with an error. |
-| Peer-to-peer sharing | Video data relayed from one viewer's player to another, by sender and receiver, largest first |
+| Sharing between viewers | Shown only for sessions from before December 2026, when players still shared video with each other: what each player sent another, largest first. Those sessions also keep what each viewer received from and sent to other viewers. |
 | Event log | Every event, newest first. Select one or more types (playback; viewers; streams and tracks; loading, buffering and errors) to show only those; with none selected, every event is shown. Each event names who did it and how: a seek says whether it came from Skip Intro, Skip Credits, the jump controls or the seek bar; a viewer moving to another client says from which to which; a change of host says how it happened (handed over; requested and accepted; requested with no answer in time, and whether the host was away from Discord; taken back by the host it was passed from; the host leaving, or not reconnecting in time; the host reconnecting in time); a co-host says who granted or removed it; a request for host that was not granted says why (declined by the host, or ended because the requester left or the role changed first, with whether the host was away from Discord and how long they had to respond); a title whose audio ends before its video says where each ends (the audio is padded with silence to the end); and a session's end says whether the title finished, the host closed the player, started the next episode or started a different title. Select an event for its details. |
 
 Loading at the start of a stream, or after a seek, is shown as loading, not
@@ -197,8 +194,8 @@ cause in another. For a long session, **Whole session**, **Last 30 min** and
 - **Viewers:** one row per viewer, coloured by role (host, co-host or
   viewer), with their roles summarised under the name, and buffering,
   loading and time away from Discord marked on the row.
-- **Data delivered:** the data delivered to the players by source (server,
-  Discord cache, peers), with the required bitrate as a dashed line: the
+- **Data delivered:** the data delivered to the players by source (server
+  and Discord cache), with the required bitrate as a dashed line: the
   combined bitrate of the streams the viewers were on while the session
   played.
 - **Player health:** each viewer's sync offset with the ±2 second tolerance,
@@ -238,9 +235,8 @@ the bar under the figures:
 - **Users, titles and servers.** The most active users, the most watched
   titles and the most active Discord servers, by watch time, and watch time
   per day by server.
-- **Data delivery.** Data delivered per day by source, the server's upload
-  (below), and peer-to-peer sharing: the top sharers by data sent to other
-  viewers, and the largest transfers between two viewers.
+- **Data delivery.** Data delivered per day by source, and the server's
+  upload (below).
 - **Streams and processing.** Streams per day by delivery method, transcode
   reasons (the most common first, and per day: the three most common each in
   a colour, the rest together), the median time from FFmpeg start to the
@@ -278,13 +274,12 @@ says since when.
 At the top, the most active users of the last 30 days by watch time. Below,
 everyone who has used the Activity, most recently active first, with their
 Discord user ID under the name: when they were last seen, sessions, sessions
-hosted, launches, watch time, data received, data sent to other viewers,
-buffering, requests, and the last title they watched.
+hosted, launches, watch time, data received, buffering, requests, and the last title they watched.
 
 Select a user for their page. At the top: sessions, watch time, sessions
 hosted, launches, their Discord user ID, when they were first and last seen,
-data received with its split by source, data sent to other viewers,
-buffering (with events per hour watched), requests, and their time as host,
+data received with its split by source, buffering (with events per hour
+watched), requests, and their time as host,
 co-host and viewer. The sections follow in this order:
 
 - **Trends.** Watch time, sessions and buffering per week, over the last
@@ -295,7 +290,6 @@ co-host and viewer. The sections follow in this order:
   as HEVC, 10-bit, 4K, AV1 or E-AC3), how many sessions it was used for, and
   when it was first and last used.
 - **Servers and channels** they used.
-- **Peer-to-peer sharing.** Who they sent video to and received it from.
 - **Requests.** Every title they requested.
 
 ## Discord Servers
@@ -386,13 +380,13 @@ folder:
   full-file processing, subtitle extraction and conversion, external
   subtitles and seek previews, with how long each took and whether it
   completed.
-- **Data by the minute:** what a session's players had from the server,
-  Discord's cache and other viewers, each minute.
+- **Data by the minute:** what a session's players had from the server and
+  from Discord's cache, each minute.
 - **Where in the title:** the session position, and each player's, every 10
   seconds.
 - **Player health:** each player's report every 10 seconds: sync offset,
   buffer, media element buffer, frames rendered and dropped, data by
-  source, peers, playback rate and memory.
+  source, playback rate and memory.
 - **Usage:** each launch of the Activity and each person joining a room.
 - **Upload:** what the server's port sent, each minute, with how many were
   watching and the bitrate of the streams playing.

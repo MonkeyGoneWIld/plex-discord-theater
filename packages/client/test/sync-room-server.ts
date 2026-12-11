@@ -2,8 +2,8 @@
 //   npx tsx packages/client/test/sync-room-server.ts
 // then `npm run dev -w packages/client` and open /test/sync-room.html.
 //
-// The real room — the sync server and P2P tracker from packages/server, on
-// port 3000 where the dev server's /ws, /tracker and /api proxies point — and
+// The real room — the sync server from packages/server, on port 3000 where
+// the dev server's /ws and /api proxies point — and
 // a stand-in for Plex serving the media-errors fixture's two-minute stream
 // (generate it once with media-errors-server.mjs). Nothing else of the app's
 // server runs: every other /api call answers an empty 200.
@@ -486,7 +486,6 @@ const server = http.createServer(async (req, res) => {
     hdrOn = url.searchParams.get("hdr") === "1";
     noHdr.clear();
     codecSaid.clear();
-    p2pOn = url.searchParams.get("p2p") !== "0";
     const stream = url.searchParams.get("stream");
     streamDir = stream === "copy" ? COPY_STREAM : stream === "copy4" ? COPY4_STREAM : stream === "copy4long" ? COPY4_LONG_STREAM
       : stream === "hdr" ? HDR_STREAM : stream === "sg" ? SG_STREAM : SMALL_STREAM;
@@ -498,7 +497,7 @@ const server = http.createServer(async (req, res) => {
     urlTag = url.searchParams.get("fresh") === "1" ? `&r=${Date.now()}` : "";
     subtitleReads.clear();
     subtitleReadPace = Number(url.searchParams.get("subPace") ?? 3) || 3;
-    return json(res, { ok: true, p2p: p2pOn, stream: path.basename(streamDir), parts: partsOn, layout: sgRun?.layout });
+    return json(res, { ok: true, stream: path.basename(streamDir), parts: partsOn, layout: sgRun?.layout });
   }
   if (p === "/api/test/nohevc") {
     noHevc.add(url.searchParams.get("user") ?? "u-host");
@@ -723,13 +722,5 @@ const server = http.createServer(async (req, res) => {
   json(res, {});
 });
 
-// Players in one browser find each other through the tracker and share
-// segments, which is what a struggling host's stream is meant to be rescued by
-// — and what a check on how the room behaves while the host struggles has to
-// switch off: /api/test/reset?p2p=0.
-let p2pOn = true;
-server.prependListener("upgrade", (req, socket) => {
-  if (!p2pOn && (req.url ?? "").startsWith("/tracker")) socket.destroy();
-});
 attachWebSocketServer(server);
 server.listen(PORT, () => console.log(`sync-room server on http://localhost:${PORT} (streams in ${SMALL_STREAM}, ${COPY_STREAM}, ${COPY4_STREAM} and ${COPY4_LONG_STREAM})`));

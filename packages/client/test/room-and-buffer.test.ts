@@ -3,7 +3,7 @@
  *
  * - Nobody is shown the same seconds twice: a follower ahead of the room waits
  *   for it, and only a seek sends anybody back (lib/roomWait).
- * - The buffer counts what the P2P engine holds past the browser's own
+ * - The buffer counts what the segment loader holds past the browser's own
  *   (lib/bufferAhead).
  * - The loading screen says only "Loading…" or "Buffering…" (lib/loadingMessage).
  * - A cut behind the playhead never reaches the picture (lib/bufferTrim).

@@ -141,7 +141,7 @@ function linePath(points: Array<[number, number | null]>, x: (t: number) => numb
   return d;
 }
 
-/** The most a player holds ahead: the peer-to-peer engine fetches 150 seconds ahead (Player.tsx, lib/bufferAhead). */
+/** The most a player holds ahead: the segment loader fetches 150 seconds ahead (Player.tsx, lib/segmentLoader). */
 export const BUFFER_TOP_S = 150;
 const BUFFER_LEVELS = [0, 30, 60, 90, 120, 150];
 
@@ -260,6 +260,8 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
 
   // ── Delivery and players' health ──
   const delivery = deliveryOf(data.health, data.flow);
+  // Other viewers: in a play from before December 2026 only, where its players shared any.
+  const sources = SOURCES.filter((s) => s.key !== "peers" || delivery.points.some((p) => p[3] > 0));
   const syncLines = lanes.map((l) => ({ ...l, points: seriesOf(l.health, 1) })).filter((l) => l.points.some((p) => p[1] !== null));
   const bufferLines = lanes.map((l) => ({ ...l, points: seriesOf(l.health, 2) })).filter((l) => l.points.some((p) => p[1] !== null));
   const dropAll = lanes.map((l) => ({ ...l, points: seriesOf(l.health, 9) })).filter((l) => l.points.some((p) => p[1] !== null));
@@ -421,7 +423,7 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
     // the required bitrate keeps clear of the top edge and its figure.
     const top = niceTop(Math.max(peak, needed * 1.08));
     const y = (v: number) => METRIC - 2 - (v / top) * (METRIC - 6);
-    const areas = [1, 2, 3].map((k) => {
+    const areas = sources.map((_, j) => j + 1).map((k) => {
       const lower = (p: number[]) => p.slice(1, k).reduce((s, v) => s + v, 0);
       const upper = (p: number[]) => lower(p) + p[k];
       const pts = delivery.points;
@@ -529,7 +531,7 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
           <section className="tl-tip-sec">
             <h5>Data delivered</h5>
             <ul className="tl-tip-data">
-              {dpNear && SOURCES.map((src, i) => <li key={src.key}><span className="tl-key" style={{ background: src.color }} />{src.label} <strong>{bps(dpNear[i + 1])}</strong></li>)}
+              {dpNear && sources.map((src, i) => <li key={src.key}><span className="tl-key" style={{ background: src.color }} />{src.label} <strong>{bps(dpNear[i + 1])}</strong></li>)}
               {requiredAt(t) > 0 && <li><span className="tl-key line required" />Required <strong>{bps(requiredAt(t))}</strong></li>}
             </ul>
           </section>
@@ -677,7 +679,7 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   </>);
   const healthLines = lanes.filter((l) => [syncLines, bufferLines, dropLines].some((ls) => ls.some((m) => m.userId === l.userId)));
   const dataKey = dataRow && keyRow("k-data", <>
-    {SOURCES.map((s) => <li key={s.key}><span className="tl-key" style={{ background: s.color }} />{s.label}</li>)}
+    {sources.map((s) => <li key={s.key}><span className="tl-key" style={{ background: s.color }} />{s.label}</li>)}
     {required.some(([, v]) => v > 0) && <li><span className="tl-key line required" />Required bitrate</li>}
   </>);
   const healthKey = healthRows.length > 0 && keyRow("k-health", <>{linesOf(healthLines)}</>);

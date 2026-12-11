@@ -148,17 +148,13 @@ instanceHosts.set(idle, { hostUserId: "300000000000000001", guildId: "555000333"
 await join(idle, "300000000000000001", "lurker", AGENTS.edge);
 
 // Each viewer's player, saying every 10 seconds what it has had: some from
-// the bot, some from Discord's cache, some from other viewers.
+// the bot, some from Discord's cache.
 const viewers = ["100000000000000001", "402115789012345678", "402115789012345679", "402115789012345680", "200000000000000001", "200000000000000002"];
 let sampled = 0;
 // How far each player is from the room, and what it has downloaded ahead: robin's
 // re-encode drifts and runs low now and then; the film's players are paused.
 const driftOf = (i: number, k: number) => (i === 0 || i === 4 ? "n/a(host)" : i === 3 ? Math.sin(k / 3) * 2.8 : Math.sin(k + i) * 0.4);
 const aheadOf = (i: number, k: number) => (i === 3 ? 4 + Math.abs(Math.sin(k / 2)) * 16 : i >= 4 ? 60 : 28 + Math.sin(k + i) * 6);
-// Each player's key, as its peer id carries it, and whom it sends: the
-// episode's host and third viewer send the other two, the film's host its viewer.
-const keyOf = (id: string) => `K${id.slice(0, 1)}${id.slice(-6)}`;
-const SENDS: Record<number, Array<[number, number]>> = { 0: [[1, 0.6], [3, 0.5]], 2: [[1, 0.4], [3, 0.5]], 4: [[5, 1]] };
 const feed = () => {
   // The first time, the last two minutes' worth: the sync and buffer charts have something to draw at once.
   const first = sampled === 0;
@@ -168,13 +164,11 @@ const feed = () => {
   viewers.forEach((userId, i) => {
     recorder.clientLog({ at: now, userId, clientId: `fixture${i}`, entries: ks.map((k) => {
       const mb = k * (3 + i);
-      const upTo = Object.fromEntries((SENDS[i] ?? []).map(([to, share]) => [keyOf(viewers[to]), (k * (3 + to)) / 3 * share]));
-      const upMB = Object.values(upTo).reduce((a, b) => a + b, 0);
       return {
         t: now - (sampled - k) * 10_000, level: "LOG", tag: "Health", msg: "sample",
-        data: { session: "fixture", httpMB: mb, p2pMB: i % 2 ? mb / 3 : 0, edgeHitMB: (mb * 0.4).toFixed(1), edgeMB: (mb * 0.9).toFixed(1),
-          peerKey: keyOf(userId), ...(upMB > 0 ? { upMB, upTo } : {}), driftS: driftOf(i, k), downloadedAheadS: aheadOf(i, k),
-          bufAheadS: Math.min(30, aheadOf(i, k)), peers: i < 4 ? 3 : 1, heapUsedMB: 180 + i * 20 + (k % 5) * 4,
+        data: { session: "fixture", httpMB: mb, edgeHitMB: (mb * 0.4).toFixed(1), edgeMB: (mb * 0.9).toFixed(1),
+          driftS: driftOf(i, k), downloadedAheadS: aheadOf(i, k),
+          bufAheadS: Math.min(30, aheadOf(i, k)), heapUsedMB: 180 + i * 20 + (k % 5) * 4,
           // robin's player drops frames now and then; the paused film shows none.
           ...(i < 4 ? { framesShown: 240, framesDropped: i === 3 && k % 4 === 0 ? 18 : 0 } : { framesShown: 0, framesDropped: 0 }),
           ...(i === 3 && Math.abs(Math.sin(k / 3) * 2.8) > 2 ? { rateX: 1.05 } : {}),

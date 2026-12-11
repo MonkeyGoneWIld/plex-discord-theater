@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",
-    "bittorrent-tracker": "^11.2.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.0",
     "express": "^4.21.0",

@@ -13,9 +13,8 @@ Whichever you choose, the address must:
 - **Stay the same.** It is entered in the Discord Developer Portal and in
   `REDIRECT_URI` and `ALLOWED_ORIGINS`. If it changes, update all three.
 - **Forward to the container's port**, 3000 by default.
-- **Pass WebSocket connections.** Room sync (`/ws`) and the peer-to-peer
-  tracker (`/tracker`) use WebSockets. Without them, everyone sees
-  "Reconnecting".
+- **Pass WebSocket connections.** Room sync (`/ws`) uses WebSockets. Without
+  them, everyone sees "Reconnecting".
 - **Not buffer responses.** Video segments stream through the server, and
   buffering delays them.
 

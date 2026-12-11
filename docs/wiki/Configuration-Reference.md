@@ -46,7 +46,7 @@ The server doesn't start without these.
 
 | Setting | Default | Description |
 |---|---|---|
-| `ALLOWED_GUILD_IDS` | Any server | Discord server IDs allowed to use the Activity, separated by commas. Membership is checked with Discord, and every request, the sync connection and peer-to-peer sharing are held to it, not only the launch. While it is set, launches from DMs are refused. Someone opening it elsewhere is told that server isn't permitted. |
+| `ALLOWED_GUILD_IDS` | Any server | Discord server IDs allowed to use the Activity, separated by commas. Membership is checked with Discord, and every request and the sync connection are held to it, not only the launch. While it is set, launches from DMs are refused. Someone opening it elsewhere is told that server isn't permitted. |
 | `DISCORD_PROXY_AUTH` | Off | `require` accepts only requests that came through Discord's proxy, signed by Discord, so the server can't be used from a browser outside Discord. Turn on **Proxy Authentication** under the application's **Activities → Settings** in the Developer Portal first, then set this. Off, signed requests are still checked and bad signatures refused. |
 | `DISCORD_PUBLIC_KEY` | Read from Discord | The application's public key (Developer Portal → **General Information**), used to check Proxy Authentication signatures. Without it, the server asks Discord for it at start. |
 | `DISCORD_BOT_TOKEN` | None | Optional. With a bot token for the same application, the server asks Discord that each launch's activity instance exists and is in the server and channel it claims. |

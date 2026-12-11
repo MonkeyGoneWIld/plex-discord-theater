@@ -33,7 +33,7 @@ const KEEP_BYTES = 1_500_000_000;
  * take them. Each holds its bytes in the page until then, so writes that fall
  * behind the downloads would pile up in memory: a segment that comes in while
  * this many are still being kept isn't kept. On 14 October Troy's page held
- * 1.5 GB more than the P2P engine may keep, two hours in with a skip or two a
+ * 1.5 GB more than the segment loader may keep, two hours in with a skip or two a
  * minute, and climbing.
  */
 const KEEPING_AT_MOST = 3;

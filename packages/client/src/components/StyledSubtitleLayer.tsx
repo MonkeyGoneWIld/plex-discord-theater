@@ -4,7 +4,6 @@ import {
   cachedAssScript, cachedSubtitleFont, fetchAssScript, fetchAssStatus, fetchSubtitleFont, type AssStatus,
 } from "../lib/api";
 import { logEvent, logWarn } from "../lib/log";
-import { assKey, fontKey, sha1Hex, sideShare } from "../lib/sideShare";
 import { nextFont, SPARE_S, wantedNow } from "../lib/subtitleFonts";
 import type { SubtitleLoadStatus } from "../lib/subtitleStatus";
 
@@ -60,8 +59,8 @@ interface StyledSubtitleLayerProps {
   /** Where it has got to, for Stats for nerds, while it is drawn styled: the
    *  plain lines' layer keeps it otherwise. */
   statusRef?: React.MutableRefObject<SubtitleLoadStatus | null>;
-  /** Seconds of picture downloaded ahead of the playhead, the P2P engine's
-   *  too; the video's own buffer without it. */
+  /** Seconds of picture downloaded ahead of the playhead, the segment
+   *  loader's too; the video's own buffer without it. */
   pictureAheadS?: () => number;
   /** Told whether a drawing is up, so the plain lines stay until it is. */
   onDrawing?: (up: boolean) => void;
@@ -91,38 +90,24 @@ function loadJassub(): Promise<Jassub> {
   return loading;
 }
 
-/** A script or a font: by the hash it is named by, from wherever it can be had. */
-interface Shared {
-  key: string;
-  /** Whether bytes with this SHA-1 are it. */
-  named: (sha1: string) => boolean;
+/** A script or a font. */
+interface Wanted {
   /** The browser's own copy from before, or null. */
   kept: () => Promise<Uint8Array | null>;
   http: (signal: AbortSignal) => Promise<Uint8Array>;
 }
 
-/** Kept here or by the browser from before: nothing to fetch. Null when it isn't. */
-async function keptShared(item: Shared): Promise<Uint8Array | null> {
-  const had = sideShare.peek(item.key) ?? await item.kept();
-  // For the other players on the title to have from here.
-  if (had) sideShare.put(item.key, had);
-  return had;
-}
+/** Bytes of scripts and fonts fetched from the bot on this page, for the log. */
+let fromBotBytes = 0;
 
-/**
- * Kept here or by the browser from before; else from another player on the
- * title that has it (lib/sideShare), checked against its hash; else from the
- * bot — each player fetching its share of what players starting together all
- * need (awaitTurn), the plain lines showing meanwhile. One not `urgent` is
- * had from a player that has it, without the bot asked beside it.
- */
-async function fetchShared(item: Shared, stop: AbortSignal, urgent = true): Promise<Uint8Array> {
-  const had = await keptShared(item);
+/** Kept by the browser from before; else from the bot, the plain lines showing meanwhile. */
+async function fetchWanted(item: Wanted, stop: AbortSignal): Promise<Uint8Array> {
+  const had = await item.kept();
   if (had) return had;
-  sideShare.need([item.key]);
-  await sideShare.awaitTurn(item.key, stop);
   if (stop.aborted) throw new Error("stopped");
-  return sideShare.get(item.key, { urgent, check: async (b) => item.named(await sha1Hex(b)), http: item.http });
+  const bytes = await item.http(stop);
+  fromBotBytes += bytes.length;
+  return bytes;
 }
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -184,9 +169,7 @@ export function StyledSubtitleLayer({
     };
     type Font = Extract<AssStatus, { state: "styled" }>["fonts"][number];
     // A font's id is the SHA-1 of its bytes (the server's styled-subtitles.ts).
-    const fontItem = (f: Font): Shared => ({
-      key: fontKey(f.id),
-      named: (sha1) => sha1 === f.id.slice(0, 40),
+    const fontItem = (f: Font): Wanted => ({
       kept: () => cachedSubtitleFont(f.id),
       http: (signal) => fetchSubtitleFont(f.id, signal),
     });
@@ -208,16 +191,15 @@ export function StyledSubtitleLayer({
           if (rest.length) return;
           if (fontTimer) clearInterval(fontTimer);
           fontTimer = null;
-          const shared = sideShare.statsFor("styled");
           logEvent("Subtitles", "every font of an ASS subtitle in", {
             streamId: id, fonts: had + added, fontsMissed: missed, laterMs: Date.now() - fromMs,
-            fromPlayersMB: (shared.fromPlayers / 1e6).toFixed(1), fromBotMB: (shared.fromBot / 1e6).toFixed(1),
+            fromBotMB: (fromBotBytes / 1e6).toFixed(1),
           });
           return;
         }
         rest.splice(rest.indexOf(f), 1);
         fetching = true;
-        void fetchShared(fontItem(f), quit.signal, wantedNow(f, t))
+        void fetchWanted(fontItem(f), quit.signal)
           .then(async (bytes) => {
             if (stopped) return;
             await drawn.renderer.addFonts([bytes]);
@@ -241,22 +223,20 @@ export function StyledSubtitleLayer({
         // Those kept from before are in hand at once; of the rest, those the
         // picture's next minute is drawn in come beside it, and the others
         // as it has picture to spare (fetchRest).
-        const kept = await Promise.all(status.fonts.map((f) => keptShared(fontItem(f)).catch(() => null)));
+        const kept = await Promise.all(status.fonts.map((f) => fontItem(f).kept().catch(() => null)));
         const t0 = where();
         const first = status.fonts.filter((f, i) => !kept[i] && wantedNow(f, t0));
         const rest = status.fonts.filter((f, i) => !kept[i] && !wantedNow(f, t0));
         // The script's `v` is the start of the SHA-1 of its text.
         const [scriptBytes, fonts, lib] = await Promise.all([
-          fetchShared({
-            key: assKey(id, status.v),
-            named: (sha1) => sha1.slice(0, 16) === status.v,
+          fetchWanted({
             kept: async () => {
               const text = await cachedAssScript(id, ratingKey, mediaIndex, status.v);
               return text === null ? null : utf8(text);
             },
             http: async (signal) => utf8(await fetchAssScript(id, ratingKey, mediaIndex, status.v, signal)),
           }, quit.signal),
-          Promise.all(first.map((f) => fetchShared(fontItem(f), quit.signal).catch(() => null))),
+          Promise.all(first.map((f) => fetchWanted(fontItem(f), quit.signal).catch(() => null))),
           loadJassub(),
         ]);
         const script = new TextDecoder().decode(scriptBytes);
@@ -292,13 +272,12 @@ export function StyledSubtitleLayer({
         };
         if (statusRef) statusRef.current = loaded;
         look("styled");
-        const shared = sideShare.statsFor("styled");
         const missed = fonts.filter((f) => f === null).length;
         logEvent("Subtitles", "drawing an ASS subtitle as its script has it", {
           streamId: id, bytes: status.bytes, fonts: had.length, fontsMissed: missed, fontsLater: rest.length,
           ...(rest.length ? { laterMB: (rest.reduce((n, f) => n + f.bytes, 0) / 1e6).toFixed(1) } : {}),
           ms: Math.round(performance.now() - startedAt),
-          fromPlayersMB: (shared.fromPlayers / 1e6).toFixed(1), fromBotMB: (shared.fromBot / 1e6).toFixed(1),
+          fromBotMB: (fromBotBytes / 1e6).toFixed(1),
         });
         if (rest.length) fetchRest(rest, instance, had.length, missed);
       } catch (err) {

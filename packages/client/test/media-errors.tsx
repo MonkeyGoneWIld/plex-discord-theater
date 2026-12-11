@@ -155,7 +155,7 @@ function Fixture() {
     {scenario && (
       <Player key={scenario.key} item={episode(scenario.ratingKey)} isHost selfUserId="self" subtitles={false}
         sharePresenceDetails={false} onSharePresenceDetails={() => {}} onBack={() => setScenario(null)}
-        syncState={state} syncActions={syncActions} presentation="full" peerToPeer={false} />
+        syncState={state} syncActions={syncActions} presentation="full" />
     )}
   </>;
 }

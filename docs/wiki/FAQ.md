@@ -112,11 +112,11 @@ No. Without Plex Pass:
 
 ### How many people can watch at once?
 
-There is no fixed limit: your upload speed decides. A file played unchanged
-needs its own bitrate, and a transcode about 20 Mbps. Viewers on the same stream share it: Discord's
-proxy caches the video, and viewers pass pieces to each other, so the second
-and later viewers get most of theirs without it coming from your server. Each
-viewer on a stream of their own needs that stream's bitrate as well. See
+There is no fixed limit: your upload speed decides. Each viewer needs the
+bitrate of the stream they are on: a file played unchanged needs its own
+bitrate, and a transcode about 20 Mbps. Discord's proxy caches the video, so
+part of it often comes from Discord's cache rather than your server; the
+[Dashboard](Dashboard) shows how much. See
 [Upload speed](Requirements#upload-speed).
 
 ### Why is it limited to servers with fewer than 25 members?

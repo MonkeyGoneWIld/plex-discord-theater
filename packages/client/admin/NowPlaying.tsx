@@ -9,7 +9,7 @@ import { clientName, formatsText } from "./clients";
 import { StreamCard, type StreamInfo } from "./streams";
 import { Icon } from "./icons";
 import { Poster, titleLine, useTitles } from "./titles";
-import { Avatar, bps, pct, Progress, ShareList, Spark, SplitBar, Stat, type FlowPoint } from "./viz";
+import { Avatar, bps, pct, Progress, Spark, SplitBar, Stat, type FlowPoint } from "./viz";
 
 
 type State = "playing" | "paused" | "waiting" | "idle";
@@ -64,17 +64,16 @@ const requiredBps = (room: Room) => (room.playing ? room.streams.reduce((sum, s)
 
 /** What a room's viewers have received this session, by source. */
 function sessionTotals(room: Room) {
-  let server = 0, cache = 0, peers = 0, stalls = 0, stalledMs = 0, errors = 0;
+  let server = 0, cache = 0, stalls = 0, stalledMs = 0, errors = 0;
   for (const c of room.clients) {
     if (!c.data) continue;
     server += c.data.botBytes;
     cache += Math.min(c.data.edgeHitBytes, c.data.httpBytes);
-    peers += c.data.p2pBytes;
     stalls += c.data.stalls;
     stalledMs += c.data.stalledMs;
     errors += c.data.errors;
   }
-  return { server, cache, peers, total: server + cache + peers, stalls, stalledMs, errors };
+  return { server, cache, total: server + cache, stalls, stalledMs, errors };
 }
 
 /** A room's stream, as the shared card takes it. */
@@ -183,7 +182,7 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
           <tr>
             <th>Viewer</th><th>Status</th><th>Stream</th>
             {sampled && <><th>Sync offset</th><th>Buffer</th></>}
-            {recorded && <><th>Watched</th><th>Data received</th><th className="num">Sent to peers</th><th>Buffering</th></>}
+            {recorded && <><th>Watched</th><th>Data received</th><th>Buffering</th></>}
             <th aria-label="Details" />
           </tr>
         </thead>
@@ -210,13 +209,13 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
                   {sampled && <><td className="nowrap"><SyncCell c={c} /></td><td><AheadCell c={c} /></td></>}
                   {recorded && (c.data
                     ? <><td className="nowrap">{clock(c.data.watchedS)}</td><td><DataCell d={c.data} /></td>
-                      <td className="num">{c.data.upBytes > 0 ? bytes(c.data.upBytes) : "—"}</td><td><BufferingCell d={c.data} /></td></>
-                    : <><td>—</td><td>—</td><td>—</td><td>—</td></>)}
+                      <td><BufferingCell d={c.data} /></td></>
+                    : <><td>—</td><td>—</td><td>—</td></>)}
                   <td className="chev-cell"><span className={`chev${shown ? " open" : ""}`}><Icon name="chevron" size={16} /></span></td>
                 </tr>
                 {shown && (
                   <tr className="detail-row">
-                    <td colSpan={(recorded ? 8 : 4) + (sampled ? 2 : 0)}>
+                    <td colSpan={(recorded ? 7 : 4) + (sampled ? 2 : 0)}>
                       <div className="detail-groups">
                         <section className="detail-group">
                           <h5>User and client</h5>
@@ -247,8 +246,6 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
                             <dl className="grid">
                               <dt>Received from the server</dt><dd>{bytes(c.data.botBytes)}</dd>
                               <dt>Received from Discord's cache</dt><dd>{bytes(Math.min(c.data.edgeHitBytes, c.data.httpBytes))}</dd>
-                              <dt>Received from other viewers</dt><dd>{bytes(c.data.p2pBytes)}</dd>
-                              <dt>Sent to other viewers</dt><dd>{bytes(c.data.upBytes)}</dd>
                             </dl>
                           </section>
                         )}
@@ -318,7 +315,7 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
             {recorded && (
               <>
                 <div className="kpi"><span className="kpi-label">Data delivered</span><span className="kpi-value">{bytes(totals.total)}</span>
-                  <SplitBar server={totals.server} cache={totals.cache} peers={totals.peers} legend="compact" /></div>
+                  <SplitBar server={totals.server} cache={totals.cache} legend="compact" /></div>
                 <div className={`kpi ${health}`}><span className="kpi-label">Buffering</span>
                   <span className="kpi-value">{totals.stalls === 0 ? "None" : `${totals.stalls} ${totals.stalls === 1 ? "event" : "events"}`}</span>
                   <span className="kpi-sub">{totals.stalls ? `${duration(totals.stalledMs)} in total` : "No interruptions"}{totals.errors ? ` · ${totals.errors} errors` : ""}</span></div>
@@ -349,13 +346,6 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
 
       <LiveTimeline room={room} tracks={tracks} durationS={durationS} />
 
-      {recorded && (room.shares?.length ?? 0) > 0 && (
-        <div className="session-block">
-          <BlockHead title="Peer-to-peer sharing" />
-          <ShareList shares={room.shares ?? []} nameOf={(id) => nameOf(room, id)} />
-        </div>
-      )}
-
       {room.queue.length > 0 && (
         <div className="session-block">
           <BlockHead title={`Queue (${room.queue.length})`} />
@@ -385,8 +375,8 @@ function allFlow(rooms: Room[]): FlowPoint[] {
   const at = new Map<number, FlowPoint>();
   for (const r of rooms) {
     for (const p of r.flow?.points ?? []) {
-      const sum = at.get(p[0]) ?? [p[0], 0, 0, 0];
-      at.set(p[0], [p[0], sum[1] + p[1], sum[2] + p[2], sum[3] + p[3]]);
+      const sum = at.get(p[0]) ?? [p[0], 0, 0];
+      at.set(p[0], [p[0], sum[1] + p[1], sum[2] + p[2]]);
     }
   }
   return [...at.values()].sort((a, b) => a[0] - b[0]);
@@ -431,9 +421,9 @@ export function NowPlaying({ data }: { data: Overview | null }) {
           {recorded && <Spark values={flow.map((p) => p[1])} />}
         </Stat>
         {recorded && (
-          <Stat icon={<Icon name="split" />} label="Current offload" value={last ? `${pct(last[2] + last[3], last[1] + last[2] + last[3])}%` : "—"}
-            sub="Served by Discord's cache and peers">
-            {last && <SplitBar server={last[1]} cache={last[2]} peers={last[3]} legend={false} fmt={bps} />}
+          <Stat icon={<Icon name="split" />} label="Current offload" value={last ? `${pct(last[2], last[1] + last[2])}%` : "—"}
+            sub="Served by Discord's cache">
+            {last && <SplitBar server={last[1]} cache={last[2]} legend={false} fmt={bps} />}
           </Stat>
         )}
         {recorded && (

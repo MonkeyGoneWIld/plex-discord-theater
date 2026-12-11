@@ -7,8 +7,7 @@ import {
 } from "../lib/previewFrames";
 import { createPreviewMotion, type SpeedTier } from "../lib/previewMotion";
 import { loadVolume } from "../lib/volume";
-import { previewPassPath, previewVersionOf, rememberPreviewVersion, takePreviewStart } from "../lib/previewPrefetch";
-import { previewKey, sideShare } from "../lib/sideShare";
+import { previewPassPath, takePreviewStart } from "../lib/previewPrefetch";
 import { intentHolds, intentRecheckMs, pausesAtOnce, shownPlaying, type PressIntent } from "../lib/pressIntent";
 import { dropParkedPreview, parkPreview, takeParkedPreview } from "../lib/previewKeep";
 import type { PreviewPass, PreviewStatus } from "../lib/previewStatus";
@@ -44,7 +43,7 @@ export interface ControlsHandle {
 interface ControlsProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /**
-   * Seconds downloaded past the playhead, counting what the P2P engine holds
+   * Seconds downloaded past the playhead, counting what the segment loader holds
    * beyond the browser's own buffer — see lib/bufferAhead. The bar shows that,
    * since a skip into it plays straight away.
    */
@@ -1293,7 +1292,7 @@ export function Controls({
     /**
      * Seconds of video downloaded past the playhead; unlimited once the
      * buffer reaches the end of the video, where there is no more to wait
-     * for. What the P2P engine holds beyond the browser's buffer counts too:
+     * for. What the segment loader holds beyond the browser's buffer counts too:
      * the browser holds only so many megabytes, under 45 seconds of a heavy
      * copy, and the last pass would otherwise never come.
      */
@@ -1381,39 +1380,11 @@ export function Controls({
         const again = status.passes.findIndex((p) => p.pass === pass);
         if (again >= 0) status.passes.splice(again, 1, entry);
         else status.passes.push(entry);
-        // A pass after the first from another player on the title that has
-        // it (lib/sideShare), when the first said which previews these are;
-        // divided between the players that need them, each fetching its share
-        // from the bot.
-        const shareVersion = pass > 0 ? previewVersionOf(previewPartId) : null;
-        const shareKey = shareVersion ? previewKey(previewPartId, shareVersion, pass) : null;
-        if (shareVersion && shareKey && !sideShare.peek(shareKey)) {
-          sideShare.need(PREVIEW_PASS_BUFFER_S.slice(pass).map((_, i) => previewKey(previewPartId, shareVersion, pass + i)));
-          await sideShare.awaitTurn(shareKey, abort.signal);
-          if (cancelled) return;
-        }
-        const fromPlayer = !shareKey ? null : sideShare.peek(shareKey) ??
-          (sideShare.othersHave(shareKey) ? await sideShare.fromPlayers(shareKey, null, abort.signal) : null);
-        if (cancelled) return;
-        /** A pass from the bot, kept whole for the other players. */
-        const passChunks: Uint8Array[] | null = shareKey && !fromPlayer ? [] : null;
-        let passEnded = false;
         let contentType: string;
         let body: { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> };
-        if (fromPlayer) {
-          contentType = "application/x-plex-preview-v2";
-          let given = false;
-          body = {
-            read: async () => (given ? { done: true } : (given = true, { done: false, value: fromPlayer })),
-            cancel: async () => {},
-          };
-          logEvent("Preview", "pass from another player", { partId: previewPartId, pass, bytes: fromPlayer.length });
-        } else if (ahead) {
+        if (ahead) {
           contentType = ahead.contentType;
           const chunks = [...ahead.chunks];
-          // Fetched before the player opened: counted now, so Stats for
-          // nerds' Peers table agrees with its Thumbnails section.
-          sideShare.countBot("previews", chunks.reduce((n, c) => n + c.length, 0));
           body = {
             read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true }),
             cancel: async () => { chunks.length = 0; },
@@ -1425,7 +1396,6 @@ export function Controls({
             return;
           }
           contentType = res.headers.get("content-type") ?? "";
-          if (pass === 0) rememberPreviewVersion(previewPartId, res.headers.get("x-preview-version"));
           body = res.body.getReader();
         }
         const version = contentType.startsWith("application/x-plex-preview-v2") ? 2
@@ -1452,10 +1422,8 @@ export function Controls({
           // the video refills it before the pass carries on.
           await waitForHeadroom(mark);
           const { done, value } = await body.read();
-          if (done) passEnded = true;
           if (done || cancelled) break;
           if (!value) continue;
-          passChunks?.push(value);
           bytes += value.length;
           entry.bytes += value.length;
           status.bytes = bytes;
@@ -1489,11 +1457,6 @@ export function Controls({
           entry.doneS = sinceStart();
           entry.playheadS = videoRef.current?.currentTime ?? null;
           entry.readyAfter = reader.frames()?.ready ?? 0;
-        }
-        if (!cancelled && passEnded && passChunks?.length && shareKey) {
-          const whole = new Uint8Array(passChunks.reduce((n, c) => n + c.length, 0));
-          passChunks.reduce((at, c) => (whole.set(c, at), at + c.length), 0);
-          sideShare.put(shareKey, whole, "bot");
         }
         // A server without passes sends them all in the first response, and
         // so does a v1 or plain BIF one.

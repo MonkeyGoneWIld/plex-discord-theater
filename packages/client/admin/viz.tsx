@@ -3,15 +3,17 @@ import { bytes, clock, timeOfDay } from "./format";
 
 /**
  * The dashboard's small visuals, drawn by hand so the live page needs no
- * chart library: where data came from (server, Discord's cache, other
- * viewers), a room's delivery over the last minutes, and playback progress.
- * The three sources keep one colour each, everywhere.
+ * chart library: where data came from (the server or Discord's cache), a
+ * room's delivery over the last minutes, and playback progress. Each source
+ * keeps one colour, everywhere. A third, other viewers, is in plays from
+ * before December 2026 only, when players still shared video between them:
+ * shown where there is any.
  */
 
 export const SOURCES = [
   { key: "server", label: "Server", color: "var(--series-1)" },
   { key: "cache", label: "Discord cache", color: "var(--series-2)" },
-  { key: "peers", label: "Peers", color: "var(--series-3)" },
+  { key: "peers", label: "Other viewers", color: "var(--series-3)" },
 ] as const;
 
 /** 4.2 Mbps, 850 kbps, 0 kbps: a rate in bits a second. */
@@ -24,20 +26,22 @@ export function bps(n: number | null | undefined): string {
 
 export const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
-/** Where bytes came from, as one bar in three parts, with what each part is underneath. */
-export function SplitBar({ server, cache, peers, legend = true, fmt = bytes }: {
+/** Where bytes came from, as one bar in parts, with what each part is underneath. */
+export function SplitBar({ server, cache, peers = 0, legend = true, fmt = bytes }: {
   server: number;
   cache: number;
-  peers: number;
+  /** From other viewers: an old play's only. */
+  peers?: number;
   legend?: boolean | "compact";
   fmt?: (n: number) => string;
 }) {
   const total = server + cache + peers;
   const parts = [server, cache, peers];
+  const shown = SOURCES.filter((s, i) => s.key !== "peers" || parts[i] > 0);
   return (
     <div className="split">
       <div className="split-bar" role="img"
-        aria-label={total > 0 ? SOURCES.map((s, i) => `${s.label} ${pct(parts[i], total)}%`).join(", ") : "No data yet"}>
+        aria-label={total > 0 ? shown.map((s) => `${s.label} ${pct(parts[SOURCES.indexOf(s)], total)}%`).join(", ") : "No data yet"}>
         {total > 0 && SOURCES.map((s, i) => parts[i] > 0 && (
           <span key={s.key} style={{ width: `${(parts[i] / total) * 100}%`, background: s.color }}
             title={`${s.label}: ${fmt(parts[i])} (${pct(parts[i], total)}%)`} />
@@ -45,14 +49,17 @@ export function SplitBar({ server, cache, peers, legend = true, fmt = bytes }: {
       </div>
       {legend && (
         <ul className={`split-legend${legend === "compact" ? " compact" : ""}`}>
-          {SOURCES.map((s, i) => (
-            <li key={s.key}>
-              <span className="swatch" style={{ background: s.color }} />
-              <span className="split-name">{s.label}</span>
-              <strong>{pct(parts[i], total)}%</strong>
-              {legend !== "compact" && <span className="muted">{fmt(parts[i])}</span>}
-            </li>
-          ))}
+          {shown.map((s) => {
+            const i = SOURCES.indexOf(s);
+            return (
+              <li key={s.key}>
+                <span className="swatch" style={{ background: s.color }} />
+                <span className="split-name">{s.label}</span>
+                <strong>{pct(parts[i], total)}%</strong>
+                {legend !== "compact" && <span className="muted">{fmt(parts[i])}</span>}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -90,13 +97,14 @@ export function Avatar({ name, id, size = 24 }: { name: string | null; id: strin
   );
 }
 
-export type FlowPoint = [number, number, number, number];
+/** [time, from the server, from Discord's cache, and from other viewers in an old play], bits a second. */
+export type FlowPoint = [number, number, number, number?];
 
 const W = 600;
 
 /**
  * A room's delivery over the last minutes: what its players received each
- * moment from the server, Discord's cache and each other, stacked, against
+ * moment from the server and Discord's cache, stacked, against
  * the bitrate they need to keep playing (the dashed line).
  */
 export function FlowChart({ points, requiredBps, height = 150, stepS = 10, axis, label }: {
@@ -112,14 +120,17 @@ export function FlowChart({ points, requiredBps, height = 150, stepS = 10, axis,
   if (points.length < 2) {
     return <div className="flow-empty" style={{ height }}>Collecting data…</div>;
   }
-  const totals = points.map((p) => p[1] + p[2] + p[3]);
+  const totals = points.map((p) => p[1] + p[2] + (p[3] ?? 0));
+  // Other viewers: an old play's, where there were any.
+  const sources = SOURCES.filter((s) => s.key !== "peers" || points.some((p) => (p[3] ?? 0) > 0));
   const max = Math.max(1e6, requiredBps ?? 0, ...totals) * 1.15;
   const x = (i: number) => (i / (points.length - 1)) * W;
   const y = (v: number) => height - (v / max) * height;
   // Each layer's top edge, then back along the layer under it.
   const area = (upto: number, from: number) => {
-    const top = points.map((p, i) => `${x(i).toFixed(1)},${y(p.slice(1, upto + 1).reduce((s, v) => s + v, 0)).toFixed(1)}`);
-    const base = points.map((p, i) => `${x(i).toFixed(1)},${y(p.slice(1, from + 1).reduce((s, v) => s + v, 0)).toFixed(1)}`).reverse();
+    const sum = (p: FlowPoint, n: number) => p.slice(1, n + 1).reduce((s: number, v) => s + (v ?? 0), 0);
+    const top = points.map((p, i) => `${x(i).toFixed(1)},${y(sum(p, upto)).toFixed(1)}`);
+    const base = points.map((p, i) => `${x(i).toFixed(1)},${y(sum(p, from)).toFixed(1)}`).reverse();
     return `M${top.join(" L")} L${base.join(" L")} Z`;
   };
   const at = hover === null ? null : points[hover];
@@ -136,7 +147,7 @@ export function FlowChart({ points, requiredBps, height = 150, stepS = 10, axis,
         <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" role="img"
           aria-label={label ?? `Delivery over the last ${Math.round(spanS / 60)} minutes`}>
           {[0.25, 0.5, 0.75].map((g) => <line key={g} x1="0" x2={W} y1={height * g} y2={height * g} className="flow-grid" />)}
-          {SOURCES.map((s, i) => <path key={s.key} d={area(i + 1, i)} fill={s.color} className="flow-area" />)}
+          {sources.map((s, i) => <path key={s.key} d={area(i + 1, i)} fill={s.color} className="flow-area" />)}
           {requiredBps ? <line x1="0" x2={W} y1={y(requiredBps)} y2={y(requiredBps)} className="flow-required" /> : null}
           {hover !== null && <line x1={x(hover)} x2={x(hover)} y1="0" y2={height} className="flow-cross" />}
         </svg>
@@ -144,10 +155,10 @@ export function FlowChart({ points, requiredBps, height = 150, stepS = 10, axis,
         {at && hover !== null && (
           <div className="chart-tip flow-tip" style={hover > points.length / 2 ? { right: `${100 - (hover / (points.length - 1)) * 100 + 2}%` } : { left: `${(hover / (points.length - 1)) * 100 + 2}%` }}>
             <div className="tip-title">{timeOfDay(at[0])}</div>
-            {SOURCES.map((s, i) => (
+            {sources.map((s, i) => (
               <div key={s.key} className="tip-row">
                 <span className="tip-key" style={{ background: s.color }} />
-                <strong>{bps(at[i + 1])}</strong><span className="muted">{s.label}</span>
+                <strong>{bps(at[i + 1] ?? 0)}</strong><span className="muted">{s.label}</span>
               </div>
             ))}
             {requiredBps ? <div className="tip-row"><span className="tip-key dashed" /><strong>{bps(requiredBps)}</strong><span className="muted">Required</span></div> : null}
@@ -198,12 +209,13 @@ export function Stat({ icon, label, value, sub, tone, children }: {
   );
 }
 
-/** One viewer's player sending another's, peer to peer. */
+/** One viewer's player sending another's, in a play from before December 2026. */
 export interface ShareRow { from: string; to: string; bytes: number; fromName?: string | null; toName?: string | null }
 
 /**
- * Who sent whom what, peer to peer: one row for each sender and recipient,
- * most first, with a bar for the amount. Peers keep their colour from SOURCES.
+ * Who sent whom what in an old play, when players still shared video: one
+ * row for each sender and recipient, most first, with a bar for the amount.
+ * Other viewers keep their colour from SOURCES.
  */
 export function ShareList({ shares, nameOf, limit = 10, empty = "No data has been shared between viewers." }: {
   shares: ShareRow[];

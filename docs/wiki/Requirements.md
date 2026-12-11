@@ -67,19 +67,17 @@ needs:
 | Direct play | The file's own bitrate. Files averaging up to 100 Mbps play unchanged. |
 | Transcode | Up to 20 Mbps on average. Short peaks can go much higher. |
 
-A full room does not cost that much per viewer. Video reaches viewers through
-Discord's proxy, which caches it, and viewers on the same stream pass pieces to
-each other. The second and later viewers of a stream get most of their video
-that way, not from your server. How much depends on where your viewers are, so
-plan like this:
+Video reaches viewers through Discord's proxy, which caches it, so part of a
+room's video often comes from Discord's cache rather than your server. How
+much depends on where your viewers are, so plan like this:
 
 | Situation | Plan for |
 |---|---|
-| Everyone on the same stream | One stream's bitrate, plus a margin |
+| Everyone on the same stream | One stream's bitrate for each viewer. Discord's cache usually serves part of it, so this is the most it needs. |
 | Viewers on streams of their own (another audio track, a lower quality, a device that needs a transcode) | One stream's bitrate for each of those streams |
 
 The [Dashboard](Dashboard) shows, live and for every past session, how much of
-the data came from your server, from Discord's cache and from other viewers.
+the data came from your server and from Discord's cache.
 
 If your upload is limited:
 

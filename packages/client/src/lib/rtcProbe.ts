@@ -109,15 +109,49 @@ function childScript(token: string): string {
   })();<\/script>`;
 }
 
+/** A frame parsed into an already-connected host via innerHTML, read at once — an insertion path the DOM-method hooks may miss. */
+function innerHtmlProbe(): Probe {
+  const host = document.createElement("div");
+  host.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+  (document.body ?? document.documentElement).appendChild(host);
+  const before = window.length;
+  try {
+    host.innerHTML = '<iframe style="width:0;height:0;border:0"></iframe>';
+    const w = (window as unknown as Record<number, Window | undefined>)[before] as unknown as Record<string, unknown> | undefined;
+    if (!w) return { name: "innerHTML", rtc: "no window", made: false };
+    const r = canConstruct(w.RTCPeerConnection ?? w.webkitRTCPeerConnection);
+    return { name: "innerHTML", rtc: kind(w.RTCPeerConnection), ...r };
+  } finally {
+    host.remove();
+  }
+}
+
+/** A popup window: a separate top-level browsing context, if the activity allows one to open. */
+function openProbe(): Probe {
+  let w: Window | null = null;
+  try {
+    w = window.open("about:blank", "_blank", "width=1,height=1,left=-9999,top=-9999");
+    if (!w) return { name: "popup", rtc: "blocked", made: false };
+    const ww = w as unknown as Record<string, unknown>;
+    const r = canConstruct(ww.RTCPeerConnection ?? ww.webkitRTCPeerConnection);
+    return { name: "popup", rtc: kind(ww.RTCPeerConnection), ...r };
+  } catch (err) {
+    return { name: "popup", rtc: "threw", made: false, note: err instanceof Error ? err.message : String(err) };
+  } finally {
+    try { w?.close(); } catch { /* ignore */ }
+  }
+}
+
 export async function probeRtc(): Promise<void> {
   const results: Probe[] = [];
   results.push({ name: "global", rtc: kind((window as unknown as Record<string, unknown>).RTCPeerConnection),
     ...canConstruct((window as unknown as Record<string, unknown>).RTCPeerConnection) });
   try { results.push(framesProbe()); } catch (e) { results.push({ name: "frames-index", rtc: "threw", made: false, note: String(e) }); }
-  try { results.push(contentWindowProbe()); } catch (e) { results.push({ name: "contentWindow", rtc: "threw", made: false, note: String(e) }); }
+  try { results.push(innerHtmlProbe()); } catch (e) { results.push({ name: "innerHTML", rtc: "threw", made: false, note: String(e) }); }
+  try { results.push(openProbe()); } catch (e) { results.push({ name: "popup", rtc: "threw", made: false, note: String(e) }); }
   results.push(await childPageProbe("srcdoc", (t) => addFrame(undefined, childScript(t))));
-  // A real same-origin page: if Discord's proxy only shims the top document, this child keeps a working one.
-  results.push(await childPageProbe("served", (t) => addFrame(`/rtc-probe.html?t=${encodeURIComponent(t)}`)));
+  // A data: document: its HTML is inline, so Discord's proxy never serves it — only the parent-side hardening can reach it.
+  results.push(await childPageProbe("data", (t) => addFrame(`data:text/html,${encodeURIComponent(childScript(t))}`)));
 
   const line = results.map((r) => `${r.name}:${r.made ? "MADE" : r.rtc}${r.note ? `(${r.note.slice(0, 40)})` : ""}`).join(" ");
   const win = results.find((r) => r.made);

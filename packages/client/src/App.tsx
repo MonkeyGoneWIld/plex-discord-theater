@@ -947,11 +947,11 @@ export function App() {
   }, [effectiveIsHost, handleEpisodeShowClick]);
 
   if (error) {
-    // Refused on purpose — this server isn't allowed, a DM, or not through
-    // Discord — says so plainly, not as a connection that failed.
-    const refusal = errorCode === "guild-not-permitted" ? "This server isn't permitted"
-      : errorCode === "dm-not-permitted" ? "Not available in DMs"
-      : errorCode === "not-through-discord" ? "Open this in Discord"
+    // Refused on purpose (this server isn't allowed, a DM, or not through
+    // Discord): said plainly, not as a connection that failed.
+    const refusal = errorCode === "guild-not-permitted" ? "Server not authorized"
+      : errorCode === "dm-not-permitted" ? "Not available in direct messages"
+      : errorCode === "not-through-discord" ? "Discord required"
       : null;
     if (refusal) {
       return (
@@ -963,8 +963,8 @@ export function App() {
     }
     return (
       <div style={styles.center}>
-        <p style={styles.error}>Failed to connect: {error}</p>
-        <p style={styles.hint}>Make sure you're running this inside a Discord Activity.</p>
+        <p style={styles.error}>Unable to connect: {error}</p>
+        <p style={styles.hint}>Please make sure the activity was launched from within Discord.</p>
       </div>
     );
   }

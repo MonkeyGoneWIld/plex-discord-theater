@@ -26,12 +26,12 @@ export function guildAllowed(guildId: string | null | undefined): boolean {
 /** What the player shows: the error's `code`, and words for a person. */
 export const GUILD_NOT_PERMITTED = {
   code: "guild-not-permitted",
-  error: "This Discord server isn't permitted to use this activity. Its owner allows it only in certain servers — ask them to add this one, or start it in a server that's allowed.",
+  error: "This activity is not available in this Discord server. Access is limited to servers approved by the activity's owner. Please contact the owner to request access, or launch the activity from an approved server.",
 } as const;
 
 export const DM_NOT_PERMITTED = {
   code: "dm-not-permitted",
-  error: "This activity can't be used in a DM or group call. Start it in a voice channel of a server that's allowed to use it.",
+  error: "This activity cannot be used in direct messages or group calls. Please launch it from a channel in an approved Discord server.",
 } as const;
 
 /**

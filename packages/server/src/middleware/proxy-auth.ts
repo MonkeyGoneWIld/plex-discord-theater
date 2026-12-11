@@ -228,7 +228,7 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
   }
   if (!check.ok) {
     noteRefusal(check.reason, req.path, req.headers, req.ip);
-    const error = check.error ?? "This can only be used inside Discord, as an activity.";
+    const error = check.error ?? "This activity can only be opened from within Discord. Please launch it from an approved Discord server.";
     if (req.path.startsWith("/api/")) {
       res.status(check.status).json({ code: check.code ?? "not-through-discord", error });
     } else {

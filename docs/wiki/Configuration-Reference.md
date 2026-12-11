@@ -46,7 +46,10 @@ The server doesn't start without these.
 
 | Setting | Default | Description |
 |---|---|---|
-| `ALLOWED_GUILD_IDS` | Any server | Discord server IDs allowed to use the Activity, separated by commas. Membership is checked with Discord. While it is set, launches from DMs are refused. |
+| `ALLOWED_GUILD_IDS` | Any server | Discord server IDs allowed to use the Activity, separated by commas. Membership is checked with Discord, and every request, the sync connection and peer-to-peer sharing are held to it, not only the launch. While it is set, launches from DMs are refused. Someone opening it elsewhere is told that server isn't permitted. |
+| `DISCORD_PROXY_AUTH` | Off | `require` accepts only requests that came through Discord's proxy, signed by Discord, so the server can't be used from a browser outside Discord. Turn on **Proxy Authentication** under the application's **Activities → Settings** in the Developer Portal first, then set this. Off, signed requests are still checked and bad signatures refused. |
+| `DISCORD_PUBLIC_KEY` | Read from Discord | The application's public key (Developer Portal → **General Information**), used to check Proxy Authentication signatures. Without it, the server asks Discord for it at start. |
+| `DISCORD_BOT_TOKEN` | None | Optional. With a bot token for the same application, the server asks Discord that each launch's activity instance exists and is in the server and channel it claims. |
 | `HOST_REQUESTS` | On | Lets anyone ask an away host for the host role, which passes to them if the host doesn't answer. See [Roles and Permissions](Roles-and-Permissions). `off` turns it off. |
 | `ADMIN_SECRET` | None | Password for the maintenance command `DELETE /api/plex/hls/sessions`, which stops every stream the server has running in Plex. The request needs a signed-in session. Without this setting it is accepted only from inside the container; with it, also from requests carrying an `X-Admin-Secret` header. Most installations leave it empty. It is not the dashboard's password: see `ADMIN_PASSWORD`. |
 | `QBT_MANAGER_API_KEY` | None | Turns on the read-only API for plex-qbt-manager. Use the same value as its `THEATER_API_KEY`. See [qBittorrent Manager API](qBittorrent-Manager-API). |

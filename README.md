@@ -215,6 +215,7 @@ services:
       # ── Optional ─────────────────────────────────────────────────────────
       # SEERR_URL: "https://requests.example.com" # The Request button, through Overseerr or Jellyseerr. Needs PLEX_ACCOUNT_TOKEN.
       # ALLOWED_GUILD_IDS: "" # Only these Discord servers may use it: server IDs, comma-separated.
+      # DISCORD_PROXY_AUTH: "require" # Only requests through Discord. Turn on Proxy Authentication in the Developer Portal first.
       # HOST_REQUESTS: "off" # Stops viewers asking an away host for the host role.
       # PLEX_LINK_SECRET: "" # A stable key for linked Plex accounts. Make one with: openssl rand -hex 32
       # QBT_MANAGER_API_KEY: "" # plex-qbt-manager's THEATER_API_KEY, for its upload limits.

@@ -57,6 +57,9 @@ services:
       # ── Optional ────────────────────────────────────────────────
       - SEERR_URL=${SEERR_URL} # The Request button, through Overseerr or Jellyseerr.
       - ALLOWED_GUILD_IDS=${ALLOWED_GUILD_IDS} # Only these Discord servers may use it: server IDs, comma-separated.
+      - DISCORD_PROXY_AUTH=${DISCORD_PROXY_AUTH:-} # require: only requests through Discord. Turn on Proxy Authentication in the Developer Portal first.
+      - DISCORD_PUBLIC_KEY=${DISCORD_PUBLIC_KEY:-} # The app's public key, for Proxy Authentication. Read from Discord when unset.
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-} # Optional: lets the server ask Discord that a launch's activity instance is real.
       - HOST_REQUESTS=${HOST_REQUESTS:-} # off stops viewers asking an away host for the host role.
       - PLEX_LINK_SECRET=${PLEX_LINK_SECRET} # A stable key for linked Plex accounts. Defaults to DISCORD_CLIENT_SECRET.
       - QBT_MANAGER_API_KEY=${QBT_MANAGER_API_KEY:-} # plex-qbt-manager's THEATER_API_KEY, for its upload limits.

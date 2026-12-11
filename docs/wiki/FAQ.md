@@ -19,7 +19,9 @@ the same channel joins the same room, and different channels have separate
 rooms.
 
 When `ALLOWED_GUILD_IDS` is set, the Activity works only in the servers it
-lists, and not in DMs.
+lists, and not in DMs. Opened anywhere else, it says that server isn't
+permitted. With `DISCORD_PROXY_AUTH=require` it can't be used outside Discord
+at all.
 
 ### Do viewers need to be in my Discord server?
 

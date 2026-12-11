@@ -234,6 +234,25 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     })();
     return Promise.race([filling, new Promise<void>((r) => setTimeout(r, 4_000))]);
   };
+  // And all of them once, a minute after the server starts, so a long history
+  // shows every session's progress the first time it's opened, not 60 titles
+  // a page at a time. Titles Plex no longer has are tried once and left.
+  if (recorder) {
+    const startup = setTimeout(() => {
+      void (async () => {
+        const keys = recorder.missingDurations(5_000).filter(okRatingKey);
+        let filled = 0;
+        for (let i = 0; i < keys.length; i += 6) {
+          await Promise.all(keys.slice(i, i + 6).map(async (k) => {
+            const info = await titles.info(k).catch(() => null);
+            if (info?.durationS) { recorder.setDuration(k, info.durationS); filled++; }
+          }));
+        }
+        if (keys.length) console.log(`[Admin] title lengths for the history: ${filled} of ${keys.length} titles found in Plex`);
+      })().catch(() => {});
+    }, 60_000);
+    startup.unref();
+  }
   app.get("/api/history", admin, recorded, async (req: Request, res: Response) => {
     await fillDurations().catch(() => {});
     res.json({ plays: recorder!.history({ limit: req.query.limit, before: req.query.before, q: req.query.q }) });

@@ -6393,17 +6393,6 @@ router.get(
 function setSegmentCacheHeaders(res: Response, segPath: string): void {
   if (/\.(?:ts|m4s|mp4)$/.test(segPath)) {
     res.setHeader("Cache-Control", "public, max-age=300, immutable");
-    // A segment's URL carries its transcode session's key, so the bytes at a
-    // URL never change — safe for a CDN to keep for the whole watch. This tells
-    // a Cloudflare directly in front of the bot (the operator's own, if the bot
-    // is served through one) to hold it far longer than the 300 s above, which
-    // is for Discord's cache and the browser. With a cache rule that makes this
-    // route eligible, the bot then uploads each segment about once to fill that
-    // edge, and the many Discord data-centre misses are served from there
-    // instead of from the bot. Cloudflare strips this header before the
-    // response goes on, so Discord's cache and the player still see only the
-    // 300 s. It does nothing when the bot is not behind such a Cloudflare.
-    res.setHeader("Cloudflare-CDN-Cache-Control", "public, max-age=10800, immutable");
   } else if (segPath.endsWith(".m3u8")) {
     res.setHeader("Cache-Control", "no-cache");
   }

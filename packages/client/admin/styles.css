@@ -509,11 +509,9 @@ a.fact, .fact a { color: var(--accent); }
 .play-row {
   display: grid; align-items: center; gap: 16px; padding: 10px 8px; border-top: 1px solid var(--border); color: var(--text);
   /* Date, poster, title, viewers, played, progress, stream, data, how it went, chevron. */
-  grid-template-columns: 92px auto minmax(180px, 2.2fr) minmax(100px, 1fr) 76px minmax(110px, .8fr) minmax(110px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px;
+  grid-template-columns: 84px auto minmax(180px, 2.2fr) minmax(100px, 1fr) 76px minmax(120px, .9fr) minmax(110px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px;
 }
 .play-date { display: flex; flex-direction: column; gap: 2px; font-size: 13px; white-space: nowrap; }
-.play-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.play-title-line .play-title { min-width: 0; }
 .badges { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .kpi .progress { margin-top: 6px; }
 .badge.engagement { flex: none; padding: 1px 8px; font-size: 11.5px; }
@@ -555,10 +553,18 @@ a.fact, .fact a { color: var(--accent); }
 .crumbs a { display: inline-flex; align-items: center; gap: 4px; }
 .table th { text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
 
-@media (max-width: 1250px) {
-  .play-row { grid-template-columns: 84px auto minmax(160px, 2fr) 76px minmax(100px, .8fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px; }
-  /* Viewers and the stream's kind give way. */
+@media (max-width: 1440px) {
+  /* Viewers and the stream's kind give way first, then the data (1180), then the time played (1040). */
+  .play-row { grid-template-columns: 84px auto minmax(160px, 2fr) 76px minmax(120px, .9fr) minmax(120px, 1fr) minmax(120px, 1fr) 16px; }
   .play-row > :nth-child(4), .play-row > :nth-child(7) { display: none; }
+}
+@media (max-width: 1180px) {
+  .play-row { grid-template-columns: 80px auto minmax(140px, 2fr) 70px minmax(115px, 1fr) minmax(110px, 1fr) 16px; gap: 14px; }
+  .play-row > :nth-child(8) { display: none; }
+}
+@media (max-width: 1040px) {
+  .play-row { grid-template-columns: 76px auto minmax(120px, 2fr) minmax(110px, 1fr) minmax(100px, 1fr) 16px; gap: 12px; }
+  .play-row > :nth-child(5) { display: none; }
 }
 @media (max-width: 900px) {
   /* The bar on top keeps its height while a page below it is still loading. */

@@ -135,10 +135,7 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         </span>
         <Poster ratingKey={p.ratingKey} title={p.title} size="sm" />
         <span className="play-main">
-          <span className="play-title-line">
-            <span className="play-title">{p.title ?? `Plex item ${p.ratingKey}`}</span>
-            <EngagementBadge e={p.engagement} />
-          </span>
+          <span className="play-title">{p.title ?? `Plex item ${p.ratingKey}`}</span>
           <span className="play-sub wraps">
             {sub ? `${sub} · ` : ""}<span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
           </span>
@@ -157,7 +154,7 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         </span>
         <span className="play-col progress-col">
           <Progress progress={p.progress} />
-          <span className="play-label">Progress</span>
+          {p.engagement ? <EngagementBadge e={p.engagement} /> : <span className="play-label">Progress</span>}
         </span>
         <span className="play-col">
           {p.streams === 0 ? <span className="badge muted">No stream</span>

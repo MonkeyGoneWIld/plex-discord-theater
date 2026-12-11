@@ -79,7 +79,9 @@ const fixtureTitles = {
 for (const [id, name, guildId] of [["999000111", "Film Club", null], ["888000111", "Movie Night", "999000111"],
   ["777000222", "Late Shows", null], ["666000222", "Main Hall", "777000222"], ["555000333", "Study Group", null],
   ["444000333", "Lounge", "555000333"]] as Array<[string, string, string | null]>) {
-  recorder.place({ at: Date.now(), kind: guildId ? "channel" : "guild", id, name, guildId });
+  // Channels as Discord types them, for their icons: two voice channels and a text one.
+  recorder.place({ at: Date.now(), kind: guildId ? "channel" : "guild", id, name, guildId,
+    channelType: guildId ? (id === "444000333" ? 0 : 2) : null });
 }
 const server = http.createServer(createAdminApp({ password, recorder, titles: fixtureTitles,
   // What Seerr would say of each request now: one available, one declined, the rest pending.

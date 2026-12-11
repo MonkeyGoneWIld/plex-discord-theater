@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
 import { getSessionUserId } from "./auth.js";
+import { GUILD_NOT_PERMITTED, guildAllowed, guildAllowlistOn } from "../services/guild-access.js";
 
 /**
  * Discord's proxy authentication: every request that comes through Discord's
@@ -101,16 +102,31 @@ function payloadUserId(payload: ProxyPayload): string | null {
 let shapeLogged = false;
 const loggedRefusals = new Map<string, number>();
 
-function noteRefusal(reason: string, path: string): void {
+/**
+ * Where a refused request came from, to tell a stray browser from Discord:
+ * its address and agent, and the names of its headers (never their values).
+ * Three refusals two minutes before the first launch on 11 December came from
+ * something that wasn't Discord, and the log couldn't say what.
+ */
+function origin(headers: IncomingHttpHeaders, ip?: string): Record<string, string> {
+  const from = header(headers, "cf-connecting-ip") ?? header(headers, "x-forwarded-for")?.split(",")[0]?.trim() ?? ip ?? "?";
+  return {
+    from,
+    agent: (header(headers, "user-agent") ?? "none").slice(0, 120),
+    headers: Object.keys(headers).filter((h) => !/^(authorization|cookie)$/i.test(h)).sort().join(" "),
+  };
+}
+
+function noteRefusal(reason: string, path: string, headers: IncomingHttpHeaders, ip?: string): void {
   const n = (loggedRefusals.get(reason) ?? 0) + 1;
   loggedRefusals.set(reason, n);
   // The first few of each kind, then every hundredth: enough to see, not a flood.
-  if (n <= 5 || n % 100 === 0) console.warn("[ProxyAuth] refused", { reason, path: path.slice(0, 80), count: n });
+  if (n <= 5 || n % 100 === 0) console.warn("[ProxyAuth] refused", { reason, path: path.slice(0, 80), count: n, ...origin(headers, ip) });
 }
 
 export type ProxyCheck =
   | { ok: true; payload: ProxyPayload | null }
-  | { ok: false; status: number; reason: string };
+  | { ok: false; status: number; reason: string; code?: string; error?: string };
 
 /**
  * Check a request's proxy headers. `token` is the session it carries, if
@@ -159,6 +175,18 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
     console.log("[ProxyAuth] signed requests are arriving; payload fields:", JSON.stringify(shape));
   }
 
+  // Signed by Discord for this application, and from a server the allowlist
+  // lets in: the guild Discord names (11 December: application_id, user_id,
+  // guild_id, channel_id, surface…) holds every request to ALLOWED_GUILD_IDS,
+  // not only the launch.
+  const appId = process.env.DISCORD_CLIENT_ID;
+  if (appId && typeof payload.application_id === "string" && payload.application_id !== appId) {
+    return { ok: false, status: 401, reason: "signed for another application" };
+  }
+  if (guildAllowlistOn() && typeof payload.guild_id === "string" && payload.guild_id && !guildAllowed(payload.guild_id)) {
+    return { ok: false, status: 403, reason: "server not permitted", ...GUILD_NOT_PERMITTED };
+  }
+
   const signedUser = payloadUserId(payload);
   if (signedUser && token) {
     const sessionUser = getSessionUserId(token);
@@ -171,7 +199,7 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
 export function proxyAuthRefusal(headers: IncomingHttpHeaders, token?: string): string | null {
   const check = checkProxyHeaders(headers, token);
   if (check.ok) return null;
-  noteRefusal(check.reason, "socket");
+  noteRefusal(check.reason, "socket", headers);
   return check.reason;
 }
 
@@ -185,15 +213,19 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
     ? authorization.slice(7)
     : (typeof req.query.token === "string" ? req.query.token : undefined);
   const check = checkProxyHeaders(req.headers, token);
+  // The page itself loads in a server that isn't permitted, so it can say so
+  // in its own words; everything it asks of the server is refused.
+  if (!check.ok && check.code === GUILD_NOT_PERMITTED.code && !req.path.startsWith("/api/")) {
+    next();
+    return;
+  }
   if (!check.ok) {
-    noteRefusal(check.reason, req.path);
+    noteRefusal(check.reason, req.path, req.headers, req.ip);
+    const error = check.error ?? "This can only be used inside Discord, as an activity.";
     if (req.path.startsWith("/api/")) {
-      res.status(check.status).json({
-        code: "not-through-discord",
-        error: "This can only be used inside Discord, as an activity.",
-      });
+      res.status(check.status).json({ code: check.code ?? "not-through-discord", error });
     } else {
-      res.status(check.status).type("text").send("This can only be used inside Discord, as an activity.");
+      res.status(check.status).type("text").send(error);
     }
     return;
   }

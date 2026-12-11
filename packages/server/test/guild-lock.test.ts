@@ -116,6 +116,19 @@ const outsider = createSession("u-outsider", [OTHER]);
 check("somebody else in the allowed server can't join with a session from elsewhere",
   (await call("GET", "/api/plex/library", outsider, fresh())).status, 403);
 
+// What Discord signs names the server (11 December: application_id, user_id,
+// guild_id, channel_id): held to the allowlist on every request.
+check("a signed request from a server not on the list: refused, even with a let-in session",
+  await call("GET", "/api/plex/library", member, fresh({ user_id: "u-member", guild_id: OTHER })), { status: 403, code: "guild-not-permitted" });
+check("  and from the allowed one: through", (await call("GET", "/api/plex/library", member, fresh({ user_id: "u-member", guild_id: ALLOWED }))).status, 200);
+check("  the page itself still loads there, to say so", (await call("GET", "/index.html", null, fresh({ guild_id: OTHER }))).status, 404);
+process.env.DISCORD_CLIENT_ID = "999999999999999999";
+check("signed for another application: refused",
+  (await call("GET", "/api/plex/library", member, fresh({ application_id: "888888888888888888", guild_id: ALLOWED }))).status, 401);
+check("  signed for this one: through",
+  (await call("GET", "/api/plex/library", member, fresh({ application_id: "999999999999999999", guild_id: ALLOWED }))).status, 200);
+delete process.env.DISCORD_CLIENT_ID;
+
 check("where an instance id says it is", instanceLocation(inAllowed), { guildId: ALLOWED, channelId: CHANNEL });
 check("a DM's says nowhere", instanceLocation("i-1003-pc-444444444444444444"), null);
 

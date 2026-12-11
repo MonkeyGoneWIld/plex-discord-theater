@@ -10,6 +10,8 @@ export interface WebrtcReport {
   others: string;
   scriptsBeforeOurs: number;
   otherScriptHosts: string;
+  /** The start of each script that ran before ours, inline or by address. */
+  before: string;
 }
 
 const kind = (v: unknown) => (v === null ? "null" : typeof v);
@@ -33,5 +35,6 @@ export function webrtcReport(): WebrtcReport {
     others,
     scriptsBeforeOurs: before.length,
     otherScriptHosts: hosts.join(",") || "none",
+    before: before.map((s, i) => `#${i + 1} ${s.src ? `src=${s.src}` : `inline: ${(s.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 600)}`}`).join(" | ") || "none",
   };
 }

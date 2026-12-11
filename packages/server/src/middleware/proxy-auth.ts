@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
-import { getSessionUserId } from "./auth.js";
+import { getSessionUserId, isInternalSession } from "./auth.js";
 import { GUILD_NOT_PERMITTED, guildAllowed, guildAllowlistOn } from "../services/guild-access.js";
 
 /**
@@ -212,6 +212,13 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
   const token = authorization?.startsWith("Bearer ")
     ? authorization.slice(7)
     : (typeof req.query.token === "string" ? req.query.token : undefined);
+  // The server asking itself (the cache warmer): its own session, from this
+  // machine's socket, which no header can fake.
+  const peer = req.socket.remoteAddress ?? "";
+  if ((peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") && isInternalSession(token)) {
+    next();
+    return;
+  }
   const check = checkProxyHeaders(req.headers, token);
   // The page itself loads in a server that isn't permitted, so it can say so
   // in its own words; everything it asks of the server is refused.

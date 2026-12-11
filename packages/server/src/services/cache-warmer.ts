@@ -9,7 +9,7 @@ import {
   type PlexMetadataItem,
   type RelatedPayload,
 } from "../routes/plex.js";
-import { createSession } from "../middleware/auth.js";
+import { createInternalSession } from "../middleware/auth.js";
 import { detailCacheMatches, markDetailCacheVersion } from "./detail-cache.js";
 import { replaceLibraryIndex } from "./library-index.js";
 import { numberSetting } from "./env-settings.js";
@@ -152,7 +152,10 @@ async function libraryCatalog(): Promise<CatalogItem[]> {
  */
 let warmerToken: string | null = null;
 function getWarmerToken(): string {
-  if (!warmerToken) warmerToken = createSession();
+  // Internal: held to no Discord server and needing no Discord signature,
+  // from this machine only. A plain session was refused once the allowlist
+  // held every route, and again under DISCORD_PROXY_AUTH (11 December).
+  if (!warmerToken) warmerToken = createInternalSession();
   return warmerToken;
 }
 

@@ -270,10 +270,28 @@ export function grantSession(token: string, instanceId: string, guildId: string 
  * Whether a session may use the activity: always without an allowlist; with
  * one, only once /register has let it into an instance in an allowed server.
  */
+/**
+ * Sessions for the server's own calls to itself over loopback (the cache
+ * warmer's): no Discord user, held to no server, and taken only from this
+ * machine (proxyAuth checks the socket). Kept in memory, so they end with the
+ * process that made them.
+ */
+const internalTokens = new Set<string>();
+
+export function createInternalSession(): string {
+  const token = createSession();
+  internalTokens.add(token);
+  return token;
+}
+
+export function isInternalSession(token: string | undefined): boolean {
+  return !!token && internalTokens.has(token) && !!getSession(token);
+}
+
 export function sessionPermitted(token: string): boolean {
   const session = getSession(token);
   if (!session) return false;
-  if (!guildAllowlistOn()) return true;
+  if (!guildAllowlistOn() || internalTokens.has(token)) return true;
   return session.grants.some((g) => guildAllowed(g.guildId));
 }
 

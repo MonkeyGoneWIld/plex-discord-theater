@@ -18,7 +18,7 @@ process.env.LOG_TO_FILE = "0";
 
 const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb } = await import("../src/routes/discord.js");
-const { createSession, requireAuth, sessionHasInstance } = await import("../src/middleware/auth.js");
+const { createInternalSession, createSession, requireAuth, sessionHasInstance } = await import("../src/middleware/auth.js");
 const { proxyAuth, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
 const { instanceLocation } = await import("../src/services/guild-access.js");
 
@@ -128,6 +128,12 @@ check("signed for another application: refused",
 check("  signed for this one: through",
   (await call("GET", "/api/plex/library", member, fresh({ application_id: "999999999999999999", guild_id: ALLOWED }))).status, 200);
 delete process.env.DISCORD_CLIENT_ID;
+
+// The cache warmer asks the server itself, over loopback: on 11 December its
+// collections pass was refused by both the allowlist and Proxy Authentication.
+const internal = createInternalSession();
+check("the server's own session, from this machine, unsigned: through", (await call("GET", "/api/plex/library", internal, {})).status, 200);
+check("  an ordinary session the same way: still refused", (await call("GET", "/api/plex/library", member, {})).status, 401);
 
 check("where an instance id says it is", instanceLocation(inAllowed), { guildId: ALLOWED, channelId: CHANNEL });
 check("a DM's says nowhere", instanceLocation("i-1003-pc-444444444444444444"), null);

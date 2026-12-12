@@ -2660,6 +2660,79 @@ function Runner() {
    * the host's return took its co-host away with the stand-in (sync.ts
    * standIn). It keeps it now, and the host is the host again.
    */
+  /**
+   * A viewer waiting ahead of the room when the host's picture stops and the
+   * room stands for it. On 12 December, in Discord, a viewer of Endgame in 4K
+   * stopped, went 20 s past the room to wait, and the host's picture stopped
+   * just then; the room stood 30 s for it and went on from where it had
+   * stopped, and the viewer waited the 20 s out ahead of it — 34 s of the film
+   * it never saw. It goes back to where the room stands instead, fetching what
+   * it jumped over as it does for a pause, and starts with the host.
+   */
+  async function runHostStopsWhileViewerAhead() {
+    setRunning(true);
+    const out: string[] = ["— the host's picture stops while a viewer waits ahead of the room —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const after = (user: string, t: number, msg: RegExp) => (events.get(user) ?? []).filter((e) => e.t >= t && msg.test(e.msg));
+    try {
+      await startOnce("stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000);
+      await pause(10_000);
+      const stalledAt = Date.now();
+      // The host's downloads from here a little faster than the film: after
+      // the skip it starts with a few seconds in hand and gains little, so a
+      // hold stops its picture within seconds.
+      await api("/api/test/pace?user=u-host&ms=3700");
+      // The viewer's slower than the film, and held past the host's start:
+      // its picture there comes in after the room has gone on, and it goes
+      // past the room to wait, as after its download hung in Discord.
+      await api("/api/test/pace?user=u-viewer&ms=7000");
+      await api("/api/test/stall?user=u-viewer&ms=16000");
+      // Three minutes on: past all either holds.
+      for (let i = 0; i < 18; i++) hostKey("ArrowRight");
+      say("… the host skips three minutes on; the viewer's picture there comes late");
+      const landed = await waitFor(() => after("u-viewer", stalledAt, /going past it to wait there/)[0], 90_000, "the viewer to go past the room");
+      // Its downloads at full speed once the room stands: its network was
+      // fine in Discord, only a download had hung.
+      void waitFor(() => after("u-host", landed.t, /^host's picture not ready/)[0], 60_000, "")
+        .then(() => api("/api/test/pace?user=u-viewer&ms=0")).catch(() => {});
+      await api("/api/test/stall?user=u-host&ms=30000");
+      const heldHostAt = Date.now();
+      say(`    the viewer went ${(Number(landed.data.toS) - Number(landed.data.roomS)).toFixed(1)}s past the room; holding the host's downloads 30 s`);
+      const stood = await waitFor(() => after("u-host", heldHostAt, /^host's picture not ready/)[0], 30_000, "the host's picture to stop");
+      const stoodAtS = Number(stood.data.posS);
+      const viewerWaitsAt = latest.get("u-viewer")?.pos ?? NaN;
+      say(`    the room stood at ${stoodAtS.toFixed(1)}s, ${((stood.t - heldHostAt) / 1000).toFixed(1)}s on; the viewer at ${viewerWaitsAt.toFixed(1)}s`);
+      const ran = await waitFor(() => after("u-host", stood.t, /^the room runs/)[0], 60_000, "the room to run again");
+      await pause(6_000);
+      const back = after("u-viewer", stood.t, /what was jumped over is in, back to/);
+      const fetching = after("u-viewer", stood.t, /fetching what was jumped over/);
+      const viewerPlays = after("u-viewer", ran.t - 500, /^playing$/)[0];
+      say(`${!(viewerWaitsAt > stoodAtS + 1) ? "    (the viewer wasn't ahead when the room stood: nothing to fetch)" : `${fetching.length > 0 ? "PASS" : "FAIL"} the viewer fetches what it jumped over while the room stands (${fetching.length})`}`);
+      if (viewerWaitsAt > stoodAtS + 1) say(`${back.length > 0 ? "PASS" : "FAIL"} and goes back to where the room stands (${back.map((e) => e.msg.replace(/^.*back to /, "")).join(", ") || "never"})`);
+      const fromS = viewerPlays ? Number(viewerPlays.data.posS) : NaN;
+      say(`${fromS <= stoodAtS + 0.5 ? "PASS" : "FAIL"} it starts from where the room went on from, not past it (${fromS.toFixed(2)}s against ${stoodAtS.toFixed(2)}s)`);
+      // Each player where its last report puts it now, over three seconds.
+      const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+      let worst = 0;
+      for (const end = Date.now() + 3000; Date.now() < end; await pause(100)) {
+        const h = latest.get("u-host");
+        const v = latest.get("u-viewer");
+        const g = h && v && !v.paused ? Math.abs(posAt(v, Date.now()) - posAt(h, Date.now())) : Infinity;
+        worst = Math.max(worst, g);
+      }
+      say(`${worst <= 0.15 ? "PASS" : "FAIL"} and plays within 0.15 s of the host (at most ${worst.toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      await api("/api/test/pace?user=u-host&ms=0").catch(() => {});
+      await api("/api/test/pace?user=u-viewer&ms=0").catch(() => {});
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
   async function runCoHostThroughHostReload() {
     setRunning(true);
     const out: string[] = ["— a co-host through the host's device switch —"];
@@ -2977,6 +3050,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runViewerStall()}>Viewer stalls</button>
         <button disabled={running} onClick={() => void runFarAway()}>Viewers far away</button>
         <button disabled={running} onClick={() => void runCoHostThroughHostReload()}>Co-host through the host's device switch</button>
+        <button disabled={running} onClick={() => void runHostStopsWhileViewerAhead()}>Host stops while a viewer waits ahead</button>
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>
         <button disabled={running} onClick={() => void runStartup()}>Start-up</button>

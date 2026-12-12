@@ -18,6 +18,8 @@ import { ZoomPanel } from "./ZoomPanel";
 import { hlsMasterUrl, pingSession, stopSession, getSessionToken, fetchPlayedThreshold, fetchMeta, fetchSiblingEpisodes, invalidateMeta, versionOf, fetchSessionVersion, mediaIndexHolding } from "../lib/api";
 import { formatMediaTitle } from "../lib/format";
 import { logEvent, logWarn, logError } from "../lib/log";
+import { takePageStalls, watchPageStalls } from "../lib/pageStalls";
+import { memoryShortAtBytes } from "../lib/memoryCeiling";
 import { capsUsed, frameTransfer, hdrScreen, hdrScreenQuery, markUnplayable, type Cap } from "../lib/codecs";
 import { cantKeepUp, DROP_TICK_S, nextDropRun, paintRate, type DropTick } from "../lib/frameDrops";
 import { lookVerdict, STUCK_TICK_S, stuckLongEnough, stuckSince, type PictureLook } from "../lib/stuckPicture";
@@ -479,7 +481,8 @@ const engineMemoryMiB = () => engineMemoryCutMiB ?? (globalThis as { __pdtEngine
  * by the segment loader, which lets go of what has been watched first. On 14
  * October Troy's page reached 3.85 GB of its 4.29 two hours in, still
  * climbing, 1.5 GB more than the loader may keep — the window is the whole
- * page, and running out takes the film with it.
+ * page, and running out takes the film with it. And never past where a
+ * Discord window dies, about 3 GB (lib/memoryCeiling).
  */
 const MEMORY_SHORT_SHARE = 0.75;
 
@@ -2487,6 +2490,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   }, []);
   /** Paints at the last health sample, and when — the page's own frame rate, for the log. */
   const healthPaintsRef = useRef<{ paints: number; at: number } | null>(null);
+  // The page standing still, said as it happens and counted in each sample
+  // (lib/pageStalls).
+  useEffect(() => { watchPageStalls(); }, []);
   /** Sound decoded by the last health sample, and where the clock was — see there. */
   const audioDecodedRef = useRef<{ bytes: number; at: number } | null>(null);
   /** Whether the stream playing has sound at all, from the codecs in its segments. */
@@ -7247,6 +7253,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           ...(amHost && hostHeldRef.current ? { heldForRoom: true } : {}),
           ...frameDeltas,
           ...(pageFps != null ? { pageFps } : {}),
+          ...(takePageStalls() ?? {}),
           focused: document.hasFocus(),
           ...(unfocusedRef.current ? { tabbedOut: true } : {}),
           viewport: `${window.innerWidth}x${window.innerHeight}`,
@@ -7270,7 +7277,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           ...snapshot(v),
         });
         const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
-        if (mem && engineMemoryCutMiB === null && mem.usedJSHeapSize > mem.jsHeapSizeLimit * MEMORY_SHORT_SHARE) {
+        if (mem && engineMemoryCutMiB === null && mem.usedJSHeapSize > memoryShortAtBytes(mem.jsHeapSizeLimit, MEMORY_SHORT_SHARE)) {
           engineMemoryCutMiB = Math.round(engineMemoryMiB() / 2);
           stopKeepingSegments();
           logWarn("Health", "memory running short: keeping nothing more for the page after this one, and half as much in the segment loader", {
@@ -7799,14 +7806,23 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // ("Skip ahead inside a copy").
           lastDriftCorrectionRef.current = Date.now();
         } else {
+          // A skip the host has still to fetch (not seekReady), or somebody
+          // else's the room holds for the host's word: the room waits at the
+          // very place it went to and goes on from there, so that is where this
+          // player goes — not where the room's clock would have run on to by
+          // the time the word came. On 12 December, in Discord, a viewer of
+          // Endgame in 4K went 0.13 s past the host's skip that way, and played
+          // that far ahead of it once the room ran.
+          const toS = isNewSeek && !syncState.seekReady && syncState.playing ? syncState.position : roomNow;
           logEvent("Sync", "viewer correcting to room position", {
             fromS: video.currentTime,
-            toS: roomNow,
+            toS,
             driftS: drift,
+            ...(toS !== roomNow ? { roomWaitsThere: true } : {}),
           });
           lastDriftCorrectionRef.current = Date.now();
           resetPlaybackRate(video);
-          video.currentTime = roomNow;
+          video.currentTime = toS;
         }
       }
     }
@@ -8372,9 +8388,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * shown the same seconds twice. And only a stretch the playlist has: a
    * stream of this player's own that began where it landed (its own quality,
    * a twin) lists nothing behind there, and waits as before.
+   *
+   * The room held for the host's picture is the room standing still too, and
+   * the same is done. On 12 December, in Discord, a viewer of Endgame in 4K
+   * waiting ahead after a stop went 20 s past the room just as the host's
+   * picture stopped; the room stood 30 s for the host and started from where
+   * it had stopped, and the viewer waited those 20 s out ahead of it: it never
+   * saw 34 s of the film, and its picture stood 53 s.
    */
   useEffect(() => {
-    if (!waitingForRoom || !syncState || syncState.playing || !syncState.ratingKey || isHostRef.current) return;
+    const standing = !!syncState && (!syncState.playing || syncState.hostWaiting);
+    if (!waitingForRoom || !syncState || !standing || !syncState.ratingKey || isHostRef.current) return;
+    const forHost = syncState.playing;
     const hls = hlsRef.current;
     const video = videoRef.current;
     const wait = roomWaitRef.current;
@@ -8411,6 +8436,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     };
     const order = stretch.slice().reverse();
     logEvent("Sync", "room paused while waiting ahead: fetching what was jumped over, backwards", {
+      ...(forHost ? { why: "the room waits for the host's picture" } : {}),
       roomPosS: Number(roomS.toFixed(2)), fromS: Number(fromS.toFixed(2)), atS: Number(wait.atS.toFixed(2)),
       segments: order.filter((f) => !held(f.start + Math.min(0.1, f.duration / 2))).length,
     });
@@ -8465,7 +8491,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       endFill();
       if (stop.signal.aborted || roomWaitRef.current !== wait) return;
       const sync = syncStateRef.current;
-      if (!sync || sync.playing) return;
+      if (!sync || (sync.playing && !sync.hostWaiting)) return;
       const backS = roomPositionNow(sync);
       if (fromS > backS + SYNC_TOLERANCE_S) {
         // Back to where what it jumped over begins, short of the room: what
@@ -8494,7 +8520,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // for a seek, which sends everybody somewhere else anyway.
       const sync = syncStateRef.current;
       const toS = fill.reachedS + LAND_INTO_SEGMENT_S;
-      if (sync?.playing && sync.seekSeq === seekSeq && roomWaitRef.current === wait && toS < wait.atS - 1) {
+      if (sync?.playing && !sync.hostWaiting && sync.seekSeq === seekSeq && roomWaitRef.current === wait && toS < wait.atS - 1) {
         logEvent("Sync", "room playing again before what was jumped over was all in: waiting from where it begins", {
           fromS: Number(wait.atS.toFixed(2)), toS: Number(toS.toFixed(2)),
           roomPosS: Number(roomPositionNow(sync).toFixed(2)),
@@ -8505,7 +8531,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       }
       loadAgain(video.currentTime);
     };
-  }, [waitingForRoom, syncState?.playing]);
+  }, [waitingForRoom, syncState?.playing, syncState?.hostWaiting]);
 
   // Full seek recovery: restart the Plex transcode with an offset so segments
   // exist at the target position. Used when the target can't be reached in-place.

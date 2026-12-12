@@ -9,6 +9,17 @@ export function loadingTitle(pictureShown: boolean): string {
 }
 
 /**
+ * What it says to everybody else while the room waits for the host's picture
+ * — after the host's skip, a stop of the host's, a rebuild of its stream.
+ * "Buffering…" there read as this player's own trouble: on 11 December a
+ * viewer sat on it through a 23 s wait for the host, with nothing to say
+ * whose picture the room was waiting for.
+ */
+export function waitingForHostTitle(): string {
+  return "Waiting for host…";
+}
+
+/**
  * What it says instead while this player waits ahead of the room for it to
  * get there (lib/roomWait), with the seconds left — which the room's clock
  * says exactly. "Buffering…" for that wait read as the player's own trouble,

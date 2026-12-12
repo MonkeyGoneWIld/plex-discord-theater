@@ -252,9 +252,28 @@ let cacheOn = false;
 let cacheNone = false;
 /** On every segment's address, so none of an earlier run's is found in the browser's cache — see &fresh=1. */
 let urlTag = "";
+/**
+ * ?sessionUrls=1 on a reset: each stream's segments at addresses of its own,
+ * as the bot's are (Plex's session/<id>/base/…). Shared by every stream, as
+ * they are by default, a player's own audio switch was served the segments
+ * its last stream had left in the player's memory, in a tenth of a second,
+ * and never said "Switching audio…" (harness "Messages", 11 December).
+ */
+let sessionUrls = false;
 
 /** Until when each user's segments are held back. */
 const stallUntil = new Map<string, number>();
+/**
+ * The turn each segment had on a paced connection, by player and segment:
+ * its parts share it, as one segment's. Paced by the ask, a copy's 28 parts
+ * took 28 turns — 73 s a segment at 2.6 s a turn — and the playlist's reloads
+ * timed out behind them: "Viewer stalls", "Joiner stalls" and both "Viewer's
+ * picture after the room…" checks, written before segments came in parts,
+ * never had the connection they were about (11 December; the same on v2.3.2).
+ */
+const paceTurns = new Map<string, number>();
+/** How long after its turn a segment's parts still share it. */
+const PACE_TURN_KEPT_MS = 20_000;
 /**
  * How often each user may have a segment, ms — a connection only a little
  * faster than the stream, so their buffer stays short and a stall reaches
@@ -262,6 +281,16 @@ const stallUntil = new Map<string, number>();
  */
 const paceMs = new Map<string, number>();
 const nextSlot = new Map<string, number>();
+/**
+ * Where a user's pace lifts by itself (&untilS= on /api/test/pace): once a
+ * segment starting there or later has been served to it. Lifted from the
+ * runner instead, once it saw the picture, the viewer's next ask — its landing
+ * past the room, sent the moment its picture came — was still paced, by up to
+ * a second: the landing came in late, and "Viewer's picture after the room
+ * skips on" failed now and then for a second step the player never took
+ * without the pace (12 December).
+ */
+const paceUntilS = new Map<string, number>();
 /** Each user's speed per download, kbps — unset is as fast as the disk. */
 const flowKbps = new Map<string, number>();
 /** How long each of a user's downloads takes to its first byte, ms, and then
@@ -461,13 +490,16 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/test/pace") {
     const who = url.searchParams.get("user") ?? "u-host";
     const ms = Number(url.searchParams.get("ms") ?? 0);
+    const untilS = Number(url.searchParams.get("untilS") ?? NaN);
     if (ms > 0) paceMs.set(who, ms);
     else { paceMs.delete(who); nextSlot.delete(who); }
+    if (ms > 0 && Number.isFinite(untilS)) paceUntilS.set(who, untilS);
+    else paceUntilS.delete(who);
     return json(res, { ok: true });
   }
   if (p === "/api/test/reset") {
     instance = `sync-room-${++resets}`;
-    stallUntil.clear(); paceMs.clear(); nextSlot.clear(); flowKbps.clear(); served.length = 0;
+    stallUntil.clear(); paceMs.clear(); nextSlot.clear(); paceTurns.clear(); paceUntilS.clear(); flowKbps.clear(); served.length = 0;
     latencyMs.clear(); slowMs.clear(); streamsAsked.length = 0;
     uploadKbps = 0;
     uploadFreeAt = 0;
@@ -494,7 +526,14 @@ const server = http.createServer(async (req, res) => {
     partsOn = url.searchParams.get("parts") !== "0";
     cacheOn = url.searchParams.get("cache") === "1";
     cacheNone = url.searchParams.get("cache") === "none";
-    urlTag = url.searchParams.get("fresh") === "1" ? `&r=${Date.now()}` : "";
+    sessionUrls = url.searchParams.get("sessionUrls") === "1";
+    // Fresh addresses for every run unless it asks otherwise (?fresh=0): the
+    // browser kept what a run before had fetched at the same ones, and served
+    // it without a word to this server, its paces and stalls with it — the
+    // host in "Run" had the whole film in hand at once, and its stall never
+    // stopped it (11 December). The bot's are a stream's own (Plex's
+    // session/<id>/base/…); a run's own pop-out still finds what it fetched.
+    urlTag = url.searchParams.get("fresh") === "0" ? "" : `&r=${Date.now()}`;
     subtitleReads.clear();
     subtitleReadPace = Number(url.searchParams.get("subPace") ?? 3) || 3;
     return json(res, { ok: true, stream: path.basename(streamDir), parts: partsOn, layout: sgRun?.layout });
@@ -610,7 +649,7 @@ const server = http.createServer(async (req, res) => {
     }
     const listed = names.slice(first, first + Math.ceil(eventS / segmentS));
     for (const name of listed) {
-      lines.push(`#EXTINF:${segmentS.toFixed(3)},`, `/api/test/stream/${name}?n=${fs.statSync(path.join(streamDir, name)).size}${urlTag}`);
+      lines.push(`#EXTINF:${segmentS.toFixed(3)},`, `/api/test/stream/${name}?n=${fs.statSync(path.join(streamDir, name)).size}${urlTag}${sessionUrls ? `&s=${sid}` : ""}`);
     }
     if (endlist && listed.at(-1) === names.at(-1)) lines.push("#EXT-X-ENDLIST");
     res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
@@ -620,7 +659,7 @@ const server = http.createServer(async (req, res) => {
     const playlist = fs.readFileSync(path.join(streamDir, "index.m3u8"), "utf8")
       .replace(/^(seg\d+\.ts)$/gm, (name) => partsOn
         ? `/api/test/stream/${name}?n=${fs.statSync(path.join(streamDir, name)).size}${urlTag}`
-        : `/api/test/stream/${name}`);
+        : `/api/test/stream/${name}${urlTag ? `?${urlTag.slice(1)}` : ""}`);
     res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
     return res.end(playlist);
   }
@@ -633,8 +672,17 @@ const server = http.createServer(async (req, res) => {
     const pace = paceMs.get(who);
     let slot = asked;
     if (pace) {
-      slot = Math.max(asked, stallUntil.get(who) ?? 0, nextSlot.get(who) ?? 0);
-      nextSlot.set(who, slot + pace);
+      // A part of a segment whose turn has been given — lately: one asked
+      // for again later, after a failure say, waits for a turn of its own.
+      const turnKey = `${who} ${seg[1] ?? ""}/${seg[2]}${url.searchParams.get("s") ?? ""}`;
+      const turn = paceTurns.get(turnKey);
+      if (turn !== undefined && asked - turn < PACE_TURN_KEPT_MS) {
+        slot = turn;
+      } else {
+        slot = Math.max(asked, stallUntil.get(who) ?? 0, nextSlot.get(who) ?? 0);
+        nextSlot.set(who, slot + pace);
+        paceTurns.set(turnKey, slot);
+      }
     }
     for (;;) {
       // A pace lifted lets go of what waits for its turn, as a stall ended does.
@@ -709,6 +757,13 @@ const server = http.createServer(async (req, res) => {
     }
     const cut = res.destroyed;
     res.end();
+    // A pace set to lift past a place: lifted once a segment from there is out.
+    const liftAtS = paceUntilS.get(who);
+    const segIndex = /^seg(\d+)\.ts$/.exec(name);
+    const segS = SEGMENT_S.get(streamDir);
+    if (liftAtS !== undefined && !cut && segIndex && segS && Number(segIndex[1]) * segS >= liftAtS) {
+      paceMs.delete(who); nextSlot.delete(who); paceUntilS.delete(who);
+    }
     served.push({
       user: who, seg: name, at: Date.now(), heldMs: held, sent, cut, askedAt: asked,
       part: parts ? `${url.searchParams.get("part")}/${parts}` : range ? `from ${range[1]}` : undefined,

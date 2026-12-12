@@ -536,6 +536,14 @@ interface Room {
    * person, not to the connection.
    */
   coHostIds: Set<string>;
+  /**
+   * Who stands in as host while the host is away (handOverRoom), and whether
+   * they were a co-host before: when the host comes back and takes the room
+   * again, that is what they go back to. On 11 December the host moved to
+   * another device, the co-host stood in for the nine seconds that took, and
+   * came out of it a plain viewer, their controls gone.
+   */
+  standIn?: { userId: string; wasCoHost: boolean };
   /** The latest change of host or co-host and how it came about, for the dashboard. */
   roleWhy?: RoleWhy;
   /** Last forced history write for this room — see persistProgress. */
@@ -662,7 +670,7 @@ function updateWaiting(room: Room, roomId: string | null, why: string): void {
   if (running && (changed || s.gatherAnnounced !== s.gatherSeq || (waiting && s.hostSwitchingAnnounced !== s.hostSwitching))) {
     s.gatherAnnounced = s.gatherSeq;
     s.hostSwitchingAnnounced = s.hostSwitching;
-    sendToAll(room, { type: "room-waiting", waiting, position: s.position, gather: s.gatherSeq, switching: s.hostSwitching });
+    sendToAll(room, { type: "room-waiting", waiting, position: s.position, gather: s.gatherSeq, switching: s.hostSwitching, serverNow: Date.now() });
   }
 }
 
@@ -1412,6 +1420,7 @@ function transferHost(room: Room, roomId: string, from: RoomClient, target: Room
   room.coHostIds.add(from.userId);
   target.isHost = true;
   target.isCoHost = false;
+  room.standIn = undefined;
   // Host outranks co-host, so the grant is spent rather than remembered
   // — otherwise handing the role back would silently restore it.
   room.coHostIds.delete(target.userId);
@@ -2015,6 +2024,18 @@ function positionForCommand(
 }
 
 /**
+ * One who stood in as host steps back as the host takes the room again: to
+ * co-host if that is what they were before (Room.standIn), else a viewer.
+ */
+function stepBackFromStandingIn(room: Room, client: RoomClient): void {
+  const was = room.standIn?.userId === client.userId && room.standIn.wasCoHost;
+  client.isCoHost = was;
+  if (was) room.coHostIds.add(client.userId);
+  else room.coHostIds.delete(client.userId);
+  room.standIn = undefined;
+}
+
+/**
  * Hand the room to a successor when its host is gone and others are still in
  * it: same stream first, then co-host, then whoever is watching — see
  * pickSuccessor. The outgoing host's stream is the one to match, since that is
@@ -2025,6 +2046,8 @@ function handOverRoom(room: Room, roomId: string, leftVariantKey: string | null,
   // Called with "nobody, in time" when a room held for its host is handed on without them.
   const notBack = leftName === "nobody, in time";
   noteRole(room, notBack ? "host not back" : "host left", notBack ? null : leftName, newHost);
+  // Standing in, for a host who may be back: what they were, to go back to.
+  room.standIn = { userId: newHost.userId, wasCoHost: newHost.isCoHost || room.coHostIds.has(newHost.userId) };
   newHost.isHost = true;
   newHost.isCoHost = false;
   room.coHostIds.delete(newHost.userId);
@@ -2404,8 +2427,7 @@ export function attachWebSocketServer(server: Server): void {
             for (const existing of room.clients) {
               if (!existing.isHost) continue;
               existing.isHost = false;
-              existing.isCoHost = false;
-              room.coHostIds.delete(existing.userId);
+              stepBackFromStandingIn(room, existing);
             }
           }
           isHost = true;
@@ -2444,8 +2466,7 @@ export function attachWebSocketServer(server: Server): void {
           for (const existing of room.clients) {
             if (!existing.isHost) continue;
             existing.isHost = false;
-            existing.isCoHost = false;
-            room.coHostIds.delete(existing.userId);
+            stepBackFromStandingIn(room, existing);
           }
           instance.hostUserId = userId;
           updateInstanceHost(instanceId, userId);
@@ -3318,7 +3339,7 @@ export function attachWebSocketServer(server: Server): void {
           sendTo(ws, { type: "transport-state", playing: room.state.playing, transportRevision: room.state.transportRevision });
           broadcast(room, ws, {
             type: "resume", position: room.state.position, transportRevision: room.state.transportRevision,
-            waiting: room.state.waiting, gather: room.state.gatherSeq,
+            waiting: room.state.waiting, gather: room.state.gatherSeq, serverNow: Date.now(),
           });
           heard("resume");
           break;
@@ -3337,7 +3358,7 @@ export function attachWebSocketServer(server: Server): void {
           // the room running: the room goes straight on. Only the host's, since
           // the room is the host: a co-host's buffer says nothing about it.
           const ready = msg.ready === true && client.isHost && room.state.playing && !room.state.waiting;
-          broadcast(room, ws, { type: "seek", position: room.state.position, byHost: client.isHost, ready });
+          broadcast(room, ws, { type: "seek", position: room.state.position, byHost: client.isHost, ready, serverNow: Date.now() });
           // Otherwise the room starts from the new place with the host's
           // picture. Answered with "room-waiting" even when the host doesn't
           // wait, which is what a host holding for it is waiting to hear.

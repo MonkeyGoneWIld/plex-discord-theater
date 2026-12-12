@@ -12,6 +12,62 @@ const user = new URLSearchParams(location.search).get("user") ?? "u-viewer";
 /** Which run of the checks this frame belongs to: a frame being replaced can still report. */
 const gen = new URLSearchParams(location.search).get("gen");
 const isHost = user === "u-host";
+/**
+ * ?clock=<ms>: this player's clock that far off the room's, as a viewer's
+ * computer can be (Date.now; what it reports to the runner keeps true time).
+ */
+const realNow = Date.now.bind(Date);
+const clockOffMs = Number(new URLSearchParams(location.search).get("clock")) || 0;
+if (clockOffMs) Date.now = () => realNow() + clockOffMs;
+/**
+ * ?net=<ms>,<jitter ms>[,<spike every s>,<spike ms>]: this player's room
+ * messages each way that much later, as across the world — the one-way delay,
+ * up to the jitter more, and now and then a spike holding everything behind it
+ * as a congested route does. In order, as the connection keeps them. Its
+ * downloads' own distance is the server's (/api/test/flow latencyMs).
+ */
+const netParts = new URLSearchParams(location.search).get("net")?.split(",").map(Number);
+if (netParts) {
+  const [delayMs = 0, jitterMs = 0, spikeEveryS = 0, spikeMs = 0] = netParts;
+  const lane = (way: string) => {
+    let last = 0;
+    let nextSpike = spikeEveryS > 0 ? realNow() + spikeEveryS * 1000 * (0.5 + Math.random()) : Infinity;
+    return () => {
+      const now = realNow();
+      let at = now + delayMs + Math.random() * jitterMs;
+      if (now >= nextSpike) {
+        at += spikeMs;
+        nextSpike = now + spikeEveryS * 1000 * (0.5 + Math.random());
+        console.log("[Fixture] a spike on the room's messages", { way, ms: spikeMs });
+      }
+      at = Math.max(at, last);
+      last = at;
+      return at - now;
+    };
+  };
+  const Native = window.WebSocket;
+  class FarSocket extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
+      const out = lane("out");
+      const back = lane("in");
+      const send = Native.prototype.send;
+      this.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
+        setTimeout(() => { if (this.readyState === Native.OPEN) send.call(this, data); }, out());
+      };
+      this.addEventListener("message", (e: MessageEvent) => {
+        if ((e as MessageEvent & { far?: boolean }).far) return;
+        e.stopImmediatePropagation();
+        setTimeout(() => {
+          const later = new MessageEvent("message", { data: e.data, origin: e.origin });
+          (later as MessageEvent & { far?: boolean }).far = true;
+          this.dispatchEvent(later);
+        }, back());
+      });
+    }
+  }
+  window.WebSocket = FarSocket as typeof WebSocket;
+}
 /** Where the host's player resumes the film from, if anywhere. */
 const resume = Number(new URLSearchParams(location.search).get("resume")) || undefined;
 const titled = (ratingKey: string): PlexItem =>
@@ -43,6 +99,25 @@ if (new URLSearchParams(location.search).has("newcomer")) {
     localStorage.removeItem("pdt:lastSegmentMs");
   } catch {
     // Nothing kept to begin with.
+  }
+}
+/**
+ * Each run's players start as devices whose seeks nothing is known of (lib/
+ * roomWait recentSeeksMs): the seeks one check's players made are no guide to
+ * the next's. A joiner on a fast connection landed on the keyframe past the
+ * room and waited a second and a half for it, going by two seeks of 3.2 and
+ * 2.2 s that a slow check before it had made (11 December). Kept through a
+ * reload within a run, as a device keeps them.
+ */
+{
+  const gen = new URLSearchParams(location.search).get("gen");
+  try {
+    if (gen !== null && sessionStorage.getItem("pdt:test:gen") !== gen) {
+      localStorage.removeItem("pdt:seekMs");
+      sessionStorage.setItem("pdt:test:gen", gen);
+    }
+  } catch {
+    // Storage unavailable: nothing kept either.
   }
 }
 
@@ -195,14 +270,16 @@ fixture.sourceBufferRanges = () => sourceBuffers.map(({ mime, sb }) => {
 let sent = 0;
 setInterval(() => {
   const v = document.querySelector("video");
-  const sync = fixture.sync as { hostWaiting?: boolean } | undefined;
+  const sync = fixture.sync as { hostWaiting?: boolean; isCoHost?: boolean; isHost?: boolean | null } | undefined;
   parent.postMessage({
-    kind: "sample", user, gen, t: Date.now(),
+    kind: "sample", user, gen, t: realNow(),
     pos: v?.currentTime ?? 0, paused: v?.paused ?? true, ready: v?.readyState ?? 0,
     waiting: !!sync?.hostWaiting, text: document.body.innerText, joined: !!fixture.joined,
+    coHost: !!sync?.isCoHost, isHost: sync?.isHost === true,
     loading: document.querySelector("[data-loading-screen]")?.textContent ?? null,
     barPct: Number(document.querySelector("[data-progress-fill]")?.getAttribute("data-progress-fill") ?? NaN),
-    events: events.slice(sent),
+    // In true time, whatever this player's clock says (?clock).
+    events: clockOffMs ? events.slice(sent).map((e) => ({ ...e, t: e.t - clockOffMs })) : events.slice(sent),
   }, "*");
   sent = events.length;
 }, 200);

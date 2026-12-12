@@ -21,7 +21,9 @@
 //   - the viewer is never sent back: nobody sees the same seconds twice;
 //   - once the host goes on, they are back together within a few seconds;
 //   - the loading screen says "Loading…" or "Buffering…" and nothing else —
-//     or "Catching up to host · N s" while one waits ahead of the room.
+//     or "Catching up to host · N s" while one waits ahead of the room, or
+//     "Waiting for host…" while the viewer, its own picture in, waits for the
+//     host's (11 December: "not once did it show that it was waiting for host").
 //
 // "Start-up" plays a copied film instead (see sync-room-server.ts), every
 // download held to a speed as Discord's proxy holds them: its first segment,
@@ -43,7 +45,9 @@ type Report = { user: string; t: number; pos: number; paused: boolean; ready: nu
   /** What the loading screen says, when it is up. */
   loading: string | null;
   /** How far along the seek bar shows, percent. */
-  barPct: number };
+  barPct: number;
+  /** The room's roles, as this player has them. */
+  coHost?: boolean; isHost?: boolean };
 type Sample = { t: number; host: Report; viewer: Report };
 
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -96,6 +100,8 @@ function Runner() {
   const [hostOn, setHostOn] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
+  /** More viewers' players, by address — see runFarAway. */
+  const [moreViewers, setMoreViewers] = useState<string[]>([]);
 
   async function waitFor<T>(get: () => T | null | undefined | false, ms: number, what: string): Promise<T> {
     for (const end = Date.now() + ms; Date.now() < end; await pause(100)) {
@@ -695,7 +701,13 @@ function Runner() {
       say(`${joined ? "PASS" : "FAIL"} and says on its first picture whether it is in step or catching up`);
       if (!kbps) {
         const catching = [...said].some((s) => /Catching up/.test(s));
-        say(`${joined && /^joined in step/.test(joined.msg) ? "PASS" : "FAIL"} fast enough, it joins in step`);
+        // In step, or behind by more than the room's 0.15 s (its first
+        // picture took that long) and to the room in one move as it comes in,
+        // with nothing said of catching up. Settling instead, as it did up to
+        // 11 December within 0.75 s, it landed as far behind as the seek took
+        // and the nudge took a minute and more to close it.
+        const oneMove = !!joined && /^joined behind/.test(joined.msg) && waits.length <= 1;
+        say(`${joined && (/^joined in step/.test(joined.msg) || oneMove) ? "PASS" : "FAIL"} fast enough, it joins in step, or goes to the room in one move as its picture comes in (${joined?.msg ?? "nothing said"})`);
         say(`${!catching && withPictureMs < 1000 ? "PASS" : "FAIL"} never showing "Catching up to host" (${withPictureMs} ms waited with its picture in)`);
       }
       say(`${stops.length <= 1 ? "PASS" : "FAIL"} it stops no more than once after it starts (${stops.length})`);
@@ -1571,7 +1583,7 @@ function Runner() {
     const out: string[] = ["— what each player is told —"];
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
-    const SAID = /Host is switching (?:audio|subtitles|quality)…|Switching (?:audio|subtitles|quality)…|(?:Host is r|R)eloading the video…|(?:Co-host|Host) is seeking…|Host paused the video|Loading…|Buffering…|Catching up to host · \d+ s|Host paused · Catching up to host · \d+%|Stream interrupted — Reconnecting\.\.\.|Stream lost|Reconnecting to the watch party…|Connection lost|Playback error[^\n]*/g;
+    const SAID = /Host is switching (?:audio|subtitles|quality)…|Switching (?:audio|subtitles|quality)…|(?:Host is r|R)eloading the video…|(?:Co-host|Host) is seeking…|Host paused the video|Waiting for host…|Loading…|Buffering…|Catching up to host · \d+ s|Host paused · Catching up to host · \d+%|Stream interrupted — Reconnecting\.\.\.|Stream lost|Reconnecting to the watch party…|Connection lost|Playback error[^\n]*/g;
     const saidIn = (r: Report) => r.text.match(SAID) ?? [];
     const press = (who: "host" | "viewer", labels: string[]) =>
       (who === "host" ? hostFrame : viewerFrame).current?.contentWindow?.postMessage({ kind: "press", press: labels }, "*");
@@ -1612,7 +1624,10 @@ function Runner() {
       for (const who of ["host", "viewer"] as const) {
         const extra = [...seen[who]].filter((m) => !allowed[who].includes(m));
         const main = allowed[who][0];
-        const ok = extra.length === 0 && (!main || seen[who].has(main));
+        // A title's start: "Loading…" while its own picture loads, or, its
+        // picture in first (from its cache), "Waiting for host…" — either.
+        const mains = allowed[who].includes("Waiting for host…") ? allowed[who] : main ? [main] : [];
+        const ok = extra.length === 0 && (mains.length === 0 || mains.some((m) => seen[who].has(m)));
         say(`${ok ? "PASS" : "FAIL"} ${what}: the ${who} is told ${list(seen[who])}${allowed[who].length ? "" : " (should be nothing)"}${!ok && main && !seen[who].has(main) ? ` — never "${main}"` : ""}`);
         if (ok) continue;
         // What it said when, and what it was doing: each change.
@@ -1629,7 +1644,13 @@ function Runner() {
       }
     };
     try {
-      await phase("starting the film", () => startOnce("stream=copy4&event=1", {}), { host: ["Loading…"], viewer: ["Loading…"] });
+      // The viewer's picture in before the host's: it waits for the host's, and says so.
+      // Each stream's segments at addresses of its own, as the bot's are: a
+      // switch served what the last stream left in the player's memory is done
+      // in a tenth of a second with nothing to say, the stall notwithstanding
+      // — the viewer's own audio, on 11 December. And fresh ones, for what an
+      // earlier run left in the browser's cache.
+      await phase("starting the film", () => startOnce("stream=copy4&event=1&fresh=1&sessionUrls=1", {}), { host: ["Loading…"], viewer: ["Loading…", "Waiting for host…"] });
       await pause(3_000);
       await phase("the host switches audio", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Audio", "Français (AAC Stereo)"]); },
         { host: ["Switching audio…"], viewer: ["Host is switching audio…"] });
@@ -1655,14 +1676,14 @@ function Runner() {
       await phase("the host starts another title", async () => {
         await hold(2_000);
         (hostFrame.current?.contentWindow as unknown as { fixture?: { playTitle?: (k: string) => void } } | null)?.fixture?.playTitle?.("4343");
-      }, { host: ["Loading…"], viewer: ["Loading…"] });
+      }, { host: ["Loading…"], viewer: ["Loading…", "Waiting for host…"] });
       await pause(3_000);
       await phase("the viewer picks a lower quality", async () => { await hold(2_000); press("viewer", ["Audio & Subtitles", "Quality", "Up to 8 Mbps"]); },
         { host: [], viewer: ["Switching quality…"] });
       await phase("the host goes back to the first title", async () => {
         await hold(2_000);
         (hostFrame.current?.contentWindow as unknown as { fixture?: { playTitle?: (k: string) => void } } | null)?.fixture?.playTitle?.("4242");
-      }, { host: ["Loading…"], viewer: ["Loading…"] });
+      }, { host: ["Loading…"], viewer: ["Loading…", "Waiting for host…"] });
       const missing = [...(events.get("u-host") ?? []), ...(events.get("u-viewer") ?? [])].filter((e) => e.tag === "Fixture" && e.msg === "no such button");
       if (missing.length) say(`FAIL buttons not found: ${missing.map((e) => e.data.label).join(", ")}`);
     } catch (err) {
@@ -2064,10 +2085,12 @@ function Runner() {
     try {
       await startOnce("stream=copy4long&event=1&eventS=300", {}, 40_000);
       await pause(10_000);
-      // Slow from the skip — each part of a segment 1.2 s after the last, a
-      // segment every ten seconds or so — until it has gone past the room;
-      // then at full speed again.
-      await api("/api/test/pace?user=u-viewer&ms=1200");
+      // Slow from the skip — a segment every five seconds, slower than the
+      // film plays — until it has gone past the room; then at full speed
+      // again. (1.2 s a part when each of a segment's parts had a turn of its
+      // own; a turn a segment, its parts sharing it, that came in time and
+      // nothing went past the room — sync-room-server paceTurns.)
+      await api("/api/test/pace?user=u-viewer&ms=5000");
       const from = latest.get("u-host")!.pos;
       const heldAt = Date.now();
       // Three minutes on: past all it holds, as a skip in a film is.
@@ -2110,9 +2133,20 @@ function Runner() {
     setLines([...out]);
     const viewerSaid = () => events.get("u-viewer") ?? [];
     const hostSaid = () => events.get("u-host") ?? [];
-    /** Slow to the viewer's first segment from now, then at full speed again. */
+    /**
+     * Slow to the viewer's first segment from now, then at full speed again:
+     * three and a half seconds a segment, for a picture the check wants three
+     * seconds late or more. 900 ms was two turns or more when a segment was
+     * one ask and its playlist another; a turn a segment, its parts sharing
+     * it (sync-room-server paceTurns), it is one.
+     */
     const slowFirstSegment = async (from: number) => {
-      await api("/api/test/pace?user=u-viewer&ms=900");
+      // Lifted by the server once its first segment past 100 s is out
+      // (untilS), before the landing it goes to next is asked for.
+      await api("/api/test/pace?user=u-viewer&ms=3500&untilS=100");
+      // Its first segment too: paced alone, the first ask has its turn at once,
+      // and at a start the viewer's picture came in with the host's.
+      await api("/api/test/stall?user=u-viewer&ms=3500");
       // Its picture in where it went — past 100 s, from 120 or a skip to 190
       // ("segment in" is said for a stream's first few only).
       void waitFor(() => viewerSaid().find((e) => e.t > from && e.tag === "Video" && (e.msg === "seeked" || e.msg === "playing") &&
@@ -2168,6 +2202,60 @@ function Runner() {
     } finally {
       hostQuery = "";
       await api("/api/test/pace?user=u-viewer&ms=0").catch(() => {});
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
+   * A viewer whose picture after a skip comes in a couple of seconds after the
+   * host's goes to the room before showing any of it, and plays in step. On
+   * 11 December a viewer's came in 2.3 and 2.8 s after the host's; under the
+   * 4 s a late picture was then let play on from, it played that far behind
+   * for three minutes while the nudge closed it.
+   */
+  async function runPictureLittleLate() {
+    setRunning(true);
+    const out: string[] = ["— a viewer's picture comes in a couple of seconds after the host's, after a skip —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const viewerSaid = () => events.get("u-viewer") ?? [];
+    const hostSaid = () => events.get("u-host") ?? [];
+    try {
+      await startOnce("stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000);
+      await pause(10_000);
+      const from = Date.now();
+      // The viewer's downloads held back for 2.5 s from the skip on.
+      await api("/api/test/stall?user=u-viewer&ms=2500");
+      for (let i = 0; i < 9; i++) hostKey("ArrowRight");
+      const hostPlays = await waitFor(() => hostSaid().find((e) => e.t > from && e.tag === "Video" && e.msg === "playing"), 40_000, "the host's picture");
+      const viewerPlays = await waitFor(() => viewerSaid().find((e) => e.t > from && e.tag === "Video" && e.msg === "playing"), 40_000, "the viewer's picture");
+      const lateS = (viewerPlays.t - hostPlays.t) / 1000;
+      say(`    the viewer's picture came in ${lateS.toFixed(1)}s after the host's, at ${Number(viewerPlays.data.posS).toFixed(1)}s`);
+      await pause(8_000);
+      const waits = () => viewerSaid().filter((e) => e.t >= viewerPlays.t && e.tag === "Sync" && /^ahead of the room, waiting for it/.test(e.msg)).length;
+      const waitsDone = () => viewerSaid().filter((e) => e.t >= viewerPlays.t && e.tag === "Sync" && /^done waiting for the room/.test(e.msg)).length;
+      if (waits() > waitsDone()) {
+        await waitFor(() => waitsDone() >= waits(), 30_000, "the viewer's wait for the room to end");
+      }
+      await pause(6_000);
+      const moves = viewerSaid().filter((e) => e.t >= viewerPlays.t && (
+        (e.tag === "Viewer" && /^(heartbeat drift correction|behind the room, going past it)/.test(e.msg)) ||
+        (e.tag === "Sync" && /^catching up with the room/.test(e.msg))));
+      say(`    moves: ${moves.map((e) => `${e.msg} +${((e.t - viewerPlays.t) / 1000).toFixed(2)}s`).join("; ") || "none"}`);
+      say(`${lateS >= 1 && lateS < 4 ? "PASS" : "FAIL"} the viewer's picture comes in a couple of seconds after the host's (${lateS.toFixed(1)}s)`);
+      const first = moves[0];
+      say(`${first && first.t - viewerPlays.t <= 250 ? "PASS" : "FAIL"} it goes to the room as its picture comes in, not after playing behind (${first ? `+${((first.t - viewerPlays.t) / 1000).toFixed(2)}s` : "never"})`);
+      // Apart, the host's report carried on to the viewer's.
+      const h = latest.get("u-host")!;
+      const v = latest.get("u-viewer")!;
+      const apart = v.pos - (h.pos + (h.paused ? 0 : (v.t - h.t) / 1000));
+      say(`${Math.abs(apart) <= 0.15 && !v.paused ? "PASS" : "FAIL"} and plays within 0.15 s of the host (${apart.toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      await api("/api/test/stall?user=u-viewer&ms=0").catch(() => {});
       (window as unknown as { results?: string[]; events?: typeof events }).results = out;
       (window as unknown as { events?: typeof events }).events = events;
       setRunning(false);
@@ -2418,6 +2506,214 @@ function Runner() {
    * the viewer — on its own loading screen meanwhile — comes back in step, in
    * one move: nothing shown twice, no stops and starts to get there.
    */
+  /**
+   * Viewers far from the bot and from each other, as the room's people are —
+   * all over the world, not on one network: each with its own delay on the
+   * room's messages each way, jitter on top, now and then a spike holding
+   * everything behind it, a clock seconds off the room's, and downloads at its
+   * own speed, each with its own wait for a first byte. Three viewers and the
+   * host, through a start, a skip each way, a pause, and a viewer leaving and
+   * coming back; each judged, settled, on where its picture is against the
+   * host's — within the room's 0.15 s.
+   */
+  async function runFarAway() {
+    setRunning(true);
+    const out: string[] = ["— viewers far away: delays, jitter, spikes, clocks off, slow downloads —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const keepHost = hostQuery;
+    const keepViewer = viewerQuery;
+    const far = [
+      { user: "u-viewer", where: "near: 90 ms, clock 3.2 s fast, 8 Mbps a download", net: "90,30", clock: 3200, flow: "kbps=8000&latencyMs=90" },
+      { user: "u-viewer2", where: "far, congested: 180 ms and up to 120 more, 2.5 s spikes, clock 7.4 s slow, 5 Mbps a download", net: "180,120,20,2500", clock: -7400, flow: "kbps=5000&latencyMs=250" },
+      // Fast enough for the stream, as each is: one that can't keep up is a
+      // matter of its stream ("Slow connection", "Very slow viewer"), not of
+      // how far away it is.
+      // (At 6 Mbps a download its segments of the 8 Mbps copy took 6 s each.)
+      { user: "u-viewer3", where: "farthest: 320 ms, clock 61 s fast, 12 Mbps a download, slow to get going", net: "320,60", clock: 61000, flow: "kbps=12000&latencyMs=400&slowMs=600" },
+    ];
+    const viewers = far.map((f) => f.user);
+    const SYNC_S = 0.15;
+    /** Where a player's picture is at `at`, from its last report. */
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    const gapOf = (u: string, at: number) => {
+      const host = latest.get("u-host");
+      const r = latest.get(u);
+      return host && r ? posAt(r, at) - posAt(host, at) : NaN;
+    };
+    // Every viewer's place as it reported it, all through, for moves back —
+    // its own reports, not carried on between them: carried on, a pause read
+    // as a step back.
+    const trail = new Map<string, Array<{ t: number; pos: number }>>(viewers.map((u) => [u, []]));
+    const trailer = window.setInterval(() => {
+      for (const u of viewers) {
+        const r = latest.get(u);
+        const t = trail.get(u)!;
+        if (r && t[t.length - 1]?.t !== r.t) t.push({ t: r.t, pos: r.pos });
+      }
+    }, 100);
+    /** Each viewer's worst gap to the host over `ms`. */
+    const judge = async (what: string, ms = 3000) => {
+      const worst = new Map<string, number>(viewers.map((u) => [u, 0]));
+      for (const end = Date.now() + ms; Date.now() < end; await pause(100)) {
+        const now = Date.now();
+        for (const u of viewers) {
+          const g = Math.abs(gapOf(u, now));
+          worst.set(u, Math.max(worst.get(u)!, Number.isNaN(g) ? Infinity : g));
+        }
+      }
+      for (const u of viewers) {
+        const g = worst.get(u)!;
+        say(`${g <= SYNC_S ? "PASS" : "FAIL"} ${what}: ${u} within 0.15 s of the host (at most ${g.toFixed(2)}s apart)`);
+      }
+    };
+    try {
+      // The long copy, 8 Mbps: the two-minute one ran out before the end.
+      await api("/api/test/reset?stream=copy4long");
+      await api("/api/test/flow?user=u-host&latencyMs=40");
+      for (const f of far) {
+        await api(`/api/test/flow?user=${f.user}&${f.flow}`);
+        say(`    ${f.user}: ${f.where}`);
+      }
+      hostQuery = "&net=40,10";
+      viewerQuery = `&net=${far[0].net}&clock=${far[0].clock}`;
+      setHostOn(false);
+      setFrames(nextFrames);
+      await pause(100);
+      const gen = currentGen;
+      const farSrc = (i: number, again = "") =>
+        `http://${i === 1 ? `v2.localhost:${Number(port) + 1}` : `v3.localhost:${port}`}/test/sync-player.html?user=${far[i].user}&autojoin${extra}&net=${far[i].net}&clock=${far[i].clock}${again}&gen=${gen}`;
+      setMoreViewers([farSrc(1), farSrc(2)]);
+      await waitFor(() => viewers.every((u) => latest.get(u)?.joined), 60_000, "the viewers to join");
+      setHostOn(true);
+      await waitFor(() => ["u-host", ...viewers].every((u) => firstPlay(u)), 90_000, "everyone to start");
+      await pause(10_000);
+      await judge("ten seconds in");
+
+      say("… the host skips a minute ahead");
+      for (let i = 0; i < 6; i++) hostKey("ArrowRight");
+      await pause(15_000);
+      await judge("after the skip ahead");
+
+      say("… the host pauses");
+      hostKey(" ");
+      await pause(5_000);
+      {
+        // Behind where the host paused: there. Ahead — the pause reached it
+        // that much after the host — it keeps its place, as nothing is shown
+        // twice, and starts late by as much (judged after the pause).
+        const now = Date.now();
+        for (const u of viewers) {
+          const r = latest.get(u);
+          const g = gapOf(u, now);
+          say(`${r?.paused && g >= -SYNC_S ? "PASS" : "FAIL"} paused: ${u} paused with the host, not behind it by more than 0.15 s (${r?.paused ? "paused" : "playing"}, ${g >= 0 ? `${g.toFixed(2)}s ahead` : `${(-g).toFixed(2)}s behind`})`);
+        }
+      }
+      say("… and plays again");
+      hostKey(" ");
+      await pause(8_000);
+      await judge("after the pause");
+
+      say("… the host goes back half a minute");
+      const backAt = Date.now();
+      for (let i = 0; i < 3; i++) hostKey("ArrowLeft");
+      await pause(15_000);
+      await judge("after going back");
+
+      say("… the farthest viewer leaves and comes back");
+      setMoreViewers([farSrc(1), ""]);
+      await pause(3_000);
+      const rejoinAt = Date.now();
+      setMoreViewers([farSrc(1), farSrc(2, "&again=1")]);
+      await waitFor(() => events.get("u-viewer3")?.find((e) => e.t > rejoinAt && e.tag === "Video" && e.msg === "playing"), 60_000, "the farthest viewer back");
+      await pause(15_000);
+      await judge("with the farthest viewer back");
+      await pause(10_000);
+      await judge("ten seconds on", 5_000);
+
+      window.clearInterval(trailer);
+      for (const u of viewers) {
+        const t = trail.get(u)!;
+        const back = t.slice(1).map((p, i) => ({ t: p.t, d: p.pos - t[i].pos }))
+          .filter((x) => x.d < -0.05 && !(x.t >= backAt && x.t < backAt + 12_000) && !(u === "u-viewer3" && x.t >= rejoinAt - 3_000 && x.t < rejoinAt + 20_000));
+        say(`${back.length === 0 ? "PASS" : "FAIL"} ${u} never sent back but by the host's going back${back.length ? ` (${back.map((x) => x.d.toFixed(2)).join(", ")}s)` : ""}`);
+      }
+      const spikes = (events.get("u-viewer2") ?? []).filter((e) => e.msg === "a spike on the room's messages").length;
+      say(`    u-viewer2 had ${spikes} spikes on its messages`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      window.clearInterval(trailer);
+      hostQuery = keepHost;
+      viewerQuery = keepViewer;
+      setMoreViewers([]);
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
+   * The host switching devices — its page gone and back, as another device or
+   * a pop-out is — with a co-host in the room. On 11 December the co-host lost
+   * the role when the host came back: it stood in for the host meanwhile, and
+   * the host's return took its co-host away with the stand-in (sync.ts
+   * standIn). It keeps it now, and the host is the host again.
+   */
+  async function runCoHostThroughHostReload() {
+    setRunning(true);
+    const out: string[] = ["— a co-host through the host's device switch —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    try {
+      await api("/api/test/reset");
+      setHostOn(false);
+      setFrames(nextFrames);
+      await waitFor(() => latest.get("u-viewer")?.joined, 60_000, "the viewer to join");
+      setHostOn(true);
+      await waitFor(() => firstPlay("u-host") && firstPlay("u-viewer"), 60_000, "both to start");
+      await pause(4_000);
+      hostFixture()?.actions?.sendSetCoHost("u-viewer", true);
+      await waitFor(() => latest.get("u-viewer")?.coHost, 10_000, "the viewer to be made co-host");
+      say("    the viewer made co-host");
+      const reloadAt = Date.now();
+      const win = hostFrame.current?.contentWindow as (Window & typeof globalThis) | null | undefined;
+      win?.sessionStorage.setItem("pdt:test:poppedOut", "1");
+      win?.location.reload();
+      say("… the host's page gone and back, as a device switch is");
+      const roles: Array<{ t: number; coHost: boolean; host: boolean }> = [];
+      let hostBackAt = 0;
+      while (Date.now() - reloadAt < 40_000) {
+        await pause(200);
+        const v = latest.get("u-viewer");
+        if (v) roles.push({ t: Date.now(), coHost: !!v.coHost, host: !!v.isHost });
+        const h = latest.get("u-host");
+        const reloaded = (events.get("u-host") ?? []).some((e) => e.t > reloadAt && e.tag === "HLS" && e.msg === "starting session");
+        if (!hostBackAt && reloaded && h?.isHost && !h.paused && h.ready >= 3) hostBackAt = Date.now();
+        if (hostBackAt && Date.now() - hostBackAt > 5_000) break;
+      }
+      say(`${hostBackAt ? "PASS" : "FAIL"} the host is the host again, playing (${hostBackAt ? `${((hostBackAt - reloadAt) / 1000).toFixed(1)}s after` : "never"})`);
+      const v = latest.get("u-viewer");
+      say(`${v?.coHost && !v.isHost ? "PASS" : "FAIL"} the viewer is co-host once the host is back (co-host ${String(v?.coHost)}, host ${String(v?.isHost)})`);
+      const lost = roles.filter((r) => hostBackAt && r.t > hostBackAt && !r.coHost).length;
+      say(`${hostBackAt && lost === 0 ? "PASS" : "FAIL"} and keeps it (${lost} samples without it after the host was back)`);
+      await pause(5_000);
+      const now = Date.now();
+      const h2 = latest.get("u-host");
+      const v2 = latest.get("u-viewer");
+      const gap = h2 && v2 ? Math.abs(posAt(v2, now) - posAt(h2, now)) : NaN;
+      say(`${gap <= 0.15 ? "PASS" : "FAIL"} and they play on together (${gap.toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      try { (hostFrame.current?.contentWindow as (Window & typeof globalThis) | null | undefined)?.sessionStorage.removeItem("pdt:test:poppedOut"); } catch { /* gone */ }
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
   async function runViewerStall() {
     setRunning(true);
     const out: string[] = ["— the viewer's picture stopping mid-film —"];
@@ -2606,9 +2902,14 @@ function Runner() {
       const hostStarted = await waitFor(() => firstPlay("u-host"), 45_000, "the host to start");
       const viewerStarted = await waitFor(() => firstPlay("u-viewer"), 45_000, "the viewer to start");
       say(`${Math.abs(viewerStarted - hostStarted) < 700 ? "PASS" : "FAIL"} the viewer and the host start together (viewer ${viewerStarted - hostStarted} ms after)`);
-      const heldBeforeStart = samples.some((s) => s.viewer.waiting && s.viewer.text.includes("Loading…"));
-      say(`${heldBeforeStart ? "PASS" : "FAIL"} and the viewer's screen says "Loading…" while it waits`);
-      const wordy = samples.filter((s) => /Waiting for|Downloading at|Everyone starts|connection is/.test(s.viewer.text + s.host.text)).length;
+      // "Loading…" while its own picture loads; "Waiting for host…" once it is
+      // in and the host's isn't.
+      const heldBeforeStart = samples.some((s) => s.viewer.waiting &&
+        (s.viewer.text.includes("Loading…") || (s.viewer.text.includes("Waiting for host…") && s.viewer.ready >= 3)));
+      say(`${heldBeforeStart ? "PASS" : "FAIL"} and the viewer's screen says "Loading…" or "Waiting for host…" while it waits`);
+      // "Waiting for host…" only on the viewer, and only with its own picture in.
+      const wordy = samples.filter((s) => /Downloading at|Everyone starts|connection is/.test(s.viewer.text + s.host.text) ||
+        /Waiting for/.test(s.host.text) || (/Waiting for/.test(s.viewer.text) && s.viewer.ready < 3)).length;
       say(`${wordy === 0 ? "PASS" : "FAIL"} and nothing more than that (${wordy} samples said more)`);
 
       await pause(12_000);
@@ -2641,8 +2942,8 @@ function Runner() {
       {
         const held = during.some((s) => s.viewer.paused && s.viewer.waiting);
         say(`${held ? "PASS" : "FAIL"} the viewer holds while the host's picture is stopped`);
-        const toldWhy = during.some((s) => /Loading…|Buffering…/.test(s.viewer.text));
-        say(`${toldWhy ? "PASS" : "FAIL"} and the viewer's screen says it is buffering`);
+        const toldWhy = during.some((s) => /Waiting for host…/.test(s.viewer.text));
+        say(`${toldWhy ? "PASS" : "FAIL"} and the viewer's screen says it is waiting for the host`);
       }
 
       const back = samples.slice(1)
@@ -2674,6 +2975,8 @@ function Runner() {
         <button disabled={running} onClick={() => void runSlowViewer(5000)}>Slow viewer</button>
         <button disabled={running} onClick={() => void runSlowViewer(20000)}>Very slow viewer</button>
         <button disabled={running} onClick={() => void runViewerStall()}>Viewer stalls</button>
+        <button disabled={running} onClick={() => void runFarAway()}>Viewers far away</button>
+        <button disabled={running} onClick={() => void runCoHostThroughHostReload()}>Co-host through the host's device switch</button>
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>
         <button disabled={running} onClick={() => void runStartup()}>Start-up</button>
@@ -2689,6 +2992,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runLandAfterSlowSkip()}>Landing after a slow skip</button>
         <button disabled={running} onClick={() => void runPictureAfterRoom("start")}>Viewer's picture after the room starts</button>
         <button disabled={running} onClick={() => void runPictureAfterRoom("skip")}>Viewer's picture after the room skips on</button>
+        <button disabled={running} onClick={() => void runPictureLittleLate()}>Viewer's picture a little late after a skip</button>
         <button disabled={running} onClick={() => void runLateJoin()}>Late joiner</button>
         <button disabled={running} onClick={() => void runNewJoiner(null)}>New joiner, fast</button>
         <button disabled={running} onClick={() => void runNewJoiner(3000)}>New joiner, modest</button>
@@ -2733,6 +3037,7 @@ function Runner() {
           {/* The viewer first, so it is in the room when the host starts. */}
           <iframe ref={viewerFrame} title="viewer" src={src(frames).viewer} allow="autoplay" />
           {hostOn ? <iframe ref={hostFrame} title="host" src={src(frames).host} allow="autoplay" /> : <div />}
+          {moreViewers.map((address) => address && <iframe key={address} title="another viewer" src={address} allow="autoplay" />)}
         </div>
       )}
     </>

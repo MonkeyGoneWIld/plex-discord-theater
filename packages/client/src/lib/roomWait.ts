@@ -183,6 +183,44 @@ const LAND_SPEED_MARGIN = 0.8;
 const LAND_SPARE_S = 1;
 
 /**
+ * Whether a follower landing at `fromS`, with picture held from there to
+ * `heldEndS`, plays on without stopping: each segment after what is held,
+ * fetched one after another from now at `bytesPerS` less a fifth, in
+ * LAND_SPARE_S before the picture gets to it, over the LAND_LOOK_AHEAD_S
+ * past the landing — the care landingBySize takes past the room, taken at
+ * the room. False with nothing held there, or no sizes or speed to go by.
+ *
+ * Short of the three seconds a start asks for (copyStart enoughToStart), a
+ * catch-up used to go past the room however fast the rest would come. On 11
+ * December a viewer following the host onto a burned-in subtitle had 2.5 s
+ * of picture past the room in hand and its next segment a tenth of a second
+ * away; it went 2.8 s past the room, missed those 2.8 s of film, and waited
+ * there two seconds with its picture in.
+ */
+export function playsOnFromHeld(
+  fromS: number,
+  heldEndS: number,
+  segments: ReadonlyArray<{ start: number; duration: number; bytes: number | null; cached?: boolean }> | null | undefined,
+  bytesPerS: number | null,
+): boolean {
+  if (!(heldEndS > fromS) || !segments?.length || !bytesPerS || bytesPerS <= 0) return false;
+  const speed = bytesPerS * LAND_SPEED_MARGIN;
+  let doneS = 0;
+  for (const seg of segments) {
+    // Held, or behind the landing.
+    if (seg.start + seg.duration <= heldEndS + 0.05) continue;
+    if (seg.start > fromS + LAND_LOOK_AHEAD_S) break;
+    if (!seg.cached) {
+      if (!seg.bytes || seg.bytes <= 0) return false;
+      doneS += seg.bytes / speed;
+    }
+    // When the picture gets to it, played on from the landing.
+    if (doneS + LAND_SPARE_S > Math.max(seg.start, heldEndS) - fromS) return false;
+  }
+  return true;
+}
+
+/**
  * Where a follower going past the room lands, by the sizes of the segments it
  * will play: at `targetS`, or further past the room `roomS` — no further than
  * `limitS` — if, fetched one after another from now at `bytesPerS` (less a

@@ -1769,6 +1769,47 @@ console.log("\n— the host closes as a viewer is still coming in: the viewer is
   await sleep(100);
 }
 
+console.log("\n— the host changes device: a co-host who stood in is co-host again —");
+{
+  // 11 December: the host moved to another device, the co-host stood in as
+  // host for the seconds that took, and came out of it a plain viewer.
+  const [host, co, v] = await room("inst-standin", ["host", "co", "v"]);
+  await startPlayback(host);
+  host.send({ type: "set-cohost", userId: "u-co", value: true });
+  await sleep(80);
+  const roleOf = (c: Client, userId: string) => {
+    const p = ((c.last("participants") ?? c.last("state"))?.participants as Array<{ userId: string; isHost: boolean; isCoHost: boolean }> | undefined)
+      ?.find((x) => x.userId === userId);
+    return p ? (p.isHost ? "host" : p.isCoHost ? "co-host" : "viewer") : "gone";
+  };
+  check("the co-host is a co-host", roleOf(v, "u-co"), "co-host");
+  host.close();
+  await sleep(150);
+  check("with the host gone, the co-host stands in as host", roleOf(v, "u-co"), "host");
+  const back = new Client("u-host", "host");
+  await back.connect("inst-standin");
+  await sleep(150);
+  check("the host back on another device is host again", roleOf(v, "u-host"), "host");
+  check("the one who stood in is co-host again", roleOf(v, "u-co"), "co-host");
+  check("…and told so on its own roster", roleOf(co, "u-co"), "co-host");
+  check("the viewer is still a viewer", roleOf(co, "u-v"), "viewer");
+  // A viewer who stands in goes back to being a viewer.
+  back.send({ type: "set-cohost", userId: "u-co", value: false });
+  await sleep(80);
+  check("the co-host taken away", roleOf(v, "u-co"), "viewer");
+  back.close();
+  await sleep(150);
+  const standIn = ["u-co", "u-v"].find((id) => roleOf(v, id) === "host" || roleOf(co, id) === "host");
+  check("somebody stands in again", !!standIn, true);
+  const again = new Client("u-host", "host");
+  await again.connect("inst-standin");
+  await sleep(150);
+  check("the host is host again", roleOf(v, "u-host"), "host");
+  check("a viewer who stood in is a viewer again", [roleOf(v, "u-co"), roleOf(co, "u-v")], ["viewer", "viewer"]);
+  [again, co, v].forEach((x) => x.close());
+  await sleep(150);
+}
+
 console.log("\n— a page is handed back the quality its account last had in that browser —");
 {
   // Run 29, C again: casey on Firefox chose 8 Mbps, popped out, and the

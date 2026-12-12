@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getSessionToken } from "../lib/api";
-import { localTimeOf, noteRoundTrip, noteServerTime, serverClockKnown, serverNow } from "../lib/serverClock";
+import { localStartOf, localTimeOf, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
 import { logEvent } from "../lib/log";
 import { takePlayCause, takeSeekCause } from "../lib/commandCause";
 import { answersSent, transportReply, type SentTransport } from "../lib/transportFence";
+import { SnapshotFence, keepOwnWord } from "../lib/snapshotFence";
 import { fromMessage as fromHostRequest, type HostRequestView } from "../lib/hostRequest";
 
 const MAX_RECONNECT_ATTEMPTS = 20;
@@ -514,6 +515,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
    * a reply sent before the room heard it must not undo it (lib/transportFence).
    */
   const sentTransportRef = useRef<SentTransport | null>(null);
+  /** The room's snapshot against this player's own word on what plays — see lib/snapshotFence. */
+  const snapshotFenceRef = useRef(new SnapshotFence());
   /** What this player last said of its picture being short — said again to a
    *  new connection, which the server knows nothing of. */
   const loadingRef = useRef(false);
@@ -533,6 +536,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
   const send = useCallback((msg: object) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
+      snapshotFenceRef.current.sent((msg as { type?: string }).type);
     }
   }, []);
 
@@ -786,6 +790,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         window.setTimeout(askClock, 1_000);
         retryRef.current = 0;
         appliedTransportRevision.current = undefined;
+        snapshotFenceRef.current.opened();
         ws.send(
           JSON.stringify({
             type: "join",
@@ -860,59 +865,73 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               "state",
               roster.length,
             );
-          }
-            setState((prev) => ({
-              ...prev,
-              ratingKey: (msg.ratingKey as string) || null,
-              title: (msg.title as string) || null,
-              subtitles: Boolean(msg.subtitles),
-              playing: Boolean(msg.playing),
-              position: (msg.position as number) ?? 0,
-              positionAt: Date.now(),
-              hostWaiting: msg.waiting === true,
-              // Joining while the host's stream is rebuilt mid-film.
-              hostSwitching: msg.waiting === true ? switchingOf(msg.switching) : null,
-              gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
-              hlsSessionId: (msg.hlsSessionId as string) || null,
-              sessionOffset: (msg.sessionOffset as number) ?? 0,
-              commandSeq: prev.commandSeq + 1,
-              stateSeq: prev.stateSeq + 1,
-              lastCommandAt: (msg.lastCommandAt as number) ?? Date.now(),
-              browseContext: (msg.browseContext as string) || null,
-              queue: (msg.queue as QueueItem[]) || [],
-              // The stream a joiner lands on — the host's. Absent from an older
-              // server, in which case the player falls back to hlsSessionId.
-              // An explicit null means nothing is playing, and has to be taken
-              // as such: keeping the last one left a reconnecting client holding
-              // a stream id the room had already torn down. Only a server that
-              // doesn't send the field at all — which this one always does —
-              // falls back to what we had.
-              variant:
-                msg.variant === undefined
-                  ? prev.variant
-                  : msg.variant === null
-                    ? null
-                    : {
-                        ...(msg.variant as Omit<StreamVariant, "isOwner"> & { isOwner: boolean }),
-                        // Absent from a server older than quality ceilings.
-                        quality: ((msg.variant as { quality?: number }).quality) ?? 0,
-                        seq: (prev.variant?.seq ?? 0) + 1,
-                      },
-              hostUsername: (msg.hostUsername as string) || prev.hostUsername,
-              participants: (msg.participants as Participant[]) || [],
-              isCoHost:
-                ((msg.participants as Participant[]) || []).find((p) => p.userId === userId)
-                  ?.isCoHost ?? false,
-              // Taken from the roster for the same reason isCoHost is. Without
-              // it a client that reconnects after being promoted — its socket
-              // blipped at the same moment the previous host's dropped — is
-              // told it is the host by the roster and ignores it, then sits
-              // there with no transport controls over a room it owns.
-              isHost:
-                ((msg.participants as Participant[]) || []).find((p) => p.userId === userId)
-                  ?.isHost ?? prev.isHost,
-            }));
+            // The room from before this player's own word on what plays — see
+            // lib/snapshotFence. Its roster, queue and the rest are taken; what
+            // plays, where and whether, and the stream, stay as this player
+            // said: the room's answers to that come after this.
+            const saidSince = snapshotFenceRef.current.arrived();
+            if (saidSince) {
+              logEvent("Sync", "the room's snapshot came after this player's own word on what plays, keeping that", {
+                roomRatingKey: (msg.ratingKey as string) || "none",
+                roomPlaying: Boolean(msg.playing),
+              });
+            }
+            setState((prev) => {
+              const next: SyncState = {
+                ...prev,
+                ratingKey: (msg.ratingKey as string) || null,
+                title: (msg.title as string) || null,
+                subtitles: Boolean(msg.subtitles),
+                playing: Boolean(msg.playing),
+                position: (msg.position as number) ?? 0,
+                positionAt: Date.now(),
+                hostWaiting: msg.waiting === true,
+                // Joining while the host's stream is rebuilt mid-film.
+                hostSwitching: msg.waiting === true ? switchingOf(msg.switching) : null,
+                gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
+                hlsSessionId: (msg.hlsSessionId as string) || null,
+                sessionOffset: (msg.sessionOffset as number) ?? 0,
+                commandSeq: prev.commandSeq + 1,
+                stateSeq: prev.stateSeq + 1,
+                lastCommandAt: (msg.lastCommandAt as number) ?? Date.now(),
+                browseContext: (msg.browseContext as string) || null,
+                queue: (msg.queue as QueueItem[]) || [],
+                // The stream a joiner lands on — the host's. Absent from an older
+                // server, in which case the player falls back to hlsSessionId.
+                // An explicit null means nothing is playing, and has to be taken
+                // as such: keeping the last one left a reconnecting client holding
+                // a stream id the room had already torn down. Only a server that
+                // doesn't send the field at all — which this one always does —
+                // falls back to what we had.
+                variant:
+                  msg.variant === undefined
+                    ? prev.variant
+                    : msg.variant === null
+                      ? null
+                      : {
+                          ...(msg.variant as Omit<StreamVariant, "isOwner"> & { isOwner: boolean }),
+                          // Absent from a server older than quality ceilings.
+                          quality: ((msg.variant as { quality?: number }).quality) ?? 0,
+                          seq: (prev.variant?.seq ?? 0) + 1,
+                        },
+                hostUsername: (msg.hostUsername as string) || prev.hostUsername,
+                participants: (msg.participants as Participant[]) || [],
+                isCoHost:
+                  ((msg.participants as Participant[]) || []).find((p) => p.userId === userId)
+                    ?.isCoHost ?? false,
+                // Taken from the roster for the same reason isCoHost is. Without
+                // it a client that reconnects after being promoted — its socket
+                // blipped at the same moment the previous host's dropped — is
+                // told it is the host by the roster and ignores it, then sits
+                // there with no transport controls over a room it owns.
+                isHost:
+                  ((msg.participants as Participant[]) || []).find((p) => p.userId === userId)
+                    ?.isHost ?? prev.isHost,
+              };
+              return keepOwnWord(next, prev, saidSince);
+            });
             break;
+          }
           case "others-loading": {
             const othersLoading = msg.value === true;
             setState((prev) => (prev.othersLoading === othersLoading ? prev : { ...prev, othersLoading }));
@@ -1031,7 +1050,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               ...prev,
               playing: true,
               position: (msg.position as number) ?? prev.position,
-              positionAt: Date.now(),
+              // From when it came, less any hold-up on the way (localStartOf).
+              positionAt: typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
               hostWaiting: msg.waiting === true,
               gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
               commandSeq: prev.commandSeq + 1,
@@ -1050,7 +1070,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               hostSwitching: waiting ? switchingOf(msg.switching) ?? prev.hostSwitching : null,
               gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
               position: typeof msg.position === "number" ? msg.position : prev.position,
-              positionAt: waiting ? 0 : Date.now(),
+              positionAt: waiting ? 0 : typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
             }));
             break;
           }
@@ -1058,7 +1078,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             setState((prev) => ({
               ...prev,
               position: (msg.position as number) ?? prev.position,
-              positionAt: Date.now(),
+              positionAt: typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
               commandSeq: prev.commandSeq + 1,
               seekSeq: prev.seekSeq + 1,
               seekByHost: msg.byHost !== false,
@@ -1087,12 +1107,24 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               // step with the room the moment anything was queued.
             }));
             break;
-          case "heartbeat":
+          case "heartbeat": {
+            // Placed when the server sent it, not when it came: the way here is
+            // counted too, as the server counts the host's way to it (sentAt),
+            // so the room is read to within hundredths (lib/serverClock
+            // localTimeOf; 3 December, within 0.15 s) — however late it came.
+            const heardAt = Date.now();
+            const sentAt = typeof msg.serverNow === "number" ? localTimeOf(msg.serverNow, heardAt) : heardAt;
+            // Too old to say where the room is now: the next one will.
+            if (messageTooOld(sentAt, heardAt)) {
+              logEvent("Sync", "a heartbeat too old to go by, not taken", { lateMs: heardAt - sentAt });
+              break;
+            }
             // Only update position — no commandSeq bump, so drift correction won't fire
             setState((prev) => {
-              const now = Date.now();
               const reported = (msg.position as number) ?? prev.position;
-              const elapsed = prev.positionAt ? (now - prev.positionAt) / 1000 : 0;
+              // Between the two reports as sent, not as heard: one held up on
+              // the way would otherwise read as the room standing still.
+              const elapsed = prev.positionAt ? (sentAt - prev.positionAt) / 1000 : 0;
               const stalled = looksStalled(reported - prev.position, elapsed);
               const waiting = msg.waiting === true;
               return {
@@ -1103,13 +1135,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 // the extrapolation only for as long as it lasts. The first
                 // report after the host stops waiting runs from here, though it
                 // is bound to look stalled: the room stood still on purpose.
-                // Placed when the server sent it, not when it came: the way
-                // here is counted too, as the server counts the host's way to
-                // it (sentAt), so the room is read to within hundredths
-                // (lib/serverClock localTimeOf; 3 December, within 0.15 s).
-                positionAt: waiting || (stalled && !prev.hostWaiting)
-                  ? 0
-                  : typeof msg.serverNow === "number" ? localTimeOf(msg.serverNow, now) : now,
+                positionAt: waiting || (stalled && !prev.hostWaiting) ? 0 : sentAt,
                 hostWaiting: waiting,
                 playing: msg.playing !== false,
                 // Self-heal: if our "what's playing" state was cleared (e.g. a stray
@@ -1137,6 +1163,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               };
             });
             break;
+          }
           case "browse":
             setState((prev) => ({
               ...prev,

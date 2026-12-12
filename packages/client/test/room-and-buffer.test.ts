@@ -16,13 +16,13 @@
  * - A seek in front of a stream's first picture goes to it, and one waiting
  *   for its segment waits (lib/copyStart pictureAfterSeek).
  */
-import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S } from "../src/lib/roomWait";
+import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S, playsOnFromHeld } from "../src/lib/roomWait";
 import { coveredAheadS, forgetEvicted, heldRanges, type HeldSegment } from "../src/lib/bufferAhead";
 import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
 import { roomPositionNow } from "../src/hooks/useSync";
 import { nudgedRate } from "../src/lib/softSync";
-import { localTimeOf, noteRoundTrip, noteServerTime, resetServerClock, serverNow } from "../src/lib/serverClock";
+import { localStartOf, localTimeOf, messageTooOld, noteRoundTrip, noteServerTime, resetServerClock, serverClockByRoundTrip, serverNow } from "../src/lib/serverClock";
 import { QUIET_FOR_MS, QUIET_RMS, QuietClock, levelOf } from "../src/lib/quietSound";
 import { enoughToStart, landingShortOfEnd, nextSegmentInS, pictureAfterSeek, pictureStartFor } from "../src/lib/copyStart";
 import { AFTER_STOPS_S, MAX_EXTRA_WAIT_S, MAX_READY_CUSHION_AFTER_STOPS_S, MAX_READY_CUSHION_S, afterStopsS, comingInBytesPerS, lateByS, readiness } from "../src/lib/readyCushion";
@@ -538,8 +538,33 @@ console.log("\n— the server's clock by round trip, and a heartbeat placed when
   check("by round trip, the shortest trip's middle", serverNow(9_000), 11_000);
   // A heartbeat the server relayed at 12 000 heard at 10 100 (server 12 100): sent 100 ms ago.
   check("a heartbeat is placed when the server sent it", localTimeOf(12_000, 10_100), 10_000);
-  check("an answer out of all reason is its arrival", localTimeOf(2_000, 10_100), 10_100);
+  // 11 December: a viewer of a 42 Mbps copy heard a heartbeat 5.9 s after the
+  // server sent it. Placed at its arrival it read the room 5.9 s behind.
+  check("a heartbeat 5.9 s late is still placed when the server sent it", localTimeOf(6_200, 10_100), 4_200);
+  check("…and is not too old to go by", messageTooOld(localTimeOf(6_200, 10_100), 10_100), false);
+  check("one that would have been sent after it came is its arrival", localTimeOf(12_500, 10_100), 10_100);
+  check("one sent more than 30 s before is too old to go by", messageTooOld(localTimeOf(-20_000, 10_100), 10_100), true);
+  // "The room runs": placed when the server sent it, as the host started then
+  // — not half this player's own trip later, which read a far viewer's every
+  // start 0.2 to 0.3 s late (12 December).
+  check("the room's start is placed when the server sent it", localStartOf(12_000, 10_100), 10_000);
+  check("…and one sent 3.1 s before it came, 3.1 s before its arrival", localStartOf(9_000, 10_100), 7_000);
+  // The device's clock set meanwhile (a time service's step, a change by
+  // hand): what the trips said is no longer so, and a message is placed at
+  // its arrival until the next trip, rather than seconds off.
+  {
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 10_000;
+      check("the device's clock set since the trips: not read by round trip any more", serverClockByRoundTrip(), false);
+      check("…and a heartbeat is placed at its arrival", localTimeOf(6_200, 10_100), 10_100);
+    } finally {
+      Date.now = realNow;
+    }
+    check("…and those trips are gone: the next one reads the clock again", serverClockByRoundTrip(), false);
+  }
   resetServerClock();
+  check("with no round trip yet, at its arrival", localStartOf(9_000, 10_100), 10_100);
 }
 
 console.log("\n— a player whose picture just came in waits a few seconds for the room, not twenty —");
@@ -579,6 +604,24 @@ void (async () => {
     await tryStart(m => m), { started: true, muted: true, seen: ["sound held back"] });
   check("one not let start at all asks for a click",
     await tryStart(() => false), { started: false, muted: true, seen: ["sound held back", "asks for a click"] });
+  console.log("\n— landing on the room with less than a start's picture held (playsOnFromHeld) —");
+  {
+    // Four-second segments of 4.2 MB from 56 s, held to 60 s.
+    const segs = [56, 60, 64, 68, 72, 76, 80, 84].map((start) => ({ start, duration: 4, bytes: 4_200_000 }));
+    // 11 December: 2.5 s held past the room, the rest at 70 Mbps.
+    check("2.5 s held, the next segment in a tenth of a second: on the room", playsOnFromHeld(57.47, 60, segs, 70e6 / 8), true);
+    // 18 Mbps: 4.2 MB in 2.3 s with the margin, 3.3 with the spare — past 2.5 s.
+    check("  at 18 Mbps the next comes after the picture gets to it: past the room", playsOnFromHeld(57.47, 60, segs, 18e6 / 8), false);
+    check("  half a second held, even fast: past the room", playsOnFromHeld(59.5, 60, segs, 20e6 / 8), false);
+    // Fast enough for the next, not for the ones after: a stop later on.
+    check("  the next in time, but not the one after it: past the room",
+      playsOnFromHeld(57.47, 60, [...segs.slice(0, 2), { start: 64, duration: 4, bytes: 40_000_000 }, ...segs.slice(3)], 70e6 / 8), false);
+    check("  a cached segment comes at once", playsOnFromHeld(59, 60, segs.map((s) => ({ ...s, cached: true })), 1), true);
+    check("  no speed to go by: past the room", playsOnFromHeld(57.47, 60, segs, null), false);
+    check("  no sizes: past the room", playsOnFromHeld(57.47, 60, segs.map((s) => ({ ...s, bytes: null })), 70e6 / 8), false);
+    check("  nothing held there", playsOnFromHeld(60, 60, segs, 70e6 / 8), false);
+    check("  held to the last segment: plays to the end", playsOnFromHeld(85, 88, segs, 1), true);
+  }
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail > 0 ? 1 : 0);
 })();

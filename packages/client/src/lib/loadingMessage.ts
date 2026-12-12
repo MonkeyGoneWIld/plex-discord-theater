@@ -1,3 +1,4 @@
+import { dropOlderThan } from "./bufferingOffer";
 /**
  * What the loading screen says: "Loading…" until this stream's picture has
  * moved, "Buffering…" once it has and has stopped. Nothing more — download
@@ -75,7 +76,7 @@ export function backfillTitle(share: number): string {
  * are dropped from `samples` as it goes.
  */
 export function arrivingKbps(samples: Array<[number, number]>, nowMs: number, windowMs = 8_000): number | null {
-  while (samples.length && nowMs - samples[0][0] > windowMs) samples.shift();
+  dropOlderThan(samples, nowMs, windowMs);
   if (samples.length === 0) return null;
   const bytes = samples.reduce((n, [, b]) => n + b, 0);
   return Math.round((bytes * 8) / windowMs);

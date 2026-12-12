@@ -3,7 +3,7 @@
  * player plainly can't keep its buffer and won't without a lower quality, and
  * taken down soon after the buffering stops.
  */
-import { connectionKbps, offerLower, starvedNow, takeOfferDown, type PlayerNow } from "../src/lib/bufferingOffer";
+import { addSample, connectionKbps, dropOlderThan, offerLower, SAMPLE_BUCKET_MS, starvedNow, takeOfferDown, type PlayerNow } from "../src/lib/bufferingOffer";
 
 let pass = 0;
 let fail = 0;
@@ -112,6 +112,49 @@ check("8 s after the last stall, with 6 s in hand", takeOfferDown(now - 8 * S, n
 check("not 3 s after one, with little in hand", takeOfferDown(now - 3 * S, now, 4), false);
 check("at once, with 16 s in hand", takeOfferDown(now - 1 * S, now, 16), true);
 check("not with nothing in hand, however long since", takeOfferDown(now - 60 * S, now, 1), false);
+
+console.log("\n— chunks recorded by the quarter second (12 December: a 4K page held still for 53 s) —");
+{
+  const t0 = 1_000_000;
+  // Three minutes of 4K in 32 parts: 400 chunks a second of 13 KB, about 42 Mbps.
+  const byChunk: Array<[number, number]> = [];
+  const byBucket: Array<[number, number]> = [];
+  for (let i = 0; i < 180 * 400; i++) {
+    const at = t0 + Math.floor(i * 2.5);
+    byChunk.push([at, 13_125]);
+    addSample(byBucket, at, 13_125);
+  }
+  check("at most one entry a quarter second", byBucket.length <= Math.ceil((180 * S) / SAMPLE_BUCKET_MS), true);
+  check("and no bytes lost", byBucket.reduce((n, [, b]) => n + b, 0), byChunk.reduce((n, [, b]) => n + b, 0));
+  const now = t0 + 180 * S;
+  const a = connectionKbps(byChunk.slice(), now, t0 - 600 * S);
+  const b = connectionKbps(byBucket, now, t0 - 600 * S);
+  check("the same speed, near enough (within 0.5%)", a !== null && b !== null && Math.abs(a - b) / a < 0.005, true);
+  check("about 42 Mbps", b !== null && Math.abs(b - 42_000) < 500, true);
+  const back: Array<[number, number]> = [[t0 + 1000, 5]];
+  addSample(back, t0, 7);
+  check("a chunk stamped before the last: its own entry", back.length, 2);
+}
+
+console.log("\n— old entries dropped all at once —");
+{
+  const t0 = 5_000_000;
+  const big: Array<[number, number]> = [];
+  // A burst of 600 thousand chunks, all past the window now, then 10 recent.
+  for (let i = 0; i < 600_000; i++) big.push([t0 + (i % 1000), 1]);
+  for (let i = 0; i < 10; i++) big.push([t0 + 400_000 + i, 1]);
+  const from = performance.now();
+  dropOlderThan(big, t0 + 400_100, 180_000);
+  const ms = performance.now() - from;
+  check("only the recent ten left", big.length, 10);
+  check(`in well under a second (${ms.toFixed(0)} ms)`, ms < 250, true);
+  const kept: Array<[number, number]> = [[100, 1], [200, 1], [300, 1]];
+  dropOlderThan(kept, 300, 150);
+  check("an entry exactly at the window's edge stays", kept.map(([t]) => t), [200, 300]);
+  const none: Array<[number, number]> = [];
+  dropOlderThan(none, 1, 1);
+  check("nothing to drop: nothing", none.length, 0);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

@@ -106,11 +106,39 @@ const LEAST_MEASURED_MS = 8_000;
  * brought in 10.5 over three minutes, and 4 Mbps was suggested.
  */
 export function connectionKbps(samples: Array<[number, number]>, nowMs: number, streamSinceMs: number): number | null {
-  while (samples.length && nowMs - samples[0][0] > OFFER_WINDOW_MS) samples.shift();
+  dropOlderThan(samples, nowMs, OFFER_WINDOW_MS);
   if (samples.length === 0) return null;
   const spanMs = Math.max(LEAST_MEASURED_MS, Math.min(OFFER_WINDOW_MS, nowMs - streamSinceMs));
   const bytes = samples.reduce((n, [, b]) => n + b, 0);
   return Math.round((bytes * 8) / spanMs);
+}
+
+/**
+ * Downloads come in as chunks, hundreds a second in 4K with 32 parts at
+ * once; recorded one entry a chunk, three minutes of them were tens of
+ * thousands, and more after a skip at full speed. They are recorded by the
+ * quarter second instead: at most 720 entries in the window.
+ */
+export const SAMPLE_BUCKET_MS = 250;
+
+/** A chunk of `bytes` downloaded at `atMs`, into the quarter second it came in. */
+export function addSample(samples: Array<[number, number]>, atMs: number, bytes: number): void {
+  const last = samples[samples.length - 1];
+  if (last && atMs >= last[0] && atMs - last[0] < SAMPLE_BUCKET_MS) last[1] += bytes;
+  else samples.push([atMs, bytes]);
+}
+
+/**
+ * Drop the entries more than `windowMs` before `nowMs`, all at once. Dropped
+ * one at a time with shift, a list past about sixteen thousand entries moved
+ * itself whole for each: on 12 December, in Discord, a 4K viewer's page held
+ * still for 3 s, then 35 and 53, letting go of a burst of chunks once a
+ * second (lib/timerWatch named this check).
+ */
+export function dropOlderThan(samples: Array<[number, number]>, nowMs: number, windowMs: number): void {
+  let i = 0;
+  while (i < samples.length && nowMs - samples[i][0] > windowMs) i++;
+  if (i > 0) samples.splice(0, i);
 }
 
 /** Whether the hint, up, should go: the buffering that raised it is over. */

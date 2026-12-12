@@ -73,7 +73,7 @@ import type { LastSegment } from "./StatsOverlay";
 import type { SubtitleLoadStatus, SubtitleShown } from "../lib/subtitleStatus";
 import { START_WATCH_S, type SyncInfo } from "../lib/statsHealth";
 import { readAssignment } from "../lib/trackMove";
-import { connectionKbps, OFFER_WINDOW_MS, offerLower, starvedNow, takeOfferDown } from "../lib/bufferingOffer";
+import { addSample, connectionKbps, OFFER_WINDOW_MS, offerLower, starvedNow, takeOfferDown } from "../lib/bufferingOffer";
 import { ownStreamStart } from "../lib/ownStreamStart";
 import type { InviteResult } from "../hooks/useDiscord";
 
@@ -5468,7 +5468,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             eng.lastChunkAt = Date.now();
             // What is arriving, for the loading screen and the quality
             // hint — see lib/loadingMessage.
-            if ((hlsRef.current as unknown) === hls) downloadSamplesRef.current.push([eng.lastChunkAt, bytesLength]);
+            // By the quarter second, not the chunk (lib/bufferingOffer addSample).
+            if ((hlsRef.current as unknown) === hls) addSample(downloadSamplesRef.current, eng.lastChunkAt, bytesLength);
           });
           // Every segment's real download time, from the loader first
           // asking for it to its last byte, for Stats for nerds and the

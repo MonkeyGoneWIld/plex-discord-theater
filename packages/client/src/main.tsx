@@ -2,6 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { watchTimers } from "./lib/timerWatch";
+
+// The page's own timers, timed from the first one set (lib/timerWatch).
+watchTimers();
 
 /**
  * Let :active fire under a finger.

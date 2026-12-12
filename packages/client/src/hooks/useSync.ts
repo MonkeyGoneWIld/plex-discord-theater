@@ -158,6 +158,18 @@ export interface SyncState {
    * there.
    */
   seekReady: boolean;
+  /**
+   * After a skip the room went straight on from (seekReady), whether the host
+   * has since said where its picture is, with it moving (its heartbeat at
+   * once when it does, Player's hostSeekBeatRef). Until then the room's clock
+   * runs from the skip, but the host's own seek takes a moment, and the room
+   * is in truth that far behind the clock: on 12 December, in Discord, a
+   * rewind of the host's into what its loader held took 0.46 s to show in
+   * 4K, a viewer's picture came in 0.19 s "behind" the clock before the
+   * host's word did, went 0.38 s on to it, and held 0.28 s three seconds
+   * later when the word put it ahead. True otherwise.
+   */
+  hostMovedSinceSkip: boolean;
   /** Timestamp of the last host command — used to detect stale state on reconnect */
   lastCommandAt: number;
   /**
@@ -459,6 +471,7 @@ const INITIAL_STATE: SyncState = {
   seekSeq: 0,
   seekByHost: true,
   seekReady: false,
+  hostMovedSinceSkip: true,
   lastCommandAt: 0,
   positionAt: 0,
   hostWaiting: false,
@@ -680,6 +693,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       sendHeartbeat: (position: number, playing: boolean, waiting = false, switching: Switching | null = null, moving = false) => {
         send({
           type: "heartbeat", position, playing, waiting, transportRevision: appliedTransportRevision.current,
+          // Whether its picture is moving: not while a seek of its own is
+          // still on the way (SyncState.hostMovedSinceSkip).
+          moving: moving && !waiting,
           ...(waiting && switching ? { switching } : {}),
           // When it was read, by the server's clock: one that is a while
           // arriving is counted on from then rather than taken for now.
@@ -1031,6 +1047,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                   ? Date.now()
                   : 0,
               hostDisconnected: false,
+              hostMovedSinceSkip: true,
               commandSeq: prev.commandSeq + 1,
               browseContext: null,
             }));
@@ -1042,6 +1059,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               position: (msg.position as number) ?? prev.position,
               positionAt: Date.now(),
               hostWaiting: false,
+              hostMovedSinceSkip: true,
               commandSeq: prev.commandSeq + 1,
             }));
             break;
@@ -1053,6 +1071,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               // From when it came, less any hold-up on the way (localStartOf).
               positionAt: typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
               hostWaiting: msg.waiting === true,
+              hostMovedSinceSkip: true,
               gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
               commandSeq: prev.commandSeq + 1,
             }));
@@ -1065,6 +1084,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             setState((prev) => ({
               ...prev,
               hostWaiting: waiting,
+              // Standing still, or run from the host's picture: nothing more to hear.
+              hostMovedSinceSkip: true,
               // The room running again is the host's stream back. Said with
               // the wait when the host's stream is rebuilt mid-film.
               hostSwitching: waiting ? switchingOf(msg.switching) ?? prev.hostSwitching : null,
@@ -1083,6 +1104,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               seekSeq: prev.seekSeq + 1,
               seekByHost: msg.byHost !== false,
               seekReady: msg.ready === true,
+              hostMovedSinceSkip: msg.ready !== true,
               hostSwitching: null,
             }));
             break;
@@ -1137,6 +1159,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 // is bound to look stalled: the room stood still on purpose.
                 positionAt: waiting || (stalled && !prev.hostWaiting) ? 0 : sentAt,
                 hostWaiting: waiting,
+                // The host's picture moving where it skipped to — said by the
+                // host (absent, from a server before it, taken as so).
+                hostMovedSinceSkip: prev.hostMovedSinceSkip || (!waiting && msg.moving !== false),
                 playing: msg.playing !== false,
                 // Self-heal: if our "what's playing" state was cleared (e.g. a stray
                 // stop during a host handoff), recover it from the heartbeat so the

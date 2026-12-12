@@ -131,6 +131,12 @@ const whisper = new URLSearchParams(location.search).has("whisper");
 if (new URLSearchParams(location.search).has("engineMiB")) {
   (globalThis as { __pdtEngineMiB?: number }).__pdtEngineMiB = Number(new URLSearchParams(location.search).get("engineMiB"));
 }
+// ?heldMs=: what the segment loader holds handed over that much later, as a
+// heavy picture's decode from its keyframe takes — 0.46 s for a rewind in 4K
+// in Discord on 12 December (lib/segmentLoader).
+if (new URLSearchParams(location.search).has("heldMs")) {
+  (globalThis as { __pdtHeldMs?: number }).__pdtHeldMs = Number(new URLSearchParams(location.search).get("heldMs"));
+}
 // ?timerFrames: frame callbacks on a timer. A browser that isn't drawing the
 // page — its window behind another — runs none, and the subtitle layer times
 // its lines by them; the checks read the page's text, which this keeps true.

@@ -3558,6 +3558,10 @@ export function attachWebSocketServer(server: Server): void {
             position: room.state.position,
             playing: room.state.playing,
             waiting: room.state.waiting,
+            // Whether the host's picture is moving, as it says: a host still
+            // getting to where it skipped isn't, and the room's clock is
+            // ahead of it till it is (the client's hostMovedSinceSkip).
+            moving: msg.moving !== false,
             // Carry the "what's playing" snapshot so a viewer whose ratingKey
             // got cleared (e.g. a stray stop during a host handoff) can self-heal
             // from the next heartbeat instead of being stuck with no way to rejoin.

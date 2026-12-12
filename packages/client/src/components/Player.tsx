@@ -171,6 +171,22 @@ const CATCH_UP_AGAIN_MS = 3_000;
 const LATE_START_S = 1;
 /** How long after a follower's play for the room its start is still checked for lateness (startWithRoom). */
 const PLAY_FOR_ROOM_CHECK_MS = 3_000;
+/**
+ * How long a viewer's picture, in after a skip the room went straight on
+ * from, waits for the host's word on where its own picture is before being
+ * judged against the room's clock without it (SyncState.hostMovedSinceSkip).
+ * The host's seek took 0.46 s in 4K in Discord, and its word a tenth or two
+ * more to come.
+ */
+const HOST_WORD_WAIT_MS = 1_500;
+/**
+ * A follower held back to start with the room starts when the timer set for
+ * it runs out — unless the room's clock has moved meanwhile (a heartbeat, the
+ * host's word after a skip) and it is still this far ahead: then it waits the
+ * rest, up to START_RECHECKS times.
+ */
+const START_STILL_AHEAD_S = 0.04;
+const START_RECHECKS = 3;
 /** What a viewer whose decoder has stopped is told (lib/stuckPicture): only a
  *  restart of what plays it gets that back. */
 const STUCK_PICTURE_TEXT = /discord\//i.test(typeof navigator === "undefined" ? "" : navigator.userAgent)
@@ -2579,12 +2595,36 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       return;
     }
     logEvent("Sync", "starting as the room gets here", { why, aheadS: Number(lateS.toFixed(2)), ...snapshot(video) });
-    lateStartRef.current = setTimeout(() => {
-      lateStartRef.current = null;
-      const sync = syncStateRef.current;
-      if (!sync?.playing || sync.hostWaiting || roomWaitRef.current || !video.paused) return;
-      playForRoom(video, why);
-    }, lateS * 1000);
+    let firstDueAt = 0;
+    const startAt = (waitS: number, rechecks: number, anchor: number) => {
+      lateStartRef.current = setTimeout(() => {
+        lateStartRef.current = null;
+        const sync = syncStateRef.current;
+        if (!sync?.playing || sync.hostWaiting || roomWaitRef.current || !video.paused) return;
+        firstDueAt ||= Date.now();
+        // A skip the room went straight on from, the host's word on where its
+        // picture is still to come: the room's clock is ahead of the room
+        // till it does (SyncState.hostMovedSinceSkip) — waited for.
+        if (sync.seekReady && !sync.hostMovedSinceSkip && Date.now() - firstDueAt < HOST_WORD_WAIT_MS) {
+          startAt(0.05, rechecks, anchor);
+          return;
+        }
+        // The room's clock put somewhere else since the wait was set — a
+        // heartbeat, the host's word on where its picture is after a skip:
+        // still ahead of it, the rest of the way, not ahead of the room from
+        // here on. On 12 December a viewer started for the room by the
+        // clock of the host's skip, 0.26 s before the host's picture got
+        // there, and held again three seconds later.
+        const stillS = video.currentTime - roomPositionNow(sync);
+        if (sync.positionAt && sync.positionAt !== anchor && rechecks > 0 && stillS > START_STILL_AHEAD_S && stillS < upToS) {
+          logEvent("Sync", "still ahead of the room by its clock now, waiting the rest", { why, aheadS: Number(stillS.toFixed(2)) });
+          startAt(stillS, rechecks - 1, sync.positionAt);
+          return;
+        }
+        playForRoom(video, why);
+      }, waitS * 1000);
+    };
+    startAt(lateS, START_RECHECKS, syncStateRef.current?.positionAt ?? 0);
   }, [cancelLateStart]);
   /**
    * A follower's play for the room — and, once its picture moves, a check that
@@ -3982,6 +4022,64 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     return true;
   }, [enoughHeldAt, landPastRoom, landingSpeed, waitForRoom, seeksMs]);
   catchUpWithRoomRef.current = (why: string) => catchUpWithRoom(why, false, false, true);
+
+  /**
+   * A viewer's picture in after a skip the room went straight on from, the
+   * host's word on where its own picture is still to come
+   * (SyncState.hostMovedSinceSkip): the room's clock runs from the skip, the
+   * host's picture a moment later, so where the room is isn't known yet. Held
+   * on its first frame till the word comes, or HOST_WORD_WAIT_MS on without
+   * it, then one move: behind the room by its tolerance, to it
+   * (catchUpWithRoom), before anything of the new place has moved; else on
+   * with the room, as it gets there if it is ahead (startWithRoom). Played on
+   * instead, a viewer whose picture came in before the host's had to stop
+   * again for it once the word came; one that went by the clock went 0.38 s
+   * on and stopped 0.28 s three seconds later (12 December, in Discord).
+   */
+  const hostWordWaitRef = useRef<{ at: number; seekSeq: number; why: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /** The skip (seekSeq) a picture was last held for: once a skip, as the move after it puts this picture somewhere new again. */
+  const hostWordHeldSeqRef = useRef(-1);
+  const judgeOnHostWord = useCallback((how: string) => {
+    const wait = hostWordWaitRef.current;
+    if (!wait) return;
+    hostWordWaitRef.current = null;
+    clearTimeout(wait.timer);
+    const video = videoRef.current;
+    const sync = syncStateRef.current;
+    // Moved on meanwhile — another skip, the room standing for the host or
+    // paused, another title: what comes of that starts it.
+    if (!video || !sync || isHostRef.current || sync.seekSeq !== wait.seekSeq || !sync.playing || sync.hostWaiting ||
+        sync.ratingKey !== itemRef.current.ratingKey || roomWaitRef.current) return;
+    const behindS = roomPositionNow(sync) - video.currentTime;
+    logEvent("Sync", "judged against the room on the host's word", {
+      how,
+      waitedMs: Date.now() - wait.at,
+      behindS: Number(behindS.toFixed(2)),
+      ...(video.paused ? {} : { playing: true }),
+    });
+    if (behindS > SYNC_TOLERANCE_S && catchUpWithRoom(wait.why, !!caughtUpAtRef.current, true, behindS < LATE_START_S)) {
+      caughtUpAtRef.current = Date.now();
+      // Where the room is, with nothing to wait for there: on with it.
+      if (!roomWaitRef.current && video.paused) playForRoom(video, wait.why);
+      return;
+    }
+    if (video.paused) {
+      startWithRoom(video, -behindS, HARD_SYNC_DRIFT_S, "its picture in before the host's word, on with the room");
+    } else if (-behindS > SYNC_TOLERANCE_S && -behindS <= HARD_SYNC_DRIFT_S) {
+      resetPlaybackRate(video);
+      video.pause();
+      startWithRoom(video, -behindS, HARD_SYNC_DRIFT_S, "ahead of the room by the host's word");
+    }
+  }, [catchUpWithRoom, startWithRoom]);
+  const judgeOnHostWordRef = useRef(judgeOnHostWord);
+  judgeOnHostWordRef.current = judgeOnHostWord;
+  useEffect(() => {
+    if (syncState?.hostMovedSinceSkip) judgeOnHostWord("the host's word came");
+  }, [syncState?.hostMovedSinceSkip, judgeOnHostWord]);
+  useEffect(() => () => {
+    if (hostWordWaitRef.current) clearTimeout(hostWordWaitRef.current.timer);
+    hostWordWaitRef.current = null;
+  }, []);
 
   /**
    * Everyone but the host: a picture that stops while the room plays on
@@ -6911,8 +7009,21 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             // it holds, or plays on: never seconds past the room to wait, for
             // a gap that small (catchUpWithRoom's heldOnly).
             const limitS = unseen ? SYNC_TOLERANCE_S : late ? LATE_START_S : HARD_SYNC_DRIFT_S;
+            const why = firstPicture
+              ? "its first picture came in after the room had started"
+              : "its picture came in after the room had gone on from it";
+            // A skip the room went straight on from, the host's word on where
+            // its own picture is still to come: the clock is ahead of the room
+            // by as long as the host's seek takes, so where the room is isn't
+            // known yet — held on this frame till the word comes
+            // (judgeOnHostWord). Seconds behind the clock, though, it is
+            // behind the room whatever the word.
+            const beforeHostWord = !!sync?.playing && !sync.hostWaiting && !firstPicture && unseen && sync.seekReady &&
+              !sync.hostMovedSinceSkip && behindS < LATE_START_S && !roomWaitRef.current &&
+              hostWordHeldSeqRef.current !== sync.seekSeq;
             if (sync?.playing) {
-              logEvent("Sync", behindS > limitS ? "its picture came in behind the room" : "its picture came in with the room", {
+              logEvent("Sync", beforeHostWord ? "its picture came in before the host's word on where the room is"
+                : behindS > limitS ? "its picture came in behind the room" : "its picture came in with the room", {
                 behindS: Number(behindS.toFixed(2)),
                 limitS,
                 ...(unseen ? { unseen } : {}),
@@ -6920,12 +7031,21 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 ...(sync.hostWaiting ? { hostWaiting: true } : {}),
               });
             }
-            if (behindS > limitS) {
+            if (beforeHostWord && sync) {
+              hostWordHeldSeqRef.current = sync.seekSeq;
+              resetPlaybackRate(video);
+              video.pause();
+              if (hostWordWaitRef.current) clearTimeout(hostWordWaitRef.current.timer);
+              hostWordWaitRef.current = {
+                at: Date.now(),
+                seekSeq: sync.seekSeq,
+                why,
+                timer: setTimeout(() => judgeOnHostWordRef.current("no word from the host"), HOST_WORD_WAIT_MS),
+              };
+            } else if (behindS > limitS) {
               // A landing that came in late again goes by the care of a second
               // go (lib/roomWait secondGoLanding), as catchUpAfterStop's does.
-              movedOn = catchUpWithRoom(firstPicture
-                ? "its first picture came in after the room had started"
-                : "its picture came in after the room had gone on from it", !!caughtUpAtRef.current, true, behindS < LATE_START_S);
+              movedOn = catchUpWithRoom(why, !!caughtUpAtRef.current, true, behindS < LATE_START_S);
             }
           }
           if (movedOn) caughtUpAtRef.current = Date.now();
@@ -7952,7 +8072,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     }
     // Stopped on purpose, for the room to catch up — see waitForRoom — or
     // about to start as the room gets here (startWithRoom).
-    if (syncState.playing && video.paused && (roomWaitRef.current || lateStartRef.current !== null)) return;
+    // Or held on its first frame after a skip till the host's word on where the room is (judgeOnHostWord).
+    if (syncState.playing && video.paused && (roomWaitRef.current || lateStartRef.current !== null ||
+        hostWordWaitRef.current?.seekSeq === syncState.seekSeq)) return;
     if (syncState.playing && video.paused) {
       // The host has started again from behind where this player stopped:
       // wait for it there, rather than run on ahead of it.
@@ -8965,6 +9087,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
      */
     const ready = !!video && isHostRef.current && pictureHeldAt(video, positionSeconds) && enoughHeldAt(video, positionSeconds);
     lastSeekAtRef.current = Date.now();
+    // The host's word, the moment its picture moves there, as for a skip on
+    // its own stream (hostSeekBeatRef): without it a viewer held its first
+    // frame for it the full HOST_WORD_WAIT_MS (harness "Host pops out").
+    if (isHostRef.current) hostSeekBeatRef.current = Date.now();
     skipWaitRef.current = true;
     cushionWaitRef.current.wentOn = null;
     if (video) {

@@ -1410,6 +1410,80 @@ function Runner() {
   }
 
   /**
+   * The host going back fifty seconds, into what its segment loader holds,
+   * its picture slow to show there — 0.46 s in 4K in Discord on 12 December,
+   * the decode from the keyframe (sync-player ?heldMs=) — and its word a
+   * while on the way to a viewer far away. The room goes straight on from the
+   * skip and its clock runs from it; the host's picture, the room in truth, a
+   * moment later. The viewer's picture, in before the host's word, waits on
+   * its first frame for it: nothing stepped on to the clock, nothing stopped
+   * once moving, no loading screen, in step with the host within 0.15 s. On
+   * 12 December the viewer went 0.38 s on and stopped 0.28 s three seconds
+   * later.
+   */
+  async function runSlowHostRewind() {
+    setRunning(true);
+    const out: string[] = ["— the host goes back, its picture slow to show there, the viewer far away —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const keepHost = hostQuery;
+    const keepViewer = viewerQuery;
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    const rewind = async () => {
+      const from = latest.get("u-host")!.pos;
+      const at = Date.now();
+      const sampler = sampleBoth();
+      for (let i = 0; i < 5; i++) hostKey("ArrowLeft");
+      await pause(10_000);
+      sampler.stop();
+      const x = sampler.samples;
+      const loading = x.filter((y) => y.host.loading !== null || y.viewer.loading !== null).length;
+      const settled = x.filter((y) => y.t >= at + 2_500);
+      const worst = settled.reduce((m, y) => Math.max(m, Math.abs(posAt(y.viewer, y.t) - posAt(y.host, y.t))), 0);
+      const ev = (events.get("u-viewer") ?? []).filter((e) => e.t > at && e.t < at + 10_000);
+      // Its picture's moves once moving: a stop, or a step forward, more than
+      // a quarter second after it started.
+      let movingSince = 0;
+      const jolts: string[] = [];
+      for (const e of ev) {
+        if (e.tag === "Video" && e.msg === "playing") movingSince = movingSince || e.t;
+        else if (e.tag === "Video" && e.msg === "pause") {
+          if (movingSince && e.t - movingSince > 250) jolts.push(`stopped ${e.t - movingSince} ms after it started`);
+          movingSince = 0;
+        } else if (e.tag === "Sync" && /^catching up with the room/.test(e.msg) && movingSince && e.t - movingSince > 250) {
+          jolts.push(`stepped ${(Number(e.data.toS) - Number(e.data.fromS)).toFixed(2)}s on ${e.t - movingSince} ms after it started`);
+        }
+      }
+      const held = ev.find((e) => e.tag === "Sync" && /before the host's word/.test(e.msg));
+      const judged = ev.find((e) => e.tag === "Sync" && /judged against the room on the host's word/.test(e.msg));
+      const h = latest.get("u-host")!;
+      say(`back 50s from ${from.toFixed(1)}s: the host at ${h.pos.toFixed(1)}s 10s later`);
+      say(`    the viewer's picture ${held ? `in before the host's word, held on it ${judged ? `${judged.data.waitedMs} ms, then ${Number(judged.data.behindS) >= 0 ? `${judged.data.behindS}s behind` : `${-Number(judged.data.behindS)}s ahead`}` : "(never judged)"}` : "in after the host's word"}`);
+      say(`${h.pos < from - 40 + 10 ? "PASS" : "FAIL"} the host went back`);
+      say(`${loading === 0 ? "PASS" : "FAIL"} no loading screen on either (${loading} of ${x.length} samples)`);
+      say(`${jolts.length === 0 ? "PASS" : "FAIL"} the viewer's picture, once moving, neither stopped nor stepped on${jolts.length ? ` (${jolts.join("; ")})` : ""}`);
+      say(`${worst <= 0.15 ? "PASS" : "FAIL"} in step with the host from 2.5 s on (at most ${worst.toFixed(2)}s apart)`);
+    };
+    try {
+      hostQuery = "&heldMs=450&net=40,0";
+      viewerQuery = "&net=150,0";
+      await startOnce("stream=copy", {});
+      await pause(60_000);
+      await rewind();
+      await pause(50_000);
+      await rewind();
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      hostQuery = keepHost;
+      viewerQuery = keepViewer;
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
    * What the loading screen says: "Host is seeking…" for a skip, and only a
    * skip — not the start of the next stream after one — and to a co-host too.
    */
@@ -3099,6 +3173,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runKeyframeStart()}>Keyframe start</button>
         <button disabled={running} onClick={() => void runBufferedSkip()}>Skip in the buffer</button>
         <button disabled={running} onClick={() => void runRewind()}>Rewind</button>
+        <button disabled={running} onClick={() => void runSlowHostRewind()}>Host's rewind slow to show</button>
         <button disabled={running} onClick={() => void runSeekingWords()}>Seeking words</button>
         <button disabled={running} onClick={() => void runMessages()}>Messages</button>
         <button disabled={running} onClick={() => void runHostLeavesHdr(false)}>Host's screen leaves HDR</button>

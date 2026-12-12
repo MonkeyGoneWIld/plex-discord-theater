@@ -254,7 +254,11 @@ export class SegmentLoader {
       // A copy: hls.js hands what it is given to its worker, and the original
       // would be gone from here.
       const data = kept.data.slice(0);
-      queueMicrotask(() => waiter.resolve(data, kept));
+      // The test player's stand-in for a heavy picture's decode from its
+      // keyframe (test/sync-player ?heldMs=).
+      const heldMs = (globalThis as { __pdtHeldMs?: number }).__pdtHeldMs;
+      if (heldMs) setTimeout(() => { if (!this.destroyed) waiter.resolve(data, kept); }, heldMs);
+      else queueMicrotask(() => waiter.resolve(data, kept));
       return;
     }
     const entry = this.asked.get(segment.url) ?? { segment, waiters: new Set<Waiter>() };

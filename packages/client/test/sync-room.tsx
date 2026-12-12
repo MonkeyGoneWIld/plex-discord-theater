@@ -132,6 +132,11 @@ function Runner() {
     const win = hostFrame.current?.contentWindow as (Window & typeof globalThis) | null | undefined;
     win?.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
   };
+  /** A key pressed in the viewer's player: a co-host's, its skips and pauses.
+   *  Said to it, on another origin (sync-player's "keys"). */
+  const viewerKey = (key: string) => {
+    viewerFrame.current?.contentWindow?.postMessage({ kind: "keys", keys: [key] }, "*");
+  };
 
   /**
    * The host skipping and pausing, through its own shortcuts: the room follows
@@ -1472,6 +1477,83 @@ function Runner() {
       await rewind();
       await pause(50_000);
       await rewind();
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      hostQuery = keepHost;
+      viewerQuery = keepViewer;
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
+   * The host far from the server, the viewer near it — as everybody is
+   * through Discord's proxy, its way 0.13 s each way on 12 December. The host
+   * starts as it hears the room run (after a resume, a co-host's skip, its
+   * own wait), its way after the word: a viewer counting the start from the
+   * word played that far ahead of it, and stopped for it a few seconds on.
+   */
+  async function runHostFarAway() {
+    setRunning(true);
+    const out: string[] = ["— the host far from the server, the viewer near it —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const keepHost = hostQuery;
+    const keepViewer = viewerQuery;
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    const measure = async (label: string, act: () => Promise<void> | void) => {
+      await act();
+      const at = Date.now();
+      const sampler = sampleBoth();
+      await pause(10_000);
+      sampler.stop();
+      const x = sampler.samples;
+      const settled = x.filter((y) => y.t >= at + 2_500);
+      const worst = settled.reduce((m, y) => Math.max(m, Math.abs(posAt(y.viewer, y.t) - posAt(y.host, y.t))), 0);
+      const ev = (events.get("u-viewer") ?? []).filter((e) => e.t > at && e.t < at + 10_000);
+      let movingSince = 0;
+      const jolts: string[] = [];
+      for (const e of ev) {
+        if (e.tag === "Video" && e.msg === "playing") movingSince = movingSince || e.t;
+        else if (e.tag === "Video" && e.msg === "pause") {
+          if (movingSince && e.t - movingSince > 250) jolts.push(`stopped ${e.t - movingSince} ms after it started`);
+          movingSince = 0;
+        } else if (e.tag === "Sync" && /^catching up with the room/.test(e.msg) && movingSince && e.t - movingSince > 250) {
+          jolts.push(`stepped ${(Number(e.data.toS) - Number(e.data.fromS)).toFixed(2)}s on ${e.t - movingSince} ms after it started`);
+        } else if (e.tag === "Sync" && /^ahead of the room on two heartbeats/.test(e.msg)) {
+          jolts.push(`held ${e.data.aheadS}s for the room on its heartbeats`);
+        }
+      }
+      const waited = ev.find((e) => e.tag === "Sync" && e.msg === "starting as the room gets here");
+      const h = latest.get("u-host")!;
+      const v = latest.get("u-viewer")!;
+      say(`${label}: the host at ${h.pos.toFixed(1)}s, the viewer at ${v.pos.toFixed(1)}s, 10s later${waited ? ` (the viewer waited ${waited.data.aheadS}s for the room's start: ${waited.data.why})` : ""}`);
+      say(`${!h.paused && !v.paused ? "PASS" : "FAIL"} both playing`);
+      say(`${jolts.length === 0 ? "PASS" : "FAIL"} the viewer's picture, once moving, neither stopped nor stepped on${jolts.length ? ` (${jolts.join("; ")})` : ""}`);
+      say(`${worst <= 0.15 ? "PASS" : "FAIL"} in step with the host from 2.5 s on (at most ${worst.toFixed(2)}s apart)`);
+    };
+    try {
+      hostQuery = "&net=150,0";
+      viewerQuery = "&net=20,0";
+      await startOnce("stream=copy", {});
+      await pause(20_000);
+      hostFixture()?.actions?.sendSetCoHost("u-viewer", true);
+      await waitFor(() => latest.get("u-viewer")?.coHost, 10_000, "the viewer to be made co-host");
+      await pause(5_000);
+      await measure("the host pauses 3 s and resumes", async () => {
+        hostKey(" ");
+        await pause(3_000);
+        hostKey(" ");
+      });
+      await measure("the co-host skips back 30 s", () => { for (let i = 0; i < 3; i++) viewerKey("ArrowLeft"); });
+      await measure("the co-host pauses 3 s and resumes", async () => {
+        viewerKey(" ");
+        await pause(3_000);
+        viewerKey(" ");
+      });
+      await measure("the host skips on 60 s", () => { for (let i = 0; i < 6; i++) hostKey("ArrowRight"); });
     } catch (err) {
       say(`FAIL ${String(err)}`);
     } finally {
@@ -3124,6 +3206,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runViewerStall()}>Viewer stalls</button>
         <button disabled={running} onClick={() => void runFarAway()}>Viewers far away</button>
         <button disabled={running} onClick={() => void runCoHostThroughHostReload()}>Co-host through the host's device switch</button>
+        <button disabled={running} onClick={() => void runHostFarAway()}>Host far away</button>
         <button disabled={running} onClick={() => void runHostStopsWhileViewerAhead()}>Host stops while a viewer waits ahead</button>
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>

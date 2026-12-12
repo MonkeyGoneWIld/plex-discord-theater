@@ -331,7 +331,13 @@ window.addEventListener("message", (e: MessageEvent) => {
 });
 
 window.addEventListener("message", async (e: MessageEvent) => {
-  const m = e.data as { kind?: string; press?: string[] };
+  const m = e.data as { kind?: string; press?: string[]; keys?: string[] };
+  // Keys pressed in this player, its own shortcuts: from a runner on another
+  // origin, which can't reach into this frame to press them itself.
+  if (m?.kind === "keys" && m.keys) {
+    for (const key of m.keys) window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    return;
+  }
   if (m?.kind !== "press" || !m.press) return;
   for (const label of m.press) {
     let button: HTMLButtonElement | undefined;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getSessionToken } from "../lib/api";
-import { localStartOf, localTimeOf, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow } from "../lib/serverClock";
+import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow, shortestRoundTripMs } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
 import { logEvent } from "../lib/log";
@@ -278,6 +278,26 @@ function looksStalled(advancedS: number, elapsedS: number): boolean {
 }
 
 /**
+ * When the room runs from, by this device's clock, by a word that it runs: the
+ * start the server dated for the host's picture (`startsAt`, lib/serverClock
+ * localTimeOfStart), or when the word was sent (localStartOf).
+ */
+function startOf(msg: Record<string, unknown>): number {
+  if (typeof msg.startsAt === "number") return localTimeOfStart(msg.startsAt);
+  return typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now();
+}
+
+/**
+ * How long till the room starts, seconds: a start the server dated for the
+ * host's picture is ahead of a player nearer the server than the host
+ * (startOf); roomPositionNow counts it already.
+ */
+export function roomStartsInS(state: Pick<SyncState, "playing" | "positionAt"> & { hostWaiting?: boolean }): number {
+  if (!state.playing || !state.positionAt || state.hostWaiting) return 0;
+  return Math.max(0, state.positionAt - Date.now()) / 1000;
+}
+
+/**
  * How far into the film the room is *now*, rather than at its last report.
  *
  * Mirrors the server's own interpolation, including the cap: past thirty
@@ -296,7 +316,11 @@ export function roomPositionNow(
   // Waiting for the host's picture is the room standing still — see hostWaiting.
   if (!state.playing || !state.positionAt || state.hostWaiting) return state.position;
   const elapsed = (Date.now() - state.positionAt) / 1000;
-  if (elapsed < 0 || elapsed > capS) return state.position;
+  // A start dated ahead, for when the host's picture goes (startOf): the room
+  // gets to `position` then, so it is as far short of it as the time still to
+  // go — which is how long a player there waits for it (roomStartsInS).
+  if (elapsed < 0) return elapsed >= -START_AHEAD_MAX_MS / 1000 ? Math.max(0, state.position + elapsed) : state.position;
+  if (elapsed > capS) return state.position;
   return state.position + elapsed;
 }
 
@@ -796,7 +820,10 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       let clockAsks = 0;
       const askClock = () => {
         if (!active || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) return;
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "clock", t0: Date.now() }));
+        // With the shortest trip read so far, for the server to date a start
+        // by the host's way to it (services/sync.ts hostStartsAt).
+        const rttMs = shortestRoundTripMs();
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "clock", t0: Date.now(), ...(rttMs !== null ? { rttMs } : {}) }));
         clockAsks += 1;
         window.setTimeout(askClock, clockAsks < 5 ? 500 : 15_000);
       };
@@ -1068,8 +1095,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               ...prev,
               playing: true,
               position: (msg.position as number) ?? prev.position,
-              // From when it came, less any hold-up on the way (localStartOf).
-              positionAt: typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
+              // From when the host starts on it (startOf).
+              positionAt: startOf(msg),
               hostWaiting: msg.waiting === true,
               hostMovedSinceSkip: true,
               gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
@@ -1091,7 +1118,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               hostSwitching: waiting ? switchingOf(msg.switching) ?? prev.hostSwitching : null,
               gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
               position: typeof msg.position === "number" ? msg.position : prev.position,
-              positionAt: waiting ? 0 : typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
+              positionAt: waiting ? 0 : startOf(msg),
             }));
             break;
           }
@@ -1136,6 +1163,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             // localTimeOf; 3 December, within 0.15 s) — however late it came.
             const heardAt = Date.now();
             const sentAt = typeof msg.serverNow === "number" ? localTimeOf(msg.serverNow, heardAt) : heardAt;
+            // Where the room will be at a start it dated, still to come: from
+            // then (startOf), as the "room-waiting" that started it says.
+            const placedAt = typeof msg.startsAt === "number" ? localTimeOfStart(msg.startsAt, heardAt) : sentAt;
             // Too old to say where the room is now: the next one will.
             if (messageTooOld(sentAt, heardAt)) {
               logEvent("Sync", "a heartbeat too old to go by, not taken", { lateMs: heardAt - sentAt });
@@ -1146,7 +1176,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               const reported = (msg.position as number) ?? prev.position;
               // Between the two reports as sent, not as heard: one held up on
               // the way would otherwise read as the room standing still.
-              const elapsed = prev.positionAt ? (sentAt - prev.positionAt) / 1000 : 0;
+              const elapsed = prev.positionAt ? (placedAt - prev.positionAt) / 1000 : 0;
               const stalled = looksStalled(reported - prev.position, elapsed);
               const waiting = msg.waiting === true;
               return {
@@ -1157,7 +1187,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 // the extrapolation only for as long as it lasts. The first
                 // report after the host stops waiting runs from here, though it
                 // is bound to look stalled: the room stood still on purpose.
-                positionAt: waiting || (stalled && !prev.hostWaiting) ? 0 : sentAt,
+                positionAt: waiting || (stalled && !prev.hostWaiting) ? 0 : placedAt,
                 hostWaiting: waiting,
                 // The host's picture moving where it skipped to — said by the
                 // host (absent, from a server before it, taken as so).

@@ -20,9 +20,9 @@ import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S
 import { coveredAheadS, forgetEvicted, heldRanges, type HeldSegment } from "../src/lib/bufferAhead";
 import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
-import { roomPositionNow } from "../src/hooks/useSync";
+import { roomPositionNow, roomStartsInS } from "../src/hooks/useSync";
 import { nudgedRate } from "../src/lib/softSync";
-import { localStartOf, localTimeOf, messageTooOld, noteRoundTrip, noteServerTime, resetServerClock, serverClockByRoundTrip, serverNow } from "../src/lib/serverClock";
+import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, resetServerClock, serverClockByRoundTrip, serverNow } from "../src/lib/serverClock";
 import { QUIET_FOR_MS, QUIET_RMS, QuietClock, levelOf } from "../src/lib/quietSound";
 import { enoughToStart, landingShortOfEnd, nextSegmentInS, pictureAfterSeek, pictureStartFor } from "../src/lib/copyStart";
 import { AFTER_STOPS_S, MAX_EXTRA_WAIT_S, MAX_READY_CUSHION_AFTER_STOPS_S, MAX_READY_CUSHION_S, afterStopsS, comingInBytesPerS, lateByS, readiness } from "../src/lib/readyCushion";
@@ -549,6 +549,14 @@ console.log("\n— the server's clock by round trip, and a heartbeat placed when
   // start 0.2 to 0.3 s late (12 December).
   check("the room's start is placed when the server sent it", localStartOf(12_000, 10_100), 10_000);
   check("…and one sent 3.1 s before it came, 3.1 s before its arrival", localStartOf(9_000, 10_100), 7_000);
+  // A start the server dated for when the host's picture goes, its way from
+  // the server after the word (services/sync.ts hostStartsAt). On 12
+  // December, Discord's proxy 0.13 s each way, a co-host counted the start
+  // from the word and played 0.2 s ahead of the host, then stopped for it.
+  check("a dated start is placed when it is, by this device's clock", localTimeOfStart(12_000, 10_100), 10_000);
+  check("…ahead of now, for a player nearer the server than the host", localTimeOfStart(12_250, 10_100), 10_250);
+  check(`…by at most ${START_AHEAD_MAX_MS} ms`, localTimeOfStart(20_000, 10_100), 10_100 + START_AHEAD_MAX_MS);
+  check("…and one long past as a heartbeat is", localTimeOf(6_200, 10_100) === localTimeOfStart(6_200, 10_100), true);
   // The device's clock set meanwhile (a time service's step, a change by
   // hand): what the trips said is no longer so, and a message is placed at
   // its arrival until the next trip, rather than seconds off.
@@ -565,6 +573,20 @@ console.log("\n— the server's clock by round trip, and a heartbeat placed when
   }
   resetServerClock();
   check("with no round trip yet, at its arrival", localStartOf(9_000, 10_100), 10_100);
+  check("…a dated start too", localTimeOfStart(9_000, 10_100), 10_100);
+}
+
+console.log("\n— a start dated ahead: a player there waits for it —");
+{
+  const now = Date.now();
+  const ahead = { playing: true, position: 244.41, positionAt: now + 130 };
+  check("the room as far short of where it starts as the time still to go", Math.abs(roomPositionNow(ahead) - 244.28) < 0.02, true);
+  check("never short of the start of the film", roomPositionNow({ playing: true, position: 0.05, positionAt: now + 130 }), 0);
+  check("a start dated further ahead than any host's way is where it starts", roomPositionNow({ playing: true, position: 244.41, positionAt: now + 5_000 }), 244.41);
+  check("and starts in the time still to go", Math.abs(roomStartsInS(ahead) - 0.13) < 0.02, true);
+  check("a start that has gone is no wait", roomStartsInS({ playing: true, position: 244.41, positionAt: now - 500 }), 0);
+  check("nor is a paused room", roomStartsInS({ playing: false, position: 244.41, positionAt: now + 130 }), 0);
+  check("nor one waiting for the host", roomStartsInS({ playing: true, position: 244.41, positionAt: now + 130, hostWaiting: true }), 0);
 }
 
 console.log("\n— a player whose picture just came in waits a few seconds for the room, not twenty —");

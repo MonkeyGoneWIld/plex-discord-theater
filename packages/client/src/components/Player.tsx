@@ -44,7 +44,7 @@ import { getLevel, setLevel, MAX_LEVEL, routeOf, keepBoostRunning, releaseBoost 
 import { carryTrackPrefs, describeWatched, endTrackSitting, isCommentary, mergeTrackPrefs, saveTrackPrefs, startingAudioPref, startingSubtitlePref, titleTrackPrefs, tracksForNewItem, type TrackPrefs } from "../lib/trackPrefs";
 import type { PlexItem, PlexMeta, SkipMarker } from "../lib/api";
 import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThrough";
-import { roomPositionNow } from "../hooks/useSync";
+import { roomPositionNow, roomStartsInS } from "../hooks/useSync";
 import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
 import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo, lateStartS, playsOnFromHeld } from "../lib/roomWait";
@@ -2798,6 +2798,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     }
   }, [hostPositionForRoom]);
   const sendHostHeartbeatRef = useRef(sendHostHeartbeat);
+  /** The paused transport revision the host last said where its picture stopped for — see the acknowledgement. */
+  const pausedBeatRevisionRef = useRef<number | undefined>(undefined);
   sendHostHeartbeatRef.current = sendHostHeartbeat;
   /**
    * When the host last skipped, until its picture moves again: then the room
@@ -6989,6 +6991,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             // was (21 October, a viewer's picture 5.7 s behind the room after a
             // skip to 1:00:00 in 1917). Now, before any of it is seen.
             const sync = syncStateRef.current;
+            // Before a start dated for the host's picture, ahead by the time
+            // still to go (roomPositionNow, roomStartsInS).
+            const startsInS = sync?.ratingKey === itemRef.current.ratingKey ? roomStartsInS(sync) : 0;
             const behindS = sync?.playing && !sync.hostWaiting && sync.ratingKey === itemRef.current.ratingKey
               ? roomPositionNow(sync) - video.currentTime
               : 0;
@@ -7046,6 +7051,13 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               // A landing that came in late again goes by the care of a second
               // go (lib/roomWait secondGoLanding), as catchUpAfterStop's does.
               movedOn = catchUpWithRoom(why, !!caughtUpAtRef.current, true, behindS < LATE_START_S);
+            } else if (sync?.playing && !sync.hostWaiting && startsInS > START_STILL_AHEAD_S && -behindS > START_STILL_AHEAD_S &&
+              !roomWaitRef.current && lateStartRef.current === null) {
+              // In before the room's start, dated for the host's picture: on
+              // its first frame till then, rather than that far ahead of it.
+              resetPlaybackRate(video);
+              video.pause();
+              startWithRoom(video, -behindS, HARD_SYNC_DRIFT_S, "its picture in before the room starts");
             }
           }
           if (movedOn) caughtUpAtRef.current = Date.now();
@@ -8077,7 +8089,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         hostWordWaitRef.current?.seekSeq === syncState.seekSeq)) return;
     if (syncState.playing && video.paused) {
       // The host has started again from behind where this player stopped:
-      // wait for it there, rather than run on ahead of it.
+      // wait for it there, rather than run on ahead of it. And for the start
+      // itself, dated for when the host's picture goes (roomPositionNow).
       const room = roomPositionNow(syncState);
       const ahead = syncState.ratingKey === itemRef.current.ratingKey ? video.currentTime - room : 0;
       if (ahead > DRIFT_THRESHOLD_S && waitsForRoom(ahead)) {
@@ -8096,6 +8109,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // Only once something has been shown here: a joining player's start is
       // placed by its own landing.
       if (streamShownRef.current) startWithRoom(video, ahead, DRIFT_THRESHOLD_S, "the room started again");
+      // A picture where a skip sent it, not shown yet, with the room's start
+      // dated for the host's picture still to come (roomStartsInS): then.
+      else if (roomStartsInS(syncState) > START_STILL_AHEAD_S && ahead > 0) startWithRoom(video, ahead, DRIFT_THRESHOLD_S, "the room starts in a moment");
       else video.play().catch(() => {});
     } else if (!syncState.playing && !video.paused) {
       logEvent("Sync", "following room into pause", snapshot(video));
@@ -8187,6 +8203,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const paused = video.paused && !(isHostRef.current && hostHeldRef.current);
       if (paused === !syncState?.playing) {
         syncActionsRef.current?.acknowledgeTransport(revision);
+        // The host stopped: where its picture stopped is where the room
+        // stands, said now rather than at its next heartbeat. A pause of
+        // somebody else's reaches the host its way from the server after the
+        // room stopped, and it plays on till then: on 12 December, the host
+        // 0.15 s away, it stopped that far past the room's place, resumed
+        // from its own place a moment later, and a viewer started from the
+        // room's was 0.16 s behind it till a heartbeat moved it on.
+        if (paused && isHostRef.current && pausedBeatRevisionRef.current !== revision) {
+          pausedBeatRevisionRef.current = revision;
+          sendHostHeartbeatRef.current();
+        }
       }
     };
     acknowledge();

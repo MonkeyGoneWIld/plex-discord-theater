@@ -988,6 +988,37 @@ console.log("\n— the room waits for the host's picture alone —");
   host.send({ type: "heartbeat", position: 900, playing: true, waiting: false, transportRevision: rev() });
   await sleep(60);
   check("then runs with the host's picture", waitingAll(), [false, false, false]);
+  check("dated now, the host's way unknown", Math.abs(Number(a.last("room-waiting")?.startsAt) - Date.now()) < 200, true);
+
+  // The host's way from here said (its clock's shortest round trip): the
+  // room's start is dated for when the host hears it, and the clock runs
+  // from then (hostStartsAt).
+  host.send({ type: "clock", t0: Date.now(), rttMs: 600 });
+  await sleep(30);
+  host.clear(); a.clear(); b.clear();
+  host.send({ type: "seek", position: 1200 });
+  host.send({ type: "heartbeat", position: 1200, playing: true, waiting: true, transportRevision: rev() });
+  await sleep(60);
+  const toldAt = Date.now();
+  host.send({ type: "heartbeat", position: 1200, playing: true, waiting: false, transportRevision: rev() });
+  await sleep(60);
+  const startsAt = Number(a.last("room-waiting")?.startsAt);
+  check("the room's start dated the host's way on, 300 ms", startsAt - toldAt >= 290 && startsAt - toldAt <= 400, true);
+  check("…the same for everybody", [host, a, b].map((c) => c.last("room-waiting")?.startsAt), [startsAt, startsAt, startsAt]);
+  check("…and in the host's word passed on with it", a.last("heartbeat")?.startsAt, startsAt);
+  check("…and the clock stands till then", near(await clockOf("inst-gather"), 1200, 0.02), "ok");
+  await sleep(800);
+  const askedAt = Date.now();
+  // The probe's join is read a moment after it is asked for.
+  check("…then runs from it", near(await clockOf("inst-gather"), 1200 + (askedAt - startsAt) / 1000 + 0.04, 0.1), "ok");
+  // A seek of the host's own, which it plays from as soon as its picture is
+  // in, without the room's word: counted from the word, as before.
+  host.clear(); a.clear();
+  host.send({ type: "seek", position: 1500 });
+  await sleep(60);
+  check("the host's own skip isn't dated on", a.last("room-waiting")?.startsAt, undefined);
+  host.send({ type: "clock", t0: Date.now(), rttMs: 0 });
+  await sleep(30);
 
   // A viewer's picture stopping, or a skip it hasn't got: the room plays on.
   // Pages from before say so still, and are heard as nothing.
@@ -1024,6 +1055,8 @@ console.log("\n— the room waits for the host's picture alone —");
   host.send({ type: "resume", position: 2100, waiting: false });
   await sleep(60);
   check("a resume with the host's picture in runs at once", a.last("room-waiting")?.waiting ?? a.last("resume")?.waiting, false);
+  check("dated, as the host starts as it hears it", typeof a.last("resume")?.startsAt, "number");
+  check("…the same in both words", a.last("resume")?.startsAt, a.last("room-waiting")?.startsAt);
   host.send({ type: "pause", position: 2110 });
   await sleep(60);
   a.clear();

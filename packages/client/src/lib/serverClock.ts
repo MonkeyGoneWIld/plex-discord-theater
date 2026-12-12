@@ -142,6 +142,23 @@ export function localStartOf(serverMs: number, localMs = Date.now()): number {
   return Math.min(localMs, localTimeOf(serverMs, localMs));
 }
 
+/** The furthest ahead a start the server dated is placed (localTimeOfStart): its HOST_TRIP_MAX_MS. */
+export const START_AHEAD_MAX_MS = 1_000;
+
+/**
+ * When, by this device's clock, the room starts by a start the server dated
+ * (`startsAt`): when the host's picture does, its way from the server after
+ * the word — services/sync.ts hostStartsAt. Ahead of now, for a player nearer
+ * the server than the host, by at most START_AHEAD_MAX_MS: the room stands
+ * till then (roomPositionNow). Behind, as localTimeOf places it. As
+ * localStartOf, at the arrival, while the clock isn't read by round trip.
+ */
+export function localTimeOfStart(startsAtMs: number, localMs = Date.now()): number {
+  if (!serverClockByRoundTrip() || !Number.isFinite(startsAtMs)) return localMs;
+  const ago = serverNow(localMs) - startsAtMs;
+  return localMs - Math.max(-START_AHEAD_MAX_MS, Math.min(ago, LATE_MESSAGE_MAX_MS + 1));
+}
+
 /** Whether a message placed at `placedMs` (localTimeOf) is too old to say where the room is now. */
 export function messageTooOld(placedMs: number, localMs = Date.now()): boolean {
   return localMs - placedMs > LATE_MESSAGE_MAX_MS;

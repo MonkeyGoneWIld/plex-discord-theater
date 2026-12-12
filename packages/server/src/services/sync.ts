@@ -270,6 +270,12 @@ interface RoomClient {
    *  TRANSPORT_REQUEST_COOLDOWN_MS. */
   lastTransportRequestAt?: number;
   /**
+   * How long a word from here takes to reach this client, ms: half the
+   * shortest round trip its clock has read (its lib/serverClock), as it says
+   * with each "clock". Undefined until it has said. See hostStartsAt.
+   */
+  tripMs?: number;
+  /**
    * Whether this client currently has the player open.
    *
    * Reported by the client on entering and leaving playback — the room's
@@ -641,18 +647,21 @@ function openGather(room: Room): void {
  * where it stands as it stops and as it starts again, so the time spent
  * waiting is never counted as played.
  */
-function updateWaiting(room: Room, roomId: string | null, why: string): void {
+function updateWaiting(room: Room, roomId: string | null, why: string, hostOnWord = false): void {
   const s = room.state;
   const running = s.playing && !!s.ratingKey;
   if (!running || !s.hostWaiting) closeGather(room);
   const waiting = running && s.hostWaiting;
   const changed = waiting !== s.waiting;
+  // The room starting again that the host starts with as it hears it: from
+  // waiting for its picture, or a resume — see hostStartsAt.
+  const startsAt = running && !waiting && (hostOnWord || changed) ? hostStartsAt(room) : null;
   // A reason is for a wait, and goes with it.
   if (!waiting) s.hostSwitching = null;
   if (changed) {
     // Before the flag flips, so the clock is read as it was running.
     if (waiting) s.position = interpolatedPosition(s);
-    s.updatedAt = Date.now();
+    s.updatedAt = startsAt ?? Date.now();
     s.waiting = waiting;
     s.waitingWhy = waiting ? why : null;
     // Not "running" for a room that has just stopped or paused: it isn't.
@@ -670,8 +679,36 @@ function updateWaiting(room: Room, roomId: string | null, why: string): void {
   if (running && (changed || s.gatherAnnounced !== s.gatherSeq || (waiting && s.hostSwitchingAnnounced !== s.hostSwitching))) {
     s.gatherAnnounced = s.gatherSeq;
     s.hostSwitchingAnnounced = s.hostSwitching;
-    sendToAll(room, { type: "room-waiting", waiting, position: s.position, gather: s.gatherSeq, switching: s.hostSwitching, serverNow: Date.now() });
+    if (startsAt !== null) s.updatedAt = startsAt;
+    sendToAll(room, {
+      type: "room-waiting", waiting, position: s.position, gather: s.gatherSeq, switching: s.hostSwitching, serverNow: Date.now(),
+      ...(startsAt !== null ? { startsAt } : {}),
+    });
   }
+}
+
+/**
+ * The longest a host's way from here is counted as, ms: past it, its picture
+ * is not waited for but caught up with by its heartbeats, as before.
+ */
+const HOST_TRIP_MAX_MS = 1_000;
+
+/**
+ * When, by this server's clock, the host's picture starts on a word sent now:
+ * its way from here later (RoomClient.tripMs). The room's clock runs from
+ * then, and every player starts then, or catches up with it.
+ *
+ * The host starts when it hears the room run — after waiting for its own
+ * picture, after a resume, after a co-host's skip — so the room did, a trip
+ * after the server said so. Counted from the saying, everybody else was that
+ * far ahead of the host: on 12 December, Discord's proxy 0.13 s each way, a
+ * co-host's picture after its own skip played 0.2 s ahead of the host's and
+ * stopped for it four seconds on, twice.
+ */
+function hostStartsAt(room: Room): number {
+  let tripMs = 0;
+  for (const c of room.clients) if (c.isHost && typeof c.tripMs === "number") tripMs = c.tripMs;
+  return Date.now() + Math.min(Math.max(tripMs, 0), HOST_TRIP_MAX_MS);
 }
 
 /** What a host's stream can be rebuilt for — see RoomState.hostSwitching. */
@@ -683,12 +720,12 @@ const switchingOf = (v: unknown): string | null =>
  * Whether the host's picture is ready — see RoomState.hostWaiting. Its
  * stalling is a moment the room starts again from, as a seek is.
  */
-function setHostWaiting(room: Room, roomId: string | null, waiting: boolean, why: string): void {
+function setHostWaiting(room: Room, roomId: string | null, waiting: boolean, why: string, hostOnWord = false): void {
   if (room.state.hostWaiting !== waiting) {
     room.state.hostWaiting = waiting;
     if (waiting && !room.state.gatherOpen && room.state.playing) openGather(room);
   }
-  updateWaiting(room, roomId, why);
+  updateWaiting(room, roomId, why, hostOnWord);
 }
 
 /**
@@ -2960,6 +2997,12 @@ export function attachWebSocketServer(server: Server): void {
         if (typeof msg.t0 === "number" && Number.isFinite(msg.t0)) {
           sendTo(ws, { type: "clock", t0: msg.t0, serverNow: Date.now() });
         }
+        // And how long the way is, by the shortest trip it has read — see
+        // RoomClient.tripMs.
+        const rttMs = msg.rttMs;
+        if (typeof rttMs === "number" && Number.isFinite(rttMs) && rttMs >= 0 && rttMs <= 10_000) {
+          client.tripMs = Math.round(rttMs / 2);
+        }
         return;
       }
 
@@ -3332,14 +3375,17 @@ export function attachWebSocketServer(server: Server): void {
           // The room starts again with the host's picture. A host resuming onto
           // a picture it hasn't got yet — pressed play straight after a seek —
           // is waiting until it has; a co-host's resume says nothing about it.
+          // The host starts as it hears the room run, its own resume
+          // included (Player, sendRoomResume): so does the room — hostStartsAt.
           openGather(room);
-          if (client.isHost) setHostWaiting(room, roomId, msg.waiting === true, "resumed");
-          else updateWaiting(room, roomId, "resumed");
+          if (client.isHost) setHostWaiting(room, roomId, msg.waiting === true, "resumed", true);
+          else updateWaiting(room, roomId, "resumed", true);
           room.state.awaitingHostTransport = !client.isHost;
           sendTo(ws, { type: "transport-state", playing: room.state.playing, transportRevision: room.state.transportRevision });
           broadcast(room, ws, {
             type: "resume", position: room.state.position, transportRevision: room.state.transportRevision,
             waiting: room.state.waiting, gather: room.state.gatherSeq, serverNow: Date.now(),
+            ...(room.state.waiting ? {} : { startsAt: room.state.updatedAt }),
           });
           heard("resume");
           break;
@@ -3554,6 +3600,11 @@ export function attachWebSocketServer(server: Server): void {
           broadcast(room, ws, {
             type: "heartbeat",
             serverNow: Date.now(),
+            // The start this one dated, still to come (hostStartsAt): the
+            // place is where the room will be then, not now. Placed at its
+            // sending, a viewer ran the room from the host's word that its
+            // picture was ready, and started its way ahead of the host.
+            ...(room.state.updatedAt > Date.now() ? { startsAt: room.state.updatedAt } : {}),
             transportRevision: room.state.transportRevision,
             position: room.state.position,
             playing: room.state.playing,

@@ -7376,6 +7376,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         // One given up for another after a second or more counts as that
         // long: on a slow decoder the catch-up after it gave them all up.
         heldSeekRef.current = null;
+        /** Where the picture was, as last seen out of a seek: a skip's from — see onSeeking. */
+        let playheadBeforeSeekS = video.currentTime;
         const onSeeking = () => {
           newPlaceRef.current = true;
           seeksSeenRef.current++;
@@ -7393,6 +7395,28 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             atS: Number(video.currentTime.toFixed(2)),
           });
           timeSegmentsAfterSkip();
+          // hls.js gives up the segment it is loading when the picture skips
+          // past it, not when it skips back before it (hls.js 1.6,
+          // onMediaSeeking's pastFragment): it went on loading the old place,
+          // and asked for the skip's own segment only once that was in. On 16
+          // December in Discord a viewer's skip back waited 15 s on one coming
+          // from Discord's cache at 0.3 MB/s, and the host's 2.1 to 2.8 s on
+          // 10 to 14 MB of the old place, the room waiting. Its loading starts
+          // again here, the old segment let go: nothing waits on it, and the
+          // loader calls it off (lib/segmentLoader).
+          // Back, and a download under way past the new place: a skip forward
+          // hls.js handles itself, and one past the new place is then only the
+          // next to come.
+          const skippedBack = video.currentTime < playheadBeforeSeekS - HLS_LOOKUP_TOLERANCE_S &&
+            [...inFlightRef.current.values()].some(([start]) => start - HLS_LOOKUP_TOLERANCE_S > video.currentTime);
+          if (skippedBack) {
+            logEvent("Load", "a skip back before the segment loading: its loading starts again here", {
+              atS: Number(video.currentTime.toFixed(2)),
+              fromS: Number(playheadBeforeSeekS.toFixed(2)),
+            });
+            hls.stopLoad();
+            hls.startLoad(video.currentTime);
+          }
           startCovered = false;
           applyHttpSlots();
         };
@@ -7414,7 +7438,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         };
         // Cheap and frequent — this is what keeps the resume fallback current
         // between the coarser events above.
-        const onTimeUpdate = () => noteGoodPosition(video);
+        const onTimeUpdate = () => {
+          noteGoodPosition(video);
+          if (!video.seeking) playheadBeforeSeekS = video.currentTime;
+        };
         // The element's own failure and end-of-stream events. hls.js doesn't
         // surface all of these, and a `stalled` or `emptied` with no
         // corresponding HLS error is exactly the case the log couldn't explain

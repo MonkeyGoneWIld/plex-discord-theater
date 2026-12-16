@@ -5633,6 +5633,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         installSegmentParts();
         /** When each segment was first left for the player ahead to fetch — see TRAIL_WAIT_MS. */
         const trailWaits = new Map<string, number>();
+        /** Times the next two segments, as a stream's first are: set below, called on a skip somewhere not held. */
+        let timeSegmentsAfterSkip = () => {};
         const loader = new SegmentLoader({
           requestFor: (url, signal) => {
             const headers: Record<string, string> = {};
@@ -5864,12 +5866,22 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             pumpSegmentParts();
           });
           // The first few segments of a stream, timed: what its start
-          // waited on, and how each came.
-          const streamAskedAt = performance.now();
+          // waited on, and how each came. And the first two after a skip
+          // somewhere not held: on 16 December a viewer's took 15 s beside
+          // the host's 2.5, the same segment behind the same Cloudflare
+          // location, and nothing said how it came.
+          let streamAskedAt = performance.now();
+          let afterSkip = false;
           const firstAsked = new Map<string, number>();
           let timedSegments = 0;
           const speeds = firstSegmentSpeedRef.current;
           speeds.clear();
+          timeSegmentsAfterSkip = () => {
+            timedSegments = 2;
+            firstAsked.clear();
+            streamAskedAt = performance.now();
+            afterSkip = true;
+          };
           loader.addEventListener("onSegmentStart", ({ segment }) => {
             if (timedSegments < 4 && !firstAsked.has(segment.url)) firstAsked.set(segment.url, performance.now());
           });
@@ -5880,7 +5892,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             const asked = firstAsked.get(segmentUrl);
             const bytes = segmentBytesOf(segmentUrl);
             const parts = partsAsked.get(segmentUrl) ?? (bytes ? partsFor(bytes) : 1);
-            if (asked !== undefined && now > asked) speeds.set(segmentUrl, (bytesLength * 8 * 1000) / (now - asked));
+            // What a copy's start goes by: a stream's first segments only.
+            if (!afterSkip && asked !== undefined && now > asked) speeds.set(segmentUrl, (bytesLength * 8 * 1000) / (now - asked));
             const firstByte = firstByteMs(segmentUrl);
             logEvent("Load", "segment in", {
               seg: segIndexFromUrl(segmentUrl),
@@ -5891,7 +5904,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               ...(parts > 1 && firstByte !== undefined ? { firstByteS: (firstByte / 1000).toFixed(1) } : {}),
               tookS: asked === undefined ? "?" : ((now - asked) / 1000).toFixed(1),
               Mbps: asked === undefined ? "?" : ((bytesLength * 8) / ((now - asked) * 1000)).toFixed(1),
-              sinceStreamS: ((now - streamAskedAt) / 1000).toFixed(1),
+              ...(afterSkip
+                ? { sinceSkipS: ((now - streamAskedAt) / 1000).toFixed(1), slots: loader.slots, easing: easingOffRef.current }
+                : { sinceStreamS: ((now - streamAskedAt) / 1000).toFixed(1) }),
               ...(asked !== undefined && cameFromCache(bytesLength, now - asked) ? { cache: "the browser's" } : {}),
               // What Discord's cache said of it (lib/segmentParts edgeCacheOf).
               ...(edgeCacheOf(segmentUrl) ? { edge: edgeCacheOf(segmentUrl) } : {}),
@@ -7377,6 +7392,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           logEvent("Load", "a skip to somewhere not held here: its segment downloads alone", {
             atS: Number(video.currentTime.toFixed(2)),
           });
+          timeSegmentsAfterSkip();
           startCovered = false;
           applyHttpSlots();
         };

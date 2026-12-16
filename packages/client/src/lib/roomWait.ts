@@ -165,7 +165,15 @@ export function landingFor(
   targetS: number,
   segments: ReadonlyArray<{ start: number; duration: number }> | null | undefined,
   limitS: number,
+  nextInTime = false,
 ): number {
+  // A landing worked out from the speed (landingBySizeOf's `checked`) has
+  // the segment after it coming before the room gets there: nothing to stop
+  // for, and the next segment's start only made it wait. On 16 December a
+  // viewer back on its own audio track, its segments coming at 600 Mbps,
+  // landed 1.7 s before its segment's end, was moved 3 s past the room, and
+  // sat out "Catching up to host · 3 s" (harness "Messages").
+  if (nextInTime) return targetS;
   if (!segments?.length) return targetS;
   const i = segments.findIndex((s) => targetS >= s.start && targetS < s.start + s.duration);
   if (i < 0 || i + 1 >= segments.length) return targetS;
@@ -266,11 +274,28 @@ export function landingBySize(
   limitS: number,
   firstGo = false,
 ): number {
+  return landingBySizeOf(targetS, roomS, segments, bytesPerS, limitS, firstGo).atS;
+}
+
+/**
+ * landingBySize, and whether the landing was worked out from the sizes and
+ * the speed (`checked`): the segments after it, the next at least, then
+ * known to come before the room gets to them — see landingFor.
+ */
+export function landingBySizeOf(
+  targetS: number,
+  roomS: number,
+  segments: ReadonlyArray<{ start: number; duration: number; bytes: number | null; cached?: boolean; leadInBytes?: number | null }> | null | undefined,
+  bytesPerS: number | null,
+  limitS: number,
+  firstGo = false,
+): { atS: number; checked: boolean } {
+  const guess = (atS: number) => ({ atS, checked: false });
   if (firstGo) {
     limitS = firstGoLimitS(limitS, roomS);
     targetS = Math.min(targetS, limitS);
   }
-  if (!segments?.length) return targetS;
+  if (!segments?.length) return guess(targetS);
   const speed = bytesPerS && bytesPerS > 0 ? bytesPerS * (firstGo ? 1 : LAND_SPEED_MARGIN) : null;
   /** Seconds a segment takes to come in, fetched now; null when there is no telling. */
   const ownS = (s: { bytes: number | null; cached?: boolean }): number | null =>
@@ -290,7 +315,7 @@ export function landingBySize(
   const near = nearS < targetS ? segmentAt(nearS) : -1;
   const startS = near >= 0 && takesS(segments[near]) !== null ? nearS : targetS;
   const first = segmentAt(startS);
-  if (first < 0 || takesS(segments[first]) === null) return targetS;
+  if (first < 0 || takesS(segments[first]) === null) return guess(targetS);
   for (let i = first; i < segments.length; i++) {
     const seg = segments[i];
     const fromS = i === first ? startS : seg.start + LAND_INTO_SEGMENT_S;
@@ -312,15 +337,34 @@ export function landingBySize(
       if (doneS > segments[j].start - roomS - LAND_SPARE_S) { fits = false; break; }
     }
     if (!fits) continue;
-    // And the one it lands in, by the time the room gets to the landing.
-    const landS = Math.max(fromS, roomS + inS + LAND_SPARE_S);
-    if (landS < seg.start + seg.duration && landS <= limitS) return landS;
+    // And the one it lands in, by the time the room gets to the landing —
+    // and far enough into it that it is that one the player fetches.
+    const landS = Math.max(fromS, roomS + inS + LAND_SPARE_S, seg.start + LAND_INTO_SEGMENT_S);
+    if (landS < seg.start + seg.duration && landS <= Math.max(limitS, seg.start + LAND_INTO_SEGMENT_S)) return { atS: landS, checked: true };
   }
   const firstSeg = segments[first];
   const alone = roomS + catchUpLeadS(
     !firstSeg.cached && bytesPerS && firstSeg.bytes ? ((firstSeg.bytes + (firstSeg.leadInBytes ?? 0)) / bytesPerS) * 1000 : null,
   );
-  return Math.max(targetS, Math.min(alone, limitS));
+  return guess(clearOfSegmentStart(Math.max(targetS, Math.min(alone, limitS)), segments));
+}
+
+/**
+ * `t`, or LAND_INTO_SEGMENT_S into the segment it falls in if it is nearer
+ * that segment's start: a landing there leaves hls.js fetching the segment
+ * before, if it was, as the place is within its lookup tolerance of that
+ * one's end — Rain Man's join on 4 November (LAND_INTO_SEGMENT_S). A landing
+ * moved to the next segment went that far into it; one worked out from the
+ * speed, the room's place and a second to spare could fall anywhere in its
+ * segment, its first moments too, and the segment before came first, on the
+ * one download a landing leaves.
+ */
+export function clearOfSegmentStart(
+  t: number,
+  segments: ReadonlyArray<{ start: number; duration: number }> | null | undefined,
+): number {
+  const seg = segments?.find((s) => t >= s.start && t < s.start + s.duration);
+  return seg && t < seg.start + LAND_INTO_SEGMENT_S ? seg.start + LAND_INTO_SEGMENT_S : t;
 }
 
 /**

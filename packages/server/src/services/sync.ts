@@ -3459,6 +3459,18 @@ export function attachWebSocketServer(server: Server): void {
           }
           hostVariant.ownerUserId = client.userId;
           const hostWasOn = client.variantKey;
+          // The host's audio track named now, where its stream was filed under
+          // none (0) — announced before its player had the title's tracks — is
+          // the same stream: whoever followed it goes with the host. Left on
+          // the old one, they were its driver once the host moved off it, and
+          // the first of them rebuilt it at the room's place: a second
+          // transcode, its picture 6.7 s out of step with the host's (16
+          // December, "Skip to a segment's last moments, rebuilt", 0:0 → 421:0).
+          const wasOn = hostWasOn && hostWasOn !== hostKey ? room.state.variants.get(hostWasOn) : undefined;
+          if (!itemChanged && wasOn && wasOn.audioStreamId === 0 && audioStreamId !== 0 &&
+              wasOn.subtitleStreamId === burned && wasOn.quality === quality) {
+            for (const c of room.clients) if (c !== client && c.variantKey === hostWasOn) c.variantKey = hostKey;
+          }
           client.variantKey = hostKey;
           client.subtitleStreamId = subtitleStreamId;
           room.state.hostVariantKey = hostKey;

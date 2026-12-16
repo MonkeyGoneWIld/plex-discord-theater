@@ -793,13 +793,21 @@ function Runner() {
         if (slow && !droveAt && after("u-host", poppedAt, /^caught up with the room, driving it from here$/).length > 0) {
           droveAt = now;
           slowedAt = now;
-          await api("/api/test/flow?user=u-host&kbps=500");
-          say(`… the host drove the room ${((now - poppedAt) / 1000).toFixed(1)}s after it reloaded; its stream slowed to 0.5 Mbps`);
+          // Its stream at a third of the film's speed, all of it: a
+          // four-second segment every twelve. Each download held to 0.5 Mbps
+          // did it over HTTP/1.1, six at a time; over HTTP/2, as through
+          // Discord's proxy, a segment's 28 parts at once had 14 Mbps, and the
+          // host never ran dry (16 December). At half the film's speed, with
+          // 24.4 s in hand, it ran dry at about 49 s, a second inside the 50 s
+          // this allows, or (run 19) not inside it.
+          await api("/api/test/pace?user=u-host&ms=12000");
+          say(`… the host drove the room ${((now - poppedAt) / 1000).toFixed(1)}s after it reloaded; its stream slowed to a third of the film's speed`);
         }
         // Back to a speed it catches up at once it has run dry, or 50 s on.
         const dryAt = slowedAt ? after("u-host", slowedAt, /^ran dry|^host's picture not ready/)[0]?.t ?? 0 : 0;
         if (slow && slowedAt && !backAt && ((dryAt && now - dryAt > 2_000) || now - slowedAt > 50_000)) {
           backAt = now;
+          await api("/api/test/pace?user=u-host&ms=0");
           await api("/api/test/flow?user=u-host&kbps=16000");
           say(`… and back to 16 Mbps ${((now - slowedAt) / 1000).toFixed(1)}s on${dryAt ? ", the host having run dry" : ""}`);
         }
@@ -2176,8 +2184,13 @@ function Runner() {
       say(`${stopsOf(host) === 0 ? "PASS" : "FAIL"} the host never stops (${stopsOf(host)})`);
       say(`${hostLow >= 20 ? "PASS" : "FAIL"} and from a minute in has picture enough for the room never to wait for it (at least ${hostLow.toFixed(0)} s)`);
       const held = viewer.some((e) => /fetching no more than 30 s ahead/.test(e.msg));
-      const viewerHigh = Math.max(...trace.filter((t) => t.host < 20 && t.s >= 20).map((t) => t.viewer), 0);
-      say(`${held || trace.every((t) => t.host >= 20 || t.s < 20) ? "PASS" : "FAIL"} the viewer gives way while the host is short (${held ? "held to 30 s ahead" : "never held"}, at most ${viewerHigh.toFixed(0)} s in hand meanwhile)`);
+      const short = trace.filter((t) => t.host < 20 && t.s >= 20);
+      const viewerHigh = Math.max(...short.map((t) => t.viewer), 0);
+      // Nothing to give way from: over HTTP/2, as through Discord's proxy, the
+      // two had the upload about evenly — 12/12, 17/17 … 74/74 on 16 December —
+      // and the viewer was never more than a segment or two ahead of the host.
+      const level = short.every((t) => t.viewer - t.host <= 8);
+      say(`${held || short.length === 0 || level ? "PASS" : "FAIL"} the viewer gives way while the host is short (${held ? "held to 30 s ahead" : level ? "never held, never ahead of it" : "never held"}, at most ${viewerHigh.toFixed(0)} s in hand meanwhile)`);
       say(`${stopsOf(viewer) === 0 ? "PASS" : "FAIL"} the viewer never stops (${stopsOf(viewer)})`);
       const h = latest.get("u-host")!;
       const v = latest.get("u-viewer")!;
@@ -2507,18 +2520,20 @@ function Runner() {
     const hostSaid = () => events.get("u-host") ?? [];
     /**
      * Slow to the viewer's first segment from now, then at full speed again:
-     * three and a half seconds a segment, for a picture the check wants three
+     * four and a half seconds a segment, for a picture the check wants three
      * seconds late or more. 900 ms was two turns or more when a segment was
      * one ask and its playlist another; a turn a segment, its parts sharing
-     * it (sync-room-server paceTurns), it is one.
+     * it (sync-room-server paceTurns), it is one. Three and a half, over
+     * HTTP/2 (test/h2-front.mjs) the viewer's picture came 2.9 to 3.0 s late,
+     * short of the case (16 December).
      */
     const slowFirstSegment = async (from: number) => {
       // Lifted by the server once its first segment past 100 s is out
       // (untilS), before the landing it goes to next is asked for.
-      await api("/api/test/pace?user=u-viewer&ms=3500&untilS=100");
+      await api("/api/test/pace?user=u-viewer&ms=4500&untilS=100");
       // Its first segment too: paced alone, the first ask has its turn at once,
       // and at a start the viewer's picture came in with the host's.
-      await api("/api/test/stall?user=u-viewer&ms=3500");
+      await api("/api/test/stall?user=u-viewer&ms=4500");
       // Its picture in where it went — past 100 s, from 120 or a skip to 190
       // ("segment in" is said for a stream's first few only).
       void waitFor(() => viewerSaid().find((e) => e.t > from && e.tag === "Video" && (e.msg === "seeked" || e.msg === "playing") &&
@@ -2921,11 +2936,15 @@ function Runner() {
     // its own reports, not carried on between them: carried on, a pause read
     // as a step back.
     const trail = new Map<string, Array<{ t: number; pos: number }>>(viewers.map((u) => [u, []]));
+    // This check's players' reports only, once they are up (trailGen): the
+    // last one of the check before, still in `latest` as this one began, read
+    // as a step back of 213 s after "Landing after a slow skip" (16 December).
+    let trailGen: string | null = null;
     const trailer = window.setInterval(() => {
       for (const u of viewers) {
-        const r = latest.get(u);
+        const r = latest.get(u) as (Report & { gen?: string }) | undefined;
         const t = trail.get(u)!;
-        if (r && t[t.length - 1]?.t !== r.t) t.push({ t: r.t, pos: r.pos });
+        if (r && trailGen !== null && r.gen === trailGen && t[t.length - 1]?.t !== r.t) t.push({ t: r.t, pos: r.pos });
       }
     }, 100);
     /** Each viewer's worst gap to the host over `ms`. */
@@ -2957,6 +2976,7 @@ function Runner() {
       setFrames(nextFrames);
       await pause(100);
       const gen = currentGen;
+      trailGen = String(gen);
       const farSrc = (i: number, again = "") =>
         `${location.protocol}//${i === 1 ? `v2.localhost:${Number(port) + 1}` : `v3.localhost:${port}`}/test/sync-player.html?user=${far[i].user}&autojoin${extra}&net=${far[i].net}&clock=${far[i].clock}${again}&gen=${gen}`;
       setMoreViewers([farSrc(1), farSrc(2)]);

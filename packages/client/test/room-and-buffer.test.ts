@@ -16,7 +16,7 @@
  * - A seek in front of a stream's first picture goes to it, and one waiting
  *   for its segment waits (lib/copyStart pictureAfterSeek).
  */
-import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S, playsOnFromHeld } from "../src/lib/roomWait";
+import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBySizeOf, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S, playsOnFromHeld } from "../src/lib/roomWait";
 import { coveredAheadS, forgetEvicted, heldRanges, type HeldSegment } from "../src/lib/bufferAhead";
 import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
@@ -227,6 +227,19 @@ console.log("\n— a follower going past the room lands where its segment has pi
   const short = [{ start: 10, duration: 1 }, { start: 11, duration: 1 }, { start: 12, duration: 1 }];
   check("one-second segments: only the last half second of one is a sliver", at(landingFor(10.6, short, Infinity)), at(11 + LAND_INTO_SEGMENT_S));
   check("and more than that isn't", landingFor(10.4, short, Infinity), 10.4);
+  // A landing worked out from the speed has the next segment coming in time:
+  // left where it is. On 16 December a viewer back on its own audio track,
+  // its segments at 600 Mbps, was moved from 1.7 s before its segment's end
+  // to the next one, 3 s past the room ("Messages").
+  check("worked out from the speed: where it was going, a sliver or not",
+    landingFor(27.167, copy4, Infinity, true), 27.167);
+  // The four-second copy, 4.2 MB each, the room at 69.27, 600 Mbps.
+  const ownAudio = [64.064, 67.989, 72.0, 76.0, 80.0].map((start, i, a) => ({ start, duration: (a[i + 1] ?? start + 4) - start, bytes: 4_200_000 }));
+  const fast = landingBySizeOf(69.27 + 3, 69.27, ownAudio, 75_000_000, Infinity, true);
+  check("and landingBySizeOf says so: checked", fast.checked, true);
+  check("a second past the room, in the segment it is in", fast.atS > 69.27 && fast.atS < 72.0, true);
+  check("left there by landingFor", landingFor(fast.atS, ownAudio, Infinity, fast.checked), fast.atS);
+  check("with no speed known: not checked", landingBySizeOf(72.27, 69.27, ownAudio, null, Infinity, true).checked, false);
   // hls.js calls off its fetch of the segment a seek leaves only for one past
   // that segment's end by more than its lookup tolerance (onMediaSeeking).
   // fqddsy3m on 4 November landed 0.1 s into seg 2 with seg 1 coming in, and
@@ -636,11 +649,21 @@ console.log("\n— a player whose picture just came in waits a few seconds for t
   const bytesPerS = (2_060_000 * 1000) / transferMs(3800, 1700);
   check("a joiner on a connection faster than the film lands a segment on, and waits 4 s",
     Number(landingBySize(100 + catchUpLeadS(3800), 100, film, bytesPerS, 125, true).toFixed(2)), Number((104 + LAND_INTO_SEGMENT_S).toFixed(2)));
-  // A connection slower than the film: 2 Mbps.
-  check("on one slower than the film, a first go still waits no more than " + FIRST_GO_MAX_LEAD_S + " s",
-    landingBySize(100 + catchUpLeadS(10_000), 100, film, 250_000, 125, true), 100 + FIRST_GO_MAX_LEAD_S);
+  // A connection slower than the film: 2 Mbps. Its limit falls on a
+  // segment's start, and it lands far enough into it for hls.js to call off
+  // the one before (clearOfSegmentStart).
+  check("on one slower than the film, a first go still waits no more than " + FIRST_GO_MAX_LEAD_S + " s, and into its segment",
+    landingBySize(100 + catchUpLeadS(10_000), 100, film, 250_000, 125, true), 100 + FIRST_GO_MAX_LEAD_S + LAND_INTO_SEGMENT_S);
   check("having stopped again after landing, it lands with the care it always did",
-    landingBySize(100 + catchUpLeadS(10_000), 100, film, 250_000, 125), 116);
+    landingBySize(100 + catchUpLeadS(10_000), 100, film, 250_000, 125), 116 + LAND_INTO_SEGMENT_S);
+  // A fast connection, 1 MB segments at 10 MB/s, the room at 103: a second
+  // to spare puts the landing 0.1 s into the segment from 104, within hls.js's
+  // tolerance of the end of the one before, which it may be fetching.
+  const small = Array.from({ length: 60 }, (_, k) => ({ start: k * 4, duration: 4, bytes: 1_000_000 }));
+  const fastLand = landingBySize(106, 103, small, 10_000_000, 128);
+  check("a landing by speed that falls in a segment's first moments goes far enough into it for hls.js to call off the one before",
+    Number(fastLand.toFixed(3)), Number((104 + LAND_INTO_SEGMENT_S).toFixed(3)));
+  check("…past hls.js's tolerance of the one before's end", fastLand - 104 > HLS_LOOKUP_TOLERANCE_S, true);
 }
 
 // The Firefox pop-out on 4 November at 09:58: refused with sound, then

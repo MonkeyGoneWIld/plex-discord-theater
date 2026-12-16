@@ -100,12 +100,37 @@ console.log("Ahead of the playhead, so many at once");
   await sleep(1);
   check("three downloads, the next three segments", r.running(), [0, 1, 2]);
   r.loader.slots = 1;
+  await sleep(1);
+  // 16 December: a copied stream's first segment shared the connection with
+  // the two after it, started before the slots dropped to one.
+  check("the slots dropping to one, the two furthest ahead give way at once", r.running(), [0]);
+  check("…called off, not left to run", r.events.filter((e) => e.startsWith("abort")), ["abort 2", "abort 1"]);
   r.pending.get(0)!.answer(200);
+  await sleep(5);
+  check("one at a time after the slots drop to one", r.running(), [1]);
   r.pending.get(1)!.answer(200);
+  await sleep(5);
   r.pending.get(2)!.answer(200);
   await sleep(5);
-  check("one at a time after the slots drop to one", r.running(), [3]);
   check("what came in is held, by film time", [...r.held.values()].map(([s, e]) => [s, e]), [[0, 4], [4, 8], [8, 12]]);
+  r.loader.destroy();
+}
+
+console.log("\nThe slots dropping, what hls.js waits on stays");
+{
+  const r = rig({ slots: 3 });
+  r.setPlayhead(null);
+  // hls.js asks for a segment at a skip; the window after it starts with it.
+  const got: number[] = [];
+  r.loader.ask({ url: urlOf(20), externalId: 20, startTime: 80, endTime: 84 }, { resolve: () => got.push(20), reject: () => {} });
+  await sleep(1);
+  check("what hls.js asked for and the two after it", r.running(), [20, 21, 22]);
+  r.loader.slots = 1;
+  await sleep(1);
+  check("the slots dropping to one, the one hls.js waits on goes on alone", r.running(), [20]);
+  r.pending.get(20)!.answer(200);
+  await sleep(5);
+  check("…and comes in", got, [20]);
   r.loader.destroy();
 }
 

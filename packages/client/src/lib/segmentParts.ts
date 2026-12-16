@@ -134,6 +134,8 @@ export interface PartsProgress {
   total: number;
   /** performance.now() when it began. */
   startedAt: number;
+  /** performance.now() when any of its parts last had bytes; 0 before. */
+  lastByteAt: number;
 }
 
 /** How many of a download's parts may run at once — asked again whenever it
@@ -144,6 +146,8 @@ const marked = new WeakMap<Request, { key: string; bytes: number; parts: number;
 /** Requests for a whole segment, to be answered from what is kept and kept — see keepLater. */
 const keepable = new WeakSet<Request>();
 const progress = new Map<string, PartsProgress>();
+/** performance.now() when any download in parts last had bytes — see partBytesAt. */
+let lastPartBytesAt = 0;
 /** The most parts of each recent download that ran at once, for the log — see partsPeak. */
 const peaks = new Map<string, number>();
 const PEAKS_KEPT = 64;
@@ -273,6 +277,21 @@ export function segmentProgress(key: string): PartsProgress | undefined {
   return progress.get(key);
 }
 
+/**
+ * When bytes last came in for a segment in parts, performance.now(), or for
+ * any of them with no key; undefined for none. What reads a segment in parts
+ * sees its first part's bytes and then the rest at once: its parts run side
+ * by side, every one a share of the connection, and the first is in only a
+ * little before the last. Over HTTP/2, as through Discord's proxy, all of a
+ * segment's parts run together, and the first part's bytes came seven
+ * seconds apart while the segment came in at the connection's whole speed
+ * (16 December): a skip waiting on it gave up for want of bytes.
+ */
+export function partBytesAt(key?: string): number | undefined {
+  if (key === undefined) return lastPartBytesAt || undefined;
+  return progress.get(key)?.lastByteAt || undefined;
+}
+
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 /**
@@ -378,7 +397,7 @@ export async function fetchInParts(
   if (request.signal.aborted) onAbort();
   else request.signal.addEventListener("abort", onAbort, { once: true });
 
-  const status: PartsProgress = { received: 0, total: bytes, startedAt: performance.now() };
+  const status: PartsProgress = { received: 0, total: bytes, startedAt: performance.now(), lastByteAt: 0 };
   progress.set(key, status);
   let pump = () => {};
   const finish = () => {
@@ -462,6 +481,7 @@ export async function fetchInParts(
       if (end) break;
       got += value.byteLength;
       status.received += value.byteLength;
+      status.lastByteAt = lastPartBytesAt = performance.now();
       // The first part running past its share is a server sending the whole
       // segment: it is the whole, and the other parts aren't wanted.
       if (i === 0 && !whole && got > to - from) {

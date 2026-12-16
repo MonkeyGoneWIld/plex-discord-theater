@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import Hls from "hls.js";
 import { Controls, PlayerTopBar, type ControlsHandle } from "./Controls";
@@ -47,7 +47,7 @@ import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThroug
 import { roomPositionNow, roomStartsInS } from "../hooks/useSync";
 import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
-import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo, lateStartS, playsOnFromHeld } from "../lib/roomWait";
+import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBySizeOf, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo, lateStartS, playsOnFromHeld } from "../lib/roomWait";
 import { MAX_START_BACK_S, READY_AHEAD_S, READY_TOLERANCE_S, enoughToStart, landingShortOfEnd, nextSegmentInS, pictureStartFor, pictureAfterSeek } from "../lib/copyStart";
 import { pausesAtOnce } from "../lib/pressIntent";
 import { dropParkedPreview } from "../lib/previewKeep";
@@ -56,7 +56,7 @@ import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldS
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle, waitingForHostTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
-import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf } from "../lib/segmentParts";
+import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
 import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
 import { keepStats, stopKeepingSegments } from "../lib/segmentKeep";
@@ -467,6 +467,15 @@ const SEEK_ARRIVING_MAX_MS = 20_000;
  * had theirs in 21 seconds — and rebuilt at 20, the skip took 50.
  */
 const SEEK_TARGET_ARRIVING_MAX_MS = 60_000;
+/**
+ * The skip's own segment growing within this long is coming in, whatever
+ * else has had bytes lately. Its parts share the connection with every other
+ * download, the other players' too, and on 16 December over HTTP/2 a host's
+ * skip segment, 45% in, had nothing for 3.5 s while the viewer's turns came:
+ * looked at for bytes in the last 1.5 s, the skip rebuilt the stream at 6 s
+ * and both players fetched it again from the start.
+ */
+const SEEK_TARGET_QUIET_MS = 5_000;
 // How far past the delivered buffer an unbuffered forward seek may reach before
 // we skip the in-place attempt and restart the transcode outright. Plex
 // transcodes linearly, so a large forward jump lands past the transcode head —
@@ -685,6 +694,16 @@ function nudgePlaybackRate(video: HTMLVideoElement, rate: number): void {
 }
 
 /** Whether the video has enough buffered data at `t` to play from there. */
+/**
+ * How long since bytes of any segment last came in, ms: what the loader has
+ * had (`lastChunkAt`, Date.now()), or any segment's parts — whose bytes reach
+ * the loader only as the first of them is in (lib/segmentParts partBytesAt).
+ */
+function msSinceBytes(lastChunkAt: number): number {
+  const parts = partBytesAt();
+  return Math.min(Date.now() - lastChunkAt, parts === undefined ? Infinity : performance.now() - parts);
+}
+
 function isPositionBuffered(video: HTMLVideoElement, t: number): boolean {
   const { buffered } = video;
   for (let i = 0; i < buffered.length; i++) {
@@ -1733,6 +1752,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * while the film is quiet, took three minutes to close it.
    */
   const newPlaceRef = useRef(false);
+  /** Seeks so far, for the poll that clears newPlaceRef: see there. */
+  const seeksSeenRef = useRef(0);
   const wentOnWithoutRef = useRef(false);
   /**
    * The segments the loader holds, by URL, as [start, end] in film time:
@@ -3803,7 +3824,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           const frags = hlsRef.current ? levelFragments(hlsRef.current) : null;
           const limitS = Math.min(end - 1, roomS + MAX_WAIT_FOR_ROOM_S - 5);
           // Far enough for what it lands in to come first — lib/roomWait landingBySize.
-          const landS = landingFor(landingBySize(roomS + leadS, roomS, sizedSegments(frags), landingSpeed(), limitS), keyframeGroups(frags), limitS);
+          const bySize = landingBySizeOf(roomS + leadS, roomS, sizedSegments(frags), landingSpeed(), limitS);
+          const landS = landingFor(bySize.atS, keyframeGroups(frags), limitS, bySize.checked);
           logEvent("Sync", "catching up: behind the room, going past it to wait there", {
             offS: Number(offS.toFixed(2)), leadS, toS: Number(landS.toFixed(2)), ...snapshot(v),
           });
@@ -3927,7 +3949,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const seeksMsRef = useRef<number[] | null>(null);
   const seeksMs = useCallback((): number[] => (seeksMsRef.current ??= recentSeeksMs()), []);
   /** The seek to picture held here under way, if any: where to, since when, how far into its segment (seekTimed). */
-  const heldSeekRef = useRef<{ t: number; at: number; fromKeyS: number | null } | null>(null);
+  const heldSeekRef = useRef<{ t: number; at: number; fromKeyS: number | null; untimed?: boolean } | null>(null);
   /**
    * How far past the room a follower joining it lands, to wait there while
    * what it lands in comes: as far as its segments have been taking to come
@@ -3960,9 +3982,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const limitS = fresh ? firstGoLimitS(allS, roomS) : allS;
     const sized = sizedSegments(frags);
     const speed = landingSpeed(again);
-    const bySize = landingBySize(roomS + leadS, roomS, sized, speed, limitS, fresh);
+    const bySize = landingBySizeOf(roomS + leadS, roomS, sized, speed, limitS, fresh);
     // A second go no further than SECOND_GO_MAX_LEAD_S past the room (lib/roomWait).
-    return landingFor(again ? secondGoLanding(bySize, roomS, sized, speed) : bySize, keyframeGroups(frags), limitS);
+    return again
+      ? landingFor(secondGoLanding(bySize.atS, roomS, sized, speed), keyframeGroups(frags), limitS)
+      : landingFor(bySize.atS, keyframeGroups(frags), limitS, bySize.checked);
   }, [landingSpeed]);
 
   /**
@@ -4029,7 +4053,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // A device that decodes slowly lands on a keyframe (keyframeLanding);
       // the seek it is still on counts, as the catch-up after it gives it up.
       const under = heldSeekRef.current;
-      const inFlightMs = v.seeking && under ? performance.now() - under.at : 0;
+      const inFlightMs = v.seeking && under && !under.untimed ? performance.now() - under.at : 0;
       const keyS = behind && hlsRef.current && seeksSlow(seeksMs(), inFlightMs)
         ? keyframeLanding(roomS, keyframeGroups(levelFragments(hlsRef.current)))
         : null;
@@ -4203,6 +4227,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     let heldNudges = 0;
     let seekInFrontSince = 0;
     let seekInFrontSteps = 0;
+    // The seek count the picture was last seen moving at, -1 if it wasn't.
+    let movingAtSeeks = -1;
     const id = window.setInterval(() => {
       const v = videoRef.current;
       const sync = syncStateRef.current;
@@ -4220,7 +4246,24 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // comes in next is late (newPlaceRef). And a picture moving again has
       // been seen where it is.
       if (starved && !isHostRef.current && sync?.playing && !sync.hostWaiting) wentOnWithoutRef.current = true;
-      if (v && !v.seeking && !v.paused && pictureMoving(v)) newPlaceRef.current = false;
+      // Moving on this tick and the one before, with no seek between: not
+      // the moment between a seek's `seeked` and its `playing`, when the
+      // picture already counts as moving and onPlaying has still to judge
+      // it. Cleared there, a viewer's landing after the host's rewind was
+      // judged as one already watched (4 s, not 0.15), played on 0.41 s
+      // ahead of the host and then stopped for the room (harness "Clocks set
+      // while playing", 16 December).
+      // A seek the room waited for the host through says nothing of how
+      // fast this device seeks: it lands when the room runs. On 16 December
+      // a viewer's landing after the host's skip waited 5.1 s so, was taken
+      // for a slow decoder, and its next catch-up went to the keyframe 5.6 s
+      // past the room and stood there (harness "Skip in a copy").
+      if (heldSeekRef.current && sync?.hostWaiting) heldSeekRef.current.untimed = true;
+      const seeks = seeksSeenRef.current;
+      if (v && !v.seeking && !v.paused && pictureMoving(v)) {
+        if (movingAtSeeks === seeks) newPlaceRef.current = false;
+        movingAtSeeks = seeks;
+      } else movingAtSeeks = -1;
       if (starved && starvedMs >= LOADING_SCREEN_AFTER_MS) setBuffering(true);
       // A skip is over once the picture moves where it went — see skipWaitRef.
       if (v && !v.seeking && pictureMoving(v)) skipWaitRef.current = false;
@@ -4430,6 +4473,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const [loadingText, setLoadingText] = useState(() => loadingTitle(false));
   /** Whether loadingText is a wait for the room, which a switch's words don't hide (loadingScreenSays). */
   const [loadingForRoom, setLoadingForRoom] = useState(false);
+  /**
+   * Another title: nothing of it shown, and "Loading…" from its first frame.
+   * The text is worked out every quarter second, and while a title plays it
+   * stands at "Buffering…" (a picture shown); the loading screen went up for
+   * the next title as the host started it, and for up to a quarter second
+   * the viewer read "Buffering…" (harness "Messages", 16 December). Before
+   * the frame is drawn, not after it.
+   */
+  useLayoutEffect(() => {
+    pictureShownRef.current = false;
+    setLoadingText(loadingTitle(false));
+  }, [item.ratingKey]);
   useEffect(() => {
     let seekingSince = 0;
     // Whether the wait's count is up (see below).
@@ -4499,9 +4554,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // waited a quarter of a second there, and "Catching up to host · 1 s"
       // came and went (harness "New joiner, fast", 11 December).
       counting = leftS !== null && leftS > 0 && (counting || leftS >= CATCH_UP_COUNT_MIN_S);
+      // "Buffering…" once this stream's start is over (its picture played,
+      // the loading screen down), not at its first frame: one that came in
+      // behind the room is moved on to it under the loading screen, and for
+      // that moment the words went from "Loading…" to "Buffering…" before
+      // it played (harness "Messages", 16 December, twice in four runs).
       setLoadingText(fill ? backfillTitle(fill.shown)
         : counting && leftS !== null ? catchingUpTitle(leftS)
-        : forHost ? waitingForHostTitle() : loadingTitle(pictureShownRef.current));
+        : forHost ? waitingForHostTitle() : loadingTitle(pictureShownRef.current && start?.tookMs != null));
       setLoadingForRoom(!!fill || counting);
     }, 250);
     return () => window.clearInterval(id);
@@ -5209,9 +5269,19 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     {
       const room = syncStateRef.current;
       const forSkipNext = restartForSkipRef.current && seekOffsetRef.current !== null;
+      // Not a host catching up with a room playing on without it
+      // (hostCatchUpRef), on a stream somebody else drives: its picture is
+      // behind the room's, and a rebuild is one more go at catching up. Held
+      // at its last picture instead, the room went back to it: on 16
+      // December a host back from a pop-out ran dry, the room playing on; the
+      // stall watchdog rebuilt its player 17 s later, the room was told to
+      // wait at 31.9 s while at 49.6, and the viewer, which never goes back
+      // over film, stood 25.7 s (harness "Host pops out, long back"). On a
+      // stream of its own it starts again from its last picture, as before.
+      const catchingUpOnOthers = hostCatchUpRef.current && !sessionOwner;
       const continuing = !!sessionId && isHostRef.current && streamedHereRef.current && !didAdoptRef.current &&
         !forSkipNext && !!prev && !titleChanged && !!room?.playing && room.ratingKey === item.ratingKey &&
-        (streamShownRef.current || rebuildHoldRef.current !== null);
+        (streamShownRef.current || rebuildHoldRef.current !== null) && !catchingUpOnOthers;
       // Its own starts where the picture was (the offset, below).
       const atS = !continuing ? 0
         : sessionOwner ? seekOffsetRef.current ?? lastGoodPositionRef.current
@@ -5594,6 +5664,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // ahead while somebody else is short, and nothing past what another
           // player at the same Cloudflare location has whole while there is
           // picture enough in hand to wait for it (trailingRef).
+          // A segment in parts: its bytes as its parts have them.
+          bytesAt: (url) => partBytesAt(url),
           mayFetch: (segment) => {
             if (video.readyState < HTMLMediaElement.HAVE_METADATA) return true;
             const aheadS = segment.startTime - video.currentTime;
@@ -5726,6 +5798,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           loader.addEventListener("onSegmentAbort", ({ segment }) => {
             askedAt.delete(segment.url);
           });
+          // A download called off for want of bytes, or failed, and asked
+          // again: timed from the try that came in. From the first, a segment
+          // held 15 s and then sent at once read 0.1 Mbps, and a very slow
+          // viewer landed 8 s past the room by it, its next segment in at
+          // 114 Mbps 0.02 s later (16 December).
+          loader.addEventListener("onSegmentError", ({ segment }) => {
+            askedAt.delete(segment.url);
+          });
           loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
             const asked = askedAt.get(segmentUrl);
             askedAt.delete(segmentUrl);
@@ -5742,9 +5822,16 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             // Nor while easing off for another player: slow on purpose.
             if (easingOffRef.current) return;
             networkSegmentMsRef.current = ms;
+            // The fallback when the meter has nothing goes by this try's whole
+            // time, its wait for the first byte included: a segment of a third
+            // of a megabyte that waited 2.6 s for it and then came in 16 ms
+            // read 154 Mbps by its bytes alone, and a viewer back from a 20 s
+            // stall landed a second past the room by it, again and again, the
+            // room going past each before its segment came (harness "Viewer
+            // stalls", 16 December). The fastest big segment (botSegmentsRef)
+            // still goes by its bytes' time.
             networkBytesPerSRef.current = comingInBytesPerS(meterReadingsRef.current, Date.now()) ?? (bytesLength * 1000) / Math.max(1, ms);
             const kept = botSegmentsRef.current;
-            // Its bytes' time: the wait for the bot's first answer isn't the connection's.
             kept.push({ at: Date.now(), bytes: bytesLength, ms: transferMs(ms, firstByteMs(segmentUrl)) });
             while (kept.length && Date.now() - kept[0].at > LAND_FASTEST_WITHIN_MS) kept.shift();
             // For the page after this one, at most every ten seconds.
@@ -7238,6 +7325,15 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           const ranges = bufferedRanges(video.buffered);
           // A skip, not hls.js stepping over a gap a moment wide.
           if (ranges.length === 0 || ranges.some(([start, end]) => t >= start - 0.5 && t <= end + 0.5)) return;
+          // Nor a step into the segment that runs on from what is held, which
+          // hls.js may be putting in that moment: cut from its start, it was
+          // taken out half put in, and hls.js sat on it. On 16 December a
+          // viewer whose picture had stopped caught up a second, into the
+          // segment that had just come; the cut took the buffer back from
+          // 196.23 s to 195.94, nothing came for 4.5 s, and its next go went
+          // 10.8 s past the room (harness "Landing after a slow skip").
+          const into = levelFragments(hls)?.find((f) => t >= f.start && t < f.start + f.duration);
+          if (into && ranges.some(([start, end]) => into.start <= end + 0.5 && into.start + into.duration >= start)) return;
           // Everything ahead of where it goes: kept, the twenty seconds after it
           // met what was fetched again with a hole (lib/bufferTrim).
           const from = skipCutS(keyframeGroups(levelFragments(hls)), t);
@@ -7267,13 +7363,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         heldSeekRef.current = null;
         const onSeeking = () => {
           newPlaceRef.current = true;
+          seeksSeenRef.current++;
           const before = heldSeekRef.current;
-          const beforeMs = before ? performance.now() - before.at : 0;
+          const beforeMs = before && !before.untimed ? performance.now() - before.at : 0;
           if (beforeMs >= SLOW_SEEK_MS) seeksMsRef.current = rememberSeekMs(seeksMs(), beforeMs);
           const t = video.currentTime;
           const heldHere = pictureHeldAt(video, t);
           const frag = heldHere ? keyframeGroups(levelFragments(hls))?.find((f) => t >= f.start && t < f.start + f.duration) : undefined;
-          heldSeekRef.current = heldHere ? { t, at: performance.now(), fromKeyS: frag ? t - frag.start : null } : null;
+          heldSeekRef.current = heldHere ? { t, at: performance.now(), fromKeyS: frag ? t - frag.start : null, untimed: !!syncStateRef.current?.hostWaiting } : null;
           if (mounted) freeRoomFor(video.currentTime);
           if (!mounted || !inParts || !startCovered) return;
           if (pictureHeldAt(video, video.currentTime)) return;
@@ -7287,7 +7384,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           const held = heldSeekRef.current;
           heldSeekRef.current = null;
           const heldSeekMs = held && Math.abs(video.currentTime - held.t) < 0.5 ? Math.round(performance.now() - held.at) : null;
-          if (heldSeekMs !== null && held && seekTimed(held.fromKeyS)) seeksMsRef.current = rememberSeekMs(seeksMs(), heldSeekMs);
+          if (heldSeekMs !== null && held && !held.untimed && seekTimed(held.fromKeyS)) seeksMsRef.current = rememberSeekMs(seeksMs(), heldSeekMs);
           logEvent("Video", "seeked", { ...snapshot(video), ...(heldSeekMs !== null ? { heldSeekMs } : {}) });
           noteGoodPosition(video);
           if (!video.paused) setBuffering(false);
@@ -7702,7 +7799,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const holeAhead = nextBufferedStart(v, v.currentTime);
         const jumpNow = holeAhead !== null && holeAhead - v.currentTime <= MAX_HOLE_JUMP_S &&
           stuckMs >= HOLE_JUMP_AFTER_MS;
-        const downloading = Date.now() - engineLoaderRef.current.lastChunkAt < WEDGE_CHECK_MS * 2;
+        const downloading = msSinceBytes(engineLoaderRef.current.lastChunkAt) < WEDGE_CHECK_MS * 2;
         if (!jumpNow && downloading && stuckMs < WEDGE_DOWNLOAD_GRACE_MS) {
           wedgeTicksRef.current = 0;
           return;
@@ -9166,6 +9263,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // screen goes up only if it isn't (the starved check in the loading poll).
     if (!pictureHeldAt(video, positionSeconds)) setBuffering(true);
     const waitingSince = Date.now();
+    /** The skip's own segment's bytes at the last look, and when they last grew. */
+    let targetGot = 0;
+    let targetGrewAt = waitingSince;
     const check = () => {
       seekStallTimerRef.current = null;
       const v = videoRef.current;
@@ -9178,18 +9278,28 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // stream only starts the same download over: The Bourne Identity's skip
       // gave up on its segment after six seconds on 11 October, and the
       // rebuilt stream took four more to fetch it again.
-      const arriving = copiedStreamRef.current &&
-        Date.now() - engineLoaderRef.current.lastChunkAt < SEEK_STILL_ARRIVING_MS;
+      const arriving = copiedStreamRef.current && msSinceBytes(engineLoaderRef.current.lastChunkAt) < SEEK_STILL_ARRIVING_MS;
       // The skip's own segment — the one it landed in, or the next when it
       // landed near that one's end — coming in, given longer still.
-      const forIt = [...inFlightRef.current.values()].some(([start, end]) =>
+      const itsOwn = [...inFlightRef.current.entries()].filter(([, [start, end]]) =>
         end > v.currentTime && start < v.currentTime + READY_AHEAD_S + 1);
-      if (arriving && Date.now() - waitingSince < (forIt ? SEEK_TARGET_ARRIVING_MAX_MS : SEEK_ARRIVING_MAX_MS)) {
+      const forIt = itsOwn.length > 0;
+      // How much of it is in, its parts' bytes with the rest.
+      const got = itsOwn.reduce((sum, [url]) =>
+        sum + Math.max(segmentProgress(url)?.received ?? 0, segmentLoaderRef.current?.receivedOf(url) ?? 0), 0);
+      if (got > targetGot) {
+        targetGot = got;
+        targetGrewAt = Date.now();
+      }
+      const itsOwnComing = copiedStreamRef.current && got > 0 && Date.now() - targetGrewAt < SEEK_TARGET_QUIET_MS;
+      if ((arriving || itsOwnComing) && Date.now() - waitingSince < (forIt ? SEEK_TARGET_ARRIVING_MAX_MS : SEEK_ARRIVING_MAX_MS)) {
         seekStallTimerRef.current = setTimeout(check, SEEK_RECHECK_MS);
         return;
       }
       logWarn("Seek", "in-place seek starved, falling back to restart", {
         waitedMs: Date.now() - waitingSince,
+        itsOwnBytes: got,
+        itsOwnQuietMs: got > 0 ? Date.now() - targetGrewAt : null,
         ...snapshot(v),
       });
       handleSeekRestart(v.currentTime);

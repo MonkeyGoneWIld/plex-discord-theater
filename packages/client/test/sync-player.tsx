@@ -65,18 +65,40 @@ if (netParts) {
       super(url, protocols);
       const out = lane("out");
       const back = lane("in");
+      /**
+       * One queue a way, gone through in order from one timer: a timer each
+       * could fire a millisecond out of turn, rounded, when a spike had them
+       * all due at once, and a heartbeat from before the host's rewind came
+       * after it (16 December, "Viewers far away"). A connection doesn't.
+       */
+      const inOrder = () => {
+        const queue: Array<{ at: number; run: () => void }> = [];
+        let timer: number | null = null;
+        const pump = () => {
+          timer = null;
+          const now = realNow();
+          while (queue.length && queue[0].at <= now) queue.shift()!.run();
+          if (queue.length) timer = window.setTimeout(pump, Math.max(0, queue[0].at - realNow()));
+        };
+        return (inMs: number, run: () => void) => {
+          queue.push({ at: realNow() + inMs, run });
+          if (timer === null) timer = window.setTimeout(pump, Math.max(0, queue[0].at - realNow()));
+        };
+      };
+      const outQueue = inOrder();
+      const inQueue = inOrder();
       const send = Native.prototype.send;
       this.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
-        setTimeout(() => { if (this.readyState === Native.OPEN) send.call(this, data); }, out());
+        outQueue(out(), () => { if (this.readyState === Native.OPEN) send.call(this, data); });
       };
       this.addEventListener("message", (e: MessageEvent) => {
         if ((e as MessageEvent & { far?: boolean }).far) return;
         e.stopImmediatePropagation();
-        setTimeout(() => {
+        inQueue(back(), () => {
           const later = new MessageEvent("message", { data: e.data, origin: e.origin });
           (later as MessageEvent & { far?: boolean }).far = true;
           this.dispatchEvent(later);
-        }, back());
+        });
       });
     }
   }

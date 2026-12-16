@@ -85,6 +85,13 @@ export interface SegmentLoaderOptions {
    * will have fetched first (Player's mayFetch). Asked again every second.
    */
   mayFetch?: (segment: LoaderSegment) => boolean;
+  /**
+   * When bytes last came in for this segment by a way the loader can't see,
+   * on its clock (now): a segment in parts hands over its first part's bytes
+   * and then the rest at once (lib/segmentParts partBytesAt). A download
+   * with bytes coming in there isn't stalled.
+   */
+  bytesAt?: (url: string) => number | undefined;
   windowS?: number;
   stallMs?: number;
   retries?: number;
@@ -122,7 +129,7 @@ interface Kept extends Timing {
 }
 
 export class SegmentLoader {
-  private readonly opts: Required<Omit<SegmentLoaderOptions, "fetch" | "now" | "mayFetch">> & Pick<SegmentLoaderOptions, "fetch" | "now" | "mayFetch">;
+  private readonly opts: Required<Omit<SegmentLoaderOptions, "fetch" | "now" | "mayFetch" | "bytesAt">> & Pick<SegmentLoaderOptions, "fetch" | "now" | "mayFetch" | "bytesAt">;
   private readonly downloads = new Map<string, Download>();
   private readonly kept = new Map<string, Kept>();
   /** Failed tries by URL, and when the next may start. */
@@ -151,11 +158,35 @@ export class SegmentLoader {
   get slots(): number {
     return this.slotCount;
   }
+  /**
+   * Fewer than are running, and the ones furthest ahead that nothing waits
+   * on give way at once, as they would to a segment due sooner. A copied
+   * stream's loader starts at three and drops to one as its playlist comes
+   * in (Player applyHttpSlots), but hls.js asks for its first segment before
+   * the player hears of the playlist: three segments had started, and went
+   * on beside the one the picture needed, each in all its parts. On 16
+   * December, over HTTP/2 as through Discord's proxy, a skip's segment came
+   * in 26 s after it was asked, sharing an 8 Mbps connection with the two
+   * after it; the browser's six downloads at a time over HTTP/1.1 had hidden
+   * it, the first segment's parts going first.
+   */
   set slots(n: number) {
     const next = Math.max(1, Math.round(n));
     if (next === this.slotCount) return;
     this.slotCount = next;
+    while (this.downloads.size > this.slotCount) {
+      const give = this.furthestAheadAfter(-Infinity);
+      if (!give) break;
+      this.callOff(give);
+    }
     this.schedule();
+  }
+
+  /** Bytes in so far of this segment's download under way, or undefined
+   *  with none. A segment in parts counts only its first part's here until
+   *  that is in (lib/segmentParts segmentProgress has the rest). */
+  receivedOf(url: string): number | undefined {
+    return this.downloads.get(url)?.received;
   }
 
   /** What is kept in memory, for the health log. */
@@ -362,7 +393,8 @@ export class SegmentLoader {
     const now = this.now();
     // No bytes for too long: called off, and asked again.
     for (const d of [...this.downloads.values()]) {
-      if (now - (d.lastByteAt || d.startedAt) > this.opts.stallMs) {
+      const lastBytes = Math.max(d.lastByteAt || d.startedAt, this.opts.bytesAt?.(d.segment.url) ?? 0);
+      if (now - lastBytes > this.opts.stallMs) {
         this.callOff(d, { type: "bytes-receiving-timeout", message: `no bytes for ${Math.round(this.opts.stallMs / 1000)} s` });
       }
     }

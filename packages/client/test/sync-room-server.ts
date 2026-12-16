@@ -324,6 +324,51 @@ const lateAnswer = async (who: string | null) => {
 /** Every download's together, kbps, and when the shared connection is next free. */
 let uploadKbps = 0;
 let uploadFreeAt = 0;
+/**
+ * The pieces waiting for their turn on the shared connection, in the order
+ * they asked. A piece whose download was called off while it waited gives
+ * its turn up: a turn booked ahead and then kept, every called-off download
+ * spent one on nothing, and over HTTP/2, where all of a segment's parts run
+ * at once, a skip calling off two players' 28 parts each left the
+ * connection idle for 3.7 s (16 December) — no server holds its upload for
+ * a connection that has gone.
+ */
+const uploadQueue: Array<{ bytes: number; res: http.ServerResponse; go: () => void }> = [];
+let uploadTimer: ReturnType<typeof setTimeout> | null = null;
+function uploadTurn(res: http.ServerResponse, bytes: number): Promise<void> {
+  return new Promise((go) => {
+    uploadQueue.push({ bytes, res, go });
+    nextUploadTurn();
+  });
+}
+function nextUploadTurn(busy = false): void {
+  if (uploadTimer) return;
+  for (;;) {
+    const next = uploadQueue.shift();
+    if (!next) return;
+    if (next.res.destroyed) { next.go(); continue; }
+    // Sent at the start of its slot, the next slot starting where this one
+    // ends, so one download alone has the whole of it. Straight after
+    // another, it starts where that one ended, however late the timer was:
+    // from the time it fired, a millisecond or more lost a turn was 20% of
+    // the connection.
+    const start = busy ? uploadFreeAt : Math.max(Date.now(), uploadFreeAt);
+    uploadFreeAt = start + (next.bytes * 8) / (uploadKbps || 1);
+    const send = () => {
+      next.go();
+      uploadTimer = setTimeout(() => { uploadTimer = null; nextUploadTurn(true); }, Math.max(0, uploadFreeAt - Date.now()));
+    };
+    if (start > Date.now()) uploadTimer = setTimeout(send, start - Date.now());
+    else send();
+    return;
+  }
+}
+function clearUploadQueue(): void {
+  if (uploadTimer) clearTimeout(uploadTimer);
+  uploadTimer = null;
+  for (const waiting of uploadQueue.splice(0)) waiting.go();
+  uploadFreeAt = 0;
+}
 /** Whether a copy is listed the way the bot lists one — see &event=1. */
 let eventList = false;
 /** How much of a copy the playlist lists from where it starts: 40s, or
@@ -538,7 +583,7 @@ const server = http.createServer(async (req, res) => {
     // quality the last run's viewer chose came back to the next (16 December).
     forgetSittings();
     uploadKbps = 0;
-    uploadFreeAt = 0;
+    clearUploadQueue();
     previewsOn = url.searchParams.get("previews") === "1";
     notesOn = url.searchParams.get("notes") === "1";
     previewDelayMs = Number(url.searchParams.get("previewDelayMs") ?? 0) || 0;
@@ -787,14 +832,8 @@ const server = http.createServer(async (req, res) => {
         const due = pacedFrom + (at * 8) / kbps;
         if (due > Date.now()) await new Promise((r) => setTimeout(r, due - Date.now()));
       }
-      // Its turn on the one connection everybody's downloads share: sent at
-      // the start of its slot, the next slot starting where this one ends, so
-      // one download alone has the whole of it.
-      if (uploadKbps && !hit) {
-        const start = Math.max(Date.now(), uploadFreeAt);
-        uploadFreeAt = start + (piece.length * 8) / uploadKbps;
-        if (start > Date.now()) await new Promise((r) => setTimeout(r, start - Date.now()));
-      }
+      // Its turn on the one connection everybody's downloads share (uploadTurn).
+      if (uploadKbps && !hit) await uploadTurn(res, piece.length);
       if (res.destroyed) break;
       sent += piece.length;
       if (!res.write(piece)) await new Promise((r) => res.once("drain", r));

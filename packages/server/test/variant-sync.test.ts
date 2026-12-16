@@ -1138,6 +1138,35 @@ console.log("\n— a skip that rebuilds the host's stream —");
   [host, a].forEach((c) => c.close());
 }
 
+console.log("\n— a rebuild naming the audio track the first stream had as none keeps its followers —");
+{
+  // 16 December: the host's first stream was announced before its player had
+  // the title's tracks (audio 0), its rebuild after a skip with them (421).
+  // The viewer, left on the old stream, became its driver and rebuilt it at
+  // the room's place: two transcodes, 6.7 s apart.
+  const [host, a] = await room("inst-audio-known", ["host", "a"]);
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: uuid(), position: 0, sessionOffset: 0,
+    audioStreamId: 0, subtitleStreamId: 0,
+  });
+  await sleep(60);
+  check("both start on the stream filed under no audio track", [host.stream()?.key, a.stream()?.key], ["0:0", "0:0"]);
+  const rebuilt = uuid();
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: rebuilt, position: 67.5, sessionOffset: 67.5,
+    audioStreamId: 421, subtitleStreamId: 0, waiting: true,
+  });
+  await sleep(60);
+  check("the host's rebuild is filed under its track", host.stream()?.key, "421:0");
+  check("the viewer goes with it", a.stream()?.key, "421:0");
+  check("on the host's rebuilt session", a.stream()?.session, rebuilt);
+  check("and drives nothing", a.stream()?.owner, false);
+  [host, a].forEach((c) => c.close());
+  await sleep(30);
+}
+
 console.log("\n— a skip inside the buffer —");
 {
   // The host skipping somewhere it already has the picture for: the room goes

@@ -357,5 +357,28 @@ console.log("\nSharing the bot's upload: what the player says may not be fetched
   r.loader.destroy();
 }
 
+console.log("\nWhat hls.js waits on: under way or held back, until it is in or let go");
+{
+  // Player's skip back goes by this: on 16 December a viewer trailing another
+  // player at its Cloudflare location had hls.js's next segment held back,
+  // nothing under way, when the host skipped back (f27cdba).
+  let trailUpTo: number | null = 3;
+  const r = rig({ slots: 1, windowS: 150, mayFetch: (segment) => trailUpTo === null || Number(segment.externalId) <= trailUpTo });
+  const held = want(r.loader, 5);
+  await sleep(1);
+  check("asked for and held back: waited on, not under way", [r.loader.waitedOn().map((s) => s.externalId), r.running().includes(5)], [[5], false]);
+  r.loader.release(urlOf(5), held.waiter);
+  check("let go: no longer waited on", r.loader.waitedOn().length, 0);
+  trailUpTo = null;
+  r.setPlayhead(7 * SEG_S);
+  const b = want(r.loader, 7);
+  await sleep(1);
+  check("under way: waited on", r.loader.waitedOn().map((s) => s.externalId), [7]);
+  r.pending.get(7)?.answer(200);
+  await sleep(5);
+  check("in: no longer waited on", [r.loader.waitedOn().length, b.got.data !== undefined], [0, true]);
+  r.loader.destroy();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

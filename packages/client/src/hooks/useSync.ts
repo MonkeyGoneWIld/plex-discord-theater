@@ -852,7 +852,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       const ws = new WebSocket(`${protocol}//${location.host}/ws?token=${encodeURIComponent(token)}`);
       wsRef.current = ws;
       // The server's clock by round trip (lib/serverClock): a few asks once
-      // joined, then one now and then, so the shortest trip stays recent.
+      // joined, then every five seconds — a clock set between two asks is
+      // read wrong till the next, and a host's heartbeats with it (every 15
+      // until 16 December).
       let clockAsks = 0;
       const askClock = () => {
         if (!active || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) return;
@@ -861,7 +863,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         const rttMs = shortestRoundTripMs();
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "clock", t0: Date.now(), ...(rttMs !== null ? { rttMs } : {}) }));
         clockAsks += 1;
-        window.setTimeout(askClock, clockAsks < 5 ? 500 : 15_000);
+        window.setTimeout(askClock, clockAsks < 5 ? 500 : 5_000);
       };
 
       ws.addEventListener("open", () => {

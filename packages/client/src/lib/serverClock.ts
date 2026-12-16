@@ -17,44 +17,84 @@
  * and the shortest of the last few trips is the truest. Once there is one,
  * it is the clock: a room held within 0.15 s of its host can't be read a
  * tenth of a second early (3 December).
+ *
+ * Either clock can be set while a room plays: Windows' time service set the
+ * test PC's forward by 1.0 to 1.3 s every hour and a half or two on 15
+ * December. A trip read before is then wrong by the step, and the shortest
+ * of the last few trips stayed the reading for up to two minutes: a host
+ * stamped every heartbeat 1.19 s early, the server carried the room on that
+ * much ahead of it, and a viewer played 1.1 s ahead of the host until the
+ * check ended. So every trip is kept against this device's steady clock
+ * (performance.now), which no setting moves, and a step of this device's
+ * clock is taken off what it said; one that can't agree with a newer one,
+ * within half of each trip, was read before the server's clock (or one this
+ * browser hadn't caught up with yet) was set, and goes; an older one counts
+ * for less as it ages; and the server is asked every five seconds, not
+ * fifteen (useSync).
  */
 
 const SAMPLES = 8;
-const samples: number[] = [];
-let offsetMs = 0;
+/** The stamps' offsets, each with clockSetMs as it was heard — see offsetNow. */
+const samples: Array<{ offsetMs: number; setMs: number }> = [];
 
 const TRIPS = 8;
-const trips: Array<{ rttMs: number; offsetMs: number; setMs: number }> = [];
+/** Each trip: how long it took, the server's clock less this device's then,
+ *  clockSetMs then, and when it came by the steady clock. */
+const trips: Array<{ rttMs: number; offsetMs: number; setMs: number; atMs: number }> = [];
 
 /**
  * This device's clock less its steady one (performance.now): it moves only
- * when the device's clock is set, by hand or by its time service. A trip
- * read before the clock was set says nothing about the clock after it, and a
- * message placed by it (localTimeOf) could be put seconds from when it was
- * sent; such trips are dropped, and until the next one comes (a few seconds:
- * useSync asks every 15) messages are placed at their arrival.
+ * when the device's clock is set, by hand or by its time service — and then
+ * by just the step, which is taken off what each trip said (offsetNow). It
+ * used to drop the trips over a second's step, and kept them through any
+ * smaller one, a second off.
  */
 function clockSetMs(): number {
   return Date.now() - performance.now();
 }
-/** More than this between a trip's clockSetMs and now: the clock was set since. */
-const CLOCK_SET_MS = 1_000;
-
-/** The trips read since this device's clock was last set. */
-function currentTrips(): typeof trips {
-  const now = clockSetMs();
-  for (let i = trips.length - 1; i >= 0; i--) {
-    if (Math.abs(trips[i].setMs - now) > CLOCK_SET_MS) trips.splice(i, 1);
-  }
-  return trips;
+/** Under this, a change in clockSetMs is the two clocks' own steps, not a setting. */
+const CLOCK_JITTER_MS = 5;
+/**
+ * Over this, it isn't a time service's step: a device asleep, whose steady
+ * clock stood (a Mac's does) while its clock went on, or a clock set by hand
+ * a long way. What was read before is dropped, and until the next trip
+ * (useSync asks every five seconds, its timer going as the device wakes) messages are
+ * placed at their arrival.
+ */
+const CLOCK_STEP_MAX_MS = 5_000;
+/** What a reading says the server's clock less this device's is now, the device's clock set since or not. */
+function offsetNow(reading: { offsetMs: number; setMs: number }): number {
+  const stepMs = reading.setMs - clockSetMs();
+  return reading.offsetMs + (Math.abs(stepMs) > CLOCK_JITTER_MS ? stepMs : 0);
 }
+/** Drops the readings from before a step too far to take off (CLOCK_STEP_MAX_MS). */
+function forgetIfSetFar(): void {
+  const now = clockSetMs();
+  for (const list of [trips, samples] as Array<Array<{ setMs: number }>>) {
+    for (let i = list.length - 1; i >= 0; i--) if (Math.abs(list[i].setMs - now) > CLOCK_STEP_MAX_MS) list.splice(i, 1);
+  }
+}
+/** Two trips are both true only if they agree within half of each; this much more for the clocks' own steps. */
+const AGREE_MS = 10;
+/**
+ * How much less an older trip counts, ms a second of its age: as far as this
+ * device's steady clock and the server's can run apart. The test PC's lost
+ * 29 s a day, a third of a millisecond a second.
+ */
+const AGEING_MS_PER_S = 0.5;
 
 /** A message stamped `serverMs` by the server arrived at `localMs`. */
 export function noteServerTime(serverMs: number, localMs = Date.now()): void {
   if (!Number.isFinite(serverMs) || !Number.isFinite(localMs)) return;
-  samples.push(serverMs - localMs);
+  forgetIfSetFar();
+  samples.push({ offsetMs: serverMs - localMs, setMs: clockSetMs() });
   if (samples.length > SAMPLES) samples.shift();
-  offsetMs = Math.max(...samples);
+}
+
+/** The latest-looking stamp's offset, the device's clock set since or not; 0 before any. */
+function stampsOffsetMs(): number {
+  forgetIfSetFar();
+  return samples.length ? Math.max(...samples.map(offsetNow)) : 0;
 }
 
 /** The server said `serverMs` to a "clock" asked at `sentMs` and heard at
@@ -62,17 +102,29 @@ export function noteServerTime(serverMs: number, localMs = Date.now()): void {
 export function noteRoundTrip(sentMs: number, serverMs: number, heardMs = Date.now()): void {
   const rttMs = heardMs - sentMs;
   if (!Number.isFinite(serverMs) || !Number.isFinite(rttMs) || rttMs < 0 || rttMs > 10_000) return;
-  trips.push({ rttMs, offsetMs: serverMs - (sentMs + heardMs) / 2, setMs: clockSetMs() });
+  forgetIfSetFar();
+  const trip = { rttMs, offsetMs: serverMs - (sentMs + heardMs) / 2, setMs: clockSetMs(), atMs: performance.now() };
+  // One older that can't agree with it was read before a clock was set.
+  for (let i = trips.length - 1; i >= 0; i--) {
+    if (Math.abs(offsetNow(trips[i]) - trip.offsetMs) > (trips[i].rttMs + rttMs) / 2 + AGREE_MS) trips.splice(i, 1);
+  }
+  trips.push(trip);
   if (trips.length > TRIPS) trips.shift();
 }
 
-/** The shortest recent trip's offset, or the stamps' while there is none. */
+/** The truest recent trip's offset — the shortest, the older counting for
+ *  less — or the stamps' while there is none. */
 function currentOffsetMs(): number {
-  const read = currentTrips();
-  if (read.length === 0) return offsetMs;
-  let best = read[0];
-  for (const trip of read) if (trip.rttMs < best.rttMs) best = trip;
-  return best.offsetMs;
+  forgetIfSetFar();
+  if (trips.length === 0) return stampsOffsetMs();
+  const now = performance.now();
+  let best = trips[0];
+  let bestScore = Infinity;
+  for (const trip of trips) {
+    const score = trip.rttMs / 2 + (Math.max(0, now - trip.atMs) / 1000) * AGEING_MS_PER_S;
+    if (score < bestScore) { best = trip; bestScore = score; }
+  }
+  return offsetNow(best);
 }
 
 /** Whether the server has said its time yet: until it has, serverNow is this device's own clock. */
@@ -82,13 +134,14 @@ export function serverClockKnown(): boolean {
 
 /** Whether the clock has been read by round trip, to within half the shortest trip. */
 export function serverClockByRoundTrip(): boolean {
-  return currentTrips().length > 0;
+  forgetIfSetFar();
+  return trips.length > 0;
 }
 
 /** The shortest recent round trip, ms; null before any. */
 export function shortestRoundTripMs(): number | null {
-  const read = currentTrips();
-  return read.length ? Math.min(...read.map((trip) => trip.rttMs)) : null;
+  forgetIfSetFar();
+  return trips.length ? Math.min(...trips.map((trip) => trip.rttMs)) : null;
 }
 
 /** The server's time now; this device's own until the server has said. */
@@ -168,5 +221,4 @@ export function messageTooOld(placedMs: number, localMs = Date.now()): boolean {
 export function resetServerClock(): void {
   samples.length = 0;
   trips.length = 0;
-  offsetMs = 0;
 }

@@ -81,6 +81,7 @@ window.addEventListener("message", (e: MessageEvent) => {
   events.set(m.user, [...(events.get(m.user) ?? []), ...(m.events ?? [])]);
 });
 
+// Over https://, through test/h2-front.mjs: HTTP/2, as Discord's proxy is.
 const port = location.port;
 // ?whisper on this page is passed on to the players — see sync-player.tsx.
 const extra = new URLSearchParams(location.search).has("whisper") ? "&whisper" : "";
@@ -91,8 +92,8 @@ let bothQuery = "";
 /** And for the viewer's. */
 let viewerQuery = "";
 const src = (gen: number) => ({
-  viewer: `http://localhost:${Number(port) + 1}/test/sync-player.html?user=u-viewer&autojoin${extra}${viewerQuery}${bothQuery}&gen=${gen}`,
-  host: `http://localhost:${port}/test/sync-player.html?user=u-host${extra}${hostQuery}${bothQuery}&gen=${gen}`,
+  viewer: `${location.protocol}//localhost:${Number(port) + 1}/test/sync-player.html?user=u-viewer&autojoin${extra}${viewerQuery}${bothQuery}&gen=${gen}`,
+  host: `${location.protocol}//localhost:${port}/test/sync-player.html?user=u-host${extra}${hostQuery}${bothQuery}&gen=${gen}`,
 });
 
 function Runner() {
@@ -533,12 +534,21 @@ function Runner() {
         for (const who of ["u-host", "u-viewer"]) {
           const accepted = said(who, /^transfer accepted$/);
           const firsts = firstSent.filter((x) => x.user === who && x.pass === 0);
-          const lateMs = said(who, /^frame index ready$/)!.t - playingAt(who);
-          say(`    ${who}: pass 0 sent ${firsts.length}×, its frames ready ${lateMs <= 0 ? `${-lateMs} ms before` : `${lateMs} ms after`} the picture started${accepted?.data.fetched ? ` — ${String(accepted.data.fetched)}` : ""}`);
+          const readyAt = said(who, /^frame index ready$/)!.t;
+          const lateMs = readyAt - playingAt(who);
+          // From the player coming up: its stream's session started.
+          const upAt = (events.get(who) ?? []).find((e) => e.tag === "HLS" && e.msg === "starting session")?.t ?? NaN;
+          const upMs = readyAt - upAt;
+          say(`    ${who}: pass 0 sent ${firsts.length}×, its frames ready ${lateMs <= 0 ? `${-lateMs} ms before` : `${lateMs} ms after`} the picture started, ${upMs} ms after the player came up${accepted?.data.fetched ? ` — ${String(accepted.data.fetched)}` : ""}`);
           if (ahead) {
             say(`${accepted?.data.fetched ? "PASS" : "FAIL"} ${who}'s seek bar took the first pass fetched on the title's page`);
             say(`${firsts.length === 1 ? "PASS" : "FAIL"} which was sent once (${firsts.length})`);
-            say(`${lateMs <= -1000 ? "PASS" : "FAIL"} and its frames were there while the picture was still loading`);
+            // Taken as soon as the player is up (13 October: at the picture's
+            // start, 2 ms before it). Measured from there: the picture starts
+            // a second after the player is up now, not the few it took then,
+            // and "a second before the picture at least" failed by 6 to 50 ms
+            // on every version since (16 December).
+            say(`${lateMs < 0 && upMs <= 500 ? "PASS" : "FAIL"} and its frames were there as the player came up, the picture still loading`);
           } else {
             // Twice, the first called off: the seek bar's frames effect runs
             // again a moment after the picture starts.
@@ -630,8 +640,10 @@ function Runner() {
       // Stopped while playing — not paused on purpose, waiting for the room.
       const stops = viewer.filter((e) => e.tag === "Video" && /buffer starved/.test(e.msg) && e.data.paused === false);
       // Its first picture in after the room went on, a joiner catches up past
-      // the room once, by design, and starts with it there: any other is a jump.
-      const past = viewer.filter((e) => /going past it/.test(e.msg) && !/its first picture came in after the room had gone on/.test(String(e.data.why)));
+      // the room once, by design, and starts with it there: any other is a
+      // jump. Said two ways by the player, as the room had "gone on from it"
+      // or "started" (over HTTP/2 on 16 December, the second).
+      const past = viewer.filter((e) => /going past it/.test(e.msg) && !/its first picture came in after the room had (gone on|started)/.test(String(e.data.why)));
       const jumps = viewer.filter((e) => /heartbeat drift correction/.test(e.msg));
       const h = latest.get("u-host")!;
       const v = latest.get("u-viewer")!;
@@ -1242,11 +1254,13 @@ function Runner() {
 
   /**
    * A copied film with a four-second keyframe interval resumed 0.6s before the
-   * end of its first segment. On a connection that will have the second
-   * segment in before the first has played, everybody starts on the keyframe,
-   * on the first segment alone — as soon as from a point the first segment
-   * covers. On one that won't, everybody waits for the second, rather than
-   * start and stop a few seconds later.
+   * end of its first segment: everybody lands on the next keyframe, so one
+   * segment is enough to start on (Player's skipLanding, 21 October) — as soon
+   * as from a point the first segment covers, together, and on a slow
+   * connection too, starting once there is enough in hand and not stopping.
+   * Until 16 December this checked the rule before that one, going back to
+   * the keyframe the copy began at (0:40), which the landing on the next has
+   * stood in front of since 21 October: it failed on every version since.
    */
   async function runKeyframeStart() {
     setRunning(true);
@@ -1254,20 +1268,7 @@ function Runner() {
     const say = (line: string) => { out.push(line); setLines([...out]); };
     setLines([...out]);
     const firstPlayAt = (user: string) => Number(events.get(user)?.find((e) => e.tag === "Video" && e.msg === "playing")?.data.posS ?? NaN);
-    const hostSaid = (re: RegExp) => (events.get("u-host") ?? []).find((e) => e.tag === "HLS" && re.test(e.msg));
-    /**
-     * Whether the speed the host went by is its first segment's as the engine
-     * timed it, from asking for it — what the "segment in" log gives — and
-     * not hls.js's, which starts later for a segment fetched in parts: on 11
-     * October that read 94 Mbps for a segment that came in at 24, and the
-     * film started on it and stalled.
-     */
-    const engineSpeed = (decided: { data: Record<string, unknown> } | undefined) => {
-      const loaded = (events.get("u-host") ?? []).find((e) => e.tag === "Load" && e.msg === "segment in");
-      const logged = Number(loaded?.data.Mbps);
-      const used = Number(decided?.data.firstMbps);
-      say(`${Math.abs(used - logged) <= Math.max(0.3, logged * 0.05) ? "PASS" : "FAIL"} going by the first segment's speed as the engine timed it (${used} against ${logged} Mbps)`);
-    };
+    const landed = () => (events.get("u-host") ?? []).find((e) => e.tag === "Seek" && /landing on the next keyframe/.test(e.msg));
     /** Stopped, the two of them, in the few seconds after starting. */
     const stopsAfterStart = async () => {
       let stopped = 0;
@@ -1279,39 +1280,35 @@ function Runner() {
       }
       return stopped;
     };
-    try {
-      const fast = { "u-host": 12_000, "u-viewer": 12_000 };
-      hostQuery = "&resume=41";
-      const covered = await startOnce("stream=copy4&event=1", fast, 60_000);
-      say(`fast, resumed at 0:41, 3s before its first segment ends: started ${covered.startS.toFixed(1)}s after play, at ${firstPlayAt("u-host").toFixed(2)}s`);
+    /** Started 0.6 s before the first segment ends, at `speed`: where and how. */
+    const lastMoments = async (what: string, speed: Record<string, number>, uploadKbps: number, coveredS: number | null) => {
       hostQuery = "&resume=43.4";
-      const late = await startOnce("stream=copy4&event=1", fast, 60_000);
+      const late = await startOnce("stream=copy4&event=1", speed, uploadKbps);
       const hostAt = firstPlayAt("u-host");
       const viewerAt = firstPlayAt("u-viewer");
-      const snap = hostSaid(/starting on the first segment's keyframe/);
-      say(`fast, resumed at 0:43.4, 0.6s before it ends: started ${late.startS.toFixed(1)}s after play, host at ${hostAt.toFixed(2)}s, viewer at ${viewerAt.toFixed(2)}s, ${late.apartMs} ms apart`);
-      if (snap) say(`    the host's first segment at ${snap.data.firstMbps} Mbps, so the next in ${snap.data.nextInS}s`);
-      say(`${snap && Math.abs(hostAt - 40) < 0.5 && Math.abs(viewerAt - 40) < 0.5 ? "PASS" : "FAIL"} both start on the keyframe the copy begins at, 0:40`);
-      say(`${late.startS < covered.startS + 1 ? "PASS" : "FAIL"} as soon as from a point the first segment covers (${late.startS.toFixed(1)}s against ${covered.startS.toFixed(1)}s)`);
-      engineSpeed(snap);
+      const land = landed();
+      const toS = Number(land?.data.toS);
+      say(`${what}, resumed at 0:43.4, 0.6s before it ends: started ${late.startS.toFixed(1)}s after play, host at ${hostAt.toFixed(2)}s, viewer at ${viewerAt.toFixed(2)}s, ${late.apartMs} ms apart`);
+      say(`${land && toS > 43.4 && toS < 46.5 ? "PASS" : "FAIL"} the host lands on the next keyframe (${land ? `${land.data.fromS}s to ${toS}s` : "never"})`);
+      say(`${land && Math.abs(hostAt - toS) < 0.5 && Math.abs(viewerAt - toS) < 0.5 ? "PASS" : "FAIL"} both start there`);
+      if (coveredS !== null) say(`${late.startS < coveredS + 1 ? "PASS" : "FAIL"} as soon as from a point the first segment covers (${late.startS.toFixed(1)}s against ${coveredS.toFixed(1)}s)`);
       say(`${Math.abs(late.apartMs) < 700 ? "PASS" : "FAIL"} together`);
       await pause(1_000);
       const h2 = latest.get("u-host")!;
       const v2 = latest.get("u-viewer")!;
       say(`${Math.abs(v2.pos - h2.pos) < 0.5 ? "PASS" : "FAIL"} and together a moment later (${(v2.pos - h2.pos).toFixed(2)}s apart)`);
-      const fastStops = await stopsAfterStart();
-      say(`${fastStops === 0 ? "PASS" : "FAIL"} and neither stops in the five seconds after (${fastStops} samples)`);
-
-      const slow = { "u-host": 6000, "u-viewer": 6000 };
-      const slowly = await startOnce("stream=copy4&event=1", slow, 20_000);
-      const slowHostAt = firstPlayAt("u-host");
-      const slowViewerAt = firstPlayAt("u-viewer");
-      const held = hostSaid(/not starting on the first segment's keyframe/);
-      say(`slow, resumed at 0:43.4: started ${slowly.startS.toFixed(1)}s after play, host at ${slowHostAt.toFixed(2)}s, viewer at ${slowViewerAt.toFixed(2)}s, ${slowly.apartMs} ms apart`);
-      if (held) say(`    the host's first segment at ${held.data.firstMbps} Mbps, so the next in ${held.data.nextInS}s`);
-      say(`${held && Math.abs(slowHostAt - 43.4) < 0.5 && Math.abs(slowViewerAt - 43.4) < 0.5 ? "PASS" : "FAIL"} the next segment can't be in in time, so both wait for it and start where they were asked`);
-      engineSpeed(held);
-      say(`${Math.abs(slowly.apartMs) < 700 ? "PASS" : "FAIL"} together`);
+      const stops = await stopsAfterStart();
+      say(`${stops === 0 ? "PASS" : "FAIL"} and neither stops in the five seconds after (${stops} samples)`);
+    };
+    try {
+      const fast = { "u-host": 12_000, "u-viewer": 12_000 };
+      hostQuery = "&resume=41";
+      const covered = await startOnce("stream=copy4&event=1", fast, 60_000);
+      const coveredAt = firstPlayAt("u-host");
+      say(`fast, resumed at 0:41, 3s before its first segment ends: started ${covered.startS.toFixed(1)}s after play, at ${coveredAt.toFixed(2)}s`);
+      say(`${Math.abs(coveredAt - 41) < 0.5 && !landed() ? "PASS" : "FAIL"} it starts where it was asked, three seconds being enough`);
+      await lastMoments("fast", fast, 60_000, covered.startS);
+      await lastMoments("slow", { "u-host": 6000, "u-viewer": 6000 }, 20_000, null);
     } catch (err) {
       say(`FAIL ${String(err)}`);
     } finally {
@@ -1484,6 +1481,87 @@ function Runner() {
     } catch (err) {
       say(`FAIL ${String(err)}`);
     } finally {
+      hostQuery = keepHost;
+      viewerQuery = keepViewer;
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
+   * The clocks set while the film plays, as a time service sets them:
+   * Windows set the test PC's 1.0 to 1.3 s on every hour and a half or two on
+   * 15 December. One set during "Host's rewind slow to show" had the host's
+   * heartbeats stamped 1.19 s early for the rest of the check (its browser
+   * went on by a round trip read before), the room ran that far ahead of the
+   * host, and the viewer, judging its first picture after the second rewind
+   * on the host's word, went 1.18 s on and stayed 1.14 s ahead of the host.
+   * Here the server's clock is set 1.14 s on, then the viewer's own clock
+   * 1.14 s on, then the host's 1.3 s back, the host rewinding after each as
+   * that check does: the two in step within 0.15 s throughout.
+   */
+  async function runClockSet() {
+    setRunning(true);
+    const out: string[] = ["— the clocks set while the film plays —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const keepHost = hostQuery;
+    const keepViewer = viewerQuery;
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    /** How far apart the two were at most over `ms`, from `fromMs` in. */
+    const apart = async (ms: number, fromMs = 0) => {
+      const sampler = sampleBoth();
+      await pause(ms);
+      sampler.stop();
+      const at = sampler.samples.length ? sampler.samples[0].t + fromMs : 0;
+      const x = sampler.samples.filter((y) => y.t >= at);
+      return {
+        worst: x.reduce((m, y) => Math.max(m, Math.abs(posAt(y.viewer, y.t) - posAt(y.host, y.t))), 0),
+        loading: x.filter((y) => y.host.loading !== null || y.viewer.loading !== null).length,
+        of: x.length,
+      };
+    };
+    const playOn = async (what: string) => {
+      const a = await apart(12_000);
+      say(`${a.worst <= 0.15 && a.of > 50 ? "PASS" : "FAIL"} ${what}: in step playing on (at most ${a.worst.toFixed(2)}s apart over ${a.of} samples)`);
+    };
+    const rewind = async (what: string) => {
+      const from = latest.get("u-host")!.pos;
+      for (let i = 0; i < 5; i++) hostKey("ArrowLeft");
+      const a = await apart(10_000, 2_500);
+      const h = latest.get("u-host")!;
+      say(`${h.pos < from - 40 + 10 ? "PASS" : "FAIL"} ${what}: the host went back (${from.toFixed(1)}s to ${h.pos.toFixed(1)}s)`);
+      say(`${a.worst <= 0.15 && a.of > 40 ? "PASS" : "FAIL"} ${what}: in step from 2.5 s after the rewind (at most ${a.worst.toFixed(2)}s apart)`);
+      say(`${a.loading === 0 ? "PASS" : "FAIL"} ${what}: no loading screen on either (${a.loading} of ${a.of} samples)`);
+    };
+    try {
+      hostQuery = "&heldMs=450&net=40,0&clockSteps=120:-1300";
+      viewerQuery = "&net=150,0&clockSteps=75:1140";
+      const began = Date.now();
+      await startOnce("stream=copy", {});
+      const loadedS = (Date.now() - began) / 1000;
+      await pause(Math.max(0, 25_000 - loadedS * 1000));
+      await playOn("before any clock is set");
+      await api("/api/test/server-clock?stepMs=1140");
+      say("    the server's clock set 1.14 s on");
+      await pause(8_000);
+      await playOn("the server's clock set");
+      await rewind("the server's clock set");
+      // The viewer's own clock is set 75 s into its page.
+      await pause(Math.max(0, began + 83_000 - Date.now()));
+      say("    the viewer's clock set 1.14 s on");
+      await playOn("the viewer's clock set");
+      await rewind("the viewer's clock set");
+      // The host's, 120 s into its page.
+      await pause(Math.max(0, began + 128_000 - Date.now()));
+      say("    the host's clock set 1.3 s back");
+      await playOn("the host's clock set");
+      await rewind("the host's clock set");
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      await api("/api/test/server-clock?reset=1").catch(() => undefined);
       hostQuery = keepHost;
       viewerQuery = keepViewer;
       (window as unknown as { results?: string[]; events?: typeof events }).results = out;
@@ -1814,7 +1892,11 @@ function Runner() {
       // in a tenth of a second with nothing to say, the stall notwithstanding
       // — the viewer's own audio, on 11 December. And fresh ones, for what an
       // earlier run left in the browser's cache.
-      await phase("starting the film", () => startOnce("stream=copy4&event=1&fresh=1&sessionUrls=1", {}), { host: ["Loading…"], viewer: ["Loading…", "Waiting for host…"] });
+      // With the notes the bot writes into every stream (routes/plex.ts
+      // streamNotes): an 8 Mbps copy. The player changes quality only once
+      // they say what the stream is (qualityChangesStream); without them this
+      // check's quality changes were never made, since 4 November.
+      await phase("starting the film", () => startOnce("stream=copy4&event=1&fresh=1&sessionUrls=1&notes=1", {}), { host: ["Loading…"], viewer: ["Loading…", "Waiting for host…"] });
       await pause(3_000);
       await phase("the host switches audio", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Audio", "Français (AAC Stereo)"]); },
         { host: ["Switching audio…"], viewer: ["Host is switching audio…"] });
@@ -1835,14 +1917,19 @@ function Runner() {
         { host: [], viewer: ["Switching audio…"] });
       // Quality is everyone's own, the host's too — but the room is the
       // host's, and waits for the host's stream to come back.
-      await phase("the host picks a lower quality", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Quality", "Up to 8 Mbps"]); },
+      // The copy is 8 Mbps: up to 8 is the same copy, and nothing is said
+      // (Rain Man and Snowden sat a minute under "Switching quality…" for one
+      // on 4 November, run 29).
+      await phase("the host picks a quality its copy is already under", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Quality", "Up to 8 Mbps"]); },
+        { host: [], viewer: [] });
+      await phase("the host picks a lower quality", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Quality", "Up to 4 Mbps"]); },
         { host: ["Switching quality…"], viewer: ["Host is switching quality…"] });
       await phase("the host starts another title", async () => {
         await hold(2_000);
         (hostFrame.current?.contentWindow as unknown as { fixture?: { playTitle?: (k: string) => void } } | null)?.fixture?.playTitle?.("4343");
       }, { host: ["Loading…"], viewer: ["Loading…", "Waiting for host…"] });
       await pause(3_000);
-      await phase("the viewer picks a lower quality", async () => { await hold(2_000); press("viewer", ["Audio & Subtitles", "Quality", "Up to 8 Mbps"]); },
+      await phase("the viewer picks a lower quality", async () => { await hold(2_000); press("viewer", ["Audio & Subtitles", "Quality", "Up to 4 Mbps"]); },
         { host: [], viewer: ["Switching quality…"] });
       await phase("the host goes back to the first title", async () => {
         await hold(2_000);
@@ -2265,8 +2352,12 @@ function Runner() {
     };
     try {
       // A list long enough to outlast the check: forty seconds of it, and the
-      // host stops at its end whatever the viewer does.
-      await startOnce("stream=copy4&event=1&eventS=200", {}, 40_000);
+      // host stops at its end whatever the viewer does. With the notes the bot
+      // writes into every stream, an 8 Mbps copy: the player changes quality
+      // only once they say what the stream is (qualityChangesStream), and
+      // without them this check timed out waiting for a quality never asked
+      // for, since 4 November.
+      await startOnce("stream=copy4&event=1&eventS=200&notes=1", {}, 40_000);
       await pause(3_000);
       const choseAt = Date.now();
       const started = (t: number) => after(t, /^starting a stream for these tracks$/);
@@ -2274,8 +2365,8 @@ function Runner() {
       await waitFor(() => started(choseAt).length > 0 && inStep(), 45_000, "the viewer on its own audio");
       await pause(2_000);
       const qualityAt = Date.now();
-      press(["Audio & Subtitles", "Quality", "Up to 8 Mbps"]);
-      await waitFor(() => started(qualityAt).some((e) => /@8000$/.test(String(e.data.variant))) && inStep(),
+      press(["Audio & Subtitles", "Quality", "Up to 4 Mbps"]);
+      await waitFor(() => started(qualityAt).some((e) => /@4000$/.test(String(e.data.variant))) && inStep(),
         45_000, "the viewer on its own audio at its own quality");
       const own = String(started(qualityAt).at(-1)?.data.variant);
       // A while on it, as anybody would be before popping out. Straight after a
@@ -2811,14 +2902,11 @@ function Runner() {
       // matter of its stream ("Slow connection", "Very slow viewer"), not of
       // how far away it is.
       // (At 6 Mbps a download its segments of the 8 Mbps copy took 6 s each.)
-      // Each download's start-up as long as six at a time can pay and still
-      // carry more than the stream: this page's dev server speaks HTTP/1.1,
-      // and Chrome runs six downloads at once per host over it, where Discord's
-      // proxy, over HTTP/2, runs thirty. At 400 + 600 ms a download this one
-      // spent 82% of its time at six at once and had its segments at 5 Mbps —
-      // it could never keep up, and was 7.7 s from the host ten seconds in
-      // (15 December).
-      { user: "u-viewer3", where: "farthest: 320 ms, clock 61 s fast, 12 Mbps a download, slow to get going", net: "320,60", clock: 61000, flow: "kbps=12000&latencyMs=320&slowMs=200" },
+      // Over HTTP/2 (test/h2-front.mjs), as through Discord's proxy: over the
+      // dev server's HTTP/1.1 Chrome ran six of its downloads at once, its
+      // segments came in at 5 Mbps, and it was 7.7 s from the host ten
+      // seconds in (15 December).
+      { user: "u-viewer3", where: "farthest: 320 ms, clock 61 s fast, 12 Mbps a download, slow to get going", net: "320,60", clock: 61000, flow: "kbps=12000&latencyMs=400&slowMs=600" },
     ];
     const viewers = far.map((f) => f.user);
     const SYNC_S = 0.15;
@@ -2870,7 +2958,7 @@ function Runner() {
       await pause(100);
       const gen = currentGen;
       const farSrc = (i: number, again = "") =>
-        `http://${i === 1 ? `v2.localhost:${Number(port) + 1}` : `v3.localhost:${port}`}/test/sync-player.html?user=${far[i].user}&autojoin${extra}&net=${far[i].net}&clock=${far[i].clock}${again}&gen=${gen}`;
+        `${location.protocol}//${i === 1 ? `v2.localhost:${Number(port) + 1}` : `v3.localhost:${port}`}/test/sync-player.html?user=${far[i].user}&autojoin${extra}&net=${far[i].net}&clock=${far[i].clock}${again}&gen=${gen}`;
       setMoreViewers([farSrc(1), farSrc(2)]);
       await waitFor(() => viewers.every((u) => latest.get(u)?.joined), 60_000, "the viewers to join");
       setHostOn(true);
@@ -3391,6 +3479,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runBufferedSkip()}>Skip in the buffer</button>
         <button disabled={running} onClick={() => void runRewind()}>Rewind</button>
         <button disabled={running} onClick={() => void runSlowHostRewind()}>Host's rewind slow to show</button>
+        <button disabled={running} onClick={() => void runClockSet()}>Clocks set while playing</button>
         <button disabled={running} onClick={() => void runSeekingWords()}>Seeking words</button>
         <button disabled={running} onClick={() => void runMessages()}>Messages</button>
         <button disabled={running} onClick={() => void runHostLeavesHdr(false)}>Host's screen leaves HDR</button>

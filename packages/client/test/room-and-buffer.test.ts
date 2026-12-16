@@ -558,18 +558,54 @@ console.log("\n— the server's clock by round trip, and a heartbeat placed when
   check(`…by at most ${START_AHEAD_MAX_MS} ms`, localTimeOfStart(20_000, 10_100), 10_100 + START_AHEAD_MAX_MS);
   check("…and one long past as a heartbeat is", localTimeOf(6_200, 10_100) === localTimeOfStart(6_200, 10_100), true);
   // The device's clock set meanwhile (a time service's step, a change by
-  // hand): what the trips said is no longer so, and a message is placed at
-  // its arrival until the next trip, rather than seconds off.
+  // hand): the trips are kept against the device's steady clock, and the
+  // step taken off what they say at once.
   {
     const realNow = Date.now;
     try {
-      Date.now = () => realNow() + 10_000;
-      check("the device's clock set since the trips: not read by round trip any more", serverClockByRoundTrip(), false);
-      check("…and a heartbeat is placed at its arrival", localTimeOf(6_200, 10_100), 10_100);
+      Date.now = () => realNow() + 3_000;
+      check("the device's clock set 3 s on since the trips: still read by round trip", serverClockByRoundTrip(), true);
+      // Within 2 ms: the device's clock counts whole milliseconds, the steady one fractions.
+      const near = (a: number, b: number) => Math.abs(a - b) <= 2;
+      check("…the step taken off: the server's clock where it was", near(serverNow(12_000), 11_000), true);
+      check("…and a heartbeat placed when the server sent it, by the device's clock now", near(localTimeOf(12_000, 13_100), 13_000), true);
+      Date.now = () => realNow() + 700;
+      check("a step under a second is taken off too (it used to be kept, that far off)", near(serverNow(9_700), 11_000), true);
     } finally {
       Date.now = realNow;
     }
-    check("…and those trips are gone: the next one reads the clock again", serverClockByRoundTrip(), false);
+    check("back as it was: as it was", serverNow(9_000), 11_000);
+    // A device asleep, its steady clock stood while its clock went on (a
+    // Mac's), or a clock set by hand a long way: what was read before goes.
+    Date.now = () => realNow() + 3_600_000;
+    check("an hour's step: not read by round trip till the next trip", serverClockByRoundTrip(), false);
+    check("…and a heartbeat placed at its arrival", localTimeOf(6_200, 10_100), 10_100);
+    Date.now = realNow;
+    check("…and those trips are gone", serverClockByRoundTrip(), false);
+    noteRoundTrip(8_000, 10_100, 8_200);
+  }
+  // 15 December: the test PC's clock set 1.14 s on, the server's with it, the
+  // trip read before still the shortest. A host stamped its heartbeats 1.19 s
+  // early, and the room ran that far ahead of it.
+  noteRoundTrip(10_000, 13_240, 10_200); // the server's clock 1.14 s on: 3 140 ahead, not 2 000
+  check("a trip that can't agree with the ones before: a clock was set, they go", serverNow(10_000), 13_140);
+  noteRoundTrip(11_000, 14_190, 11_100); // agrees within half of each trip
+  check("one that agrees within half of each trip is kept beside it, the shorter the reading", serverNow(11_000), 14_140);
+  {
+    // An older trip counts for less as it ages.
+    const realNow = Date.now;
+    const realPerf = performance.now.bind(performance);
+    resetServerClock();
+    noteRoundTrip(1_000, 3_030, 1_060); // 60 ms: off by at most 30
+    try {
+      Date.now = () => realNow() + 120_000;
+      performance.now = () => realPerf() + 120_000;
+      noteRoundTrip(2_000, 4_060, 2_100); // 100 ms, fresh: at most 50
+      check("a fresh trip over one two minutes old, the older the shorter", serverNow(2_000), 4_010);
+    } finally {
+      Date.now = realNow;
+      performance.now = realPerf;
+    }
   }
   resetServerClock();
   check("with no round trip yet, at its arrival", localStartOf(9_000, 10_100), 10_100);

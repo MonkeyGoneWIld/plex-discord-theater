@@ -65,6 +65,12 @@
 // and what one there has had whole, every other there has from the location's
 // cache (CF-Cache-Status HIT), out of nothing of the shared upload — as
 // Discord's cache, kept per location, answers the second of two players.
+//
+// The server's clock set, as its time service sets it, every player's still
+// where it was:
+//   POST /api/test/server-clock?stepMs=1140     (?stepMs=0&reset=1 back)
+// Windows set the test PC's 1.0 to 1.3 s on every hour and a half or two on
+// 15 December, and the browser went on by what it had read before.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -72,7 +78,10 @@ import os from "node:os";
 import path from "node:path";
 
 process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "sync-room-"));
-const { attachWebSocketServer } = await import("../../server/src/services/sync.js");
+const realNow = Date.now.bind(Date);
+let serverClockOffMs = 0;
+Date.now = () => realNow() + serverClockOffMs;
+const { attachWebSocketServer, forgetSittings } = await import("../../server/src/services/sync.js");
 const { createSession, getSessionUserId } = await import("../../server/src/middleware/auth.js");
 const { instanceHosts } = await import("../../server/src/routes/discord.js");
 const { progressivePreview } = await import("../../server/src/services/preview-stream.js");
@@ -492,6 +501,12 @@ const server = http.createServer(async (req, res) => {
     return json(res, { ok: true });
   }
   if (p === "/api/test/streams") return json(res, streamsAsked);
+  if (p === "/api/test/server-clock") {
+    if (url.searchParams.get("reset")) serverClockOffMs = 0;
+    serverClockOffMs += Number(url.searchParams.get("stepMs") ?? 0) || 0;
+    console.log(`[server-clock] ${serverClockOffMs} ms off`);
+    return json(res, { ok: true, offMs: serverClockOffMs });
+  }
   if (p === "/api/test/colo") {
     const who = url.searchParams.get("user") ?? "u-host";
     const colo = url.searchParams.get("colo");
@@ -518,6 +533,10 @@ const server = http.createServer(async (req, res) => {
     instance = `sync-room-${++resets}`;
     stallUntil.clear(); paceMs.clear(); nextSlot.clear(); paceTurns.clear(); paceUntilS.clear(); flowKbps.clear(); served.length = 0;
     latencyMs.clear(); slowMs.clear(); streamsAsked.length = 0; coloOf.clear(); edgeKept.clear();
+    serverClockOffMs = 0;
+    // Each run's players as devices sitting down for the first time: the
+    // quality the last run's viewer chose came back to the next (16 December).
+    forgetSittings();
     uploadKbps = 0;
     uploadFreeAt = 0;
     previewsOn = url.searchParams.get("previews") === "1";

@@ -17,8 +17,22 @@ const isHost = user === "u-host";
  * computer can be (Date.now; what it reports to the runner keeps true time).
  */
 const realNow = Date.now.bind(Date);
-const clockOffMs = Number(new URLSearchParams(location.search).get("clock")) || 0;
-if (clockOffMs) Date.now = () => realNow() + clockOffMs;
+let clockOffMs = Number(new URLSearchParams(location.search).get("clock")) || 0;
+Date.now = () => realNow() + clockOffMs;
+/**
+ * ?clockSteps=<s>:<ms>[,<s>:<ms>…]: this player's clock set that much on (or
+ * back) that far into the page's life, as a time service sets one: Windows
+ * set the test PC's 1.0 to 1.3 s on every hour and a half or two on 15
+ * December.
+ */
+for (const step of new URLSearchParams(location.search).get("clockSteps")?.split(",") ?? []) {
+  const [atS, ms] = step.split(":").map(Number);
+  if (!(atS > 0) || !ms) continue;
+  setTimeout(() => {
+    clockOffMs += ms;
+    console.log("[Fixture] the clock set", { ms });
+  }, atS * 1000);
+}
 /**
  * ?net=<ms>,<jitter ms>[,<spike every s>,<spike ms>]: this player's room
  * messages each way that much later, as across the world — the one-way delay,
@@ -107,13 +121,16 @@ if (new URLSearchParams(location.search).has("newcomer")) {
  * the next's. A joiner on a fast connection landed on the keyframe past the
  * room and waited a second and a half for it, going by two seeks of 3.2 and
  * 2.2 s that a slow check before it had made (11 December). Kept through a
- * reload within a run, as a device keeps them.
+ * reload within a run, as a device keeps them. The same for the quality it sat
+ * at: the last run's 4 Mbps came back to the next (16 December).
  */
 {
   const gen = new URLSearchParams(location.search).get("gen");
   try {
     if (gen !== null && sessionStorage.getItem("pdt:test:gen") !== gen) {
       localStorage.removeItem("pdt:seekMs");
+      // Nor the quality the last run's player was sitting at (lib/quality).
+      localStorage.removeItem("pdt:sittingQuality");
       sessionStorage.setItem("pdt:test:gen", gen);
     }
   } catch {
@@ -189,7 +206,7 @@ for (const level of ["log", "warn", "error"] as const) {
   const original = console[level].bind(console);
   console[level] = (...args: unknown[]) => {
     const m = typeof args[0] === "string" ? args[0].match(/^\[([\w ]+)\] (.*)$/) : null;
-    if (m) events.push({ t: Date.now(), tag: m[1], msg: m[2], data: (args[1] ?? {}) as Record<string, unknown> });
+    if (m) events.push({ t: realNow(), tag: m[1], msg: m[2], data: (args[1] ?? {}) as Record<string, unknown> });
     original(...args);
   };
 }
@@ -197,7 +214,7 @@ for (const level of ["log", "warn", "error"] as const) {
 // reasons, and a pause with none is either the browser or a bug.
 const pauseFn = HTMLMediaElement.prototype.pause;
 HTMLMediaElement.prototype.pause = function (this: HTMLMediaElement) {
-  events.push({ t: Date.now(), tag: "Fixture", msg: "pause() called", data: { stack: new Error().stack?.split("\n").slice(2, 6).join(" | ") } });
+  events.push({ t: realNow(), tag: "Fixture", msg: "pause() called", data: { stack: new Error().stack?.split("\n").slice(2, 6).join(" | ") } });
   return pauseFn.call(this);
 };
 // Every request for a segment of the test stream, part by part: when it was
@@ -210,10 +227,10 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   if (!seg) return fetchFn(input, init);
   const part = /[?&]part=(\d+)&parts=(\d+)/.exec(url);
   const data = { seg, part: part ? `${part[1]}/${part[2]}` : "whole" };
-  const began = Date.now();
+  const began = realNow();
   events.push({ t: began, tag: "Fetch", msg: "asked", data });
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-  signal?.addEventListener("abort", () => events.push({ t: Date.now(), tag: "Fetch", msg: "called off", data: { ...data, afterMs: Date.now() - began } }), { once: true });
+  signal?.addEventListener("abort", () => events.push({ t: realNow(), tag: "Fetch", msg: "called off", data: { ...data, afterMs: realNow() - began } }), { once: true });
   return fetchFn(input, init);
 }) as typeof window.fetch;
 const fixture: Record<string, unknown> = { events, user, isHost };
@@ -221,7 +238,7 @@ const fixture: Record<string, unknown> = { events, user, isHost };
 fixture.leaveHdr = () => {
   if (!hdrScreen) return;
   hdrScreen.matches = false;
-  events.push({ t: Date.now(), tag: "Fixture", msg: "the screen left HDR", data: {} });
+  events.push({ t: realNow(), tag: "Fixture", msg: "the screen left HDR", data: {} });
   hdrScreen.dispatchEvent(new Event("change"));
 };
 
@@ -287,8 +304,8 @@ setInterval(() => {
     coHost: !!sync?.isCoHost, isHost: sync?.isHost === true,
     loading: document.querySelector("[data-loading-screen]")?.textContent ?? null,
     barPct: Number(document.querySelector("[data-progress-fill]")?.getAttribute("data-progress-fill") ?? NaN),
-    // In true time, whatever this player's clock says (?clock).
-    events: clockOffMs ? events.slice(sent).map((e) => ({ ...e, t: e.t - clockOffMs })) : events.slice(sent),
+    // In true time, whatever this player's clock says (?clock), as each was taken.
+    events: events.slice(sent),
   }, "*");
   sent = events.length;
 }, 200);
@@ -319,7 +336,7 @@ window.addEventListener("message", (e: MessageEvent) => {
     delete own.playbackRate;
     delete own.currentTime;
     rate.set!.call(v, wanted);
-    events.push({ t: Date.now(), tag: "Fixture", msg: "picture going again", data: { posS: v.currentTime } });
+    events.push({ t: realNow(), tag: "Fixture", msg: "picture going again", data: { posS: v.currentTime } });
   };
   rate.set!.call(v, 0);
   Object.defineProperty(v, "readyState", { configurable: true, get: () => Math.min(2, ready.get!.call(v) as number) });
@@ -329,7 +346,7 @@ window.addEventListener("message", (e: MessageEvent) => {
     get: () => time.get!.call(v),
     set: (t: number) => { thaw(); time.set!.call(v, t); },
   });
-  events.push({ t: Date.now(), tag: "Fixture", msg: "picture frozen", data: { posS: v.currentTime } });
+  events.push({ t: realNow(), tag: "Fixture", msg: "picture frozen", data: { posS: v.currentTime } });
   v.dispatchEvent(new Event("waiting"));
 });
 
@@ -345,7 +362,7 @@ window.addEventListener("message", async (e: MessageEvent) => {
   for (const label of m.press) {
     let button: HTMLButtonElement | undefined;
     for (let i = 0; i < 50 && !(button = buttonFor(label)); i++) await new Promise((r) => setTimeout(r, 100));
-    events.push({ t: Date.now(), tag: "Fixture", msg: button ? "pressed" : "no such button", data: { label } });
+    events.push({ t: realNow(), tag: "Fixture", msg: button ? "pressed" : "no such button", data: { label } });
     if (!button) return;
     button.click();
     await new Promise((r) => setTimeout(r, 200));

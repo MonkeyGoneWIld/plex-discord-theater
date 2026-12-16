@@ -1929,6 +1929,10 @@ export function keepSitting(key: string, value: unknown): void {
 export function sittingFor(key: string | null): unknown {
   return key === null ? null : sittings.get(key) ?? null;
 }
+/** For tests: forget every sitting, as a server just started has none. */
+export function forgetSittings(): void {
+  sittings.clear();
+}
 
 function ownChoiceOf(room: Room, client: RoomClient): OwnChoice | null {
   if (client.isHost || !client.variantKey) return null;

@@ -14,6 +14,8 @@ import { cachesView } from "./caches.js";
 import { numberSetting } from "../services/env-settings.js";
 import { logEvent } from "../services/logger.js";
 import { setAdminHooks } from "../services/admin-hooks.js";
+import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
+import { clearEveryDevicesCodecMarks } from "../services/sync.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -206,6 +208,19 @@ export function createAdminApp(opts: AdminOptions): express.Express {
 
   app.get("/api/settings", admin, (_req, res) => {
     res.json(settingsView(now()));
+  });
+  // What each device found it couldn't play, and was kept off (the client's
+  // lib/codecMarks): when every device's marks were last cleared, and
+  // clearing them, now, for every device — those connected at once, the rest
+  // when they next join.
+  app.get("/api/codec-marks", admin, (_req, res) => {
+    res.json({ resetAt: codecMarksResetAt() || null });
+  });
+  app.post("/api/codec-marks/reset", admin, (_req: Request, res: Response) => {
+    const at = resetCodecMarks();
+    const told = clearEveryDevicesCodecMarks(at);
+    console.log(`[Admin] every device's codec marks cleared; ${told} players connected told now, the rest when they join`);
+    res.json({ resetAt: at, told });
   });
 
   // The history. Lists are newest first, a page at a time: ?limit=, and

@@ -14,6 +14,7 @@ import {
   subtitlesOnlyForForeignAudio,
 } from "../lib/trackPrefs";
 import { chooseVolume as rememberVolume, loadVolume } from "../lib/volume";
+import { MARKS_CLEARED_EVENT, MARK_NAMES, clearCodecMarks, codecMarks, type CodecMark } from "../lib/codecMarks";
 import { SUBTITLE_FONT_SCALE, subtitleBottomPercent, subtitleTextStyle } from "./SubtitleLayer";
 import { SubtitleLookControls } from "./SubtitleLook";
 
@@ -286,6 +287,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </p>
         </section>
 
+        <DeviceChecks />
+
         <section style={{ ...styles.section, ...styles.lastSection }}>
           <h3 style={styles.sectionTitle}>Saved settings</h3>
           <p style={styles.note}>
@@ -316,7 +319,58 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   );
 }
 
+const DAY = (at: number) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const WHY: Record<string, string> = {
+  "dropped frames": "after it dropped frames",
+  "picture stuck": "after its picture stuck",
+  "decode error": "after it failed to decode",
+};
+
+/**
+ * What this device found it couldn't play, and is given re-encoded instead
+ * (lib/codecMarks): each with when, why, and when it is tried again; and a
+ * button to try them all again now. The room is told at once, and a player in
+ * a watch party goes back to the stream the others are on.
+ */
+function DeviceChecks() {
+  const [marks, setMarks] = useState<CodecMark[]>(() => codecMarks());
+  const [cleared, setCleared] = useState(false);
+  return (
+    <section style={styles.section}>
+      <h3 style={styles.sectionTitle}>Playback on this device</h3>
+      {marks.length === 0 ? (
+        <p style={{ ...styles.note, marginTop: 0 }}>
+          {cleared
+            ? "Reset. This device gets the same streams as everyone else again. If it still can't play one, it is marked again after a few seconds of it."
+            : "This device gets the same streams as everyone else. If one fails to decode here or keeps dropping frames, it is converted for this device instead, and shown here."}
+        </p>
+      ) : (
+        <>
+          <ul style={styles.markList}>
+            {marks.map((m) => (
+              <li key={m.cap} style={styles.markItem}>
+                <strong>{MARK_NAMES[m.cap]}</strong> is converted for this device since {DAY(m.at)}{m.why ? `, ${WHY[m.why]}` : ""}.
+                {" "}It will be tried again on {DAY(m.until)}.
+              </li>
+            ))}
+          </ul>
+          <button className="btn" type="button" style={styles.quietBtn} onClick={() => {
+            const caps = clearCodecMarks();
+            window.dispatchEvent(new CustomEvent(MARKS_CLEARED_EVENT, { detail: caps }));
+            setMarks(codecMarks());
+            setCleared(true);
+          }}>
+            Try again now
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 const styles: Record<string, React.CSSProperties> = {
+  markList: { margin: "0 0 12px", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "6px", color: "#ccc", fontSize: "13px", lineHeight: 1.5 },
+  markItem: { margin: 0 },
   backdrop: {
     position: "fixed",
     inset: 0,

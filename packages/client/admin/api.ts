@@ -62,6 +62,9 @@ export const api = {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ days }),
   }),
+  /** When every device's codec marks were last cleared, and clearing them now. */
+  codecMarks: () => call<{ resetAt: number | null }>("/api/codec-marks"),
+  resetCodecMarks: () => call<{ resetAt: number; told: number }>("/api/codec-marks/reset", { method: "POST" }),
 };
 
 /** The history's filters, as the server takes them: see HistoryQuery there. */

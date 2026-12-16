@@ -240,9 +240,19 @@ console.log("\n— a viewer whose player fails to decode HEVC withdraws —");
   a.send({ type: "caps", hevc: false });
   await sleep(60);
   check("saying it twice does nothing more", a.seen.length, 0);
+  a.clear();
   a.send({ type: "caps", hevc: true });
   await sleep(60);
-  check("and a client can't talk itself back into HEVC", mayStartHevc("u-a"), false);
+  // Its mark cleared — lapsed, by the viewer in Settings, or for every device
+  // from the dashboard (15 December: three of four live viewers sat on
+  // re-encodes for marks made once and kept for ever).
+  check("given back, HEVC takes the viewer back to the host's copy",
+    [mayStartHevc("u-a"), a.seen.filter((m) => m.type === "variant").at(-1)?.variantKey], [true, "1:0"]);
+  check("  which the host still drives", host.toldToRebuild(), false);
+  a.clear();
+  a.send({ type: "caps", hevc: true });
+  await sleep(60);
+  check("  saying it twice does nothing more", a.seen.length, 0);
   [host, a].forEach((c) => c.close());
 }
 
@@ -405,11 +415,12 @@ console.log("\n— AV1, Opus and FLAC, by what each player decodes —");
 {
   newRoom("caps-1");
   const all = { av1: true, opus: true, flac: true, av1Encode: true };
-  const none = { hevc: false, av1: false, opus: false, flac: false, ac3: false, eac3: false, hdr: false, tenBit: false, uhd: false, hi10: false, vp9: false, av1Encode: false };
+  // 5.1 AAC is every player's but Android's (PlayerCaps.surround), as before it was asked.
+  const none = { hevc: false, av1: false, opus: false, flac: false, ac3: false, eac3: false, hdr: false, tenBit: false, uhd: false, hi10: false, vp9: false, surround: true, av1Encode: false };
   const host = await join("caps-1", "u-host", "host", true, all);
   const a = await join("caps-1", "u-a", "a", true, all);
   check("what a player decodes, a stream it starts may use", mayStart("u-host"),
-    { hevc: true, av1: true, opus: true, flac: true, ac3: false, eac3: false, hdr: false, tenBit: true, uhd: true, hi10: false, vp9: false, av1Encode: true });
+    { hevc: true, av1: true, opus: true, flac: true, ac3: false, eac3: false, hdr: false, tenBit: true, uhd: true, hi10: false, vp9: false, surround: true, av1Encode: true });
   const phone = await join("caps-1", "u-p", "p", false, { opus: true, av1Encode: true, hdr: true });
   check("each player's own, AV1 on the GPU only with AV1 at all, HDR kept for a screen showing it", mayStart("u-p"),
     { ...none, opus: true, hdr: true, tenBit: true, uhd: true });
@@ -476,10 +487,15 @@ console.log("\n— AV1, Opus and FLAC, by what each player decodes —");
   check("withdrawing AV1 moves that viewer onto the HEVC of their own that b drives",
     a.seen.filter((m) => m.type === "variant").at(-1)?.variantKey, "1:0/hevc");
   check("for good, and AV1 re-encodes with it", [mayStart("u-a").av1, mayStart("u-a").av1Encode], [false, false]);
+  check("the host may still", mayStart("u-host").av1, true);
   a.send({ type: "caps", av1: true });
   await sleep(60);
-  check("a client can't talk itself back into AV1", mayStart("u-a").av1, false);
-  check("the host may still", mayStart("u-host").av1, true);
+  check("given back, its mark cleared, AV1 takes that viewer back to the host's copy",
+    [mayStart("u-a").av1, a.seen.filter((m) => m.type === "variant").at(-1)?.variantKey], [true, "1:0"]);
+  check("  but not AV1 re-encodes, which a rejoin asks afresh", mayStart("u-a").av1Encode, false);
+  a.send({ type: "caps", av1: false });
+  await sleep(60);
+  check("  and withdrawn again, onto the HEVC b drives", a.seen.filter((m) => m.type === "variant").at(-1)?.variantKey, "1:0/hevc");
 
   // Frames dropped on 10 bits of HEVC, then on 8.
   [a, b].forEach((x) => x.clear());
@@ -501,6 +517,101 @@ console.log("\n— AV1, Opus and FLAC, by what each player decodes —");
   await sleep(60);
   check("and withdrawing HEVC after that, onto H.264", a.seen.filter((m) => m.type === "variant").at(-1)?.variantKey, "1:0/h264");
   [host, a, b, c, d].forEach((x) => x.close());
+}
+
+console.log("\n— AAC above stereo, for a player that can't decode it (the AYN Thor, 14 December) —");
+{
+  newRoom("caps-aac");
+  const host = await join("caps-aac", "u-host", "host", true, { opus: true, tenBit: true, eac3: true });
+  // A copy of HEVC 10-bit with EAC3 5.1 made AAC 5.1, as For All Mankind was.
+  const sid = crypto.randomUUID();
+  recordSessionVideoCodec(sid, "hevc");
+  recordSessionTenBit(sid, true);
+  recordSessionAudioNeeds(sid, ["surround"]);
+  check("a copy whose sound is AAC 5.1 needs it of its players", sessionNeeds(sid), ["hevc", "tenBit", "surround"]);
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: sid, position: 0, sessionOffset: 0, audioStreamId: 1, subtitleStreamId: 0,
+  });
+  await sleep(60);
+  host.clear();
+  const desk = await join("caps-aac", "u-d", "d", true, { opus: true });
+  const thor = await join("caps-aac", "u-t", "t", true, { opus: true, surround: false });
+  await sleep(60);
+  check("a player that says nothing of it shares the host's copy, as before",
+    desk.seen.find((m) => m.type === "state")?.variant?.variantKey, "1:0");
+  const tState = thor.seen.find((m) => m.type === "state")?.variant;
+  check("one without 5.1 AAC lands on the same picture with sound of its own, to bring up",
+    [tState?.variantKey, tState?.isOwner, tState?.hlsSessionId], ["1:0/sound", true, null]);
+  check("  which it may make HEVC 10-bit with Opus, and no AAC above stereo",
+    [mayStart("u-t").hevc, mayStart("u-t").tenBit, mayStart("u-t").opus, mayStart("u-t").surround], [true, true, true, false]);
+  check("  the host's stream left as it is", host.toldToRebuild(), false);
+  const own = crypto.randomUUID();
+  recordSessionVideoCodec(own, "hevc");
+  recordSessionTenBit(own, true);
+  recordSessionAudioNeeds(own, ["opus"]);
+  thor.clear();
+  thor.send({ type: "variant-session", hlsSessionId: own, sessionOffset: 0 });
+  await sleep(60);
+  check("  brought up, Opus 5.1, it stays theirs",
+    thor.seen.filter((m) => m.type === "variant").map((m) => m.variantKey).filter((k) => k !== "1:0/sound"), []);
+  thor.clear();
+  thor.send({ type: "caps", surround: true });
+  await sleep(60);
+  check("given back (its mark cleared), it goes back to the host's copy",
+    thor.seen.filter((m) => m.type === "variant").at(-1)?.variantKey, "1:0");
+  thor.close();
+  await sleep(60);
+
+  // EAC3 copied for a host that decodes it: short of EAC3 alone.
+  const eac3Sid = crypto.randomUUID();
+  recordSessionVideoCodec(eac3Sid, "hevc");
+  recordSessionTenBit(eac3Sid, true);
+  recordSessionAudioNeeds(eac3Sid, ["eac3"]);
+  host.send({
+    type: "play", ratingKey: "101", title: "Another", subtitles: false,
+    hlsSessionId: eac3Sid, position: 0, sessionOffset: 0, audioStreamId: 1, subtitleStreamId: 0,
+  });
+  await sleep(60);
+  const thor2 = await join("caps-aac", "u-t2", "t2", true, { opus: true, surround: false });
+  const desk2 = await join("caps-aac", "u-d2", "d2", true, { opus: true });
+  await sleep(60);
+  check("short of EAC3 too, a player without 5.1 AAC gets the picture copied with its own sound, not the H.264 twin",
+    thor2.seen.find((m) => m.type === "state")?.variant?.variantKey, "1:0/sound");
+  check("one with 5.1 AAC short of EAC3 still gets the twin, as before",
+    desk2.seen.find((m) => m.type === "state")?.variant?.variantKey, "1:0/h264");
+  check("the twin's driver may make it AAC 5.1, and the sound stream's not",
+    [mayStart("u-d2").surround, mayStart("u-d2").hevc, mayStart("u-t2").surround], [true, false, false]);
+  [host, desk, thor2, desk2].forEach((c) => c.close());
+  await sleep(60);
+}
+
+console.log("\n— a twin whose sound is AAC 5.1, and a player without HEVC or 5.1 AAC —");
+{
+  newRoom("caps-aac-twin");
+  // A host without HEVC: an H.264 re-encode of an HEVC film, with AAC 5.1.
+  const host = await join("caps-aac-twin", "u-host", "host", false, { opus: true });
+  const sid = crypto.randomUUID();
+  recordSessionVideoCodec(sid, "h264");
+  recordWithheld(sid, ["hevc"]);
+  recordSessionAudioNeeds(sid, ["surround"]);
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: sid, position: 0, sessionOffset: 0, audioStreamId: 1, subtitleStreamId: 0,
+  });
+  await sleep(60);
+  const desk = await join("caps-aac-twin", "u-d", "d", true, { opus: true });
+  await sleep(60);
+  check("made H.264 for its host alone, it is still the twin, AAC 5.1 or not: a player with HEVC gets the copy",
+    desk.seen.find((m) => m.type === "state")?.variant?.variantKey, "1:0");
+  const phone = await join("caps-aac-twin", "u-p", "p", false, { opus: true, surround: false });
+  await sleep(60);
+  const pState = phone.seen.find((m) => m.type === "state")?.variant;
+  check("a player with neither HEVC nor 5.1 AAC gets a stream of its own, not the twin's AAC 5.1",
+    [pState?.variantKey, pState?.isOwner], ["1:0/sound", true]);
+  check("  made for it: H.264, no AAC above stereo", [mayStart("u-p").hevc, mayStart("u-p").surround, mayStart("u-p").opus], [false, false, true]);
+  [host, desk, phone].forEach((c) => c.close());
+  await sleep(60);
 }
 
 console.log("\n— 10-bit H.264 and VP9, by what each player says it decodes —");

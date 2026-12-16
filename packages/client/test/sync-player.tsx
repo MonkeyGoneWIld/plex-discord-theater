@@ -281,6 +281,9 @@ setInterval(() => {
     kind: "sample", user, gen, t: realNow(),
     pos: v?.currentTime ?? 0, paused: v?.paused ?? true, ready: v?.readyState ?? 0,
     waiting: !!sync?.hostWaiting, text: document.body.innerText, joined: !!fixture.joined,
+    // While the room waits for the host: whether this viewer has enough in
+    // hand itself to go on (Player's forHost), "" otherwise.
+    own: (v as HTMLVideoElement | null)?.dataset.ownCushion ?? "",
     coHost: !!sync?.isCoHost, isHost: sync?.isHost === true,
     loading: document.querySelector("[data-loading-screen]")?.textContent ?? null,
     barPct: Number(document.querySelector("[data-progress-fill]")?.getAttribute("data-progress-fill") ?? NaN),

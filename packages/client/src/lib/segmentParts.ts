@@ -167,7 +167,12 @@ function noteFirstByte(key: string, ms: number): void {
 const edgeAnswers = new Map<string, { hit: number; of: number; said: string }>();
 /** Every answer of Discord's cache since this stream started, and their bytes — see edgeTotals. */
 const edgeSum = { hit: 0, of: 0, hitBytes: 0, bytes: 0 };
+/** The Cloudflare location the last answer came through — see edgeColo. */
+let colo: string | null = null;
 function noteEdge(key: string, response: Response): void {
+  // "8f2c3b1a9d0e1234-DXB": the location's airport code, last.
+  const ray = /-([A-Z]{3})$/.exec(response.headers.get("cf-ray") ?? "");
+  if (ray) colo = ray[1];
   const said = response.headers.get("cf-cache-status");
   if (!said) return;
   const bytes = Number(response.headers.get("content-length")) || 0;
@@ -204,6 +209,15 @@ export function edgeCacheOf(key: string): string | undefined {
 export function edgeTotals(): { hit: number; of: number; hitBytes: number; bytes: number } {
   return { ...edgeSum };
 }
+/**
+ * The Cloudflare location this player's segments come through (its airport
+ * code, from CF-Ray), or null where they don't (no Discord proxy). Discord's
+ * cache is per location: players behind one share it (the server's trailFor).
+ */
+export function edgeColo(): string | null {
+  return colo;
+}
+
 /** A new stream: its Discord cache figures start from nothing. */
 export function resetEdgeTotals(): void {
   Object.assign(edgeSum, { hit: 0, of: 0, hitBytes: 0, bytes: 0 });

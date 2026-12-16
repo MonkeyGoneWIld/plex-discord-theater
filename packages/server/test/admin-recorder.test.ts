@@ -1136,18 +1136,27 @@ console.log("\n— server load over any period, and zoomed into a stretch of it 
 for (const ws of sockets) ws.terminate();
 closeWebSocketServer();
 server.close();
-console.log("\n— how far a session got through its title, as Tracearr has it —");
+console.log("\n— how far a session got: what it played of what was left when it started —");
 {
   const at = (lastPosS: number | null, playedS: number, more: Partial<Parameters<typeof engagementOf>[0]> = {}) =>
     engagementOf({ endedAt: 1, endCause: null, lastPosS, playedS, durationS: 6000, ...more });
-  check("90% or past: watched; half: engaged; a fifth: sampled; less: abandoned",
-    [at(5500, 5000), at(3100, 3000), at(1300, 1300), at(600, 600)].map((e) => e.engagement),
+  check("from the start, 90%: watched; half: engaged; a fifth: sampled; less: abandoned",
+    [at(5500, 5400), at(3100, 3000), at(1300, 1300), at(600, 600)].map((e) => e.engagement),
     ["watched", "engaged", "sampled", "abandoned"]);
   check("  its progress where it stopped, of the length", [at(3000, 3000).progress, at(9000, 3000).progress], [0.5, 1]);
+  check("  two minutes from halfway through a film are abandoned, not engaged (15 December)",
+    at(3120, 120, { startPosS: 3000 }).engagement, "abandoned");
+  check("  its share of what was left: 2 of 50 minutes", Number(at(3120, 120, { startPosS: 3000 }).share!.toFixed(3)), 0.04);
+  check("  from halfway, half of what was left: engaged; a fifth of it: sampled",
+    [at(4500, 1500, { startPosS: 3000 }).engagement, at(3700, 700, { startPosS: 3000 }).engagement], ["engaged", "sampled"]);
+  check("  from halfway to the end: watched", at(5950, 2950, { startPosS: 3000 }).engagement, "watched");
+  check("  half of what was left and to the end: watched; skipped to the end on less: not",
+    [at(5800, 1600, { startPosS: 3000 }).engagement, at(5800, 900, { startPosS: 3000 }).engagement], ["watched", "sampled"]);
+  check("  rewound after most of it: what it played counts, not where it stopped", at(600, 5500).engagement, "watched");
   check("  under a minute played is abandoned, even skipped far in", at(4000, 40).engagement, "abandoned");
-  check("  finished counts as watched though it stopped short", at(5200, 5200, { endCause: "finished" }), { progress: 0.9, engagement: "watched" });
+  check("  finished counts as having got to the end", at(5200, 3200, { endCause: "finished" }), { progress: 0.9, share: 3200 / 6000, engagement: "watched" });
   check("  still running: watching; length unknown: nothing said",
-    [at(100, 100, { endedAt: null }).engagement, at(100, 100, { durationS: null })], ["watching", { progress: null, engagement: null }]);
+    [at(100, 100, { endedAt: null }).engagement, at(100, 100, { durationS: null })], ["watching", { progress: null, share: null, engagement: null }]);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

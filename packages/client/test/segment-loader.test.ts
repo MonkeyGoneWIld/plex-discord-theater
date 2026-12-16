@@ -4,7 +4,7 @@
  * first, and what the playhead has passed let go only over the limit —
  * against a fake bot whose every answer the test hands out.
  */
-import { SegmentLoader, type LoadError } from "../src/lib/segmentLoader";
+import { SegmentLoader, type LoadError, type LoaderSegment } from "../src/lib/segmentLoader";
 import type { HeldSegment } from "../src/lib/bufferAhead";
 
 let pass = 0;
@@ -30,7 +30,7 @@ interface Pending {
   stall: () => void;
 }
 
-function rig(opts: { slots?: number; limitBytes?: number; windowS?: number; stallMs?: number } = {}) {
+function rig(opts: { slots?: number; limitBytes?: number; windowS?: number; stallMs?: number; mayFetch?: (segment: LoaderSegment) => boolean } = {}) {
   let playhead: number | null = 0;
   let clock = 0;
   const pending = new Map<number, Pending>();
@@ -45,6 +45,7 @@ function rig(opts: { slots?: number; limitBytes?: number; windowS?: number; stal
     memoryLimitBytes: () => opts.limitBytes ?? 1e12,
     windowS: opts.windowS,
     stallMs: opts.stallMs,
+    mayFetch: opts.mayFetch,
     now: () => clock,
     fetch: (request) => new Promise<Response>((resolve, reject) => {
       const i = indexOf(request.url);
@@ -280,6 +281,54 @@ console.log("\nhls.js's fragment loader");
   await sleep(1);
   aborted.abort();
   check("an abort leaves the download to the window", r.running().includes(9), true);
+  r.loader.destroy();
+}
+
+console.log("\nSharing the bot's upload: what the player says may not be fetched yet waits");
+{
+  // As Player's mayFetch: nothing 40 s or more ahead while somebody else is
+  // short, nothing past segment 5 while trailing a player at the same location.
+  let capS: number | null = 40;
+  let trailUpTo: number | null = null;
+  const r = rig({
+    slots: 3,
+    windowS: 150,
+    mayFetch: (segment) => (capS === null || segment.startTime < capS) && (trailUpTo === null || Number(segment.externalId) <= trailUpTo),
+  });
+  r.process();
+  await sleep(1);
+  for (let i = 0; i < 12; i++) {
+    for (const [n, p] of [...r.pending]) if (n < 12) p.answer(200);
+    await sleep(2);
+  }
+  check("nothing 40 s or more ahead while somebody else is short", Math.max(...r.asked), 9);
+  capS = null;
+  trailUpTo = 12;
+  r.loader.schedule();
+  await sleep(1);
+  for (let i = 0; i < 6; i++) {
+    for (const [, p] of [...r.pending]) p.answer(200);
+    await sleep(2);
+  }
+  check("once nobody is: on, up to what the player ahead has", Math.max(...r.asked), 12);
+  trailUpTo = null;
+  r.loader.schedule();
+  await sleep(1);
+  check("and on past it once it fetches for itself", r.running(), [13, 14, 15]);
+  // hls.js's own ask waits too, rather than going past the gate.
+  trailUpTo = 15;
+  for (const [, p] of [...r.pending]) p.answer(200);
+  await sleep(2);
+  const a = want(r.loader, 16);
+  r.process();
+  await sleep(1);
+  check("hls.js asking for one held back: it waits", [r.running().includes(16), a.got.data === undefined], [false, true]);
+  trailUpTo = 16;
+  r.loader.schedule();
+  await sleep(1);
+  r.pending.get(16)?.answer(200, 1616);
+  await sleep(5);
+  check("  and has it once the player may fetch it", a.got.data?.byteLength, 1616);
   r.loader.destroy();
 }
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { getSessionToken } from "../lib/api";
 import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow, shortestRoundTripMs } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
+import { MARKS_CLEARED_EVENT, forgetMarksBefore } from "../lib/codecMarks";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
 import { logEvent } from "../lib/log";
 import { takePlayCause, takeSeekCause } from "../lib/commandCause";
@@ -217,6 +218,16 @@ export interface SyncState {
    * player well ahead eases off the bot meanwhile: see Player's easingOffRef.
    */
   othersLoading: boolean;
+  /** And whether that is the host, whose stops are the room's: the others give
+   *  way to it sooner (Player's easingOffRef). */
+  hostLoading: boolean;
+  /**
+   * Another player on this stream behind the same Cloudflare location has its
+   * segments whole up to `upTo` (the server's trailFor): fetched after it, the
+   * ones up to there come from Discord's cache at that location, not out of
+   * the bot's upload. Null with nobody to trail.
+   */
+  trail: { session: string; upTo: number } | null;
   /** True if the WebSocket closed due to authentication failure (code 1008) */
   authFailed: boolean;
   /** True if max reconnect attempts exhausted. `retryConnection` clears it. */
@@ -389,6 +400,9 @@ export interface SyncActions {
   /** Whether this player is short of picture, for the others to ease off the
    *  bot meanwhile — see SyncState.othersLoading. Said again on reconnecting. */
   sendLoading: (short: boolean) => void;
+  /** Where this player's segments come from (the Cloudflare location in their
+   *  answers) and the last of the stream's it has whole — see SyncState.trail. */
+  sendHand: (colo: string | null, session: string | null, sn: number | null) => void;
   /** `cause`: closing the player, or the title finishing — for the Theater Dashboard's events. */
   sendStop: (cause?: "closed" | "finished") => void;
   /** `waiting`: the host's picture isn't ready — SyncState.hostWaiting.
@@ -502,6 +516,8 @@ const INITIAL_STATE: SyncState = {
   hostSwitching: null,
   gatherSeq: 0,
   othersLoading: false,
+  hostLoading: false,
+  trail: null,
   authFailed: false,
   reconnectFailed: false,
   browseContext: null,
@@ -576,6 +592,25 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       snapshotFenceRef.current.sent((msg as { type?: string }).type);
     }
   }, []);
+
+  /**
+   * Codecs this device was kept off (lib/codecMarks), cleared here or by the
+   * server: told to the room again, as many as it decodes, for it to go back
+   * to the stream everyone else is on. Only these: the room was told the rest
+   * on joining.
+   */
+  const restoreCodecs = useCallback((caps: Cap[], by: string) => {
+    if (caps.length === 0) return;
+    const now = playerCaps();
+    const back = caps.filter((c) => now[c]);
+    logEvent("Codecs", "kept off no longer: telling the room this device plays them again", { caps: caps.join(","), back: back.join(",") || "none", by });
+    if (back.length) send({ type: "caps", ...Object.fromEntries(back.map((cap) => [cap, true])) });
+  }, [send]);
+  useEffect(() => {
+    const onCleared = (e: Event) => restoreCodecs((e as CustomEvent<Cap[]>).detail ?? [], "this viewer's, in Settings");
+    window.addEventListener(MARKS_CLEARED_EVENT, onCleared);
+    return () => window.removeEventListener(MARKS_CLEARED_EVENT, onCleared);
+  }, [restoreCodecs]);
 
   const actions: SyncActions = useMemo(
     () => ({
@@ -748,6 +783,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         loadingRef.current = short;
         send({ type: "loading", value: short });
       },
+      sendHand: (colo: string | null, session: string | null, sn: number | null) => send({ type: "hand", colo, session, sn }),
       sendBrowse: (context: string) => send({ type: "browse", context }),
       sendQueueAdd: (item: QueueItem) => send({ type: "queue-add", item }),
       sendQueueRemove: (ratingKey: string) => send({ type: "queue-remove", ratingKey }),
@@ -901,6 +937,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           }
           case "state": {
             if (msg.sitting) adoptSitting(msg.sitting);
+            // Every device's codec marks cleared on the server since this one
+            // last heard: what it was kept off, the room may give it again.
+            if (typeof msg.codecMarksResetAt === "number") restoreCodecs(forgetMarksBefore(msg.codecMarksResetAt), "the server cleared every device's");
             const roster = (msg.participants as Participant[]) || [];
             noteRole(
               roster.find((p) => p.userId === userId)?.isHost,
@@ -975,9 +1014,19 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             });
             break;
           }
+          case "codec-marks-reset": {
+            if (typeof msg.at === "number") restoreCodecs(forgetMarksBefore(msg.at), "the server cleared every device's");
+            break;
+          }
           case "others-loading": {
             const othersLoading = msg.value === true;
-            setState((prev) => (prev.othersLoading === othersLoading ? prev : { ...prev, othersLoading }));
+            const hostLoading = msg.host === true;
+            const t = msg.trail as { session?: unknown; upTo?: unknown } | null | undefined;
+            const trail = t && typeof t.session === "string" && typeof t.upTo === "number" ? { session: t.session, upTo: t.upTo } : null;
+            setState((prev) => (prev.othersLoading === othersLoading && prev.hostLoading === hostLoading &&
+              prev.trail?.session === trail?.session && prev.trail?.upTo === trail?.upTo
+              ? prev
+              : { ...prev, othersLoading, hostLoading, trail }));
             break;
           }
           case "host-request": {
@@ -1303,7 +1352,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         if (!active) return;
         wsRef.current = null;
         // Nobody to ease off the bot for, as far as this player can know.
-        setState((prev) => ({ ...prev, connected: false, othersLoading: false }));
+        setState((prev) => ({ ...prev, connected: false, othersLoading: false, hostLoading: false, trail: null }));
 
         // Close code 1008 = policy violation (auth failure) — don't retry,
         // the session token is invalid and reconnecting will loop forever

@@ -45,19 +45,30 @@ function endText(p: Ending): string {
         : p.endReason ?? "Ended";
 }
 
-/** How far a session got, in a word, and its badge's tone: as Tracearr says it. */
+/**
+ * How far a session got, in a word, and its badge's tone. The word goes by what
+ * the session played of what was left of the title when it started (the
+ * server's engagementOf), so two minutes from halfway through are not
+ * "Engaged" for what earlier sessions watched.
+ */
 export const ENGAGEMENT: Record<Engagement, { label: string; tone: string; help: string }> = {
   watching: { label: "Watching", tone: "good", help: "Still playing" },
-  watched: { label: "Watched", tone: "good", help: "90% or more, or played to the end" },
-  engaged: { label: "Engaged", tone: "info", help: "Half to 90%" },
-  sampled: { label: "Sampled", tone: "warn", help: "A fifth to half" },
-  abandoned: { label: "Abandoned", tone: "muted", help: "Under a fifth, or under a minute played" },
+  watched: { label: "Watched", tone: "good", help: "Played 90% or more of what was left when it started, or 50% or more and got to the end" },
+  engaged: { label: "Engaged", tone: "info", help: "Played 50% to 90% of what was left when it started" },
+  sampled: { label: "Sampled", tone: "warn", help: "Played 20% to 50% of what was left when it started" },
+  abandoned: { label: "Abandoned", tone: "muted", help: "Played under 20% of what was left when it started, or under a minute" },
 };
 
-export function EngagementBadge({ e }: { e: Engagement | null | undefined }) {
+/** The badge, its tooltip saying what this session played: "started at 50%, played 2:05, 3% of what was left". */
+export function EngagementBadge({ e, play }: { e: Engagement | null | undefined;
+  play?: { playedS: number; share?: number | null; startPosS: number | null; durationS?: number | null } }) {
   if (!e) return null;
   const { label, tone, help } = ENGAGEMENT[e];
-  return <span className={`badge ${tone} engagement`} title={help}><span className={`dot ${tone}`} />{label}</span>;
+  const from = play?.durationS && play.durationS > 0 ? Math.min(1, Math.max(0, (play.startPosS ?? 0) / play.durationS)) : null;
+  const said = play && play.share != null && from !== null && e !== "watching"
+    ? `${help}. This session: started at ${pct(from, 1)}%, played ${clock(play.playedS)}, ${pct(play.share, 1)}% of what was left.`
+    : help;
+  return <span className={`badge ${tone} engagement`} title={said}><span className={`dot ${tone}`} />{label}</span>;
 }
 
 /** How much of the title the session got through: a bar and its share, as Tracearr shows it. */
@@ -325,7 +336,7 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         </span>
         <span className="play-col progress-col">
           <Progress progress={p.progress} />
-          {p.engagement ? <EngagementBadge e={p.engagement} /> : <span className="play-label">Length unknown</span>}
+          {p.engagement ? <EngagementBadge e={p.engagement} play={p} /> : <span className="play-label">Length unknown</span>}
         </span>
         <span className="play-col stream-col">
           {p.streams === 0 ? <span className="badge muted">No stream</span>
@@ -343,7 +354,7 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         </span>
         <span className="play-foot">
           <Progress progress={p.progress} />
-          <EngagementBadge e={p.engagement} />
+          <EngagementBadge e={p.engagement} play={p} />
         </span>
         <span className="chev"><Icon name="chevron" size={16} /></span>
       </a>
@@ -383,7 +394,7 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
                 {titleLine(i) && <div className="session-sub">{titleLine(i)}</div>}
               </div>
               <span className="badges">
-                {play.engagement && play.engagement !== "watching" && <EngagementBadge e={play.engagement} />}
+                {play.engagement && play.engagement !== "watching" && <EngagementBadge e={play.engagement} play={{ ...play, durationS: play.durationS ?? i?.durationS ?? null }} />}
                 <EndBadge p={play} />
               </span>
             </div>

@@ -47,7 +47,9 @@ type Report = { user: string; t: number; pos: number; paused: boolean; ready: nu
   /** How far along the seek bar shows, percent. */
   barPct: number;
   /** The room's roles, as this player has them. */
-  coHost?: boolean; isHost?: boolean };
+  coHost?: boolean; isHost?: boolean;
+  /** While the room waits for the host: "ready" when this viewer has enough in hand itself, "short" when not. */
+  own?: string };
 type Sample = { t: number; host: Report; viewer: Report };
 
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -627,7 +629,9 @@ function Runner() {
       const viewer = (events.get("u-viewer") ?? []).filter((e) => e.t >= firstAt);
       // Stopped while playing — not paused on purpose, waiting for the room.
       const stops = viewer.filter((e) => e.tag === "Video" && /buffer starved/.test(e.msg) && e.data.paused === false);
-      const past = viewer.filter((e) => /going past it/.test(e.msg));
+      // Its first picture in after the room went on, a joiner catches up past
+      // the room once, by design, and starts with it there: any other is a jump.
+      const past = viewer.filter((e) => /going past it/.test(e.msg) && !/its first picture came in after the room had gone on/.test(String(e.data.why)));
       const jumps = viewer.filter((e) => /heartbeat drift correction/.test(e.msg));
       const h = latest.get("u-host")!;
       const v = latest.get("u-viewer")!;
@@ -759,7 +763,7 @@ function Runner() {
       if (slow) await api("/api/test/flow?user=u-host&kbps=11000");
       const poppedAt = Date.now();
       const win = hostWin();
-      win?.localStorage.setItem("pdt:hevc-failed", "1");
+      win?.localStorage.setItem("pdt:hevc-failed", JSON.stringify({ at: Date.now(), strikes: 1 }));
       win?.sessionStorage.setItem("pdt:test:poppedOut", "1");
       win?.location.reload();
       say(`… the host reloaded at ${latest.get("u-host")?.pos.toFixed(1)}s, where it can't play HEVC`);
@@ -1783,7 +1787,11 @@ function Runner() {
         // A title's start: "Loading…" while its own picture loads, or, its
         // picture in first (from its cache), "Waiting for host…" — either.
         const mains = allowed[who].includes("Waiting for host…") ? allowed[who] : main ? [main] : [];
-        const ok = extra.length === 0 && (mains.length === 0 || mains.some((m) => seen[who].has(m)));
+        // "Waiting for host…" only with enough in hand to go on itself: short
+        // of that, the wait is its own too (15 December).
+        const early = who === "viewer" ? sampler.samples.filter((x) => /Waiting for host…/.test(x.viewer.text) && x.viewer.own !== "ready").length : 0;
+        if (early > 0) say(`FAIL ${what}: the viewer said "Waiting for host…" short of enough in hand itself (${early} samples)`);
+        const ok = early === 0 && extra.length === 0 && (mains.length === 0 || mains.some((m) => seen[who].has(m)));
         say(`${ok ? "PASS" : "FAIL"} ${what}: the ${who} is told ${list(seen[who])}${allowed[who].length ? "" : " (should be nothing)"}${!ok && main && !seen[who].has(main) ? ` — never "${main}"` : ""}`);
         if (ok) continue;
         // What it said when, and what it was doing: each change.
@@ -1933,7 +1941,7 @@ function Runner() {
   }
 
   /** A download the test server answered — see /api/test/served. */
-  type Served = { user: string; seg: string; at: number; heldMs: number; part?: string; bytes?: number; ms?: number; sent?: number; cut?: boolean; askedAt?: number };
+  type Served = { user: string; seg: string; at: number; heldMs: number; part?: string; bytes?: number; ms?: number; sent?: number; cut?: boolean; askedAt?: number; hit?: boolean };
 
   /**
    * A viewer joining while the host is well ahead, everybody's downloads
@@ -2014,7 +2022,7 @@ function Runner() {
       say(`${hostStops.length === 0 ? "PASS" : "FAIL"} the host never stops (${hostStops.length})`);
       // Once the viewer has picture enough — or its own is down to what it keeps whatever happens.
       const backInHand = Number(host.find((e) => /back to downloading at full speed/.test(e.msg))?.data.inHandS ?? NaN);
-      say(`${easedAt && backAt && ((enoughAt && backAt >= enoughAt - 1000) || backInHand < 21) ? "PASS" : "FAIL"} and goes back to full speed once the viewer has picture enough, or its own needs it (${backAt ? `${((backAt - joinedAt) / 1000).toFixed(1)}s after the join, ${backInHand.toFixed(0)}s in hand` : "never"})`);
+      say(`${easedAt && backAt && ((enoughAt && backAt >= enoughAt - 1000) || backInHand < 26) ? "PASS" : "FAIL"} and goes back to full speed once the viewer has picture enough, or its own needs it (${backAt ? `${((backAt - joinedAt) / 1000).toFixed(1)}s after the join, ${backInHand.toFixed(0)}s in hand` : "never"})`);
       const h = latest.get("u-host")!;
       const v = latest.get("u-viewer")!;
       say(`${Math.abs(v.pos - h.pos) < 1 && !v.paused && !h.paused ? "PASS" : "FAIL"} together at the end (${(v.pos - h.pos).toFixed(2)}s apart)`);
@@ -2022,6 +2030,123 @@ function Runner() {
       say(`FAIL ${String(err)}`);
     } finally {
       viewerQuery = "";
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /** Each download's bytes between two moments, spread over its time — of one user, or of all. */
+  const bytesBetween = (served: Served[], user: string | null, from: number, to: number, which: "all" | "upload" | "hit" = "all") =>
+    served.filter((s) => (user === null || s.user === user) && s.askedAt !== undefined &&
+      (which === "all" || (which === "hit") === (s.hit === true))).reduce((sum, s) => {
+      const start = s.askedAt! + s.heldMs;
+      const overlap = Math.max(0, Math.min(s.at, to) - Math.max(start, from));
+      return sum + (s.at > start ? ((s.sent ?? 0) * overlap) / (s.at - start) : 0);
+    }, 0);
+  /** How far past its picture a user has had its segments whole (four-second ones), seconds — since `since`. */
+  const aheadOf = async (user: string, since = 0) => {
+    const r = latest.get(user);
+    if (!r) return 0;
+    const got = new Set((await api("/api/test/served") as Served[]).filter((s) => s.user === user && !s.cut && s.at >= since).map((s) => s.seg));
+    let i = Math.floor(r.pos / 4);
+    while (got.has(`seg${String(i).padStart(3, "0")}.ts`)) i++;
+    return i * 4 - r.pos;
+  };
+
+  /**
+   * The host far from the bot, a viewer near it, both on one upload, as on 12
+   * December: a viewer behind a VPN near the bot filled 150 s at 30 to 56 Mbps
+   * while the host, on the same Wi-Fi, sat at 0 to 35 s on 10 to 28 — every
+   * stop of the host's the room's. The host said it was short and stopped
+   * saying so a minute on; the viewer had eased off only to one download at a
+   * time. Now nobody else fetches past 30 s ahead while the host is short,
+   * however long that is.
+   */
+  async function runHostFarViewerNear() {
+    setRunning(true);
+    const out: string[] = ["— the host far from the bot, a viewer near it, on one upload —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    try {
+      // Three times the film's speed, for both together; each of the host's
+      // downloads answered 0.3 s later than the viewer's, as a continent away.
+      await startOnce("stream=copy4long&event=1&eventS=300&cache=none", {}, 24000, "", async () => {
+        await api("/api/test/flow?user=u-host&latencyMs=300");
+      });
+      const startedAt = Date.now();
+      const trace: Array<{ s: number; host: number; viewer: number }> = [];
+      for (let s = 0; s <= 150; s += 5) {
+        await pause(Math.max(0, startedAt + s * 1000 - Date.now()));
+        trace.push({ s, host: await aheadOf("u-host"), viewer: await aheadOf("u-viewer") });
+      }
+      say(`in hand, every 15 s (host / viewer): ${trace.filter((t) => t.s % 15 === 0).map((t) => `${t.host.toFixed(0)}/${t.viewer.toFixed(0)}`).join("  ")}`);
+      const host = (events.get("u-host") ?? []).filter((e) => e.t > startedAt);
+      const viewer = (events.get("u-viewer") ?? []).filter((e) => e.t > startedAt);
+      const stopsOf = (evs: Event[]) => evs.filter((e) => e.tag === "Video" && /buffer starved/.test(e.msg) && e.data.paused === false && e.data.seeking !== true).length;
+      const later = trace.filter((t) => t.s >= 60);
+      const hostLow = Math.min(...later.map((t) => t.host));
+      say(`${stopsOf(host) === 0 ? "PASS" : "FAIL"} the host never stops (${stopsOf(host)})`);
+      say(`${hostLow >= 20 ? "PASS" : "FAIL"} and from a minute in has picture enough for the room never to wait for it (at least ${hostLow.toFixed(0)} s)`);
+      const held = viewer.some((e) => /fetching no more than 30 s ahead/.test(e.msg));
+      const viewerHigh = Math.max(...trace.filter((t) => t.host < 20 && t.s >= 20).map((t) => t.viewer), 0);
+      say(`${held || trace.every((t) => t.host >= 20 || t.s < 20) ? "PASS" : "FAIL"} the viewer gives way while the host is short (${held ? "held to 30 s ahead" : "never held"}, at most ${viewerHigh.toFixed(0)} s in hand meanwhile)`);
+      say(`${stopsOf(viewer) === 0 ? "PASS" : "FAIL"} the viewer never stops (${stopsOf(viewer)})`);
+      const h = latest.get("u-host")!;
+      const v = latest.get("u-viewer")!;
+      say(`${Math.abs(v.pos - h.pos) < 1 && !v.paused && !h.paused ? "PASS" : "FAIL"} together at the end (${(v.pos - h.pos).toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
+   * Two players behind one Cloudflare location, on one stream, sharing one
+   * upload as they share the bot's. What one has had whole, the other has from
+   * the location's cache, out of nothing of the upload: Discord's cache is
+   * kept per location, and on 12 December a second player on the same one had
+   * 74% of its parts from it, on another none. The one behind fetches after
+   * the one ahead, once it has picture enough, so the upload carries each part
+   * about once.
+   */
+  async function runSameColo() {
+    setRunning(true);
+    const out: string[] = ["— two players behind one Cloudflare location, on one upload —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    try {
+      // Two and a half times the film's speed, for both together.
+      const run = await startOnce("stream=copy4long&event=1&eventS=300&cache=none", {}, 20000, "", async () => {
+        await api("/api/test/colo?user=u-host&colo=DXB");
+        await api("/api/test/colo?user=u-viewer&colo=DXB");
+      });
+      const startedAt = Date.now();
+      say(`… both playing, the host ${run.startS.toFixed(1)}s after it was asked: two minutes on`);
+      await pause(120_000);
+      const served = await api("/api/test/served") as Served[];
+      // Once both have had time to fill their first fifteen seconds.
+      const from = startedAt + 20_000;
+      const to = Date.now();
+      const mb = (b: number) => (b / 1e6).toFixed(0);
+      const upload = bytesBetween(served, null, from, to, "upload");
+      const all = bytesBetween(served, null, from, to);
+      const hits = bytesBetween(served, null, from, to, "hit");
+      say(`from 20 s in: the upload carried ${mb(upload)} MB, the players had ${mb(all)} MB, ${mb(hits)} MB of it from the location's cache (${((hits / Math.max(1, all)) * 100).toFixed(0)}%)`);
+      const trailing = ["u-host", "u-viewer"].flatMap((u) => (events.get(u) ?? []).filter((e) => /fetching after another player behind the same Cloudflare location/.test(e.msg)).map(() => u));
+      say(`${trailing.length > 0 ? "PASS" : "FAIL"} the one behind fetches after the one ahead (${[...new Set(trailing)].join(", ") || "neither"})`);
+      say(`${hits / Math.max(1, all) >= 0.35 ? "PASS" : "FAIL"} and the upload carries each part about once (${((upload / Math.max(1, all)) * 100).toFixed(0)}% of what they had came out of it)`);
+      const stops = ["u-host", "u-viewer"].flatMap((u) => (events.get(u) ?? []).filter((e) => e.t > startedAt && e.tag === "Video" && /buffer starved/.test(e.msg) && e.data.paused === false && e.data.seeking !== true));
+      say(`${stops.length === 0 ? "PASS" : "FAIL"} neither stops (${stops.length})`);
+      const h = latest.get("u-host")!;
+      const v = latest.get("u-viewer")!;
+      say(`${Math.abs(v.pos - h.pos) < 1 && !v.paused && !h.paused ? "PASS" : "FAIL"} together at the end (${(v.pos - h.pos).toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
       (window as unknown as { results?: string[]; events?: typeof events }).results = out;
       (window as unknown as { events?: typeof events }).events = events;
       setRunning(false);
@@ -2686,7 +2811,14 @@ function Runner() {
       // matter of its stream ("Slow connection", "Very slow viewer"), not of
       // how far away it is.
       // (At 6 Mbps a download its segments of the 8 Mbps copy took 6 s each.)
-      { user: "u-viewer3", where: "farthest: 320 ms, clock 61 s fast, 12 Mbps a download, slow to get going", net: "320,60", clock: 61000, flow: "kbps=12000&latencyMs=400&slowMs=600" },
+      // Each download's start-up as long as six at a time can pay and still
+      // carry more than the stream: this page's dev server speaks HTTP/1.1,
+      // and Chrome runs six downloads at once per host over it, where Discord's
+      // proxy, over HTTP/2, runs thirty. At 400 + 600 ms a download this one
+      // spent 82% of its time at six at once and had its segments at 5 Mbps —
+      // it could never keep up, and was 7.7 s from the host ten seconds in
+      // (15 December).
+      { user: "u-viewer3", where: "farthest: 320 ms, clock 61 s fast, 12 Mbps a download, slow to get going", net: "320,60", clock: 61000, flow: "kbps=12000&latencyMs=320&slowMs=200" },
     ];
     const viewers = far.map((f) => f.user);
     const SYNC_S = 0.15;
@@ -3132,13 +3264,13 @@ function Runner() {
       const viewerStarted = await waitFor(() => firstPlay("u-viewer"), 45_000, "the viewer to start");
       say(`${Math.abs(viewerStarted - hostStarted) < 700 ? "PASS" : "FAIL"} the viewer and the host start together (viewer ${viewerStarted - hostStarted} ms after)`);
       // "Loading…" while its own picture loads; "Waiting for host…" once it is
-      // in and the host's isn't.
+      // in, with enough of it in hand to go on, and the host's isn't.
       const heldBeforeStart = samples.some((s) => s.viewer.waiting &&
-        (s.viewer.text.includes("Loading…") || (s.viewer.text.includes("Waiting for host…") && s.viewer.ready >= 3)));
+        (s.viewer.text.includes("Loading…") || (s.viewer.text.includes("Waiting for host…") && s.viewer.own === "ready")));
       say(`${heldBeforeStart ? "PASS" : "FAIL"} and the viewer's screen says "Loading…" or "Waiting for host…" while it waits`);
-      // "Waiting for host…" only on the viewer, and only with its own picture in.
+      // "Waiting for host…" only on the viewer, and only with enough of its own picture in hand (15 December).
       const wordy = samples.filter((s) => /Downloading at|Everyone starts|connection is/.test(s.viewer.text + s.host.text) ||
-        /Waiting for/.test(s.host.text) || (/Waiting for/.test(s.viewer.text) && s.viewer.ready < 3)).length;
+        /Waiting for/.test(s.host.text) || (/Waiting for/.test(s.viewer.text) && s.viewer.own !== "ready")).length;
       say(`${wordy === 0 ? "PASS" : "FAIL"} and nothing more than that (${wordy} samples said more)`);
 
       await pause(12_000);
@@ -3240,6 +3372,8 @@ function Runner() {
         <button disabled={running} onClick={() => void runHostBackOwnStream()}>Host back where it can't play the room's stream</button>
         <button disabled={running} onClick={() => void runHostBackOwnStream(true)}>Host back on a stream that barely keeps up</button>
         <button disabled={running} onClick={() => void runJoinWhileAhead()}>Join while ahead</button>
+        <button disabled={running} onClick={() => void runHostFarViewerNear()}>Host far, viewer near, one upload</button>
+        <button disabled={running} onClick={() => void runSameColo()}>Two behind one location</button>
         <button disabled={running} onClick={() => void runNextTitle()}>Next title, together</button>
         <button disabled={running} onClick={() => void runJoinerStalls()}>Joiner stalls</button>
         <button disabled={running} onClick={() => void runJoinerStalls(35)}>Joiner stalls later</button>

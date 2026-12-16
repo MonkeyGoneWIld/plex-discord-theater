@@ -19,6 +19,7 @@ import { ffmpegBandwidth, ffmpegSessionKnown, isFfmpegSession, updateFfmpegPosit
 import { plexClientIdOf, startPlexReports, type ReportState, type StreamNow } from "./ffmpeg/plex-report.js";
 import { qualityKbps } from "./media-versions.js";
 import { adminHooks, type TransportType } from "./admin-hooks.js";
+import { codecMarksResetAt } from "./codec-marks.js";
 
 /** Interval between WebSocket pings to detect dead connections. */
 const WS_PING_INTERVAL_MS = 30_000;
@@ -225,19 +226,41 @@ const HEVC_OWN = "/hevc";
 const EIGHT_BIT = "/8bit";
 
 /** The streams of their own a player is put on, short of something a stream needs (ownStreamFor). */
-const OWN_STREAMS = [SDR_COPY, HEVC_OWN, EIGHT_BIT] as const;
+/**
+ * On the end of a stream's key, the stream of the same picture for whoever on
+ * it can't decode its sound and has no AAC above stereo either (Android's,
+ * PlayerCaps.surround): the picture copied as it is, the sound made for their
+ * player — Opus 5.1, or stereo. The AYN Thor heard nothing of AAC 5.1 on 14
+ * December; the H.264 twin would have re-encoded a picture it plays, and
+ * carried the same AAC 5.1.
+ */
+const SOUND_OWN = "/sound";
+
+/** What a stream needs of its players for its sound. */
+const SOUND_CAPS: ReadonlySet<PlayerCap> = new Set<PlayerCap>(["opus", "flac", "ac3", "eac3", "surround"]);
+
+const OWN_STREAMS = [SDR_COPY, HEVC_OWN, EIGHT_BIT, SOUND_OWN] as const;
 const ownStreamOf = (key: string) => OWN_STREAMS.find((s) => key.endsWith(s)) ?? null;
 
 /**
  * The stream of its own for someone short of `lacked` of what a stream
  * needs: the SDR copy for a screen in SDR alone, HEVC for a player short of AV1,
  * 10 bits or 4K but not of HEVC (at 1080p, by its caps: mayStart), 8-bit if
- * 10 bits are what it lacks. Null for the twin: short of HEVC, or of the sound.
+ * 10 bits are what it lacks; the same picture with sound of its own for a
+ * player with no AAC above stereo short only of the sound (SOUND_OWN). Null
+ * for the twin: short of HEVC, or, with AAC 5.1, of the sound.
  */
 /** What a player that decodes HEVC is given its own HEVC stream for, lacking it. */
 const OWN_HEVC_FOR: ReadonlySet<PlayerCap> = new Set<PlayerCap>(["av1", "vp9", "hi10", "tenBit", "hdr", "uhd"]);
 
 function ownStreamFor(client: RoomClient, lacked: readonly PlayerCap[]): (typeof OWN_STREAMS)[number] | null {
+  // Short of AAC above stereo: every stream of one's own is made for one's own
+  // player, sound and all, so that is no reason for the twin. Short only of
+  // the sound, the same picture with sound of their own.
+  if (!client.caps.surround) {
+    if (lacked.length > 0 && lacked.every((c) => SOUND_CAPS.has(c))) return SOUND_OWN;
+    lacked = lacked.filter((c) => c !== "surround");
+  }
   if (lacked.length > 0 && lacked.every((c) => c === "hdr")) return SDR_COPY;
   if (!client.caps.hevc || !lacked.every((c) => OWN_HEVC_FOR.has(c))) return null;
   return lacked.includes("tenBit") || !client.caps.tenBit ? EIGHT_BIT : HEVC_OWN;
@@ -318,8 +341,16 @@ interface RoomClient {
    * the bot's upload more than a player well ahead does. See "loading".
    */
   loading?: boolean;
-  /** What this client was last told of everybody else: whether anybody is short. */
-  toldOthersLoading?: boolean;
+  /** What this client was last told of everybody else (sharedLoading), as sent. */
+  toldOthersLoading?: string;
+  /**
+   * Where this client's segments come from and how far it has them — its
+   * "hand" message: the Cloudflare location in front of it (the code in its
+   * answers' CF-Ray: Discord's cache is per location), the stream, and the
+   * last segment it has whole. Players on one stream behind one location
+   * share what the first of them fetches (trailFor).
+   */
+  hand?: { colo: string | null; session: string | null; sn: number | null; at: number };
 }
 
 /**
@@ -1013,7 +1044,9 @@ export function mayStart(userId: string): PlayerCaps & { av1Encode: boolean } {
       if (c.userId !== userId) continue;
       found = true;
       const twin = c.variantKey !== null && isH264Twin(c.variantKey);
-      for (const cap of PLAYER_CAPS) if (twin || !c.caps[cap]) may[cap] = false;
+      // The twin is H.264 and AAC for anyone: its AAC above stereo only if
+      // its driver decodes that (PlayerCaps.surround).
+      for (const cap of PLAYER_CAPS) if ((twin && cap !== "surround") || !c.caps[cap]) may[cap] = false;
       if (twin || !c.av1Encode) may.av1Encode = false;
       // Whoever drives it now, it is for screens in SDR, players short of
       // AV1, or of 10 bits.
@@ -1099,11 +1132,14 @@ function seatOf(room: Room, client: RoomClient, key: string): string {
     const picture = withheld.filter((c) => PICTURE_CAPS.has(c));
     return withheld.length > 0 && !lacksAny(client, picture.length > 0 ? picture : withheld);
   };
-  if (key === twinKey) return holdsBack(twin) ? plain : key;
+  /** The twin — or, for a player with no AAC above stereo when the twin's
+   *  sound is that, a stream of its own made for it, sound and all. */
+  const twinFor = () => (!client.caps.surround && needsOf(twin).includes("surround") ? plain + SOUND_OWN : twinKey);
+  if (key === twinKey) return holdsBack(twin) ? plain : twinFor();
   /** Short of `lacked` on the stream at `from`: one of their own, or the twin. */
   const elsewhere = (from: string, lacked: PlayerCap[]) => {
     const own = ownStreamFor(client, lacked);
-    return own && plain + own !== from ? seatOf(room, client, plain + own) : twinKey;
+    return own && plain + own !== from ? seatOf(room, client, plain + own) : twinFor();
   };
   const v = room.state.variants.get(key);
   if (key !== plain) {
@@ -1118,8 +1154,15 @@ function seatOf(room: Room, client: RoomClient, key: string): string {
     const s = room.state.variants.get(plain + own);
     if (s?.hlsSessionId && !lacksAny(client, needsOf(s)) && !holdsBack(s)) return plain + own;
   }
-  return twin?.hlsSessionId && !holdsBack(twin) ? twinKey : key;
+  return twin?.hlsSessionId && !holdsBack(twin) ? twinFor() : key;
 }
+
+/**
+ * Whether a stream's needs leave it one any player takes, as the twin is:
+ * AAC above stereo counts as nothing here — every player but Android's
+ * decodes it, and those have a stream of their own (seatOf).
+ */
+const nothingSpecial = (needs: readonly PlayerCap[]) => needs.every((c) => c === "surround");
 
 /** Give a stream another key, everyone on it and waiting to come back to it with it. */
 function rekeyVariant(room: Room, v: Variant, key: string): void {
@@ -1156,7 +1199,7 @@ function followHost(room: Room, v: Variant): void {
 function sortByCaps(room: Room, roomId: string, v: Variant): void {
   const withheld = withheldOf(v);
   const plain = !isH264Twin(v.key) && !ownStreamOf(v.key);
-  if (plain && withheld.length > 0 && needsOf(v).length === 0 && !room.state.variants.has(v.key + H264_TWIN)) {
+  if (plain && withheld.length > 0 && nothingSpecial(needsOf(v)) && !room.state.variants.has(v.key + H264_TWIN)) {
     rekeyVariant(room, v, v.key + H264_TWIN);
   } else if (plain && needsOf(v).includes("hevc") && withheld.some((c) => c !== "hdr" && OWN_HEVC_FOR.has(c))) {
     // HEVC only because its driver is short of AV1, VP9, 10 bits or 4K: the same.
@@ -1187,6 +1230,53 @@ function sortByCaps(room: Room, roomId: string, v: Variant): void {
     who: movers.map((c) => c.username ?? c.userId).join(","),
     why,
   });
+}
+
+/**
+ * What a player may say it plays again after saying it couldn't: what it
+ * found it couldn't decode, or couldn't keep up with, and remembered (the
+ * client's lib/codecMarks) until the mark lapsed or was cleared — by the
+ * viewer in Settings, or for every device by the admin
+ * (clearEveryDevicesCodecMarks). Not "hdr": that is the screen's, said when
+ * it changes, and coming back to HDR takes a rejoin.
+ */
+const GIVEN_BACK: ReadonlySet<PlayerCap> = new Set<PlayerCap>(["hevc", "av1", "opus", "flac", "ac3", "eac3", "tenBit", "uhd", "hi10", "vp9", "surround"]);
+
+/**
+ * A player that plays more than it did: onto the stream it would be on had it
+ * joined so (seatOf from the stream's plain key) — off an 8-bit re-encode of
+ * its own, back to the copy everyone else is on. Nothing moves when it is
+ * where it would be anyway.
+ */
+function reseatByCaps(room: Room, roomId: string, client: RoomClient): void {
+  const on = client.variantKey ? room.state.variants.get(client.variantKey) : undefined;
+  if (!on || !room.state.ratingKey) return;
+  const best = seatOf(room, client, plainKeyOf(on.key));
+  if (best === on.key) return;
+  const to = assignVariant(room, client, on.audioStreamId, on.subtitleStreamId, on.quality);
+  if (to.key === on.key) return;
+  if (client.isHost) followHost(room, to);
+  sendTo(client.ws, variantMessage(to, to.ownerUserId === client.userId, room.state.ratingKey, client.subtitleStreamId));
+  logEvent("Sync", "a stream of their own, by what each can play", {
+    room: roomId.substring(0, 8), from: on.key, to: to.key, who: client.username ?? client.userId, why: "plays more again",
+  });
+}
+
+/**
+ * The admin cleared every device's codec marks (services/codec-marks.ts):
+ * each player connected hears it now, and the rest on joining. Each tells
+ * the room what it plays again, and goes back to the stream it can play.
+ */
+export function clearEveryDevicesCodecMarks(at: number): number {
+  let told = 0;
+  for (const room of rooms.values()) {
+    for (const c of room.clients) {
+      sendTo(c.ws, { type: "codec-marks-reset", at });
+      told++;
+    }
+  }
+  logEvent("Sync", "every device's codec marks cleared", { at: new Date(at).toISOString(), told });
+  return told;
 }
 
 /** A room as the admin page shows it (admin/data.ts): plain data, nothing live. */
@@ -1579,12 +1669,62 @@ function sendTo(ws: WebSocket, msg: object): void {
  * pop-out had a third to half of it, beside a player filling its buffer two
  * minutes ahead at full speed.
  */
+/** How long a player's word on how far it has a stream counts for trailing it (trailFor). */
+const TRAIL_FRESH_MS = 6_000;
+
+/**
+ * For a player on a stream behind a Cloudflare location where another player
+ * on that stream has segments further on: the last of them that one has whole.
+ * Discord's cache is kept per location, so whatever the first of them fetches
+ * from the bot the others behind it get from the cache — a HIT, at the
+ * location's speed, nothing out of the bot's upload. On 12 December the host
+ * and a viewer on one PC, behind one location, had 74% of their parts from
+ * the cache; on two locations, none. Level, the host leads, or else the one
+ * with the lower id: two fetching side by side would each have every part
+ * from the bot. A
+ * faster one behind a slower one isn't held to its pace — the player waits
+ * a few seconds at most for a segment (Player's TRAIL_WAIT_MS), then fetches
+ * it itself and leads from there. Null for the one in front, or with nobody
+ * beside it.
+ */
+function trailFor(room: Room, c: RoomClient, now: number): { session: string; upTo: number } | null {
+  const h = c.hand;
+  if (!h?.colo || !h.session || h.sn === null || now - h.at > TRAIL_FRESH_MS) return null;
+  let upTo: number | null = null;
+  for (const o of room.clients) {
+    const oh = o.hand;
+    if (o === c || !oh || oh.session !== h.session || oh.colo !== h.colo || oh.sn === null || now - oh.at > TRAIL_FRESH_MS) continue;
+    const level = oh.sn === h.sn && !c.isHost && (o.isHost || o.userId < c.userId);
+    if (oh.sn > h.sn || level) upTo = Math.max(upTo ?? oh.sn, oh.sn);
+  }
+  return upTo === null ? null : { session: h.session, upTo };
+}
+
+/**
+ * What each player is told of the others, for sharing the bot's one upload
+ * (the client's Player, easingOffRef): whether anybody else is short of
+ * picture, whether that is the host — whose stops are everybody's, so the
+ * others give way to it sooner — and, beside another player on its stream
+ * behind the same location, how far that one has it (trailFor). Each told
+ * only when that changes. `value` is what older players read.
+ */
 function tellLoading(room: Room): void {
+  const now = Date.now();
   for (const c of room.clients) {
     const others = [...room.clients].some((o) => o !== c && o.loading === true);
-    if (others === (c.toldOthersLoading ?? false)) continue;
-    c.toldOthersLoading = others;
-    sendTo(c.ws, { type: "others-loading", value: others });
+    const host = [...room.clients].some((o) => o !== c && o.isHost && o.loading === true);
+    const trail = trailFor(room, c, now);
+    const told = JSON.stringify([others, host, trail]);
+    const was = c.toldOthersLoading ?? JSON.stringify([false, false, null]);
+    if (told === was) continue;
+    const trailedBefore = (JSON.parse(was) as unknown[])[2] !== null;
+    if (trailedBefore !== (trail !== null)) {
+      logEvent("Sync", trail ? "fetching after a player behind the same Cloudflare location, from its cache" : "fetching for itself again", {
+        user: c.userId, colo: c.hand?.colo, ...(trail ? { upTo: trail.upTo } : {}),
+      });
+    }
+    c.toldOthersLoading = told;
+    sendTo(c.ws, { type: "others-loading", value: others, host, trail });
   }
 }
 
@@ -2565,7 +2705,7 @@ export function attachWebSocketServer(server: Server): void {
           // have one; until then they watch what the host does.
           quality: 0,
           // 10 bits unless said otherwise: a player before it was asked plays them.
-          caps: Object.fromEntries(PLAYER_CAPS.map((cap) => [cap, cap === "tenBit" || cap === "uhd" ? msg[cap] !== false : msg[cap] === true])) as unknown as PlayerCaps,
+          caps: Object.fromEntries(PLAYER_CAPS.map((cap) => [cap, cap === "tenBit" || cap === "uhd" || cap === "surround" ? msg[cap] !== false : msg[cap] === true])) as unknown as PlayerCaps,
           av1Encode: msg.av1 === true && msg.av1Encode === true,
           device: typeof msg.device === "string" && msg.device.length > 0 ? msg.device.slice(0, 200) : null,
         };
@@ -2644,6 +2784,9 @@ export function attachWebSocketServer(server: Server): void {
           type: "state",
           // The quality this account last had in this browser.
           sitting: sittingFor(sittingKey),
+          // When every device's codec marks were last cleared: one marked
+          // before then plays them again (clearEveryDevicesCodecMarks).
+          codecMarksResetAt: codecMarksResetAt(),
           // This server's clock, which a client's own may be well off: its
           // presence timer goes by this one (client lib/serverClock).
           serverNow: Date.now(),
@@ -2717,12 +2860,23 @@ export function attachWebSocketServer(server: Server): void {
        */
       if (type === "caps") {
         let withdrawn = false;
+        const given: PlayerCap[] = [];
         for (const cap of PLAYER_CAPS) {
+          if (msg[cap] === true && !client.caps[cap] && GIVEN_BACK.has(cap)) {
+            client.caps[cap] = true;
+            given.push(cap);
+          }
           if (msg[cap] !== false || !client.caps[cap]) continue;
           client.caps[cap] = false;
           withdrawn = true;
         }
         if (!client.caps.av1) client.av1Encode = false;
+        if (given.length > 0) {
+          logEvent("Sync", "a player plays these again, its marks cleared", {
+            room: roomId.substring(0, 8), who: client.username ?? client.userId, caps: given.join(","),
+          });
+          reseatByCaps(room, roomId, client);
+        }
         if (!withdrawn) return;
         const on = client.variantKey ? room.state.variants.get(client.variantKey) : undefined;
         if (on) sortByCaps(room, roomId, on);
@@ -2756,6 +2910,22 @@ export function attachWebSocketServer(server: Server): void {
        */
       if (type === "loading") {
         client.loading = msg.value === true;
+        tellLoading(room);
+        return;
+      }
+
+      // Where its segments come from and how far it has them: see RoomClient.hand.
+      if (type === "hand") {
+        const colo = typeof msg.colo === "string" && /^[A-Z]{3}$/.test(msg.colo) ? msg.colo : null;
+        const session = typeof msg.session === "string" && /^[\w-]{1,64}$/.test(msg.session) ? msg.session : null;
+        const sn = typeof msg.sn === "number" && Number.isInteger(msg.sn) && msg.sn >= 0 ? msg.sn : null;
+        if (colo !== (client.hand?.colo ?? null)) {
+          logEvent("Sync", "segments come through a Cloudflare location", {
+            user: client.userId, colo: colo ?? "none",
+            beside: [...room.clients].filter((o) => o !== client && colo && o.hand?.colo === colo).map((o) => o.userId).join(",") || undefined,
+          });
+        }
+        client.hand = { colo, session, sn, at: Date.now() };
         tellLoading(room);
         return;
       }
@@ -3263,10 +3433,10 @@ export function attachWebSocketServer(server: Server): void {
           const plainKey = variantKeyOf(audioStreamId, burned, quality);
           const ownNow = !itemChanged && client.variantKey?.startsWith(plainKey) ? ownStreamOf(client.variantKey) : null;
           const stillOwn = ownNow !== null && client.variantKey === plainKey + ownNow &&
-            !sessionNeeds(sid).includes(ownNow === SDR_COPY ? "hdr" : ownNow === HEVC_OWN ? "av1" : "tenBit");
+            !sessionNeeds(sid).includes(ownNow === SDR_COPY ? "hdr" : ownNow === HEVC_OWN ? "av1" : ownNow === SOUND_OWN ? "surround" : "tenBit");
           const hostKey = stillOwn
             ? plainKey + ownNow
-            : sessionWithheld(sid).length > 0 && sessionNeeds(sid).length === 0
+            : sessionWithheld(sid).length > 0 && nothingSpecial(sessionNeeds(sid))
             ? plainKey + H264_TWIN
             : plainKey;
           let hostVariant = room.state.variants.get(hostKey);

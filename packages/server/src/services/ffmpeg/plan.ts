@@ -176,11 +176,22 @@ export interface PlayerCaps {
   hi10: boolean;
   /** VP9 is decoded, in 8 and 10 bits: copied in fMP4, as AV1 is. */
   vp9: boolean;
+  /**
+   * AAC with more than two channels, 5.1 as a surround track is converted
+   * (convertedAudio), is decoded. The AYN Thor's Android WebView (Chrome 109)
+   * decoded nothing of it: no sound on three streams of For All Mankind on 14
+   * December, where Opus 5.1 and 7.1 played. Android players say no (the
+   * client's lib/codecs), and are given Opus with every channel, or stereo
+   * AAC, in a stream of their own (seatOf) — the room keeps its AAC 5.1.
+   * A player that says nothing of it decodes it, as before.
+   */
+  surround: boolean;
 }
 export type PlayerCap = keyof PlayerCaps;
-export const PLAYER_CAPS: readonly PlayerCap[] = ["hevc", "av1", "opus", "flac", "ac3", "eac3", "hdr", "tenBit", "uhd", "hi10", "vp9"];
-export const NO_CAPS: PlayerCaps = { hevc: false, av1: false, opus: false, flac: false, ac3: false, eac3: false, hdr: false, tenBit: false, uhd: false, hi10: false, vp9: false };
-export const ALL_CAPS: PlayerCaps = { hevc: true, av1: true, opus: true, flac: true, ac3: true, eac3: true, hdr: true, tenBit: true, uhd: true, hi10: true, vp9: true };
+export const PLAYER_CAPS: readonly PlayerCap[] = ["hevc", "av1", "opus", "flac", "ac3", "eac3", "hdr", "tenBit", "uhd", "hi10", "vp9", "surround"];
+/** What any player decodes: H.264 and AAC — 5.1 too, as before PlayerCaps.surround. */
+export const NO_CAPS: PlayerCaps = { hevc: false, av1: false, opus: false, flac: false, ac3: false, eac3: false, hdr: false, tenBit: false, uhd: false, hi10: false, vp9: false, surround: true };
+export const ALL_CAPS: PlayerCaps = { hevc: true, av1: true, opus: true, flac: true, ac3: true, eac3: true, hdr: true, tenBit: true, uhd: true, hi10: true, vp9: true, surround: true };
 
 /** Above 1080p — 2K DCI wide (2048) or 16:10 tall (1200) — as PlayerCaps.uhd has it. */
 export function aboveHd(width: number | null | undefined, height: number | null | undefined): boolean {
@@ -212,7 +223,11 @@ export function audioCapOf(codec: string | null | undefined): PlayerCap | null {
 export function copiedAudio(audio: SourceStream | null, caps: Partial<PlayerCaps>): { copy: boolean; why: string | null } {
   if (!audio) return { copy: false, why: null };
   const codec = (audio.codec ?? "").toLowerCase();
-  if (codec === "aac") return { copy: true, why: null };
+  if (codec === "aac") {
+    return (audio.channels ?? 2) > 2 && caps.surround === false
+      ? { copy: false, why: `${audioName(codec, audio.channels)}: not decoded by this player` }
+      : { copy: true, why: null };
+  }
   const name = codecName(codec) ?? "This sound";
   const cap = AUDIO_CAPS[codec];
   if (!cap) {
@@ -285,6 +300,8 @@ export function planCopy(
     audioStreamId: number | null; hevcOk: boolean; av1Ok?: boolean; opusOk?: boolean; flacOk?: boolean;
     ac3Ok?: boolean; eac3Ok?: boolean; hdrOk?: boolean; sdrPeakNits?: number | null; audioChannels?: number;
     tenBitOk?: boolean; uhdOk?: boolean; openGop?: boolean; hi10Ok?: boolean; vp9Ok?: boolean;
+    /** False: the player doesn't decode AAC above stereo (PlayerCaps.surround). */
+    surroundOk?: boolean;
   },
 ): CopyPlan {
   const no = (why: string): CopyPlan => ({ ok: false, why });
@@ -335,11 +352,11 @@ export function planCopy(
   if (audio === false) return no(`no audio track ${req.audioStreamId}`);
   // Opus, FLAC, AC3 and EAC3 as they are, in fMP4, for a player that decodes them.
   const copied = copiedAudio(audio, {
-    opus: !!req.opusOk, flac: !!req.flacOk, ac3: !!req.ac3Ok, eac3: !!req.eac3Ok,
+    opus: !!req.opusOk, flac: !!req.flacOk, ac3: !!req.ac3Ok, eac3: !!req.eac3Ok, surround: req.surroundOk !== false,
   });
   const audioCopy = copied.copy;
   const audioOut = audio && !audioCopy ? convertedAudio(audio, req.audioChannels, {
-    opus: !!req.opusOk, flac: !!req.flacOk,
+    opus: !!req.opusOk, flac: !!req.flacOk, surround: req.surroundOk !== false,
   }) : null;
   const audioFmp4 = audioCopy ? audioCapOf(audio?.codec) !== null : !!audioOut && audioOut.codec !== "aac";
   return {
@@ -373,6 +390,7 @@ export function copyNeeds(plan: Extract<CopyPlan, { ok: true }>): PlayerCap[] {
   const audio = audioCapOf(plan.audio?.codec);
   if (plan.audioCopy && audio) needs.push(audio);
   if (plan.audioOut && plan.audioOut.codec !== "aac") needs.push(plan.audioOut.codec);
+  if (surroundAac(plan)) needs.push("surround");
   if (hdrPicture(plan.hdr) && plan.sdrPeakNits === null) needs.push("hdr");
   if (plan.tenBit) needs.push("tenBit");
   if (aboveHd(plan.width, plan.height)) needs.push("uhd");
@@ -399,12 +417,23 @@ function pickAudio(src: SourceVersion, audioStreamId: number | null): (SourceStr
   return audio ?? null;
 }
 
+/**
+ * Whether a stream's sound is AAC above stereo, copied or converted: what a
+ * player without PlayerCaps.surround can't decode.
+ */
+export function surroundAac(plan: { audio: SourceStream | null; audioCopy: boolean; audioOut: AudioOut | null }): boolean {
+  if (plan.audioCopy) return (plan.audio?.codec ?? "").toLowerCase() === "aac" && (plan.audio?.channels ?? 2) > 2;
+  return plan.audioOut?.codec === "aac" && plan.audioOut.channels > 2;
+}
+
 /** Bitrate of the AAC a converted track becomes, kbps: stereo, */
 export const AUDIO_KBPS = 256;
 /** and 5.1 (FFMPEG_AUDIO_CHANNELS, 6 unless 2), as Plex makes 5.1 AAC. */
 export const AUDIO_KBPS_SURROUND = 448;
 /** Opus 7.1 (and 6.1): 64 kbps a channel. */
 export const AUDIO_KBPS_OPUS_71 = 512;
+/** Opus 5.1, for a player without AAC 5.1 (PlayerCaps.surround): 64 kbps a channel. */
+export const AUDIO_KBPS_OPUS_51 = 384;
 /** FLAC made of PCM is about this much of its size. */
 const FLAC_OF_PCM = 0.6;
 
@@ -425,7 +454,9 @@ export interface AudioOut {
  *    FLAC_COPY_MAX_KBPS: stereo, as the library's is;
  *  - more than 5.1 — TrueHD and DTS-HD MA 7.1, and EAC3 7.1 for a player
  *    without EAC3 — becomes Opus with all of it, rather than folded into 5.1:
- *    no browser plays TrueHD or DTS, and AAC above 5.1 not every one.
+ *    no browser plays TrueHD or DTS, and AAC above 5.1 not every one;
+ *  - 5.1, for a player that doesn't decode AAC above stereo (Android's,
+ *    PlayerCaps.surround), becomes Opus 5.1, or stereo AAC without Opus.
  */
 export function convertedAudio(audio: SourceStream, channels: number | undefined, caps: Partial<PlayerCaps> = {}): AudioOut {
   const codec = (audio.codec ?? "").toLowerCase();
@@ -436,6 +467,13 @@ export function convertedAudio(audio: SourceStream, channels: number | undefined
     if (kbps <= FLAC_COPY_MAX_KBPS) return { codec: "flac", channels: has, kbps };
   }
   if (caps.opus && channels === 6 && has > 6) return { codec: "opus", channels: Math.min(has, 8), kbps: AUDIO_KBPS_OPUS_71 };
+  // A player that can't decode AAC above stereo: Opus 5.1 if it decodes
+  // Opus, else stereo (PlayerCaps.surround).
+  if (channels === 6 && has > 2 && caps.surround === false) {
+    return caps.opus && has >= 6
+      ? { codec: "opus", channels: 6, kbps: AUDIO_KBPS_OPUS_51 }
+      : { codec: "aac", channels: 2, kbps: AUDIO_KBPS };
+  }
   return channels === 6 && has > 2
     ? { codec: "aac", channels: 6, kbps: AUDIO_KBPS_SURROUND }
     : { codec: "aac", channels: 2, kbps: AUDIO_KBPS };
@@ -865,6 +903,8 @@ export interface EncodeRequest {
   /** The player decodes Opus: a track above 5.1 keeps all its channels as
    *  Opus 7.1, in fMP4, rather than folding to AAC 5.1 (convertedAudio). */
   opusOk?: boolean;
+  /** False: the player doesn't decode AAC above stereo (PlayerCaps.surround). */
+  surroundOk?: boolean;
   /** FFMPEG_PRESET (PRESETS): the encoder's own default unless said. */
   preset?: string | null;
   /** VAAPI's low-power encoder, which is all newer Intel GPUs have. */
@@ -1082,18 +1122,19 @@ export function planEncode(src: SourceVersion, req: EncodeRequest): EncodePlan {
   });
   // The peak as far above the target as it was asked to be.
   const peakKbps = kbps === req.kbps ? req.peakKbps : Math.max(kbps + 1, Math.round(kbps * req.peakKbps / Math.max(req.kbps, 1)));
-  const audioCopy = (audio?.codec ?? "").toLowerCase() === "aac";
+  // AAC as it is, unless it is above stereo for a player that can't decode that.
+  const audioCopy = (audio?.codec ?? "").toLowerCase() === "aac" && !((audio?.channels ?? 2) > 2 && req.surroundOk === false);
   // A re-encode's sound is AAC, or Opus 7.1 from a track above 5.1 for a
   // player that decodes Opus: TrueHD 7.1 had become AAC 5.1 (23 Oct, Project
   // Hail Mary). Why it isn't the file's own: what no player takes (TrueHD,
   // DTS), or else that a re-encode carries only these two.
-  const audioOut = audio && !audioCopy ? convertedAudio(audio, req.audioChannels, { opus: !!req.opusOk }) : null;
+  const audioOut = audio && !audioCopy ? convertedAudio(audio, req.audioChannels, { opus: !!req.opusOk, surround: req.surroundOk !== false }) : null;
   return {
     ok: true,
     video: video as SourceStream & { index: number },
     audio,
     audioCopy,
-    audioWhy: audio && !audioCopy ? copiedAudio(audio, ALL_CAPS).why ?? "Re-encodes carry AAC or Opus only" : null,
+    audioWhy: audio && !audioCopy ? copiedAudio(audio, { ...ALL_CAPS, surround: req.surroundOk !== false }).why ?? "Re-encodes carry AAC or Opus only" : null,
     audioOut,
     codec,
     tenBit,

@@ -69,6 +69,7 @@ export function Settings({ onError }: { onError: (e: unknown) => void }) {
       </section>
 
       <HistoryFile onError={onError} />
+      <CodecMarks onError={onError} />
 
       <section className="card">
         <div className="panel-head">
@@ -121,6 +122,61 @@ export function Settings({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
+
+/**
+ * Each device's record of what it couldn't play — a codec that failed to
+ * decode, a picture it dropped frames on or that stuck — which keeps it on a
+ * lighter stream of its own, re-encoded for it, until the record lapses (two
+ * weeks at first). Cleared here for every device at once.
+ */
+function CodecMarks({ onError }: { onError: (e: unknown) => void }) {
+  const [resetAt, setResetAt] = useState<number | null | undefined>(undefined);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => { api.codecMarks().then((r) => setResetAt(r.resetAt)).catch(onError); }, [onError]);
+  if (resetAt === undefined) return null;
+  return (
+    <section className="card">
+      <h3>Playback checks on devices</h3>
+      <p className="note">
+        When a device fails to decode a stream, drops frames on it or its picture sticks, it remembers that and is given a
+        lighter stream of its own, transcoded for it (shown on Activity as, for example, "10-bit video: frames dropped by the
+        client"). A device tries again by itself after two weeks, longer if it fails again soon after, and each viewer can
+        reset their own device under Settings in the Activity.
+      </p>
+      <dl className="grid">
+        <dt>Last reset for every device</dt><dd>{resetAt ? dateTime(resetAt) : "Never"}</dd>
+      </dl>
+      {!confirm ? (
+        <p className="history-actions">
+          <button className="ghost" type="button" onClick={() => { setDone(null); setConfirm(true); }}>Reset for every device</button>
+          <span className="muted small">Every device tries everything again: those in a watch party now at once, the rest when they next join.</span>
+        </p>
+      ) : (
+        <div className="confirm" role="alert">
+          <p>
+            Every device goes back to the streams everyone else gets. One that still can't play them is marked again after a
+            few seconds of it, and is moved back to a re-encode of its own.
+          </p>
+          <div className="confirm-actions">
+            <button className="danger" disabled={busy} onClick={() => {
+              setBusy(true);
+              api.resetCodecMarks().then((r) => {
+                setResetAt(r.resetAt);
+                setConfirm(false);
+                setDone(r.told === 0 ? "Reset. Nobody is watching now: each device hears of it when it next joins."
+                  : `Reset. The ${r.told === 1 ? "player" : `${r.told} players`} watching now ${r.told === 1 ? "was" : "were"} told at once.`);
+              }).catch(onError).finally(() => setBusy(false));
+            }}>{busy ? "Resetting…" : "Reset for every device"}</button>
+            <button className="ghost" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {done && <p className="note" role="status">{done}</p>}
+    </section>
+  );
+}
 
 const MAX_DAYS = 3650;
 

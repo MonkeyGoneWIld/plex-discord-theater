@@ -37,11 +37,13 @@ export async function readSubtitlesAhead(
     const version = versionOf(meta, opts.mediaIndex);
     const own = titleTrackPrefs(meta);
     const audioTracks = version.audioTracks ?? [];
-    const audio = matchAudioTrack(audioTracks, opts.audio ?? own.audio ?? startingAudioPref())
+    // A track picked for this show first, as the player starts its next
+    // episode on it (Player's restore of a viewer's own tracks).
+    const audio = matchAudioTrack(audioTracks, own.audio ?? opts.audio ?? startingAudioPref())
       ?? plexAudioChoice(audioTracks);
     const track = startingSubtitle(
       version.subtitleTracks ?? [],
-      opts.pref ?? own.subtitle ?? startingSubtitlePref(),
+      own.subtitle ?? opts.pref ?? startingSubtitlePref(),
       audio,
     );
     // Nothing to read ahead for a viewer who'd start with subtitles off, or on

@@ -345,13 +345,13 @@ function GraphsBody({ g }: { g: GraphData }) {
   const rowLabel = by === "hour" ? "Hour" : by === "day" ? "Day" : by === "week" ? "Week of" : "Month";
   const table = (series: Series[], fmt: (n: number) => string, r: Array<Record<string, unknown>> = chartRows, label = rowLabel) =>
     <SeriesTable rows={r} label={label} labelKey="label" series={series} fmt={fmt} />;
-  // How far sessions got through their titles, as Tracearr counts them.
+  // How far sessions got through what was left of their titles when they started (the server's engagementOf).
   const e = g.engagement;
   const engagementRows = e ? [
-    { name: "Watched", sub: "90% or more", n: e.watched },
-    { name: "Engaged", sub: "Half to 90%", n: e.engaged },
-    { name: "Sampled", sub: "A fifth to half", n: e.sampled },
-    { name: "Abandoned", sub: "Under a fifth, or under a minute", n: e.abandoned },
+    { name: "Watched", sub: "90% or more of what was left", n: e.watched },
+    { name: "Engaged", sub: "50% to 90% of what was left", n: e.engaged },
+    { name: "Sampled", sub: "20% to 50% of what was left", n: e.sampled },
+    { name: "Abandoned", sub: "Under 20%, or under a minute", n: e.abandoned },
     ...(e.watching ? [{ name: "Still playing", sub: "", n: e.watching }] : []),
     ...(e.unknown ? [{ name: "Length not known", sub: "", n: e.unknown }] : []),
   ] : [];
@@ -387,7 +387,7 @@ function GraphsBody({ g }: { g: GraphData }) {
             <Columns rows={chartRows} x="label" series={one("plays", "Sessions")} fmt={count} tipTitle={tipTitle} />
           </ChartCard>
           {e && (
-            <ChartCard title="How far sessions got" sub="Where each session stopped, of its title's length"
+            <ChartCard title="How far sessions got" sub="What each session played of what was left of its title when it started"
               series={one("n", "Sessions")}
               table={<TopTable rows={engagementRows.map((r) => ({ ...r, name: r.sub ? `${r.name} (${r.sub})` : r.name, share: ended ? r.n / ended : 0 }))}
                 cols={[["Sessions", "n", count], ["Share of ended", "share", share]]} />}>

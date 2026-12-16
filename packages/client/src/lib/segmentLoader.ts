@@ -53,7 +53,7 @@ export interface LoadError {
 
 export interface SegmentLoaderEvents {
   onSegmentStart: (e: { segment: LoaderSegment }) => void;
-  onSegmentLoaded: (e: { segmentUrl: string; bytesLength: number }) => void;
+  onSegmentLoaded: (e: { segmentUrl: string; bytesLength: number; segment: LoaderSegment }) => void;
   onSegmentError: (e: { segment: LoaderSegment; error: LoadError }) => void;
   onSegmentAbort: (e: { segment: LoaderSegment }) => void;
   onChunkDownloaded: (bytesLength: number) => void;
@@ -78,6 +78,13 @@ export interface SegmentLoaderOptions {
   held: Map<string, HeldSegment>;
   /** How much may be kept, bytes. */
   memoryLimitBytes: () => number;
+  /**
+   * Whether this segment may be fetched now; true unless it says. The player
+   * holds off one far enough ahead while another player needs the bot's
+   * upload more, or one another player behind the same Cloudflare location
+   * will have fetched first (Player's mayFetch). Asked again every second.
+   */
+  mayFetch?: (segment: LoaderSegment) => boolean;
   windowS?: number;
   stallMs?: number;
   retries?: number;
@@ -115,7 +122,7 @@ interface Kept extends Timing {
 }
 
 export class SegmentLoader {
-  private readonly opts: Required<Omit<SegmentLoaderOptions, "fetch" | "now">> & Pick<SegmentLoaderOptions, "fetch" | "now">;
+  private readonly opts: Required<Omit<SegmentLoaderOptions, "fetch" | "now" | "mayFetch">> & Pick<SegmentLoaderOptions, "fetch" | "now" | "mayFetch">;
   private readonly downloads = new Map<string, Download>();
   private readonly kept = new Map<string, Kept>();
   /** Failed tries by URL, and when the next may start. */
@@ -370,6 +377,7 @@ export class SegmentLoader {
       const askedFor = this.asked.has(segment.url);
       const failed = this.failures.get(segment.url);
       if (failed && (failed.count >= this.opts.retries || now < failed.retryAt)) continue;
+      if (this.opts.mayFetch && !this.opts.mayFetch(segment)) continue;
       if (this.downloads.size >= this.slotCount) {
         // Every slot taken: the one furthest ahead after this gives way to it.
         const give = this.furthestAheadAfter(segment.startTime);
@@ -459,7 +467,7 @@ export class SegmentLoader {
       this.opts.held.set(url, [startTime, endTime, data.byteLength]);
       this.keptBytes += data.byteLength;
     }
-    this.emit("onSegmentLoaded", { segmentUrl: url, bytesLength: data.byteLength });
+    this.emit("onSegmentLoaded", { segmentUrl: url, bytesLength: data.byteLength, segment: d.segment });
     const waiting = this.asked.get(url);
     this.asked.delete(url);
     const timing = { startedAt: d.startedAt, firstByteAt: d.firstByteAt, endedAt };

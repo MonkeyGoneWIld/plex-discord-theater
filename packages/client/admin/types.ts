@@ -186,7 +186,9 @@ export interface Play {
   durationS?: number | null;
   /** Where it stopped, of the title's length, 0 to 1; null when the length isn't known. */
   progress?: number | null;
-  /** How far it got, as Tracearr says it (the server's engagementOf). */
+  /** What it played of what was left of the title when it started, 0 to 1 (the server's engagementOf). */
+  share?: number | null;
+  /** How far it got, in a word (the server's engagementOf). */
   engagement?: Engagement | null;
 }
 

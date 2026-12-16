@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { HealthPoint, PlayDetail, PlayEvent, ProcessingStep, TrackPoint } from "./types";
 import { clock, quality, seconds, shortTime, timeOfDay } from "./format";
 import { decisionOf, reasonText } from "./parts";
@@ -625,8 +626,6 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   const { tipLeft, tipTop } = hover ? (() => {
     const winW = document.documentElement.clientWidth;
     const winH = window.innerHeight;
-    const lanesLeft = hover.vx - (labelW + gapW + hover.x);
-    const lanesTop = hover.vy - hover.y;
     const minX = hover.edge + 8;
     const fitsRight = hover.vx + 14 + TIP_W <= winW - 8;
     const fitsLeft = hover.vx - 14 - TIP_W >= minX;
@@ -640,7 +639,7 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
     tipSide.current = { h, v };
     const sx = Math.max(minX, Math.min(h === "right" ? hover.vx + 14 : hover.vx - 14 - TIP_W, winW - 8 - TIP_W));
     const sy = Math.max(hover.clear + 8, Math.min(v === "below" ? hover.vy + 14 : hover.vy - 14 - tipH, winH - 8 - tipH));
-    return { tipLeft: sx - lanesLeft, tipTop: sy - lanesTop };
+    return { tipLeft: sx, tipTop: sy };
   })() : { tipLeft: 0, tipTop: 0 };
 
   // ── The key under the chart: only what it shows ──
@@ -719,10 +718,13 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
         {healthRows}
         {healthKey}
         {hover && <span className="tl-hover-line" style={{ left: labelW + gapW + hover.x }} />}
-        {hover && !narrow && (
-          <div className="tl-tip" ref={tipRef} style={{ left: tipLeft, top: tipTop, width: TIP_W }}>
+        {/* Over the whole page, where the window has room for it: the Activity page's session card clips what
+            spills past its edges (.session overflow: hidden), and History's has nothing round it to. */}
+        {hover && !narrow && createPortal(
+          <div className="tl-tip floating" ref={tipRef} style={{ left: tipLeft, top: tipTop, width: TIP_W }}>
             {readout(hover.t)}
-          </div>
+          </div>,
+          document.body,
         )}
       </div>
       <div className="tl-row tl-axis">

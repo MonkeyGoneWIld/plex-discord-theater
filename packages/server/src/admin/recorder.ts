@@ -271,9 +271,11 @@ export interface PlaySummary {
   cacheBytes: number;
   p2pBytes: number;
   stalls: number;
-  /** The title's length, how far through it the session got (0 to 1), and that in a word: see engagementOf. */
+  /** The title's length, how far through it the session got (0 to 1), what it played of what was left when it
+   *  started (0 to 1), and that in a word: see engagementOf. */
   durationS: number | null;
   progress: number | null;
+  share: number | null;
   engagement: Engagement | null;
 }
 
@@ -2053,11 +2055,11 @@ export class Recorder {
 
     // How far each session got through its title (engagementOf), counted.
     const engagement = { watched: 0, engaged: 0, sampled: 0, abandoned: 0, watching: 0, unknown: 0 };
-    for (const r of rows(`SELECT ended_at, end_cause, last_pos_s, played_s, duration_s FROM plays
+    for (const r of rows(`SELECT ended_at, end_cause, start_pos_s, last_pos_s, played_s, duration_s FROM plays
         WHERE started_at >= @from AND started_at < @to`)) {
       const e = engagementOf({
         endedAt: (r.ended_at as number | null) ?? null, endCause: (r.end_cause as string | null) ?? null,
-        lastPosS: (r.last_pos_s as number | null) ?? null, playedS: Number(r.played_s), durationS: (r.duration_s as number | null) ?? null,
+        startPosS: (r.start_pos_s as number | null) ?? null, lastPosS: (r.last_pos_s as number | null) ?? null, playedS: Number(r.played_s), durationS: (r.duration_s as number | null) ?? null,
       }).engagement;
       engagement[e ?? "unknown"] += 1;
     }
@@ -2527,6 +2529,7 @@ function playOf(r: Record<string, unknown>) {
     ...engagementOf({
       endedAt: (r.ended_at as number | null) ?? null,
       endCause: (r.end_cause as string | null) ?? null,
+      startPosS: (r.start_pos_s as number | null) ?? null,
       lastPosS: (r.last_pos_s as number | null) ?? null,
       playedS: Number(r.played_s),
       durationS: (r.duration_s as number | null) ?? null,
@@ -2535,42 +2538,54 @@ function playOf(r: Record<string, unknown>) {
 }
 
 /**
- * How much of its title a session got through, as Tracearr has it: where it
- * stopped, of the title's length. "watched" at 90% or past the end (or
- * finished), "engaged" from half, "sampled" from a fifth, "abandoned" below
- * that or under a minute played; "watching" while it runs; null when the
- * title's length isn't known.
+ * How much of its title a session got through. Where it stopped, of the
+ * title's length, is its progress; its word goes by what it played of what
+ * was left of the title when it started (its share): "watched" from 90% of
+ * that, or from half of it ending at 90% of the title or more (or played to
+ * the end); "engaged" from half; "sampled" from a fifth; "abandoned" below
+ * that, or under a minute played. "watching" while it runs; null when the
+ * title's length isn't known (unless it was played to the end).
+ *
+ * It went by progress alone, as Tracearr does: on 15 December two minutes
+ * played from halfway through a film read "Engaged", for what earlier
+ * sessions had watched.
  */
 export type Engagement = "watching" | "watched" | "engaged" | "sampled" | "abandoned";
 export const WATCHED_AT = 0.9;
 export const ENGAGED_AT = 0.5;
 export const SAMPLED_AT = 0.2;
+/** Under this much played, a session is abandoned wherever it got to. */
+export const LEAST_PLAYED_S = 60;
 
+/** A play row p's share of what was left when it started, in SQL — see engagementOf. */
+const SHARE_SQL = "(p.played_s * 1.0 / MAX(1, p.duration_s - MAX(0, COALESCE(p.start_pos_s, 0))))";
 /** engagementOf in SQL, over a play row p: for filtering the history by it. */
 const ENGAGEMENT_SQL = `CASE
   WHEN p.ended_at IS NULL THEN 'watching'
-  WHEN p.end_cause = 'finished' THEN 'watched'
-  WHEN p.duration_s IS NULL OR p.duration_s <= 0 OR p.last_pos_s IS NULL THEN NULL
-  WHEN p.last_pos_s * 1.0 / p.duration_s >= ${WATCHED_AT} THEN 'watched'
-  WHEN p.played_s < 60 THEN 'abandoned'
-  WHEN p.last_pos_s * 1.0 / p.duration_s >= ${ENGAGED_AT} THEN 'engaged'
-  WHEN p.last_pos_s * 1.0 / p.duration_s >= ${SAMPLED_AT} THEN 'sampled'
+  WHEN p.duration_s IS NULL OR p.duration_s <= 0 THEN CASE WHEN p.end_cause = 'finished' THEN 'watched' ELSE NULL END
+  WHEN p.played_s < ${LEAST_PLAYED_S} THEN 'abandoned'
+  WHEN ${SHARE_SQL} >= ${WATCHED_AT} OR ((p.end_cause = 'finished' OR COALESCE(p.last_pos_s, 0) * 1.0 / p.duration_s >= ${WATCHED_AT})
+    AND ${SHARE_SQL} >= ${ENGAGED_AT}) THEN 'watched'
+  WHEN ${SHARE_SQL} >= ${ENGAGED_AT} THEN 'engaged'
+  WHEN ${SHARE_SQL} >= ${SAMPLED_AT} THEN 'sampled'
   ELSE 'abandoned' END`;
 
-export function engagementOf(p: { endedAt: number | null; endCause: string | null; lastPosS: number | null; playedS: number;
-  durationS: number | null }): { progress: number | null; engagement: Engagement | null } {
-  const progress = p.durationS && p.durationS > 0 && p.lastPosS !== null
-    ? Math.max(0, Math.min(1, p.lastPosS / p.durationS))
-    : null;
-  if (p.endedAt === null) return { progress, engagement: "watching" };
-  if (p.endCause === "finished") return { progress: progress === null ? null : Math.max(progress, WATCHED_AT), engagement: "watched" };
-  if (progress === null) return { progress, engagement: null };
-  const engagement: Engagement = progress >= WATCHED_AT ? "watched"
-    : p.playedS < 60 ? "abandoned"
-      : progress >= ENGAGED_AT ? "engaged"
-        : progress >= SAMPLED_AT ? "sampled"
+export function engagementOf(p: { endedAt: number | null; endCause: string | null; startPosS?: number | null; lastPosS: number | null;
+  playedS: number; durationS: number | null }): { progress: number | null; share: number | null; engagement: Engagement | null } {
+  const known = !!p.durationS && p.durationS > 0;
+  const progress = known && p.lastPosS !== null ? Math.max(0, Math.min(1, p.lastPosS / p.durationS!)) : null;
+  const finished = p.endCause === "finished";
+  const shown = finished && progress !== null ? Math.max(progress, WATCHED_AT) : progress;
+  const share = known ? Math.min(1, Math.max(0, p.playedS) / Math.max(1, p.durationS! - Math.max(0, p.startPosS ?? 0))) : null;
+  if (p.endedAt === null) return { progress, share, engagement: "watching" };
+  if (share === null) return { progress: shown, share, engagement: finished ? "watched" : null };
+  const reachedEnd = finished || (progress ?? 0) >= WATCHED_AT;
+  const engagement: Engagement = p.playedS < LEAST_PLAYED_S ? "abandoned"
+    : share >= WATCHED_AT || (reachedEnd && share >= ENGAGED_AT) ? "watched"
+      : share >= ENGAGED_AT ? "engaged"
+        : share >= SAMPLED_AT ? "sampled"
           : "abandoned";
-  return { progress, engagement };
+  return { progress: shown, share, engagement };
 }
 
 /** Where in the title, over time: [at, position in seconds, 1 if playing]. */

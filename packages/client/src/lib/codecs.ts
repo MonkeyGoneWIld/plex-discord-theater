@@ -15,10 +15,11 @@
  * MSE only, as hevc.ts: without it the player falls back to native HLS, and
  * gets what everyone can play.
  */
-import { canPlayHevcTranscode, isHevcCodec, markHevcUnplayable } from "./hevc";
+import { markActive, markFailed, type MarkWhy } from "./codecMarks";
+import { canPlayHevcTranscode, isHevcCodec } from "./hevc";
 import { logEvent } from "./log";
 
-export type Cap = "hevc" | "av1" | "opus" | "flac" | "ac3" | "eac3" | "tenBit" | "uhd" | "hi10" | "vp9";
+export type Cap = "hevc" | "av1" | "opus" | "flac" | "ac3" | "eac3" | "tenBit" | "uhd" | "hi10" | "vp9" | "surround";
 
 export interface Caps {
   hevc: boolean;
@@ -68,18 +69,24 @@ export interface Caps {
   hi10: boolean;
   /** VP9 in fMP4, 8 and 10 bits (the server's PlayerCaps.vp9). */
   vp9: boolean;
+  /**
+   * AAC above stereo — 5.1, as a surround track is converted — is decoded
+   * (the server's PlayerCaps.surround). Not on Android: the AYN Thor's WebView
+   * (Chrome 109) decoded none of it on three streams on 14 December, where Opus
+   * 5.1 and 7.1 played on four on 11 December. Media Source says yes to AAC
+   * whatever its channels, so it can't be asked. Said no, this player gets the
+   * same picture with Opus 5.1, or stereo, of its own.
+   */
+  surround: boolean;
 }
 
-const failedKey = (cap: Cap) => `pdt:codec-failed:${cap}`;
-
-function failedHere(cap: Cap): boolean {
-  try {
-    return localStorage.getItem(failedKey(cap)) === "1";
-  } catch {
-    // Storage can be unavailable inside the Activity iframe.
-    return false;
-  }
+/** Android's players, whose AAC above stereo is silent on some (Caps.surround). */
+export function surroundAacDoubtful(ua: string): boolean {
+  return /Android/i.test(ua);
 }
+
+/** Marked on this device as one it couldn't play, and not lapsed (codecMarks.ts). */
+const failedHere = (cap: Cap): boolean => markActive(cap);
 
 function mediaSource(): { isTypeSupported(type: string): boolean } | null {
   const w = window as unknown as {
@@ -172,6 +179,7 @@ export function playerCaps(): Caps {
       !(hevc && rougherThan(smoothness.uhdHevc, smoothness.hevc)),
     hi10: !failedHere("hi10") && supports(`video/mp4; codecs="${HI10_CODEC}"`) && hi10Smooth,
     vp9: !failedHere("vp9") && VP9_CODECS.every((c) => supports(`video/mp4; codecs="${c}"`)),
+    surround: !failedHere("surround") && !surroundAacDoubtful(typeof navigator === "undefined" ? "" : navigator.userAgent),
   };
 }
 
@@ -220,17 +228,7 @@ export function capsUsed(video: string | null | undefined, audio: string | null 
 }
 
 /** This device said it decodes these and then didn't, or fell behind decoding
- *  them (Player.tsx pictureCapRef). Believed from now on. */
-export function markUnplayable(caps: readonly Cap[]): void {
-  for (const cap of caps) {
-    if (cap === "hevc") {
-      markHevcUnplayable();
-      continue;
-    }
-    try {
-      localStorage.setItem(failedKey(cap), "1");
-    } catch {
-      // Not remembered past this session; the room is still told.
-    }
-  }
+ *  them (Player.tsx pictureCapRef). Believed until the mark lapses (codecMarks.ts). */
+export function markUnplayable(caps: readonly Cap[], why?: MarkWhy): void {
+  for (const cap of caps) markFailed(cap, why);
 }

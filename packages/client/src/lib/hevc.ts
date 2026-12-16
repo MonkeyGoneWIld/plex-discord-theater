@@ -1,4 +1,4 @@
-const STORAGE_KEY = "pdt:hevc-failed";
+import { markActive, markFailed, type MarkWhy } from "./codecMarks";
 
 /**
  * Whether this player can decode HEVC as the room might send it: 8-bit, which
@@ -16,12 +16,8 @@ const STORAGE_KEY = "pdt:hevc-failed";
  * player wants HEVC in fMP4, which is not what Plex sends.
  */
 export function canPlayHevcTranscode(): boolean {
-  try {
-    if (localStorage.getItem(STORAGE_KEY) === "1") return false;
-  } catch {
-    // Storage can be unavailable inside the Activity iframe; the browser's own
-    // answer below is still worth having.
-  }
+  // Marked here, and not lapsed (codecMarks.ts).
+  if (markActive("hevc")) return false;
   try {
     const w = window as unknown as {
       MediaSource?: { isTypeSupported(type: string): boolean };
@@ -39,13 +35,9 @@ export function canPlayHevcTranscode(): boolean {
   }
 }
 
-/** This device claimed HEVC and then couldn't play it. Believed from now on. */
-export function markHevcUnplayable(): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, "1");
-  } catch {
-    // Not remembered past this session; the room is still told.
-  }
+/** This device claimed HEVC and then couldn't play it. Believed until the mark lapses (codecMarks.ts). */
+export function markHevcUnplayable(why?: MarkWhy): void {
+  markFailed("hevc", why);
 }
 
 /** Whether a codec string from hls.js names HEVC. */

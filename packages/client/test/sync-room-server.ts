@@ -58,6 +58,13 @@
 // holds each of a user's downloads as one through Discord's proxy is: its
 // first byte after latencyMs, the rest from slowMs after that, at kbps.
 // /api/test/streams says when each user first asked for the stream.
+//
+// A user behind a Cloudflare location, as each player is behind Discord's
+// proxy, answered through it with its code in CF-Ray:
+//   POST /api/test/colo?user=u-viewer&colo=DXB
+// and what one there has had whole, every other there has from the location's
+// cache (CF-Cache-Status HIT), out of nothing of the shared upload — as
+// Discord's cache, kept per location, answers the second of two players.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -364,8 +371,11 @@ const previewBif = (() => {
   }
   return bytes;
 })();
-/** Segments served, per user, for the checks to read. */
-const served: Array<{ user: string; seg: string; at: number; heldMs: number; part?: string; bytes?: number; ms?: number; sent?: number; cut?: boolean; askedAt?: number }> = [];
+/** Segments served, per user, for the checks to read. `hit`: from its location's cache (&colo). */
+const served: Array<{ user: string; seg: string; at: number; heldMs: number; part?: string; bytes?: number; ms?: number; sent?: number; cut?: boolean; askedAt?: number; hit?: boolean }> = [];
+/** Each user's Cloudflare location, and what each location has had whole — see /api/test/colo. */
+const coloOf = new Map<string, string>();
+const edgeKept = new Set<string>();
 
 /**
  * Each title's tracks, as Plex has them: two audio, a subtitle the player
@@ -482,6 +492,13 @@ const server = http.createServer(async (req, res) => {
     return json(res, { ok: true });
   }
   if (p === "/api/test/streams") return json(res, streamsAsked);
+  if (p === "/api/test/colo") {
+    const who = url.searchParams.get("user") ?? "u-host";
+    const colo = url.searchParams.get("colo");
+    if (colo) coloOf.set(who, colo);
+    else coloOf.delete(who);
+    return json(res, { ok: true });
+  }
   if (p === "/api/test/upload") {
     uploadKbps = Number(url.searchParams.get("kbps") ?? 0);
     uploadFreeAt = 0;
@@ -500,7 +517,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/test/reset") {
     instance = `sync-room-${++resets}`;
     stallUntil.clear(); paceMs.clear(); nextSlot.clear(); paceTurns.clear(); paceUntilS.clear(); flowKbps.clear(); served.length = 0;
-    latencyMs.clear(); slowMs.clear(); streamsAsked.length = 0;
+    latencyMs.clear(); slowMs.clear(); streamsAsked.length = 0; coloOf.clear(); edgeKept.clear();
     uploadKbps = 0;
     uploadFreeAt = 0;
     previewsOn = url.searchParams.get("previews") === "1";
@@ -719,6 +736,14 @@ const server = http.createServer(async (req, res) => {
       headers["Content-Range"] = `bytes ${from}-${to}/${whole.length}`;
     }
     headers["Content-Length"] = body.length;
+    // Through a Cloudflare location: from its cache if one there has had it whole.
+    const colo = coloOf.get(who);
+    const edgeKey = colo ? `${colo} ${streamDir} ${seg[1] ?? ""}/${name} ${parts ?? ""}:${url.searchParams.get("part") ?? ""} ${range?.[0] ?? ""} ${url.searchParams.get("s") ?? ""}` : "";
+    const hit = !!colo && edgeKept.has(edgeKey);
+    if (colo) {
+      headers["CF-Ray"] = `${Math.floor(Math.random() * 2 ** 48).toString(16).padStart(12, "0")}-${colo}`;
+      headers["CF-Cache-Status"] = hit ? "HIT" : "MISS";
+    }
     res.writeHead(status, headers);
     // At this user's speed per download, if they have one.
     const kbps = flowKbps.get(who);
@@ -746,7 +771,7 @@ const server = http.createServer(async (req, res) => {
       // Its turn on the one connection everybody's downloads share: sent at
       // the start of its slot, the next slot starting where this one ends, so
       // one download alone has the whole of it.
-      if (uploadKbps) {
+      if (uploadKbps && !hit) {
         const start = Math.max(Date.now(), uploadFreeAt);
         uploadFreeAt = start + (piece.length * 8) / uploadKbps;
         if (start > Date.now()) await new Promise((r) => setTimeout(r, start - Date.now()));
@@ -757,6 +782,7 @@ const server = http.createServer(async (req, res) => {
     }
     const cut = res.destroyed;
     res.end();
+    if (colo && !cut) edgeKept.add(edgeKey);
     // A pace set to lift past a place: lifted once a segment from there is out.
     const liftAtS = paceUntilS.get(who);
     const segIndex = /^seg(\d+)\.ts$/.exec(name);
@@ -767,7 +793,7 @@ const server = http.createServer(async (req, res) => {
     served.push({
       user: who, seg: name, at: Date.now(), heldMs: held, sent, cut, askedAt: asked,
       part: parts ? `${url.searchParams.get("part")}/${parts}` : range ? `from ${range[1]}` : undefined,
-      bytes: body.length, ms: Date.now() - sentFrom,
+      bytes: body.length, ms: Date.now() - sentFrom, ...(hit ? { hit } : {}),
     });
     return;
   }

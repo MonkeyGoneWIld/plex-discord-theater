@@ -246,6 +246,34 @@ console.log("\n— AV1, Opus and FLAC copied, in fragmented MP4 —");
     [[false, "DTS: no browser decoder"], [false, "TrueHD: no browser decoder"]]);
   check("FLAC too heavy to send says so, with its bitrate",
     audioWhy(sound({ codec: "flac", channels: 6, bitrate: 4000 })), [false, "FLAC 4,000 kbps: above copy limit"]);
+  // AAC above stereo where a player can't decode it (PlayerCaps.surround): the
+  // AYN Thor's Android WebView heard nothing of AAC 5.1 on 14 December, and
+  // played Opus 5.1 and 7.1 on 11 December.
+  const five = (audio: Record<string, unknown>, ask: Record<string, unknown> = {}) =>
+    planCopy(version({ codec: "hevc" }, audio), { ...all, audioChannels: 6, ...ask });
+  const shape = (p: ReturnType<typeof planCopy>) => p.ok && [p.audioCopy, p.audioOut, p.fmp4, copyNeeds(p)];
+  check("EAC3 5.1 for a player without EAC3 is AAC 5.1 in MPEG-TS, which needs 5.1 AAC of its players",
+    shape(five({ codec: "eac3", channels: 6 }, { eac3Ok: false })),
+    [false, { codec: "aac", channels: 6, kbps: 448 }, false, ["hevc", "surround", "tenBit"]]);
+  check("  for one without 5.1 AAC that decodes Opus, Opus 5.1 in fMP4",
+    shape(five({ codec: "eac3", channels: 6 }, { eac3Ok: false, surroundOk: false })),
+    [false, { codec: "opus", channels: 6, kbps: 384 }, true, ["hevc", "opus", "tenBit"]]);
+  check("  and stereo AAC for one without Opus either",
+    shape(five({ codec: "eac3", channels: 6 }, { eac3Ok: false, opusOk: false, surroundOk: false })),
+    [false, { codec: "aac", channels: 2, kbps: 256 }, false, ["hevc", "tenBit"]]);
+  check("AAC 5.1 is copied as it is for a player that decodes it, and needs it",
+    shape(five({ codec: "aac", channels: 6 })), [true, null, false, ["hevc", "surround", "tenBit"]]);
+  check("  made Opus 5.1 for one that doesn't, saying why",
+    [shape(five({ codec: "aac", channels: 6 }, { surroundOk: false })), audioWhy(five({ codec: "aac", channels: 6 }, { surroundOk: false }))],
+    [[false, { codec: "opus", channels: 6, kbps: 384 }, true, ["hevc", "opus", "tenBit"]], [false, "AAC 5.1: not decoded by this player"]]);
+  check("stereo AAC is copied for every player",
+    shape(five({ codec: "aac", channels: 2 }, { surroundOk: false })), [true, null, false, ["hevc", "tenBit"]]);
+  check("7.1 is Opus 7.1 either way",
+    [shape(five({ codec: "truehd", channels: 8 })), shape(five({ codec: "truehd", channels: 8 }, { surroundOk: false }))].map((x) => x && x[1]),
+    [{ codec: "opus", channels: 8, kbps: 512 }, { codec: "opus", channels: 8, kbps: 512 }]);
+  check("a player that says nothing of it decodes 5.1 AAC, as before",
+    shape(five({ codec: "ac3", channels: 6 }, { ac3Ok: false, surroundOk: undefined })),
+    [false, { codec: "aac", channels: 6, kbps: 448 }, false, ["hevc", "surround", "tenBit"]]);
   const hevcFlac = flac({ channels: 2, bitrate: 1000 });
   const args = hevcFlac.ok ? copyArgs(hevcFlac, ["-i", "f.mkv"], 0, 60, 4).join(" ") : "";
   check("an fMP4 copy is cut by the HLS muxer, on the copy's clock, HEVC tagged as Chrome takes it",
@@ -344,6 +372,17 @@ console.log("\n— AV1 re-encodes —");
   const eac3 = plan(version({}), { av1Ok: false, opusOk: true, audioChannels: 6 });
   check("EAC3 5.1 is AAC 5.1 either way, saying why", eac3.ok && [eac3.audioOut?.codec, eac3.fmp4, eac3.audioWhy],
     ["aac", false, "Re-encodes carry AAC or Opus only"]);
+  const thorEac3 = plan(version({}), { av1Ok: false, opusOk: true, audioChannels: 6, surroundOk: false });
+  check("but Opus 5.1 for a player without 5.1 AAC", thorEac3.ok && [thorEac3.audioOut, thorEac3.fmp4],
+    [{ codec: "opus", channels: 6, kbps: 384 }, true]);
+  const aacFive = (more: Partial<Parameters<typeof planEncode>[1]>) => plan({ ...version({}), streams: [version({}).streams[0],
+    { id: 12, streamType: 2, index: 1, codec: "aac", channels: 6, default: true }] } as ReturnType<typeof version>,
+  { av1Ok: false, audioChannels: 6, opusOk: true, ...more });
+  const keep = aacFive({});
+  const made = aacFive({ surroundOk: false });
+  check("AAC 5.1 is kept as it is in a re-encode, and made Opus 5.1 for a player without it, saying why",
+    [keep.ok && [keep.audioCopy, keep.audioOut], made.ok && [made.audioCopy, made.audioOut, made.audioWhy]],
+    [[true, null], [false, { codec: "opus", channels: 6, kbps: 384 }, "AAC 5.1: not decoded by this player"]]);
 }
 
 console.log("\n— a measured playlist of fragmented MP4 —");

@@ -8,7 +8,7 @@ import type { PlayEvent } from "./types";
 /** What a player can decode (ffmpeg/plan.ts, PLAYER_CAPS), by name. */
 export const CAP_LABELS: Record<string, string> = {
   hevc: "HEVC", av1: "AV1", vp9: "VP9", opus: "Opus", flac: "FLAC", ac3: "AC3", eac3: "E-AC3",
-  hdr: "HDR", tenBit: "10-bit", uhd: "4K", hi10: "10-bit H.264",
+  hdr: "HDR", tenBit: "10-bit", uhd: "4K", hi10: "10-bit H.264", surround: "AAC 5.1",
 };
 
 /** A player's formats beyond H.264 and AAC, in words. */

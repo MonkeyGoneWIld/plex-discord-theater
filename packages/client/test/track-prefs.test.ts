@@ -6,7 +6,7 @@
  * file happens to hold. These are the cases where "same language" is not enough
  * to identify the right track.
  */
-import { describeWatched, isPartialSubtitle, matchAudioTrack, matchSubtitleTrack, matchVersion, mergeTrackPrefs, plexAudioChoice, plexSubtitleChoice, rememberTitleVersion, titleTrackPrefs, titleVersionPref, tracksForNewItem, type AudioPref, type SubtitlePref } from "../src/lib/trackPrefs";
+import { describeWatched, isPartialSubtitle, matchAudioTrack, matchSubtitleTrack, matchVersion, mergeTrackPrefs, plexAudioChoice, plexSubtitleChoice, rememberTitleTracks, rememberTitleVersion, setSubtitlesOnlyForForeignAudio, titleTrackPrefs, titleVersionPref, tracksForNewItem, type AudioPref, type SubtitlePref } from "../src/lib/trackPrefs";
 import { hlsMasterUrl, isUhdVersion, type PlexVersion, type StreamTrack } from "../src/lib/api";
 
 let pass = 0;
@@ -476,6 +476,53 @@ console.log("\n— the version picked for a film or a show —");
   check("the audio and subtitle kept for the show stay", titleTrackPrefs(e1), { audio: null, subtitle: null });
   check("Plex's first file is asked for by number (often the 4K one)", hlsMasterUrl("20218", "s", { mediaIndex: 0 }).includes("mediaIndex=0"), true);
   check("no pick, no number: the server's default", hlsMasterUrl("20218", "s", {}).includes("mediaIndex"), false);
+}
+
+console.log("\n— a subtitle picked for a show carries to its next episode, foreign-audio rule or not —");
+{
+  // For All Mankind, season 4, as Plex lists them (15 December): every
+  // episode names its forced English another way, and some carry it as ASS.
+  const english = { languageCode: "eng", language: "English", external: true };
+  const audio = (id: number) => track({ id, title: "English (EAC3 5.1)", languageCode: "eng", language: "English", codec: "eac3", channels: 6 });
+  const e4 = { audioTracks: [audio(203210)], subtitleTracks: [
+    track({ id: 203211, title: "English [Forced] (SRT)", codec: "srt", ...english }),
+    track({ id: 203212, title: "English [SDH] (SRT)", codec: "srt", ...english }),
+    track({ id: 204236, title: "English (SRT External)", codec: "srt", ...english, sidecar: true }),
+  ] };
+  const e5 = { audioTracks: [audio(203254)], subtitleTracks: [
+    track({ id: 203255, title: "English Forced (SRT)", codec: "srt", ...english }),
+    track({ id: 203256, title: "English (SRT)", codec: "srt", ...english }),
+    track({ id: 204237, title: "English (SRT External)", codec: "srt", ...english, sidecar: true }),
+  ] };
+  const e6 = { audioTracks: [audio(203258)], subtitleTracks: [
+    track({ id: 203259, title: "English [Forced] (ASS)", codec: "ass", ...english }),
+    track({ id: 204239, title: "English (SRT External)", codec: "srt", ...english, sidecar: true }),
+  ] };
+  const e2 = { audioTracks: [audio(203161)], subtitleTracks: [
+    track({ id: 203162, title: "Forced (English ASS)", codec: "ass", ...english }),
+    track({ id: 203163, title: "English (ASS)", codec: "ass", ...english }),
+  ] };
+  setSubtitlesOnlyForForeignAudio(true);
+  const host = { audioStreamId: 0, subtitleStreamId: 0 };
+  const ep = (ratingKey: string) => ({ ratingKey, type: "episode", grandparentRatingKey: "34985" });
+  // Watched on S4E4, as the last episode's tracks alone said it: a general
+  // choice, which the rule turns off for English audio — as it did.
+  const watched = describeWatched(e4, { audioStreamId: 203210, subtitleStreamId: 203211 });
+  check("what S4E4 was on, alone: turned off on S4E5 for English audio (the old way)",
+    tracksForNewItem(e5, watched, host).subtitleStreamId, 0);
+  // Picked in the player on S4E4: kept for the show.
+  rememberTitleTracks(ep("34989"), { subtitle: e4.subtitleTracks[0] });
+  const own = titleTrackPrefs(ep("34990"));
+  check("  picked for the show: S4E5 starts on its forced English", tracksForNewItem(e5, { audio: null, subtitle: own.subtitle }, host).subtitleStreamId, 203255);
+  check("  S4E6 on its forced English, in ASS", tracksForNewItem(e6, { audio: null, subtitle: own.subtitle }, host).subtitleStreamId, 203259);
+  check("  S4E2's \"Forced (English ASS)\" too", tracksForNewItem(e2, { audio: null, subtitle: own.subtitle }, host).subtitleStreamId, 203162);
+  rememberTitleTracks(ep("34990"), { subtitle: e5.subtitleTracks[1] });
+  check("  full English picked after: the next is on full English, not off",
+    tracksForNewItem(e2, { audio: null, subtitle: titleTrackPrefs(ep("34991")).subtitle }, host).subtitleStreamId, 203163);
+  rememberTitleTracks(ep("34990"), { subtitle: null });
+  check("  None picked: off", tracksForNewItem(e5, { audio: null, subtitle: titleTrackPrefs(ep("34991")).subtitle }, host).subtitleStreamId, 0);
+  check("  not another show's", titleTrackPrefs({ ratingKey: "1", type: "episode", grandparentRatingKey: "2" }).subtitle, null);
+  setSubtitlesOnlyForForeignAudio(false);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

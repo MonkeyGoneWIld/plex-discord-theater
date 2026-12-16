@@ -56,7 +56,7 @@ import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldS
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle, waitingForHostTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
-import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf } from "../lib/segmentParts";
+import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
 import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
 import { keepStats, stopKeepingSegments } from "../lib/segmentKeep";
@@ -248,13 +248,37 @@ const HOST_CATCH_UP_MAX_MS = 60_000;
  * In hand, under which a player is short of picture — joining, back from a
  * pop-out, its picture stopped — and tells the room, for the others to ease
  * off the bot meanwhile (easingOffRef); and from which it is not any more.
+ *
+ * It used to stop saying so after a minute, for a connection that never got
+ * ahead of the film; on 12 December that let a viewer behind a VPN near the
+ * bot fill 150 s at 30 to 56 Mbps while the host, on the same Wi-Fi, sat at 0
+ * to 35 s on 10 to 28 — the host said it was short at 19:19:51, stopped
+ * saying so a minute later with 4.9 s in hand, and the others went back to
+ * full speed. Now it says so as long as it is: the others keep what they
+ * have — they only stop growing it past CAP_WHILE_OTHERS_SHORT_S.
  */
 const SHORT_OF_PICTURE_S = 15;
 const PICTURE_ENOUGH_S = 25;
-/** The longest a player says it is short at a stretch: one whose connection
- *  never gets ahead of the film doesn't hold the others' downloads back for
- *  ever. Once it has had picture enough, it may say so again. */
-const SHORT_FOR_AT_MOST_MS = 60_000;
+/**
+ * The same for the host, sooner: the host's stops are everybody's — the room
+ * waits for its picture — so it tells the others at 20 s, and they give way
+ * to it from less (EASE_OFF_FOR_HOST_FROM_S, CAP_WHILE_HOST_SHORT_S). Not so
+ * much that theirs run short: they keep 17 s or more at full speed.
+ */
+const HOST_SHORT_OF_PICTURE_S = 20;
+const HOST_PICTURE_ENOUGH_S = 30;
+/**
+ * While somebody else is short, the most a player fetches ahead of its
+ * picture — 40 s, or 30 while it is the host — rather than the 150 its
+ * loader would: what it has it keeps, and the bot's upload goes to whoever
+ * needs it. Under it, as before, it fetches one download at a time
+ * (easingOffRef).
+ */
+const CAP_WHILE_OTHERS_SHORT_S = 40;
+const CAP_WHILE_HOST_SHORT_S = 30;
+/** The host's own, while a viewer is short: a little more, since its stops
+ *  hold everybody — not so much the viewer goes without. */
+const HOST_CAP_WHILE_OTHERS_SHORT_S = 50;
 /** In hand, from which a player eases off the bot for another that is short
  *  of picture — as soon as it has picture enough itself — and under which it
  *  stops, whoever is short, still clear of being short itself. It was 45 s:
@@ -264,6 +288,32 @@ const SHORT_FOR_AT_MOST_MS = 60_000;
  *  dry twice. */
 const EASE_OFF_FROM_S = PICTURE_ENOUGH_S;
 const EASE_OFF_UNTIL_S = 20;
+/** The same, when it is the host that is short. */
+const EASE_OFF_FOR_HOST_FROM_S = 20;
+const EASE_OFF_FOR_HOST_UNTIL_S = 17;
+/** The host's own, while a viewer is short: from more, and back to full
+ *  speed while it still has more than HOST_SHORT_OF_PICTURE_S — easing off
+ *  never makes the host short itself. */
+const HOST_EASE_OFF_FROM_S = 30;
+const HOST_EASE_OFF_UNTIL_S = 25;
+/**
+ * Behind the same Cloudflare location as another player on its stream, a
+ * player leaves the segments past what that one has whole for it to fetch
+ * first (SyncState.trail) — they come from Discord's cache there then, out of
+ * nothing of the bot's upload — while it has at least this much in hand (the
+ * host more: its stops are everybody's). Under it, it fetches them itself.
+ * Not from fifteen: on one upload barely carrying two, neither got there, and
+ * the two had every part from the bot side by side. Level, the host leads.
+ */
+const TRAIL_WHILE_IN_HAND_S = 6;
+const HOST_TRAIL_WHILE_IN_HAND_S = HOST_SHORT_OF_PICTURE_S;
+/** The longest a segment waits for the one ahead to fetch it: then this player
+ *  fetches it itself, and leads from there — a slower player ahead never
+ *  holds a faster one to its pace. A leader with three segments under way at
+ *  once, on an upload twice the film's speed, has each in about five seconds. */
+const TRAIL_WAIT_MS = 8_000;
+/** How often a player tells the room where its segments come from and how far it has them. */
+const HAND_EVERY_MS = 2_000;
 /** Picture enough in hand for a segment beside the one the picture needs next
  *  to download at full speed beside it — see partsAtOnce. */
 const TWO_AT_FULL_SPEED_FROM_S = 12;
@@ -1623,6 +1673,12 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * and took 12 to 34 seconds to be back in the film.
    */
   const easingOffRef = useRef(false);
+  /** While somebody else is short, how far ahead it fetches at most — see CAP_WHILE_OTHERS_SHORT_S. Null: as far as ever. */
+  const fetchCapRef = useRef<number | null>(null);
+  /** Leaving segments past another player's at the same location for it to fetch first — see TRAIL_WHILE_IN_HAND_S. */
+  const trailingRef = useRef(false);
+  /** This stream's segments the loader has had whole (hls.js's sequence numbers), for the room — see handUpTo. */
+  const loadedSnsRef = useRef(new Set<number>());
   /** Whether this player has told the room it is short of picture — see SHORT_OF_PICTURE_S. */
   const shortToldRef = useRef(false);
   /** The stream's way of putting its downloads to the mode easingOffRef says. */
@@ -2446,7 +2502,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         eachPct: run.map((t) => Math.round((100 * t.dropped) / (t.shown + t.dropped))).join(","),
         pageFps: run.map((t) => paintRate(t.painted, t.seconds)).join(","),
       });
-      markUnplayable([pictureCap]);
+      markUnplayable([pictureCap], "dropped frames");
       syncActionsRef.current?.sendCodecsUnsupported([pictureCap]);
     }, DROP_TICK_S * 1000);
     return () => clearInterval(timer);
@@ -2493,7 +2549,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (takeBack.length) {
         pictureCapRef.current = null;
         logWarn("Video", "the picture is stuck on this device with the video in hand — asking the room for a stream without its codec, and keeping this device off it", facts);
-        markUnplayable(takeBack);
+        markUnplayable(takeBack, "picture stuck");
         syncActionsRef.current?.sendCodecsUnsupported(takeBack);
         return;
       }
@@ -3372,11 +3428,13 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           outcome = "from saved preference";
         }
 
-        // A commentary picked for this show carries to its next episode as
-        // that choice, which is the only way one carries at all — what the
-        // last episode was on would be just a commentary, and not taken up.
-        if (own.audio && isCommentary(own.audio.title)) source = { ...source, audio: own.audio };
-        if (own.subtitle && !own.subtitle.off && isCommentary(own.subtitle.title)) source = { ...source, subtitle: own.subtitle };
+        // A track picked for this show — in the player or on its page — is
+        // what its next episode starts on, over what the last one was on: as
+        // only that, it was a general choice, which subtitles only for
+        // foreign audio turned off. On 15 December For All Mankind's forced
+        // English, picked on S4E4 and again on S4E5, was gone on S4E5 and
+        // S4E6. A commentary carries this way too, the only way one does.
+        source = { audio: own.audio ?? source.audio, subtitle: own.subtitle ?? source.subtitle };
         want = tracksForNewItem(version, source, v);
         wantDrawn = want.subtitleStreamId !== 0 &&
           version.subtitleTracks.find((t) => t.id === want.subtitleStreamId)?.external === true &&
@@ -4254,9 +4312,26 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * second, and the downloads in parts given what they may now have.
    */
   useEffect(() => {
-    let shortSince = 0;
-    // Said it was short for SHORT_FOR_AT_MOST_MS: not again until it has had picture enough.
-    let spent = false;
+    let handAt = 0;
+    let handSaid = "";
+    /**
+     * The last segment of the unbroken run this player has whole from its
+     * picture on: what another player behind the same Cloudflare location can
+     * have from the cache there. Not the furthest it has — downloads run side
+     * by side, the third of three in before the second, and one trailing up to
+     * the third asked for the second as the bot was still sending it: a miss.
+     */
+    const handUpTo = (): number | null => {
+      const h = hlsRef.current;
+      const v = videoRef.current;
+      if (!h || !v) return null;
+      const frags = levelFragments(h) as Array<{ start: number; duration: number; sn?: number | string }> | null;
+      const at = frags?.find((f) => v.currentTime >= f.start && v.currentTime < f.start + f.duration);
+      if (!at || typeof at.sn !== "number") return null;
+      let sn = at.sn;
+      while (loadedSnsRef.current.has(sn)) sn++;
+      return sn > at.sn ? sn - 1 : null;
+    };
     const id = window.setInterval(() => {
       const v = videoRef.current;
       const sync = syncStateRef.current;
@@ -4267,35 +4342,62 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const leftS = v && v.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(v.duration)
         ? v.duration - v.currentTime
         : Infinity;
+      const host = isHostRef.current;
+      const shortUnder = host ? HOST_SHORT_OF_PICTURE_S : SHORT_OF_PICTURE_S;
+      const enoughFrom = host ? HOST_PICTURE_ENOUGH_S : PICTURE_ENOUGH_S;
       let short = shortToldRef.current;
-      if (!streaming || inHandS >= Math.min(PICTURE_ENOUGH_S, leftS - 1)) {
-        short = false;
-        spent = false;
-      } else if (!short && !spent && inHandS < Math.min(SHORT_OF_PICTURE_S, leftS - 1)) {
-        short = true;
-        shortSince = Date.now();
-      }
-      if (short && Date.now() - shortSince > SHORT_FOR_AT_MOST_MS) {
-        short = false;
-        spent = true;
-      }
+      if (!streaming || inHandS >= Math.min(enoughFrom, leftS - 1)) short = false;
+      else if (!short && inHandS < Math.min(shortUnder, leftS - 1)) short = true;
       if (short !== shortToldRef.current) {
         shortToldRef.current = short;
         syncActionsRef.current?.sendLoading(short);
         logEvent("Load", short ? "short of picture, the others ease off the bot for it" : "no longer short of picture, as far as the others know", {
           inHandS: Number(inHandS.toFixed(1)),
-          ...(spent ? { why: "a minute of it already" } : {}),
+          ...(host ? { as: "host" } : {}),
         });
       }
+      // The host short: the others give way to it from less.
+      const forHost = !host && !!sync?.hostLoading;
+      const easeFrom = host ? HOST_EASE_OFF_FROM_S : forHost ? EASE_OFF_FOR_HOST_FROM_S : EASE_OFF_FROM_S;
+      const easeUntil = host ? HOST_EASE_OFF_UNTIL_S : forHost ? EASE_OFF_FOR_HOST_UNTIL_S : EASE_OFF_UNTIL_S;
       let ease = easingOffRef.current;
-      if (!sync?.othersLoading || !streaming || inHandS < EASE_OFF_UNTIL_S) ease = false;
-      else if (inHandS >= EASE_OFF_FROM_S) ease = true;
+      if (!sync?.othersLoading || !streaming || inHandS < easeUntil) ease = false;
+      else if (inHandS >= easeFrom) ease = true;
+      const cap = !streaming || !sync?.othersLoading ? null
+        : host ? HOST_CAP_WHILE_OTHERS_SHORT_S : forHost ? CAP_WHILE_HOST_SHORT_S : CAP_WHILE_OTHERS_SHORT_S;
+      if (cap !== fetchCapRef.current) {
+        fetchCapRef.current = cap;
+        segmentLoaderRef.current?.schedule();
+        if (cap !== null || ease !== easingOffRef.current) {
+          logEvent("Load", cap === null ? "nobody short any more: fetching as far ahead as ever" : `somebody short: fetching no more than ${cap} s ahead`, {
+            inHandS: Number(inHandS.toFixed(1)), ...(forHost ? { for: "the host" } : {}),
+          });
+        }
+      }
       if (ease !== easingOffRef.current) {
         easingOffRef.current = ease;
         applyDownloadsRef.current?.();
         logEvent("Load", ease ? "easing off the bot for another player short of picture" : "back to downloading at full speed", {
-          inHandS: Number(inHandS.toFixed(1)),
+          inHandS: Number(inHandS.toFixed(1)), ...(forHost ? { for: "the host" } : {}),
         });
+      }
+      // Where its segments come from, and how far it has them: for those
+      // beside it at the same location to trail it, or it them.
+      const trail = sync?.trail && sync.trail.session === sessionIdRef.current ? sync.trail : null;
+      const trailing = !!trail && inHandS >= (host ? HOST_TRAIL_WHILE_IN_HAND_S : TRAIL_WHILE_IN_HAND_S);
+      if (trailing !== trailingRef.current) {
+        trailingRef.current = trailing;
+        segmentLoaderRef.current?.schedule();
+        logEvent("Load", trailing
+          ? "fetching after another player behind the same Cloudflare location, from its cache"
+          : "fetching for itself again", { inHandS: Number(inHandS.toFixed(1)), colo: edgeColo(), ...(trail ? { upTo: trail.upTo } : {}) });
+      }
+      const upTo = streaming ? handUpTo() : null;
+      const said = JSON.stringify([edgeColo(), streaming ? sessionIdRef.current : null, upTo]);
+      if (streaming && (said !== handSaid || Date.now() - handAt >= HAND_EVERY_MS)) {
+        handSaid = said;
+        handAt = Date.now();
+        syncActionsRef.current?.sendHand(edgeColo(), sessionIdRef.current, upTo);
       }
       pumpSegmentParts();
     }, 500);
@@ -4323,6 +4425,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * say it was doing anything.
    */
   const [noPicture, setNoPicture] = useState(true);
+  /** Whether a viewer's own cushion was last judged while the room waited for the host — see forHost below. */
+  const ownCushionSaidRef = useRef(false);
   const [loadingText, setLoadingText] = useState(() => loadingTitle(false));
   /** Whether loadingText is a wait for the room, which a switch's words don't hide (loadingScreenSays). */
   const [loadingForRoom, setLoadingForRoom] = useState(false);
@@ -4376,11 +4480,20 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const fill = !sync?.playing && !isHostRef.current ? backfillRef.current : null;
       // Never back down, whatever a segment's arithmetic says meanwhile.
       if (fill) fill.shown = Math.max(fill.shown, backfillShare(fill));
-      // Everybody but the host, its own picture in, while the room waits for
-      // the host's: the wait is the host's, not this player's. Still loading
-      // its own, it says so (loadingTitle).
-      const forHost = !isHostRef.current && !!sync?.playing && !!sync.ratingKey && !!sync.hostWaiting &&
+      // Everybody but the host, its own picture in and enough of it in hand
+      // to go on by the host's own rule (readyToGo), while the room waits for
+      // the host's: the wait is the host's, not this player's. Short of that
+      // itself, it says it is loading (loadingTitle): on 15 December viewers
+      // read "Waiting for host…" at starts with a few seconds in hand, when
+      // they would have stopped again had the room run.
+      const hostsWait = !isHostRef.current && !!sync?.playing && !!sync.ratingKey && !!sync.hostWaiting &&
         !!v && !v.seeking && v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+      const ownReady = hostsWait ? readyToGo(v) : null;
+      const forHost = hostsWait && !!ownReady?.ready;
+      if (hostsWait) noteReadiness(ownReady);
+      else if (ownCushionSaidRef.current) noteReadiness(null);
+      ownCushionSaidRef.current = hostsWait;
+      if (v) v.dataset.ownCushion = !hostsWait ? "" : forHost ? "ready" : "short";
       // The count only for a wait of a second and more, and then to its end:
       // a joiner a third of a second behind, gone to the room in one move,
       // waited a quarter of a second there, and "Catching up to host · 1 s"
@@ -5448,6 +5561,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         // stay in memory until it has passed them (lib/segmentLoader). Copied
         // segments come in parts (lib/segmentParts).
         installSegmentParts();
+        /** When each segment was first left for the player ahead to fetch — see TRAIL_WAIT_MS. */
+        const trailWaits = new Map<string, number>();
         const loader = new SegmentLoader({
           requestFor: (url, signal) => {
             const headers: Record<string, string> = {};
@@ -5475,6 +5590,30 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // going back to. Discord runs the page in an Electron renderer that
           // dies around 3 GB (ENGINE_MEMORY_MIB).
           memoryLimitBytes: () => engineMemoryMiB() * 1024 * 1024,
+          // Sharing the bot's upload: nothing past CAP_WHILE_OTHERS_SHORT_S
+          // ahead while somebody else is short, and nothing past what another
+          // player at the same Cloudflare location has whole while there is
+          // picture enough in hand to wait for it (trailingRef).
+          mayFetch: (segment) => {
+            if (video.readyState < HTMLMediaElement.HAVE_METADATA) return true;
+            const aheadS = segment.startTime - video.currentTime;
+            const cap = fetchCapRef.current;
+            if (cap !== null && aheadS >= cap) return false;
+            const trail = syncStateRef.current?.trail;
+            if (trailingRef.current && trail && trail.session === sessionIdRef.current &&
+              typeof segment.externalId === "number" && segment.externalId > trail.upTo &&
+              aheadS >= (isHostRef.current ? HOST_TRAIL_WHILE_IN_HAND_S : TRAIL_WHILE_IN_HAND_S)) {
+              // Only the next one past the leader's counts its wait: those
+              // further on wait their turn. Counted from when each first came
+              // into the window, they had waited long enough before they were
+              // next, and went side by side with the leader's after all.
+              if (segment.externalId !== trail.upTo + 1) return false;
+              const since = trailWaits.get(segment.url) ?? Date.now();
+              trailWaits.set(segment.url, since);
+              if (Date.now() - since < TRAIL_WAIT_MS) return false;
+            }
+            return true;
+          },
           // The window must be STRICTLY GREATER than maxBufferLength (120):
           // hls.js and this loader measure from currentTime a beat apart, and
           // the fragment that tops the buffer off, sitting on the window's
@@ -5503,7 +5642,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // Reset counters for the new stream/session.
           receivedRef.current = 0;
           const eng = engineLoaderRef.current;
-          loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
+          const loadedSns = new Set<number>();
+          loadedSnsRef.current = loadedSns;
+          loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength, segment }) => {
+            if (typeof segment.externalId === "number") loadedSns.add(segment.externalId);
+            trailWaits.delete(segmentUrl);
             failedSegs.delete(segmentUrl);
             receivedRef.current += bytesLength;
             eng.lastLoadedSeg = segIndexFromUrl(segmentUrl);
@@ -6597,7 +6740,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               details: data.details,
               codecs: withdrawn.join(","),
             });
-            markUnplayable(withdrawn);
+            markUnplayable(withdrawn, "decode error");
             syncActionsRef.current?.sendCodecsUnsupported(withdrawn);
           }
 

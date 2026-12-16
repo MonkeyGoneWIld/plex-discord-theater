@@ -62,7 +62,7 @@ import {
 } from "../services/ffmpeg/config.js";
 import {
   ALL_CAPS, AUDIO_KBPS, aboveHd as aboveHdSize, HARDWARE_NAMES, NO_CAPS, copyArgs, copyNeeds, encodeArgs, encodeTargetKbps, hdrClass, hdrPicture, inputArgs, pickBurn,
-  planCopy, planEncode, tonemapCurve, type AudioOut, type EncodeRequest, type PlayerCap, type PlayerCaps, type SourceStream, type SourceVersion,
+  planCopy, planEncode, surroundAac, tonemapCurve, type AudioOut, type EncodeRequest, type PlayerCap, type PlayerCaps, type SourceStream, type SourceVersion,
 } from "../services/ffmpeg/plan.js";
 import { probe, probedAlready, probeExtradata, probeHdrMeta, probeOnce, soundPadTo, trackMismatch } from "../services/ffmpeg/probe.js";
 import { bitmapCodecOf, vobsubHeader } from "../services/ffmpeg/bitmap-subtitles.js";
@@ -5453,6 +5453,7 @@ async function startWithFfmpeg(o: {
   const okFor = (c: PlayerCaps) => ({
     hevcOk: c.hevc, av1Ok: c.av1, opusOk: c.opus, flacOk: c.flac, ac3Ok: c.ac3, eac3Ok: c.eac3, hdrOk: c.hdr,
     tenBitOk: c.tenBit, uhdOk: c.uhd === true, hi10Ok: c.hi10 === true, vp9Ok: c.vp9 === true,
+    surroundOk: c.surround !== false,
   });
   const copyAsk = {
     audioStreamId: o.audioStreamID || null, ...okFor(o.caps), sdrPeakNits: hdrOnSdrNits(), audioChannels: audioChannels(),
@@ -5576,7 +5577,7 @@ async function startWithFfmpeg(o: {
       av1LowPower: lowPowerVaapiAv1(),
       kbps: o.transcodeKbps, peakKbps: o.peakKbps, maxWidth, maxHeight, keepHdr: keepHdrOnReencode(),
       hdrOk: o.caps.hdr, tenBitOk: o.caps.tenBit, sdrPeakNits: hdrOnSdrNits(), tonemapper: tonemapper(), tonemapAlgo: tonemapAlgo(), burn: o.burnSubtitleId ?? null,
-      audioChannels: audioChannels(), opusOk: o.caps.opus, preset: encodePreset(), lowPower: lowPowerVaapi(),
+      audioChannels: audioChannels(), opusOk: o.caps.opus, surroundOk: o.caps.surround !== false, preset: encodePreset(), lowPower: lowPowerVaapi(),
       gpuDecode: gpuDecodeOn() ? undefined : false, ...burnFiles,
     };
     let plan = planEncode(source, ask);
@@ -5661,9 +5662,11 @@ async function startWithFfmpeg(o: {
     ? hdrPicture(copyPlan.hdr) && copyPlan.sdrPeakNits === null : hdrKept);
   // A re-encode's Opus 7.1 too: whoever on it doesn't decode Opus gets a
   // stream of their own (sync.ts seatOf).
+  // And AAC above stereo, copied or made: whoever's player can't decode it
+  // (PlayerCaps.surround, Android's) gets Opus or stereo of their own.
   recordSessionAudioNeeds(o.sessionId, copyPlan?.ok && reason === null
     ? copyNeeds(copyPlan).filter((c) => !PICTURE_NEEDS.has(c))
-    : video.audioOut?.codec === "opus" ? ["opus"] : []);
+    : [...(video.audioOut?.codec === "opus" ? ["opus" as const] : []), ...(surroundAac(video) ? ["surround" as const] : [])]);
   const decided: AudioDecision | null = video.audio
     ? {
         id: video.audio.id,

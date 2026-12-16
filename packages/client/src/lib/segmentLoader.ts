@@ -189,6 +189,15 @@ export class SegmentLoader {
     return this.downloads.get(url)?.received;
   }
 
+  /**
+   * The segments hls.js has asked for and waits on, under way or not: where
+   * its loading is. One asked for can wait to start (opts.mayFetch: behind
+   * another player at the same location, say) — see Player's skip back.
+   */
+  waitedOn(): LoaderSegment[] {
+    return [...this.asked.values()].map((a) => a.segment);
+  }
+
   /** What is kept in memory, for the health log. */
   storage(): { bytes: number; segments: number; limitBytes: number } {
     return { bytes: this.keptBytes, segments: this.kept.size, limitBytes: this.opts.memoryLimitBytes() };

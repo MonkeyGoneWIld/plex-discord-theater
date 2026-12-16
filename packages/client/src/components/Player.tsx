@@ -7404,11 +7404,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // 10 to 14 MB of the old place, the room waiting. Its loading starts
           // again here, the old segment let go: nothing waits on it, and the
           // loader calls it off (lib/segmentLoader).
-          // Back, and a download under way past the new place: a skip forward
-          // hls.js handles itself, and one past the new place is then only the
-          // next to come.
+          // Back, and hls.js waiting on a segment past the new place, under way
+          // or not yet (a viewer trailing another player at its Cloudflare
+          // location holds one back for it: the viewer's skip back at 19:20
+          // on 16 December started its old 10.9 MB segment 0.1 s after the
+          // skip). A skip forward hls.js handles itself, and one past the new
+          // place is then only the next to come.
           const skippedBack = video.currentTime < playheadBeforeSeekS - HLS_LOOKUP_TOLERANCE_S &&
-            [...inFlightRef.current.values()].some(([start]) => start - HLS_LOOKUP_TOLERANCE_S > video.currentTime);
+            loader.waitedOn().some((seg) => seg.startTime - HLS_LOOKUP_TOLERANCE_S > video.currentTime);
           if (skippedBack) {
             logEvent("Load", "a skip back before the segment loading: its loading starts again here", {
               atS: Number(video.currentTime.toFixed(2)),

@@ -87,6 +87,16 @@ const PING_INTERVAL_MS = 10_000; // 10s — matches Plex API recommendation for 
  * waiting for that stream, below which it gives way to the rebuild it would
  * have been.
  */
+/** A follower paused within this of the host's frame is on it: half a frame at 24 fps. */
+const PAUSE_FRAME_MATCH_S = 0.02;
+/** Further from the host's frame than this, a paused follower is left where it is: going back that far would play it all again. */
+const PAUSE_FRAME_MAX_S = 10;
+/** Whether the browser itself holds the picture at `t`, so that going there shows it at once. */
+function heldInBrowserAt(video: HTMLVideoElement, t: number): boolean {
+  const b = video.buffered;
+  for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.001 && b.end(i) >= t + 0.05) return true;
+  return false;
+}
 const CARRY_ON_MIN_HELD_S = 6;
 const CARRY_ON_LAST_S = 2.5;
 /** How far before the end of what the host holds the stream it carries on
@@ -9211,6 +9221,48 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       video.pause();
     }
   }, [syncState?.playing, syncState?.commandSeq, syncState?.hostWaiting, isHost]);
+
+  /**
+   * Paused with the room, everybody shows the host's frame.
+   *
+   * The room's place while paused is where the host's picture stopped: its
+   * own pause says it, and a co-host's is put right by the host's next
+   * heartbeat. A follower stopped where the pause found it, a trip through
+   * Discord's proxy later: of 165 pauses viewers heard on 11 to 17
+   * December, 147 found them past the host's frame, by 0.28 s at the median
+   * and 0.81 s at the 90th percentile, and 5 within 0.02 s. A host pauses to
+   * show something in the frame (the user, 17 December), so a follower goes
+   * to it, back or on: only within what its browser holds, so that it is
+   * there at once, nothing loaded, and within PAUSE_FRAME_MAX_S. Playing on
+   * from there, it plays again what it had shown past the frame.
+   */
+  useEffect(() => {
+    if (isHostRef.current || !syncState || syncState.playing) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const align = () => {
+      const sync = syncStateRef.current;
+      if (!sync || sync.playing || isHostRef.current || sync.ratingKey !== itemRef.current.ratingKey) return;
+      if (!video.paused || video.seeking || roomWaitRef.current || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      const target = sync.position;
+      const offS = video.currentTime - target;
+      if (!(target > 0) || Math.abs(offS) <= PAUSE_FRAME_MATCH_S || Math.abs(offS) > PAUSE_FRAME_MAX_S) return;
+      if (!heldInBrowserAt(video, target)) return;
+      logEvent("Sync", "paused on the host's frame", {
+        fromS: Number(video.currentTime.toFixed(3)),
+        toS: Number(target.toFixed(3)),
+        offS: Number(offS.toFixed(3)),
+      });
+      resetPlaybackRate(video);
+      video.currentTime = target;
+    };
+    // Still on its way to where the pause or a skip sent it: once there.
+    if (video.seeking) {
+      video.addEventListener("seeked", align, { once: true });
+      return () => video.removeEventListener("seeked", align);
+    }
+    align();
+  }, [syncState?.playing, syncState?.position, syncState?.commandSeq, syncState?.seekSeq, isHost]);
 
   /**
    * Nobody else's picture starts while the host's hasn't, whatever starts it.

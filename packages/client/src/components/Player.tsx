@@ -47,6 +47,8 @@ import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThroug
 import { roomPositionNow, roomStartsInS } from "../hooks/useSync";
 import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
+import { evenShare } from "../lib/evenShare";
+import { shortestRoundTripMs } from "../lib/serverClock";
 import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBySizeOf, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, aimedCatchUp, decodeCostPerS, recentSeekCosts, rememberSeekCost, type TimedSeek, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo, lateStartS, playsOnFromHeld } from "../lib/roomWait";
 import { MAX_START_BACK_S, READY_AHEAD_S, READY_TOLERANCE_S, enoughToStart, landingShortOfEnd, nextSegmentInS, pictureStartFor, pictureAfterSeek } from "../lib/copyStart";
 import { pausesAtOnce } from "../lib/pressIntent";
@@ -211,6 +213,19 @@ const HOST_SEEKING_FLASH_MS = 1400;
  * back to 0:00 and its screen say "Buffering…" for the second half.
  */
 const SEEK_TARGET_HOLD_MS = 90_000;
+/**
+ * The longest this player's own skip is taken to be gathering presses (Player
+ * ownSkipRef): sent 0.7 s after the last press (Controls SKIP_STACK_MS), so
+ * only a key held this long runs past it — a backstop for a skip that is never
+ * sent.
+ */
+const OWN_SKIP_GATHER_MAX_MS = 10_000;
+/** How far before the held target the element may be and have got there (restartingTo): a keyframe's rounding. */
+const HELD_TARGET_BEFORE_S = 1.5;
+/** And past it: a catch-up onto the next keyframe past where the room has got to. */
+const HELD_TARGET_PAST_S = 15;
+/** Playing elsewhere than the held target this long, the bar goes by the element again: nothing is heading there. */
+const HELD_TARGET_ELSEWHERE_MS = 4_000;
 /**
  * How far behind where the room waits a player may be and still start from
  * where it is. Further back than this, it goes to the room's place first;
@@ -1179,6 +1194,46 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   /** Whether the loading screen came up for the seek hostSeeking is about. */
   const seekLoadingSeenRef = useRef(false);
   const hostSeekingAtRef = useRef(0);
+  /**
+   * The first moments of a seek heard (HOST_SEEKING_FLASH_MS), when "Host is
+   * seeking…" is said whatever else is true. After them a viewer whose own
+   * picture is in, waiting for the host's, says "Waiting for host…" instead:
+   * on 17 December viewers read "Host is seeking…" all through the wait for a
+   * host that had long since skipped.
+   */
+  const [seekFlash, setSeekFlash] = useState(false);
+  /**
+   * A seek heard is about somebody else's skip: this player's own, after it,
+   * puts an end to what is said of it. On 17 December, the host and its
+   * co-host skipping by turns, each read the other's "…is seeking" over a
+   * skip of its own.
+   */
+  /**
+   * This player's own skip: since when it has been gathering presses (the
+   * controls send them as one a moment after the last, Controls
+   * SKIP_STACK_MS), and when it was sent. A seek somebody else made that the
+   * server took before this player's own reached it is overtaken by it — the
+   * room goes where the later one sends it — so it says nothing of itself
+   * here and leaves the bar alone: on 17 December the host, skipping after its
+   * co-host, read "Co-host is seeking…" over the start of its own skip. One
+   * the server took after this player's is the room's, and is said as ever.
+   */
+  const ownSkipRef = useRef<{ gatheringSince: number | null; sentAt: number }>({ gatheringSince: null, sentAt: 0 });
+  const clearHeardSeek = useCallback(() => {
+    setHostSeeking(false);
+    setSeekFlash(false);
+    seekLoadingSeenRef.current = false;
+  }, []);
+  /** This player sends a seek of its own: what it heard of another's is done with. */
+  const forgetHeardSeek = useCallback(() => {
+    clearHeardSeek();
+    ownSkipRef.current = { gatheringSince: null, sentAt: Date.now() };
+  }, [clearHeardSeek]);
+  /** This player begins a skip of its own, sent a moment later (Controls onSkipStarted). */
+  const ownSkipStarted = useCallback(() => {
+    clearHeardSeek();
+    ownSkipRef.current = { ...ownSkipRef.current, gatheringSince: Date.now() };
+  }, [clearHeardSeek]);
   const [showTrackSwitcher, setShowTrackSwitcher] = useState(false);
   const [trackSwitching, setTrackSwitching] = useState<"audio" | "subtitle" | "quality" | null>(null);
   /** The switch is the host's, which took this player with it. */
@@ -1228,6 +1283,21 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   // scrub bar reads this so it stays where the viewer aimed instead of snapping
   // to 0:00 while the replacement transcode spins up.
   const [restartingTo, setRestartingTo] = useState<number | null>(null);
+  /** restartingTo, for the element's handlers. */
+  const restartingToRef = useRef<number | null>(null);
+  restartingToRef.current = restartingTo;
+  /**
+   * Whether the element has got to where the bar holds (restartingTo), or
+   * near past it, as a catch-up's keyframe puts it. A picture that came in
+   * elsewhere — an earlier skip's, finishing — doesn't let the bar go: on 17
+   * December, skips coming thick from the host and its co-host, an earlier
+   * one's playing put the bar back to where it was, and the host's skip never
+   * showed on it.
+   */
+  const atHeldTarget = useCallback((video: HTMLVideoElement): boolean => {
+    const t = restartingToRef.current;
+    return t === null || (video.currentTime >= t - HELD_TARGET_BEFORE_S && video.currentTime <= t + HELD_TARGET_PAST_S);
+  }, []);
   // Whether the last frame is standing in for a stream that is being rebuilt.
   // Cleared the moment real frames resume — see the `playing` handler.
   const [holdingFrame, setHoldingFrame] = useState(false);
@@ -4553,17 +4623,35 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       }
       // The host short: the others give way to it from less.
       const forHost = !host && !!sync?.hostLoading;
-      const easeFrom = host ? HOST_EASE_OFF_FROM_S : forHost ? EASE_OFF_FOR_HOST_FROM_S : EASE_OFF_FROM_S;
-      const easeUntil = host ? HOST_EASE_OFF_UNTIL_S : forHost ? EASE_OFF_FOR_HOST_UNTIL_S : EASE_OFF_UNTIL_S;
       let ease = easingOffRef.current;
-      if (!sync?.othersLoading || !streaming || inHandS < easeUntil) ease = false;
-      else if (inHandS >= easeFrom) ease = true;
-      const cap = !streaming || !sync?.othersLoading ? null
-        : host ? HOST_CAP_WHILE_OTHERS_SHORT_S : forHost ? CAP_WHILE_HOST_SHORT_S : CAP_WHILE_OTHERS_SHORT_S;
+      let cap: number | null;
+      const leastS = sync?.othersLeastS;
+      if (leastS !== undefined) {
+        // Level with the others, wherever they are (lib/evenShare).
+        const even = streaming ? evenShare(inHandS, leastS, host, shortUnder, ease) : { capS: null, ease: false };
+        cap = even.capS;
+        ease = even.ease;
+      } else {
+        // A server that doesn't say how much the others have: by whether anybody is short, as before.
+        const easeFrom = host ? HOST_EASE_OFF_FROM_S : forHost ? EASE_OFF_FOR_HOST_FROM_S : EASE_OFF_FROM_S;
+        const easeUntil = host ? HOST_EASE_OFF_UNTIL_S : forHost ? EASE_OFF_FOR_HOST_UNTIL_S : EASE_OFF_UNTIL_S;
+        if (!sync?.othersLoading || !streaming || inHandS < easeUntil) ease = false;
+        else if (inHandS >= easeFrom) ease = true;
+        cap = !streaming || !sync?.othersLoading ? null
+          : host ? HOST_CAP_WHILE_OTHERS_SHORT_S : forHost ? CAP_WHILE_HOST_SHORT_S : CAP_WHILE_OTHERS_SHORT_S;
+      }
       if (cap !== fetchCapRef.current) {
+        const was = fetchCapRef.current;
         fetchCapRef.current = cap;
         segmentLoaderRef.current?.schedule();
-        if (cap !== null || ease !== easingOffRef.current) {
+        if (leastS !== undefined) {
+          // Said as it begins and ends, and as it moves by five seconds or more: not every second.
+          if ((cap === null) !== (was === null) || Math.abs((cap ?? 0) - (was ?? 0)) >= 5) {
+            logEvent("Load", cap === null ? "everybody has plenty: fetching as far ahead as ever" : `level with the others: fetching no more than ${cap} s ahead`, {
+              inHandS: Number(inHandS.toFixed(1)), leastS: leastS ?? "nobody else", ...(host ? { as: "host" } : {}),
+            });
+          }
+        } else if (cap !== null || ease !== easingOffRef.current) {
           logEvent("Load", cap === null ? "nobody short any more: fetching as far ahead as ever" : `somebody short: fetching no more than ${cap} s ahead`, {
             inHandS: Number(inHandS.toFixed(1)), ...(forHost ? { for: "the host" } : {}),
           });
@@ -4572,8 +4660,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (ease !== easingOffRef.current) {
         easingOffRef.current = ease;
         applyDownloadsRef.current?.();
-        logEvent("Load", ease ? "easing off the bot for another player short of picture" : "back to downloading at full speed", {
-          inHandS: Number(inHandS.toFixed(1)), ...(forHost ? { for: "the host" } : {}),
+        logEvent("Load", ease
+          ? leastS !== undefined ? "easing off the bot for a player with less in hand" : "easing off the bot for another player short of picture"
+          : "back to downloading at full speed", {
+          inHandS: Number(inHandS.toFixed(1)),
+          ...(leastS !== undefined ? { leastS: leastS ?? "nobody else" } : forHost ? { for: "the host" } : {}),
         });
       }
       // Where its segments come from, and how far it has them: for those
@@ -4592,7 +4683,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (streaming && (said !== handSaid || Date.now() - handAt >= HAND_EVERY_MS)) {
         handSaid = said;
         handAt = Date.now();
-        syncActionsRef.current?.sendHand(edgeColo(), sessionIdRef.current, upTo);
+        // With how much it has in hand, for the others' share (lib/evenShare):
+        // everything to the end of the film, as much as anybody could want.
+        const handS = inHandS >= leftS - 1 ? 999 : Number(inHandS.toFixed(1));
+        syncActionsRef.current?.sendHand(edgeColo(), sessionIdRef.current, upTo, handS);
       }
       pumpSegmentParts();
     }, 500);
@@ -4625,6 +4719,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const [loadingText, setLoadingText] = useState(() => loadingTitle(false));
   /** Whether loadingText is a wait for the room, which a switch's words don't hide (loadingScreenSays). */
   const [loadingForRoom, setLoadingForRoom] = useState(false);
+  /** Whether this player's own picture is in, enough to go on, and the room waits for the host's: "Waiting for host…" (seekFlash). */
+  const [waitingOnHost, setWaitingOnHost] = useState(false);
   /**
    * Another title: nothing of it shown, and "Loading…" from its first frame.
    * The text is worked out every quarter second, and while a title plays it
@@ -4641,6 +4737,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     let seekingSince = 0;
     // Whether the wait's count is up (see below).
     let counting = false;
+    // Since when the picture has played away from the bar's held target (atHeldTarget).
+    let heldElsewhereSince = 0;
     const id = window.setInterval(() => {
       const v = videoRef.current;
       if (!v?.seeking) seekingSince = 0;
@@ -4712,9 +4810,22 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // that moment the words went from "Loading…" to "Buffering…" before
       // it played (harness "Messages", 16 December, twice in four runs).
       setLoadingText(fill ? backfillTitle(fill.shown)
-        : counting && leftS !== null ? catchingUpTitle(leftS)
+        : counting && leftS !== null ? catchingUpTitle(leftS, isHostRef.current)
         : forHost ? waitingForHostTitle() : loadingTitle(pictureShownRef.current && start?.tookMs != null));
       setLoadingForRoom(!!fill || counting);
+      setWaitingOnHost(forHost && !fill && !counting);
+      // The bar held at a seek's target (restartingTo) with the picture
+      // playing somewhere else a while: nothing is heading there any more, so
+      // the bar goes by the element again (atHeldTarget).
+      if (v && restartingToRef.current !== null && !v.paused && !v.seeking && v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA &&
+        restartTimerRef.current === null) {
+        if (atHeldTarget(v)) heldElsewhereSince = 0;
+        else if (!heldElsewhereSince) heldElsewhereSince = Date.now();
+        else if (Date.now() - heldElsewhereSince >= HELD_TARGET_ELSEWHERE_MS) {
+          heldElsewhereSince = 0;
+          setRestartingTo(null);
+        }
+      } else heldElsewhereSince = 0;
     }, 250);
     return () => window.clearInterval(id);
   }, []);
@@ -5696,6 +5807,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const joining = syncStateRef.current;
         const joinsRoom = !(sessionOwner && !didAdoptRef.current) && aheadAtRebuildRef.current === null &&
           !!joining && joining.ratingKey === itemRef.current.ratingKey && joining.position > DRIFT_THRESHOLD_S;
+        /**
+         * Where, by the room as it stands, this follower's stream starts
+         * loading (the two cases below); null for neither. Read again as the
+         * playlist comes (MANIFEST_PARSED), just before the first segment is
+         * asked for: see startByRoom.
+         */
+        const roomStartFor = (r: SyncState | null | undefined): number | null => {
+          if (!r || r.ratingKey !== itemRef.current.ratingKey || r.position <= DRIFT_THRESHOLD_S) return null;
+          if (r.playing && !r.hostWaiting && (!isHostRef.current || hostCatchUpRef.current)) return roomPositionNow(r) + joinLeadS();
+          if (r.hostWaiting || !r.playing) return r.position;
+          return null;
+        };
         if (joinsRoom && joining && joining.playing && !joining.hostWaiting && (!isHostRef.current || hostCatchUpRef.current)) {
           hlsConfig.startPosition = roomPositionNow(joining) + joinLeadS();
         } else if (joinsRoom && joining && (joining.hostWaiting || !joining.playing)) {
@@ -5708,9 +5831,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
            */
           hlsConfig.startPosition = joining.position;
         }
+        /** Whether this stream starts loading where the room stands (roomStartFor), and not anywhere else. */
+        let startByRoom = joinsRoom && hlsConfig.startPosition !== undefined;
         // The stream kept for a new screen begins where its run began, long
         // before the picture: loading starts at the picture instead.
-        if (keptForScreen && startOffset > 0) hlsConfig.startPosition = startOffset;
+        if (keptForScreen && startOffset > 0) {
+          hlsConfig.startPosition = startOffset;
+          startByRoom = false;
+        }
 
         let hls: Hls;
         // Downloads from the bot at once — see simultaneousHttpDownloads.
@@ -6189,7 +6317,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 // transportRevision). A seek is taken whenever it comes, and
                 // moves a viewer already loading where the play said.
                 hostToldWaitingRef.current = true;
-                syncActionsRef.current?.sendSeek(landS, true);
+                syncActionsRef.current?.sendSeek(landS, true, false, true);
               } else if (isHostRef.current && sync?.playing && sync.connected) {
                 hostToldWaitingRef.current = true;
                 syncActionsRef.current?.sendHeartbeat(landS, true, true);
@@ -6308,6 +6436,22 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // that basis hid a host that never landed at all.
           const atParse = syncStateRef.current;
           manifestParsedAtRef.current = Date.now();
+          // Where the room stands now, if it has moved since this stream was
+          // made: the first segment is asked for right after this (hls.js
+          // reads its startPosition then). On 17 December the host's resume
+          // landed on the next keyframe 17 ms before a viewer's playlist came,
+          // the viewer loaded from where the room had been — 16 MB the room
+          // never played, 4.8 s — and came in 2.1 s behind it.
+          if (startByRoom) {
+            const nowS = roomStartFor(atParse);
+            const wasS = hls.config.startPosition;
+            if (nowS !== null && Math.abs(nowS - wasS) > 0.5) {
+              hls.config.startPosition = nowS;
+              logEvent("HLS", "the room moved before the first segment was asked for: loading from where it is now", {
+                fromS: Number(wasS.toFixed(2)), toS: Number(nowS.toFixed(2)),
+              });
+            }
+          }
           logEvent("HLS", "manifest parsed", {
             session: sessionId?.substring(0, 8),
             levels: data?.levels?.length,
@@ -7488,7 +7632,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // once more and the bar can stop holding the seek target — unless
           // they are the old stream's, a skip's rebuild still to come: the
           // bar held at 0:00 through it on 28 October (see steerHost).
-          if (restartTimerRef.current === null && !isRestartPending()) setRestartingTo(null);
+          if (restartTimerRef.current === null && !isRestartPending() && atHeldTarget(video)) setRestartingTo(null);
           setHoldingFrame(false);
         };
         /**
@@ -7623,7 +7767,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // it does on `playing` — which a skip inside the buffer that never
           // stopped playing doesn't send.
           if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && isPositionBuffered(video, video.currentTime) &&
-              restartTimerRef.current === null && !isRestartPending()) {
+              restartTimerRef.current === null && !isRestartPending() && atHeldTarget(video)) {
             setRestartingTo(null);
           }
           tellRoomAtOnce();
@@ -7870,6 +8014,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // buffer a skip forward lands in. bufAheadS below is the browser's
           // alone, which a heavy stream fills long before this.
           downloadedAheadS: Number(downloadedAheadS().toFixed(1)),
+          // Its share of the bot's upload (lib/evenShare): the least of the
+          // others' in hand, how far it fetches, and whether it eases off.
+          ...(syncStateRef.current?.othersLeastS != null ? { othersLeastS: syncStateRef.current.othersLeastS } : {}),
+          ...(fetchCapRef.current !== null ? { capS: fetchCapRef.current } : {}),
+          ...(easingOffRef.current ? { easing: true } : {}),
           ...(sync?.hostWaiting ? { roomWaiting: true } : {}),
           ...(amHost && hostHeldRef.current ? { heldForRoom: true } : {}),
           ...frameDeltas,
@@ -8657,7 +8806,29 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const seen = seenSeekSeqRef.current;
     seenSeekSeqRef.current = seq;
     if (!syncState || seq <= seen) return;
+    // The host's start landing on the next keyframe (SyncState.seekStart) is
+    // the start, not a skip: a resume read "Host is seeking…" through its
+    // loading on 17 December. What a start says is said.
+    if (syncState.seekStart) {
+      setRestartingTo(syncState.position);
+      const heldStart = setTimeout(() => setRestartingTo(null), SEEK_TARGET_HOLD_MS);
+      return () => clearTimeout(heldStart);
+    }
+    // Overtaken by this player's own skip (ownSkipRef): still gathering, or
+    // sent before the server took this one (half the shortest round trip
+    // to get there).
+    const own = ownSkipRef.current;
+    const gathering = own.gatheringSince !== null && Date.now() - own.gatheringSince < OWN_SKIP_GATHER_MAX_MS;
+    const overtaken = own.sentAt > 0 && syncState.seekPlacedAt < own.sentAt + (shortestRoundTripMs() ?? 0) / 2;
+    if (gathering || overtaken) {
+      logEvent("Sync", "a seek overtaken by this player's own, not said", {
+        toS: syncState.position, byHost: syncState.seekByHost, gathering,
+        placedAfterOwnMs: own.sentAt > 0 ? Math.round(syncState.seekPlacedAt - own.sentAt) : null,
+      });
+      return;
+    }
     setHostSeeking(true);
+    setSeekFlash(true);
     seekLoadingSeenRef.current = false;
     hostSeekingAtRef.current = Date.now();
     // Hold the bar at where the host is heading. A host seek that restarts the
@@ -8673,6 +8844,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // A seek with no loading is over in a moment; one with loading ends when
     // the loading screen does (below), or at the backstop.
     const badge = setTimeout(() => {
+      setSeekFlash(false);
       if (!seekLoadingSeenRef.current) setHostSeeking(false);
     }, HOST_SEEKING_FLASH_MS);
     const backstop = setTimeout(() => setHostSeeking(false), SEEK_TARGET_HOLD_MS);
@@ -9300,7 +9472,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     seekOffsetRef.current = positionSeconds;
     setBuffering(true);
     setRestartingTo(positionSeconds);
-    if (broadcast) syncActionsRef.current?.sendSeek(positionSeconds, holdsForSeek());
+    if (broadcast) {
+      forgetHeardSeek();
+      syncActionsRef.current?.sendSeek(positionSeconds, holdsForSeek());
+    }
 
     // Coalesce. Each restart kills a Plex transcode and waits out a new one, so
     // a burst of scrub clicks used to cost one transcode per click — and since
@@ -9362,7 +9537,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     };
 
     restartTimerRef.current = setTimeout(commit, SEEK_RESTART_DEBOUNCE_MS);
-  }, [isRestartPending, setRestartPending]);
+  }, [isRestartPending, setRestartPending, forgetHeardSeek]);
 
   // Host seek entry point. Prefers a cheap in-place seek — the restart path
   // tears down the HLS session and waits for a fresh Plex transcode (5-15s of
@@ -9518,6 +9693,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         video.pause();
       }
       if (hold) hostToldWaitingRef.current = true;
+      forgetHeardSeek();
       syncActionsRef.current?.sendSeek(positionSeconds, hold, ready);
     }
     if (wasBuffered) return;
@@ -9567,7 +9743,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       handleSeekRestart(v.currentTime);
     };
     seekStallTimerRef.current = setTimeout(check, SEEK_STALL_TIMEOUT_MS);
-  }, [handleSeekRestart, stopWaitingForRoom, pictureHeldAt, enoughHeldAt]);
+  }, [handleSeekRestart, stopWaitingForRoom, pictureHeldAt, enoughHeldAt, forgetHeardSeek]);
 
   // Live ref so the command-handling effect (declared above) can reach the
   // current handleHostSeek without listing it as a dep — naming it directly in a
@@ -9661,8 +9837,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         }, SEEK_TARGET_HOLD_MS);
       }
     }
+    forgetHeardSeek();
     syncActionsRef.current?.sendSeek(positionSeconds, hold, ready);
-  }, [handleHostSeek, pictureHeldAt, enoughHeldAt]);
+  }, [handleHostSeek, pictureHeldAt, enoughHeldAt, forgetHeardSeek]);
 
   // The control bar's play/pause. It reports the element's own currentTime,
   // which reads 0 while the element has no media, and the place being left
@@ -10358,11 +10535,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   // to somewhere it had it, without the loading screen (HELD_SKIP_QUIET_MS):
   // a still picture with nothing said read as stuck.
   const heldSkipShown = !isHost && !!syncState?.heldSkipWait && !!syncState.hostWaiting;
-  const seekingStatus = (hostSeeking || heldSkipShown) && streamActive ? seekingText : null;
+  // The skip itself, for its first moments (seekFlash) and while it is this
+  // player's own picture that loads; after them, this player's picture in
+  // and the room still waiting, the wait is the host's: "Waiting for host…"
+  // (waitingOnHost) — "Host is seeking…" all through it read as wrong on 17
+  // December, the host long since skipped.
+  const seekingStatus = !streamActive || (!hostSeeking && !heldSkipShown) ? null
+    : !seekFlash && waitingOnHost ? waitingForHostTitle()
+    : seekingText;
   const viewerStatus = seekingStatus ?? (hostPaused ? "Host paused the video" : null);
   // The loading screen says why while the skip loads, and the skip is over
   // when it goes — not a moment earlier, which put "Buffering…" back.
-  const seekLoading = hostSeeking && loadingShown;
+  const seekLoading = hostSeeking && loadingShown && (seekFlash || !waitingOnHost);
   if (seekLoading) seekLoadingSeenRef.current = true;
   useEffect(() => {
     if (!hostSeeking || loadingShown || !seekLoadingSeenRef.current) return;
@@ -10823,6 +11007,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         onToggleStats={() => setShowStats((s) => !s)}
         statsActive={showStats}
         canControl={canControl}
+        onSkipStarted={ownSkipStarted}
         // Only for someone who cannot press pause themselves — the control
         // hides itself on the strength of this being absent.
         onRequestTransport={

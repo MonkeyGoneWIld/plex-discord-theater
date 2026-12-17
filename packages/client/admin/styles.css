@@ -965,6 +965,10 @@ a.fact, .fact a { color: var(--accent); }
   margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
   font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted);
 }
+.tl-body.zoomable .tl-track { cursor: crosshair; }
+.tl-body.picking { user-select: none; }
+.tl-pick { position: absolute; top: 0; bottom: 0; background: var(--accent); opacity: .14; outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); pointer-events: none; z-index: 3; }
+.tl-custom { margin: -6px 0 14px; }
 .tl-hover-line { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: var(--text); opacity: .6; pointer-events: none; z-index: 4; }
 .tl-tip {
   position: absolute; z-index: 7; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;

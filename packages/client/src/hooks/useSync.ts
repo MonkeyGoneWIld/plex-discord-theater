@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { recentSeeksMs, usualFindMs } from "../lib/roomWait";
 import { getSessionToken } from "../lib/api";
 import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow, shortestRoundTripMs } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
@@ -154,6 +155,20 @@ export interface SyncState {
   /** Whether that seek was the host's, rather than a co-host's. */
   seekByHost: boolean;
   /**
+   * The last seek heard was the host's start landing on the next keyframe
+   * (Player, skipLanding), not a skip: it moves everybody there, and says
+   * nothing of a seek — a resume read "Host is seeking…" through its loading
+   * on 17 December.
+   */
+  seekStart: boolean;
+  /**
+   * When the server took the last seek heard, in this player's time
+   * (lib/serverClock localTimeOf): set against when this player sent a skip of
+   * its own, it says which of the two the room went with — the later one
+   * (Player, the seekSeq effect; 17 December).
+   */
+  seekPlacedAt: number;
+  /**
    * Whether the host made it somewhere it already had the picture for. The
    * room waits for the host's picture there all the same (heldSkipWait), from
    * a host page that says it holds for its skips: a skip it went straight on
@@ -239,6 +254,14 @@ export interface SyncState {
    * the bot's upload. Null with nobody to trail.
    */
   trail: { session: string; upTo: number } | null;
+  /**
+   * The least picture in hand of every other player watching, whole seconds,
+   * as the server says ("others-loading"): each fetches only so far past it
+   * (Player's evenShareCap), for the bot's upload to go to whoever has least.
+   * Null with nobody else; undefined from a server that doesn't say, when the
+   * old rule goes (othersLoading).
+   */
+  othersLeastS?: number | null;
   /** True if the WebSocket closed due to authentication failure (code 1008) */
   authFailed: boolean;
   /** True if max reconnect attempts exhausted. `retryConnection` clears it. */
@@ -407,13 +430,13 @@ export interface SyncActions {
   /** `hold`: as for sendResume. Only while the room is playing, since only
    *  then does a seek get an answer. `ready`: the host has the picture there
    *  already — see SyncState.seekReady. */
-  sendSeek: (position: number, hold?: boolean, ready?: boolean) => void;
+  sendSeek: (position: number, hold?: boolean, ready?: boolean, start?: boolean) => void;
   /** Whether this player is short of picture, for the others to ease off the
    *  bot meanwhile — see SyncState.othersLoading. Said again on reconnecting. */
   sendLoading: (short: boolean) => void;
   /** Where this player's segments come from (the Cloudflare location in their
    *  answers) and the last of the stream's it has whole — see SyncState.trail. */
-  sendHand: (colo: string | null, session: string | null, sn: number | null) => void;
+  sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number) => void;
   /** `cause`: closing the player, or the title finishing — for the Theater Dashboard's events. */
   sendStop: (cause?: "closed" | "finished") => void;
   /** `waiting`: the host's picture isn't ready — SyncState.hostWaiting.
@@ -519,6 +542,8 @@ const INITIAL_STATE: SyncState = {
   sessionOffset: 0,
   seekSeq: 0,
   seekByHost: true,
+  seekStart: false,
+  seekPlacedAt: 0,
   seekReady: false,
   heldSkipWait: false,
   hostMovedSinceSkip: true,
@@ -735,9 +760,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       // `hold`: this player waits for the room to say it runs, and the room
       // waits for this host's picture — said with the seek (waiting), so the
       // server stops the clock with it rather than at the next heartbeat.
-      sendSeek: (position: number, hold = false, ready = false) => {
+      sendSeek: (position: number, hold = false, ready = false, start = false) => {
         const cause = takeSeekCause();
-        send({ type: "seek", position, ...(ready ? { ready: true } : {}), ...(hold ? { waiting: true } : {}), ...(cause ? { cause } : {}) });
+        send({ type: "seek", position, ...(ready ? { ready: true } : {}), ...(hold ? { waiting: true } : {}), ...(start ? { start: true } : {}), ...(cause ? { cause } : {}) });
         if (hold) heldForAnswerAtRef.current = Date.now();
         setState((prev) => ({
           ...prev, position, positionAt: Date.now(),
@@ -800,7 +825,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         loadingRef.current = short;
         send({ type: "loading", value: short });
       },
-      sendHand: (colo: string | null, session: string | null, sn: number | null) => send({ type: "hand", colo, session, sn }),
+      sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number) =>
+        send({ type: "hand", colo, session, sn, ...(inHandS !== undefined ? { inHandS } : {}) }),
       sendBrowse: (context: string) => send({ type: "browse", context }),
       sendQueueAdd: (item: QueueItem) => send({ type: "queue-add", item }),
       sendQueueRemove: (ratingKey: string) => send({ type: "queue-remove", ratingKey }),
@@ -878,7 +904,12 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         // With the shortest trip read so far, for the server to date a start
         // by the host's way to it (services/sync.ts hostStartsAt).
         const rttMs = shortestRoundTripMs();
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "clock", t0: Date.now(), ...(rttMs !== null ? { rttMs } : {}) }));
+        // And how long its player takes to find a picture after a skip, for
+        // a start after one to be dated for it too (startAllowance).
+        const findMs = usualFindMs(recentSeeksMs());
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "clock", t0: Date.now(), ...(rttMs !== null ? { rttMs } : {}), ...(findMs !== null ? { findMs } : {}) }));
+        }
         clockAsks += 1;
         window.setTimeout(askClock, clockAsks < 5 ? 500 : 5_000);
       };
@@ -1042,10 +1073,11 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             const hostLoading = msg.host === true;
             const t = msg.trail as { session?: unknown; upTo?: unknown } | null | undefined;
             const trail = t && typeof t.session === "string" && typeof t.upTo === "number" ? { session: t.session, upTo: t.upTo } : null;
+            const othersLeastS = !("least" in msg) ? undefined : typeof msg.least === "number" && Number.isFinite(msg.least) ? msg.least : null;
             setState((prev) => (prev.othersLoading === othersLoading && prev.hostLoading === hostLoading &&
-              prev.trail?.session === trail?.session && prev.trail?.upTo === trail?.upTo
+              prev.trail?.session === trail?.session && prev.trail?.upTo === trail?.upTo && prev.othersLeastS === othersLeastS
               ? prev
-              : { ...prev, othersLoading, hostLoading, trail }));
+              : { ...prev, othersLoading, hostLoading, trail, othersLeastS }));
             break;
           }
           case "host-request": {
@@ -1208,6 +1240,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               commandSeq: prev.commandSeq + 1,
               seekSeq: prev.seekSeq + 1,
               seekByHost: msg.byHost !== false,
+              seekStart: msg.start === true,
+              seekPlacedAt: typeof msg.serverNow === "number" ? localTimeOf(msg.serverNow) : Date.now(),
               seekReady: msg.ready === true,
               // Waited for, the room runs from the host's picture: nothing more to hear.
               hostMovedSinceSkip: waits || msg.ready !== true,
@@ -1387,7 +1421,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         if (!active) return;
         wsRef.current = null;
         // Nobody to ease off the bot for, as far as this player can know.
-        setState((prev) => ({ ...prev, connected: false, othersLoading: false, hostLoading: false, trail: null }));
+        setState((prev) => ({ ...prev, connected: false, othersLoading: false, hostLoading: false, trail: null, othersLeastS: undefined }));
 
         // Close code 1008 = policy violation (auth failure) — don't retry,
         // the session token is invalid and reconnecting will loop forever

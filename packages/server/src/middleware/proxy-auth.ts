@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
-import { getSessionUserId, isInternalSession } from "./auth.js";
+import { getSessionUserId, isInternalSession, sessionSignedByDiscord } from "./auth.js";
 import { GUILD_NOT_PERMITTED, guildAllowed, guildAllowlistOn } from "../services/guild-access.js";
 
 /**
@@ -26,12 +26,27 @@ import { GUILD_NOT_PERMITTED, guildAllowed, guildAllowlistOn } from "../services
  * Not checked: the health probe (Docker's, from inside), presence artwork
  * (fetched by Discord's image proxy from outside the activity), and the
  * qBittorrent manager's endpoint, which has its own key.
+ *
+ * Discord's proxy signs only requests that carry its token, which it keeps in
+ * a cookie in the activity's frame. A browser that keeps no cookie there —
+ * Firefox with its stricter privacy settings — gets the page signed (Discord's
+ * launch carries a ticket) and nothing after it: on 17 December Firefox's
+ * request for the page's script came unsigned, was refused, and the activity
+ * stayed black, where the live version, without this, played. So two things
+ * unsigned are let through even when it is required: the page's build files
+ * (the same public scripts, styles and fonts for everybody, nothing of the
+ * library or the films), and requests carrying a session made on a sign-in
+ * Discord did sign (the client asks the SDK for a ticket for it — the proxy
+ * signs a request carrying one, cookie or not; auth.ts sessionSignedByDiscord).
+ * A browser that isn't Discord gets neither: no signed sign-in, no session.
  */
 
 const MODE = (process.env.DISCORD_PROXY_AUTH ?? "").trim().toLowerCase();
 export const proxyAuthRequired = ["require", "required", "true", "on", "1", "yes"].includes(MODE);
 
 const EXEMPT = [/^\/api\/health$/, /^\/api\/presence\/artwork(\/|$)/, /^\/api\/integrations\/qbt-manager(\/|$)/];
+/** The page's build files: Vite's hashed bundles under /assets, and the files at the top beside the page. */
+const BUILD_FILE = /^\/(?:assets\/[^/]+|[^/]+\.(?:js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|svg|ico|webp|avif|webmanifest))$/i;
 /** Seconds of clock difference forgiven on expires_at. */
 const EXPIRY_SKEW_S = 30;
 const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -92,7 +107,7 @@ export interface ProxyPayload {
 }
 
 /** The Discord user a payload names, if it names one. */
-function payloadUserId(payload: ProxyPayload): string | null {
+export function payloadUserId(payload: ProxyPayload): string | null {
   for (const key of ["user_id", "userId"]) if (typeof payload[key] === "string") return payload[key] as string;
   const user = payload.user;
   if (user && typeof user === "object" && typeof (user as { id?: unknown }).id === "string") return (user as { id: string }).id;
@@ -199,8 +214,29 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
 export function proxyAuthRefusal(headers: IncomingHttpHeaders, token?: string): string | null {
   const check = checkProxyHeaders(headers, token);
   if (check.ok) return null;
+  if (unsignedButSigned(check, token, "socket", headers)) return null;
   noteRefusal(check.reason, "socket", headers);
   return check.reason;
+}
+
+/** Sessions already said to have come in unsigned on their signed sign-in, so it is said once each. */
+const unsignedSaid = new Set<string>();
+
+/**
+ * Unsigned — carrying no proxy headers at all — but with a session made on a
+ * sign-in Discord signed: from inside Discord, in a browser that keeps no
+ * cookie there (see the top). A forged or broken signature is still refused.
+ */
+function unsignedButSigned(check: ProxyCheck, token: string | undefined, path: string, headers: IncomingHttpHeaders): boolean {
+  if (check.ok || check.reason !== "not through Discord" || !token || !sessionSignedByDiscord(token)) return false;
+  if (!unsignedSaid.has(token)) {
+    if (unsignedSaid.size > 500) unsignedSaid.clear();
+    unsignedSaid.add(token);
+    console.log("[ProxyAuth] unsigned, let in on a session Discord signed the sign-in of (a browser keeping no cookie in Discord's frame)", {
+      path: path.slice(0, 80), agent: (header(headers, "user-agent") ?? "none").slice(0, 120),
+    });
+  }
+  return true;
 }
 
 export function proxyAuth(req: Request, res: Response, next: NextFunction): void {
@@ -220,6 +256,17 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
     return;
   }
   const check = checkProxyHeaders(req.headers, token);
+  // The page's own scripts, styles and fonts, unsigned: the same for
+  // everybody and nothing of the library (see the top).
+  if (!check.ok && check.reason === "not through Discord" && (req.method === "GET" || req.method === "HEAD") && BUILD_FILE.test(req.path)) {
+    next();
+    return;
+  }
+  if (unsignedButSigned(check, token, req.path, req.headers)) {
+    res.locals.discordProxy = null;
+    next();
+    return;
+  }
   // The page itself loads in a server that isn't permitted, so it can say so
   // in its own words; everything it asks of the server is refused.
   if (!check.ok && check.code === GUILD_NOT_PERMITTED.code && !req.path.startsWith("/api/")) {

@@ -27,8 +27,12 @@ export function waitingForHostTitle(): string {
  * with no end: on 17 October a viewer sat twenty seconds on it, not knowing
  * what was happening.
  */
-export function catchingUpTitle(leftS: number): string {
-  return `Catching up to host · ${Math.max(1, Math.ceil(leftS))} s`;
+export function catchingUpTitle(leftS: number, host = false): string {
+  const s = Math.max(1, Math.ceil(leftS));
+  // The host waiting for the others to get to it — back from a pop-out,
+  // rejoined a little ahead of them: there is no host for it to catch up to
+  // (17 December, "Catching up to host" on the host's own screen).
+  return host ? `Catching up with everyone · ${s} s` : `Catching up to host · ${s} s`;
 }
 
 /**

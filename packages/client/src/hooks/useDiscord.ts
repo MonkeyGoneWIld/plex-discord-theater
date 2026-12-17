@@ -88,6 +88,37 @@ const BROWSING_PRESENCE: PresenceInput = {
   artworkUrl: null,
 };
 
+/** How long the sign-in waits for Discord's proxy ticket before going on without one. */
+const PROXY_TICKET_WAIT_MS = 3_000;
+
+/**
+ * A ticket from Discord for the sign-in request (Proxy Authentication's
+ * REQUEST_PROXY_TICKET_REFRESH), or null: a Discord without the command, an
+ * answer that doesn't come, or none at all. Only whether it came is logged.
+ */
+async function proxyTicket(sdk: DiscordSDK): Promise<string | null> {
+  const ask = (sdk.commands as { requestProxyTicketRefresh?: () => Promise<{ ticket?: unknown }> }).requestProxyTicketRefresh;
+  if (typeof ask !== "function") {
+    logEvent("Discord", "no proxy ticket for the sign-in", { why: "this Discord has no such command" });
+    return null;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const answer = await Promise.race([
+      ask.call(sdk.commands),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PROXY_TICKET_WAIT_MS); }),
+    ]);
+    const ticket = answer && typeof answer.ticket === "string" && answer.ticket ? answer.ticket : null;
+    logEvent("Discord", ticket ? "a proxy ticket for the sign-in" : "no proxy ticket for the sign-in", ticket ? {} : { why: answer ? "an empty answer" : "no answer in time" });
+    return ticket;
+  } catch (err) {
+    logEvent("Discord", "no proxy ticket for the sign-in", { why: err instanceof Error ? err.message.slice(0, 120) : "refused" });
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function useDiscord(): DiscordState {
   const [state, setState] = useState<
     Omit<DiscordState, "openInvite" | "openExternalLink" | "setPresence" | "canInvite"> & { canInvite: boolean }
@@ -227,10 +258,18 @@ export function useDiscord(): DiscordState {
           presenceAllowedRef.current = false;
         }
 
+        // A ticket for the sign-in, which Discord's proxy turns into its
+        // signature on that one request, cookie or not: a browser that keeps
+        // no cookie in Discord's frame (Firefox with its stricter privacy
+        // settings) has the rest of its requests unsigned, and the server
+        // takes the session made here for the proxy's word on them (17
+        // December). Never said in the log: it is a credential. A Discord
+        // without the command signs in as before.
+        const ticket = await proxyTicket(sdk);
         const { access_token, session_token } = await apiPost<{
           access_token: string;
           session_token: string;
-        }>("/api/token", { code });
+        }>("/api/token", { code }, ticket ? { discord_proxy_ticket: ticket } : undefined);
         if (session_token) {
           setSessionToken(session_token);
           // Only now can shipped logs authenticate, so this is the earliest

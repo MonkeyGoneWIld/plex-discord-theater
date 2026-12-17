@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { createSession, isValidSession, getSessionUserId, getSessionGuildIds, grantSession } from "../middleware/auth.js";
+import { payloadUserId, type ProxyPayload } from "../middleware/proxy-auth.js";
 import {
   DM_NOT_PERMITTED,
   GUILD_NOT_PERMITTED,
@@ -233,7 +234,13 @@ router.post("/token", async (req: Request, res: Response) => {
       return;
     }
 
-    const sessionToken = createSession(discordUserId, verifiedGuildIds);
+    // Signed by Discord's proxy, for this user: the session says so from now
+    // on, where the proxy's word goes missing (a browser keeping no cookie in
+    // Discord's frame — auth.ts SessionEntry.signed, proxy-auth.ts).
+    const proxyPayload = res.locals.discordProxy as ProxyPayload | null | undefined;
+    const signedFor = proxyPayload ? payloadUserId(proxyPayload) : null;
+    const signed = !!proxyPayload && !!signedFor && signedFor === discordUserId;
+    const sessionToken = createSession(discordUserId, verifiedGuildIds, signed);
     res.json({ access_token: data.access_token, session_token: sessionToken });
   } catch (err) {
     console.error("Token exchange error:", err);

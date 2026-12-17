@@ -52,6 +52,11 @@ class Client {
     const m = this.seen.filter((x) => x.type === "others-loading").at(-1);
     return m ? { value: m.value, host: m.host, trail: m.trail } : null;
   }
+  /** The least the others have in hand, as this player last heard it: undefined, never told. */
+  least(): unknown {
+    const m = this.seen.filter((x) => x.type === "others-loading").at(-1);
+    return m ? m.least : undefined;
+  }
   close() { this.ws.close(); }
 }
 async function join(room: string, userId: string, name: string) {
@@ -119,6 +124,39 @@ check("level with the host too: both viewers trail the host", [far.told()?.trail
 host.send({ type: "hand", colo: "DXB", session: "s-2", sn: 3 });
 await sleep(60);
 check("two viewers level, the host elsewhere: the lower id leads", [far.told()?.trail ?? null, near.told()?.trail ?? null], [null, { session: "s-1", upTo: 3 }]);
+
+// Each fetches only so far past the least the others have (the client's
+// lib/evenShare): on 17 December a far host held 2 to 11 s beside a viewer
+// with 16 to 20 fetching on, and the room stopped twice for the host.
+console.log("\n— how much the others have in hand —");
+for (const c of [host, near, far]) c.send({ type: "watching", value: true });
+host.send({ type: "hand", colo: "YYZ", session: "s-1", sn: 40, inHandS: 4.6 });
+near.send({ type: "hand", colo: "DXB", session: "s-1", sn: 41, inHandS: 18.2 });
+far.send({ type: "hand", colo: "JNB", session: "s-1", sn: 42, inHandS: 26 });
+await sleep(60);
+check("each told the least any other player has, in whole seconds", [host.least(), near.least(), far.least()], [18, 4, 4]);
+far.send({ type: "activity-away", away: true });
+host.send({ type: "hand", colo: "YYZ", session: "s-1", sn: 40, inHandS: 4.6 });
+await sleep(60);
+check("one away from the activity isn't counted", host.least(), 18);
+far.send({ type: "activity-away", away: false });
+near.send({ type: "watching", value: false });
+host.send({ type: "hand", colo: "YYZ", session: "s-1", sn: 40, inHandS: 4.6 });
+await sleep(60);
+check("  nor one out of the player", host.least(), 26);
+near.send({ type: "watching", value: true });
+host.send({ type: "hand", colo: "YYZ", session: "s-1", sn: 40, inHandS: 999 });
+near.send({ type: "hand", colo: "DXB", session: "s-1", sn: 41, inHandS: 18.2 });
+await sleep(60);
+check("one with everything to the film's end is no reason to hold back", far.least(), 18);
+host.send({ type: "hand", colo: "YYZ", session: "s-1", sn: 40, inHandS: -3 });
+await sleep(60);
+check("  and a number that isn't one isn't counted", far.least(), 18);
+await sleep(6_200);
+far.send({ type: "hand", colo: "JNB", session: "s-1", sn: 42, inHandS: 26 });
+await sleep(60);
+check("nobody fresh beside it: null, fetch as far as ever", far.least(), null);
+
 near.close();
 await sleep(60);
 

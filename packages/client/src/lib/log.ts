@@ -65,7 +65,10 @@ async function flush(): Promise<void> {
     // Refused until /register has let the session into an allowed server
     // (ALLOWED_GUILD_IDS): kept for the next try rather than lost, so the
     // first lines of a sitting still arrive once it's in.
-    if (res.status === 403) queue = [...batch, ...queue].slice(-MAX_QUEUE);
+    // And before there is a session, in a browser whose requests Discord's
+    // proxy doesn't sign (Firefox keeping no cookie in its frame, 17
+    // December): the session made at sign-in lets them in after.
+    if (res.status === 403 || (res.status === 401 && !token)) queue = [...batch, ...queue].slice(-MAX_QUEUE);
   } catch {
     // Server unreachable — put the batch back at the front so a transient
     // failure doesn't silently erase the window we most want to look at.

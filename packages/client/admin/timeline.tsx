@@ -204,6 +204,15 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   const endAll = live && data.play.endedAt === null ? Math.max(endRecorded, Date.now()) : endRecorded;
   const offered = RANGES.filter((r) => r.ms === Infinity || endAll - startAll > r.ms * 1.25);
   const [range, setRange] = useState<Range>(() => (live && endAll - startAll > 30 * MIN * 1.25 ? "30" : "all"));
+  // A stretch of the session picked by dragging across the tracks, or typed
+  // in (Custom…), as the System page's charts zoom: the last one shown, Zoom
+  // out back through them, Reset zoom to the range above.
+  const [zooms, setZooms] = useState<Array<{ from: number; to: number }>>([]);
+  const [custom, setCustom] = useState(false);
+  const [pick, setPickState] = useState<{ a: number; b: number } | null>(null);
+  // Kept in a ref as well, so a quick drag reads where it started.
+  const pickRef = useRef<{ a: number; b: number } | null>(null);
+  const setPick = (p: { a: number; b: number } | null) => { pickRef.current = p; setPickState(p); };
   const [eachViewer, setEachViewer] = useState(false);
   const [hover, setHover] = useState<Hover | null>(null);
   // The readout's height, for keeping it on screen: the tallest it has been while the pointer is on the chart,
@@ -217,8 +226,9 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
     if (h > tipH) setTipH(h);
   });
   const win = offered.find((r) => r.key === range) ?? RANGES[0];
-  const w0 = win.ms === Infinity ? startAll : Math.max(startAll, endAll - win.ms);
-  const w1 = Math.max(w0 + 1000, endAll);
+  const zoom = zooms.length > 0 ? zooms[zooms.length - 1] : null;
+  const w0 = zoom ? Math.min(Math.max(startAll, zoom.from), endAll - 1000) : win.ms === Infinity ? startAll : Math.max(startAll, endAll - win.ms);
+  const w1 = zoom ? Math.max(w0 + 1000, Math.min(endAll, zoom.to)) : Math.max(w0 + 1000, endAll);
   const x = (t: number) => ((t - w0) / (w1 - w0)) * trackW;
   /** A stretch of time on a track, cut to what is in view: [left, width] in pixels, or null. */
   const place = (from: number, to: number): [number, number] | null => {
@@ -288,9 +298,29 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
     const box = e.currentTarget.getBoundingClientRect();
     const left = box.left + labelW + gapW;
     const f = (e.clientX - left) / trackW;
+    const p = pickRef.current;
+    // Dragging: where it has got to, held to the tracks' ends.
+    if (p) setPick({ ...p, b: w0 + (w1 - w0) * Math.min(1, Math.max(0, f)) });
     if (f < 0 || f > 1) { if (e.pointerType !== "touch") setHover(null); return; }
     setHover({ t: w0 + (w1 - w0) * f, x: e.clientX - left, y: e.clientY - box.top, h: box.height, touch: e.pointerType === "touch",
       vy: e.clientY, clear: stuckBottom(), vx: e.clientX, edge: sideEdge() });
+  };
+  /** A drag across the tracks begins: with the mouse or a pen, on the tracks. A finger scrolls the page and reads the readout. */
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    onMove(e);
+    if (e.pointerType === "touch" || e.button !== 0) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const f = (e.clientX - (box.left + labelW + gapW)) / trackW;
+    if (f < 0 || f > 1) return;
+    const t = w0 + (w1 - w0) * f;
+    setPick({ a: t, b: t });
+  };
+  /** And ends: a stretch of at least a second, and 1% of what is shown, is zoomed into; a click is not a zoom. */
+  const onUp = () => {
+    const p = pickRef.current;
+    setPick(null);
+    if (!p || Math.abs(p.b - p.a) < Math.max(1000, (w1 - w0) / 100)) return;
+    setZooms([...zooms, { from: Math.min(p.a, p.b), to: Math.max(p.a, p.b) }]);
   };
 
   const grid = (h: number) => ticks.map((t) => <line key={t} className="tl-grid" x1={x(t)} x2={x(t)} y1={0} y2={h} />);
@@ -686,22 +716,37 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   return (
     <div className={`tl${narrow ? " narrow" : ""}`} ref={ref} style={{ ["--tl-label" as string]: `${labelW}px`, ["--tl-gap" as string]: `${gapW}px` }}>
       <div className="tl-toolbar">
-        {offered.length > 1 && (
-          <div className="segmented" role="group" aria-label="Time range">
-            {offered.map((r) => (
-              <button key={r.key} type="button" className={range === r.key ? "on" : ""} aria-pressed={range === r.key} onClick={() => setRange(r.key)}>{r.label}</button>
-            ))}
-          </div>
-        )}
-        <span className="muted small tl-span">{shortTime(w0)} – {live && data.play.endedAt === null ? "now" : shortTime(w1)}</span>
+        <div className="segmented" role="group" aria-label="Time range">
+          {offered.map((r) => {
+            const on = !zoom && !custom && range === r.key;
+            return (
+              <button key={r.key} type="button" className={on ? "on" : ""} aria-pressed={on}
+                onClick={() => { setZooms([]); setCustom(false); setRange(r.key); }}>{r.label}</button>
+            );
+          })}
+          <button type="button" className={custom || zoom ? "on" : ""} aria-pressed={custom || !!zoom} aria-expanded={custom}
+            onClick={() => setCustom(!custom)}>Custom…</button>
+        </div>
+        <span className="muted small tl-span">
+          {w1 - w0 < 10 * MIN ? timeOfDay(w0) : shortTime(w0)} – {!zoom && live && data.play.endedAt === null ? "now" : w1 - w0 < 10 * MIN ? timeOfDay(w1) : shortTime(w1)}
+        </span>
+        {zooms.length > 1 && <button type="button" className="link small" onClick={() => setZooms(zooms.slice(0, -1))}>Zoom out</button>}
+        {zoom && <button type="button" className="link small" onClick={() => setZooms([])}>Reset zoom</button>}
+        {!zoom && !narrow && <span className="muted small">Drag across the timeline to zoom in</span>}
         {ownTracks.length > 0 && hasTrack && (
           <button type="button" className={`chip-toggle${eachViewer ? " on" : ""}`} aria-pressed={eachViewer} onClick={() => setEachViewer((v) => !v)}>
             Per-viewer positions
           </button>
         )}
       </div>
-      <div className="tl-body" role="img" aria-label="Session timeline: playback, position in the title, streams, viewers, data delivered, sync and buffer over time"
-        onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={(e) => { if (e.pointerType !== "touch") setHover(null); }}>
+      {custom && (
+        <CustomWindow key={`${w0}-${w1}`} start={startAll} end={endAll} from={w0} to={w1}
+          onPick={(from, to) => { setZooms([{ from, to }]); setCustom(false); }} />
+      )}
+      <div className={`tl-body zoomable${pick ? " picking" : ""}`} role="img"
+        aria-label="Session timeline: playback, position in the title, streams, viewers, data delivered, sync and buffer over time"
+        onPointerMove={onMove} onPointerDown={onDown} onPointerUp={onUp}
+        onPointerLeave={(e) => { if (e.pointerType !== "touch") setHover(null); setPick(null); }}>
         {playbackRow}
         {positionRow}
         {playbackKey}
@@ -718,6 +763,9 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
         {healthRows}
         {healthKey}
         {hover && <span className="tl-hover-line" style={{ left: labelW + gapW + hover.x }} />}
+        {pick && pick.a !== pick.b && (
+          <span className="tl-pick" style={{ left: labelW + gapW + x(Math.min(pick.a, pick.b)), width: Math.abs(x(pick.b) - x(pick.a)) }} />
+        )}
         {/* Over the whole page, where the window has room for it: the Activity page's session card clips what
             spills past its edges (.session overflow: hidden), and History's has nothing round it to. */}
         {hover && !narrow && createPortal(
@@ -745,6 +793,44 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
       </div>
       {hover && narrow && <div className="tl-tip docked">{readout(hover.t)}</div>}
     </div>
+  );
+}
+
+/** "2026-12-17T04:41:07", for a date-and-time field to the second, on this browser's clock. */
+const fieldTime = (ms: number) => {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+
+/**
+ * A stretch of the session to show, typed in: from one time to another, to
+ * the second, within the session (the System page's Custom… does the same for
+ * its period). Opens on what is shown.
+ */
+function CustomWindow({ start, end, from, to, onPick }: {
+  start: number; end: number; from: number; to: number;
+  onPick: (from: number, to: number) => void;
+}) {
+  const [a, setA] = useState(() => fieldTime(from));
+  const [b, setB] = useState(() => fieldTime(to));
+  const [error, setError] = useState<string | null>(null);
+  const apply = () => {
+    const f = new Date(a).getTime();
+    const t = new Date(b).getTime();
+    if (!Number.isFinite(f) || !Number.isFinite(t)) return setError("Enter a start and an end.");
+    if (t <= f) return setError("The end must be after the start.");
+    if (t <= start || f >= end) return setError(`The session ran from ${timeOfDay(start)} to ${timeOfDay(end)}.`);
+    setError(null);
+    onPick(Math.max(start, f), Math.min(end, t));
+  };
+  return (
+    <form className="custom-period tl-custom" onSubmit={(e) => { e.preventDefault(); apply(); }}>
+      <label>From <input type="datetime-local" step={1} min={fieldTime(start)} max={fieldTime(end)} value={a} onChange={(e) => setA(e.target.value)} /></label>
+      <label>To <input type="datetime-local" step={1} min={fieldTime(start)} max={fieldTime(end)} value={b} onChange={(e) => setB(e.target.value)} /></label>
+      <button type="submit">Show</button>
+      {error && <span className="bad-text small">{error}</span>}
+    </form>
   );
 }
 

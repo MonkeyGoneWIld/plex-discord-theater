@@ -299,6 +299,15 @@ interface RoomClient {
    */
   tripMs?: number;
   /**
+   * How long this client's player usually takes to find a picture it holds
+   * after a skip, ms — the middle of its last three (its lib/roomWait
+   * usualFindMs), as it says with each "clock". A start after a skip is
+   * dated for it too (hostStartsAt): on 17 December, in Discord, a viewer
+   * took 0.24 s to find a picture it had, heard of the skip as the room ran,
+   * and came in 0.22 s behind it.
+   */
+  findMs?: number;
+  /**
    * Whether this client currently has the player open.
    *
    * Reported by the client on entering and leaving playback — the room's
@@ -350,7 +359,7 @@ interface RoomClient {
    * last segment it has whole. Players on one stream behind one location
    * share what the first of them fetches (trailFor).
    */
-  hand?: { colo: string | null; session: string | null; sn: number | null; at: number };
+  hand?: { colo: string | null; session: string | null; sn: number | null; at: number; inHandS?: number };
 }
 
 /**
@@ -686,7 +695,10 @@ function updateWaiting(room: Room, roomId: string | null, why: string, hostOnWor
   const changed = waiting !== s.waiting;
   // The room starting again that the host starts with as it hears it: from
   // waiting for its picture, or a resume — see hostStartsAt.
-  const startsAt = running && !waiting && (hostOnWord || changed) ? hostStartsAt(room) : null;
+  // After a skip, everybody else has a picture to find there too (RoomClient.findMs).
+  const afterSkip = changed && !waiting && /skip|seek/.test(s.waitingWhy ?? "");
+  const allowance = running && !waiting && (hostOnWord || changed) ? startAllowance(room, afterSkip) : null;
+  const startsAt = allowance ? Date.now() + allowance.ms : null;
   // A reason is for a wait, and goes with it.
   if (!waiting) s.hostSwitching = null;
   if (changed) {
@@ -700,6 +712,7 @@ function updateWaiting(room: Room, roomId: string | null, why: string, hostOnWor
       room: roomId?.substring(0, 8) ?? "?",
       ...(waiting ? { why, for: "the host", ...(s.hostSwitching ? { switching: s.hostSwitching } : {}) } : {}),
       posS: Number(s.position.toFixed(2)),
+      ...(allowance ? { startsInMs: allowance.ms, ...(allowance.findMs ? { forFindMs: allowance.findMs } : {}) } : {}),
     });
   }
   // Not while paused or stopped: the pause or stop says so itself, and a
@@ -737,6 +750,18 @@ const HOST_TRIP_MAX_MS = 1_000;
  * stopped for it four seconds on, twice.
  */
 function hostStartsAt(room: Room): number {
+  return Date.now() + startAllowance(room, false).ms;
+}
+
+/**
+ * How far on from now a start is dated (hostStartsAt): the host's way, or the
+ * furthest watching player's (to START_TRIP_MAX_MS) — and after a skip, its
+ * time to find the picture there on top (RoomClient.findMs, to
+ * START_FIND_MAX_MS), so that it is in as the room runs rather than a moment
+ * after, a catch-up move later. A device slower than that still catches up
+ * by itself: the room doesn't wait longer for one player.
+ */
+function startAllowance(room: Room, afterSkip: boolean): { ms: number; findMs: number } {
   let tripMs = 0;
   for (const c of room.clients) if (c.isHost && typeof c.tripMs === "number") tripMs = c.tripMs;
   // And far enough on for everybody else watching to hear of it first, to
@@ -746,10 +771,18 @@ function hostStartsAt(room: Room): number {
   // for one 150 ms away with the host 40 (harness "Host's rewind very slow
   // to show", 16 December).
   let othersMs = 0;
+  let findMs = 0;
   for (const c of room.clients) {
-    if (!c.isHost && c.isWatching && typeof c.tripMs === "number") othersMs = Math.max(othersMs, Math.min(c.tripMs, START_TRIP_MAX_MS));
+    if (c.isHost || !c.isWatching) continue;
+    const trip = typeof c.tripMs === "number" ? Math.min(c.tripMs, START_TRIP_MAX_MS) : 0;
+    const find = afterSkip && typeof c.findMs === "number" ? Math.min(c.findMs, START_FIND_MAX_MS) : 0;
+    if (trip + find > othersMs) {
+      othersMs = trip + find;
+      findMs = find;
+    }
   }
-  return Date.now() + Math.min(Math.max(tripMs, othersMs, 0), HOST_TRIP_MAX_MS);
+  const ms = Math.min(Math.max(tripMs, othersMs, 0), HOST_TRIP_MAX_MS);
+  return { ms, findMs: ms === othersMs ? findMs : 0 };
 }
 /**
  * The furthest a start is put off for a viewer's way to it, ms. One further
@@ -757,6 +790,12 @@ function hostStartsAt(room: Room): number {
  * waiting longer for it at every start.
  */
 const START_TRIP_MAX_MS = 400;
+/**
+ * The most of a player's time to find its picture after a skip that a start
+ * is put off for (RoomClient.findMs): most find it in a tenth of a second,
+ * and one that takes a second catches up rather than holding everybody.
+ */
+const START_FIND_MAX_MS = 400;
 
 /** What a host's stream can be rebuilt for — see RoomState.hostSwitching. */
 const SWITCHINGS = ["audio", "subtitle", "quality", "reload"];
@@ -1730,8 +1769,9 @@ function tellLoading(room: Room): void {
     const others = [...room.clients].some((o) => o !== c && o.loading === true);
     const host = [...room.clients].some((o) => o !== c && o.isHost && o.loading === true);
     const trail = trailFor(room, c, now);
-    const told = JSON.stringify([others, host, trail]);
-    const was = c.toldOthersLoading ?? JSON.stringify([false, false, null]);
+    const least = leastInHandBesides(room, c, now);
+    const told = JSON.stringify([others, host, trail, least]);
+    const was = c.toldOthersLoading ?? JSON.stringify([false, false, null, null]);
     if (told === was) continue;
     const trailedBefore = (JSON.parse(was) as unknown[])[2] !== null;
     if (trailedBefore !== (trail !== null)) {
@@ -1740,8 +1780,30 @@ function tellLoading(room: Room): void {
       });
     }
     c.toldOthersLoading = told;
-    sendTo(c.ws, { type: "others-loading", value: others, host, trail });
+    sendTo(c.ws, { type: "others-loading", value: others, host, trail, least });
   }
+}
+
+/** How long a player's word on how much it has in hand counts for the others' share (leastInHandBesides). */
+const IN_HAND_FRESH_MS = 6_000;
+
+/**
+ * The least picture in hand, in whole seconds, of every other player watching
+ * — fresh, and not away — or null with none: each player fetches only so far
+ * past it (the client's Player, evenShareCap), so that the bot's one upload
+ * goes to whoever has least, wherever in the world it is. Fetching as fast as
+ * each could, the nearest filled and the furthest didn't: on 17 December a
+ * far host held 2 to 11 s, through two stops of the room, beside a viewer
+ * with 16 to 20 fetching on.
+ */
+function leastInHandBesides(room: Room, c: RoomClient, now: number): number | null {
+  let least: number | null = null;
+  for (const o of room.clients) {
+    const inHandS = o.hand?.inHandS;
+    if (o === c || !o.isWatching || o.activityAway || typeof inHandS !== "number" || now - (o.hand?.at ?? 0) > IN_HAND_FRESH_MS) continue;
+    least = Math.min(least ?? Infinity, Math.floor(inHandS));
+  }
+  return least;
 }
 
 /** Everyone currently watching one stream. */
@@ -2945,7 +3007,9 @@ export function attachWebSocketServer(server: Server): void {
             beside: [...room.clients].filter((o) => o !== client && colo && o.hand?.colo === colo).map((o) => o.userId).join(",") || undefined,
           });
         }
-        client.hand = { colo, session, sn, at: Date.now() };
+        // And how much it has in hand, s: for the others' share (leastInHandBesides).
+        const inHandS = typeof msg.inHandS === "number" && Number.isFinite(msg.inHandS) && msg.inHandS >= 0 ? Math.min(msg.inHandS, 999) : undefined;
+        client.hand = { colo, session, sn, at: Date.now(), ...(inHandS !== undefined ? { inHandS } : {}) };
         tellLoading(room);
         return;
       }
@@ -3192,6 +3256,11 @@ export function attachWebSocketServer(server: Server): void {
         const rttMs = msg.rttMs;
         if (typeof rttMs === "number" && Number.isFinite(rttMs) && rttMs >= 0 && rttMs <= 10_000) {
           client.tripMs = Math.round(rttMs / 2);
+        }
+        // And how long its player takes to find a picture after a skip — see RoomClient.findMs.
+        const findMs = msg.findMs;
+        if (typeof findMs === "number" && Number.isFinite(findMs) && findMs >= 0 && findMs <= 10_000) {
+          client.findMs = Math.round(findMs);
         }
         return;
       }
@@ -3619,8 +3688,12 @@ export function attachWebSocketServer(server: Server): void {
           // for it a while (Player, HELD_SKIP_QUIET_MS). A page from before
           // says nothing, and its skips go as before.
           const holds = msg.waiting === true && client.isHost && room.state.playing && !!room.state.ratingKey;
+          // The host's start landing on the next keyframe, not a skip: said,
+          // so nobody shows "Host is seeking…" for it (the client's
+          // SyncState.seekStart; a resume, 17 December).
+          const start = msg.start === true && client.isHost;
           broadcast(room, ws, {
-            type: "seek", position: room.state.position, byHost: client.isHost, ready, ...(holds ? { waiting: true } : {}), serverNow: Date.now(),
+            type: "seek", position: room.state.position, byHost: client.isHost, ready, ...(holds ? { waiting: true } : {}), ...(start ? { start: true } : {}), serverNow: Date.now(),
           });
           // Otherwise the room starts from the new place with the host's
           // picture. Answered with "room-waiting" even when the host doesn't

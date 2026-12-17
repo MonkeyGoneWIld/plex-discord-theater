@@ -314,6 +314,34 @@ const flowKbps = new Map<string, number>();
  *  0.3 and another second (split-segment.ts has the measurements). */
 const latencyMs = new Map<string, number>();
 const slowMs = new Map<string, number>();
+/**
+ * How long each of a user's stream playlists takes, ms (?listMs on the flow):
+ * Discord's proxy holds those as it does everything, and a playlist that came
+ * a moment after the host's start had moved on was what sent a viewer to
+ * load from where the room had been, on 17 December.
+ */
+const listMs = new Map<string, number>();
+/**
+ * The starts the room dated after a wait, as its log says them ("[Sync] room
+ * running … startsInMs=… forFindMs=…"): how much of each was the watching
+ * players' usual time to find their picture after a skip (services/sync.ts
+ * startAllowance), for the checks on how long a skip holds the room to allow
+ * that and no more (GET /api/test/starts).
+ */
+const startsDated: Array<{ at: number; startsInMs: number; forFindMs: number }> = [];
+{
+  const write = console.log.bind(console);
+  console.log = (...args: unknown[]) => {
+    const line = typeof args[0] === "string" ? args[0] : "";
+    const m = line.startsWith("[Sync] room running") ? /startsInMs=(\d+)(?:.*forFindMs=(\d+))?/.exec(line) : null;
+    if (m) startsDated.push({ at: Date.now(), startsInMs: Number(m[1]), forFindMs: Number(m[2] ?? 0) });
+    write(...args);
+  };
+}
+const lateList = async (who: string | null) => {
+  const ms = listMs.get(who ?? "") ?? 0;
+  if (ms) await new Promise((r) => setTimeout(r, ms));
+};
 const SLOW_AFTER_BYTES = 16_384;
 /** When each user first asked for the stream, since the last reset. */
 const streamsAsked: Array<{ user: string; at: number }> = [];
@@ -538,7 +566,7 @@ const server = http.createServer(async (req, res) => {
     const kbps = Number(url.searchParams.get("kbps") ?? 0);
     if (kbps > 0) flowKbps.set(who, kbps);
     else flowKbps.delete(who);
-    for (const [key, map] of [["latencyMs", latencyMs], ["slowMs", slowMs]] as const) {
+    for (const [key, map] of [["latencyMs", latencyMs], ["slowMs", slowMs], ["listMs", listMs]] as const) {
       const ms = Number(url.searchParams.get(key) ?? 0);
       if (ms > 0) map.set(who, ms);
       else map.delete(who);
@@ -546,6 +574,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, { ok: true });
   }
   if (p === "/api/test/streams") return json(res, streamsAsked);
+  if (p === "/api/test/starts") return json(res, startsDated.filter((x) => x.at >= Number(url.searchParams.get("since") ?? 0)));
   if (p === "/api/test/server-clock") {
     if (url.searchParams.get("reset")) serverClockOffMs = 0;
     serverClockOffMs += Number(url.searchParams.get("stepMs") ?? 0) || 0;
@@ -577,7 +606,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/test/reset") {
     instance = `sync-room-${++resets}`;
     stallUntil.clear(); paceMs.clear(); nextSlot.clear(); paceTurns.clear(); paceUntilS.clear(); flowKbps.clear(); served.length = 0;
-    latencyMs.clear(); slowMs.clear(); streamsAsked.length = 0; coloOf.clear(); edgeKept.clear();
+    latencyMs.clear(); slowMs.clear(); listMs.clear(); startsDated.length = 0; streamsAsked.length = 0; coloOf.clear(); edgeKept.clear();
     serverClockOffMs = 0;
     // Each run's players as devices sitting down for the first time: the
     // quality the last run's viewer chose came back to the next (16 December).
@@ -720,6 +749,8 @@ const server = http.createServer(async (req, res) => {
       if (manifestMs) await new Promise((r) => setTimeout(r, manifestMs));
       if (res.destroyed) return;
     }
+    await lateList(user);
+    if (res.destroyed) return;
     const offset = sessionStart.get(sid)!;
     const names = fs.readdirSync(streamDir).filter((f) => /^seg\d+\.ts$/.test(f)).sort();
     const first = Math.min(Math.floor(offset / segmentS), names.length - 1);

@@ -60,6 +60,13 @@ interface ControlsProps {
   /** Transport rights (play/pause/seek) — true for the host AND for co-hosts.
    *  Defaults to isHost so existing call sites keep their behaviour. */
   canControl?: boolean;
+  /**
+   * This player has begun a skip of its own — the first press of a burst the
+   * accumulator stacks into one seek, sent a moment later. What it says of a
+   * seek it heard stops here, not when its own is sent: on 17 December the
+   * host read "Co-host is seeking…" over the first moments of its own skip.
+   */
+  onSkipStarted?: () => void;
   title: string;
   onBack: () => void;
   /** Where the title really ends, when its stream stops short of the runtime
@@ -481,6 +488,7 @@ export function Controls({
   handleRef,
   isHost,
   canControl = isHost,
+  onSkipStarted,
   title,
   onBack,
   endsAtS,
@@ -930,7 +938,10 @@ export function Controls({
     const total = duration || video.duration || 0;
 
     const burstInProgress = skipTimerRef.current !== null;
-    if (!burstInProgress) skipBaseRef.current = video.currentTime;
+    if (!burstInProgress) {
+      skipBaseRef.current = video.currentTime;
+      onSkipStarted?.();
+    }
     skipDeltaRef.current = (burstInProgress ? skipDeltaRef.current : 0) + amount;
 
     const target = Math.max(0, Math.min(total || Infinity, skipBaseRef.current + skipDeltaRef.current));
@@ -966,7 +977,7 @@ export function Controls({
     }
     setSkipFading(false);
     resetHideTimer();
-  }, [videoRef, canControl, duration, skipTo, resetHideTimer]);
+  }, [videoRef, canControl, duration, skipTo, resetHideTimer, onSkipStarted]);
 
   const skipBack = useCallback(() => queueSkip(-10), [queueSkip]);
   const skipForward = useCallback(() => queueSkip(10), [queueSkip]);

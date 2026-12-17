@@ -140,6 +140,14 @@ function Runner() {
   };
   /** The most a skip to somewhere both have holds them: the host's seek and a round trip or two. */
   const SKIP_HOLD_MAX_MS = 700;
+  /**
+   * And on top of that, what the room's start was put off for the watching
+   * players' usual time to find their picture after a skip, as the server says
+   * it (its startAllowance, up to 400 ms; the user's choice on 17 December):
+   * the most of it among the starts since `since`.
+   */
+  const findAllowedMs = async (since: number): Promise<number> =>
+    Math.max(0, ...(await api(`/api/test/starts?since=${since}`) as Array<{ forFindMs: number }>).map((x) => x.forFindMs));
   const sampleBoth = () => {
     const samples: Sample[] = [];
     const id = window.setInterval(() => {
@@ -1096,12 +1104,14 @@ function Runner() {
         await pause(5_000);
         const from = latest.get("u-host")!.pos;
         const sampler = sampleBoth();
+        const rewoundAt = Date.now();
         hostKey("ArrowLeft");
         await waitFor(() => { const h = latest.get("u-host"); return !!h && h.pos < from - 5 && !h.paused && h.ready >= 3; }, 15_000, "the host's rewind");
         await pause(3_000);
         sampler.stop();
         const hs = heldThenStopped(sampler.samples);
-        say(`${hs.heldMs <= SKIP_HOLD_MAX_MS && hs.stopped === 0 ? "PASS" : "FAIL"} back and not driving the stream, its rewind into what it holds holds the room only for its picture, a moment (${hs.heldMs} ms, ${hs.stopped} stopped after)`);
+        const findMs = await findAllowedMs(rewoundAt);
+        say(`${hs.heldMs <= SKIP_HOLD_MAX_MS + findMs && hs.stopped === 0 ? "PASS" : "FAIL"} back and not driving the stream, its rewind into what it holds holds the room only for its picture, a moment (${hs.heldMs} ms${findMs ? `, ${findMs} ms of it the viewer's usual find` : ""}, ${hs.stopped} stopped after)`);
         const h = latest.get("u-host")!;
         const v = latest.get("u-viewer")!;
         say(`${Math.abs(h.pos - v.pos) < 1 && !h.paused && !v.paused ? "PASS" : "FAIL"} and the viewer goes back with it (${(h.pos - v.pos).toFixed(2)}s apart)`);
@@ -1312,7 +1322,17 @@ function Runner() {
     /** Started 0.6 s before the first segment ends, at `speed`: where and how. */
     const lastMoments = async (what: string, speed: Record<string, number>, uploadKbps: number, coveredS: number | null) => {
       hostQuery = "&resume=43.4";
-      const late = await startOnce("stream=copy4&event=1", speed, uploadKbps);
+      /** How much later the viewer's playlists come than the host's, ms. */
+      const LIST_MS = 400;
+      const told = sampleBoth();
+      const since = Date.now();
+      // The viewer's playlists a moment slower than the host's start moving
+      // on to its keyframe, as through Discord's proxy on 17 December.
+      // Each stream's segments at addresses of its own, as the bot's are:
+      // the browser's cache doesn't answer for the last start's.
+      const late = await startOnce("stream=copy4&event=1&sessionUrls=1", speed, uploadKbps, "", async () => {
+        await api(`/api/test/flow?user=u-viewer&kbps=${speed["u-viewer"] ?? 0}&listMs=${LIST_MS}`);
+      });
       const hostAt = firstPlayAt("u-host");
       const viewerAt = firstPlayAt("u-viewer");
       const land = landed();
@@ -1320,14 +1340,35 @@ function Runner() {
       say(`${what}, resumed at 0:43.4, 0.6s before it ends: started ${late.startS.toFixed(1)}s after play, host at ${hostAt.toFixed(2)}s, viewer at ${viewerAt.toFixed(2)}s, ${late.apartMs} ms apart`);
       say(`${land && toS > 43.4 && toS < 46.5 ? "PASS" : "FAIL"} the host lands on the next keyframe (${land ? `${land.data.fromS}s to ${toS}s` : "never"})`);
       say(`${land && Math.abs(hostAt - toS) < 0.5 && Math.abs(viewerAt - toS) < 0.5 ? "PASS" : "FAIL"} both start there`);
+      // Nothing fetched for the place the start moved off: on 17 December a
+      // viewer loaded from where the room had stood a moment before, 16 MB
+      // the room never played, and came in 2.1 s behind it.
+      const leftSeg = `seg${String(Math.floor(43.4 / 4)).padStart(3, "0")}.ts`;
+      const movedOff = land && toS >= (Math.floor(43.4 / 4) + 1) * 4 - 0.05;
+      const viewerGot = (await api("/api/test/served") as Served[]).filter((x) => x.user === "u-viewer" && x.at >= since);
+      const wasted = movedOff ? viewerGot.filter((x) => x.seg === leftSeg).length : 0;
+      say(`${wasted === 0 ? "PASS" : "FAIL"} the viewer fetches nothing for where the start moved off (${movedOff ? `${leftSeg} ${wasted} times` : "it didn't move off a segment"})`);
+      say(`    the viewer's downloads: ${viewerGot.slice(0, 8).map((x) => `${x.seg}${x.part ? ` ${x.part}` : ""} at ${((x.at - since) / 1000).toFixed(1)}s`).join(", ") || "none"}`);
       if (coveredS !== null) say(`${late.startS < coveredS + 1 ? "PASS" : "FAIL"} as soon as from a point the first segment covers (${late.startS.toFixed(1)}s against ${coveredS.toFixed(1)}s)`);
-      say(`${Math.abs(late.apartMs) < 700 ? "PASS" : "FAIL"} together`);
+      // Its first picture no sooner than its playlist lets it: the rest of the way, as ever.
+      say(`${Math.abs(late.apartMs) < 700 + LIST_MS ? "PASS" : "FAIL"} together, the viewer's playlists ${LIST_MS} ms later (${late.apartMs} ms apart)`);
       await pause(1_000);
       const h2 = latest.get("u-host")!;
       const v2 = latest.get("u-viewer")!;
       say(`${Math.abs(v2.pos - h2.pos) < 0.5 ? "PASS" : "FAIL"} and together a moment later (${(v2.pos - h2.pos).toFixed(2)}s apart)`);
+      if (Math.abs(v2.pos - h2.pos) >= 0.5) {
+        // What the viewer did, for the why.
+        const t0 = (events.get("u-viewer") ?? [])[0]?.t ?? 0;
+        const did = (events.get("u-viewer") ?? []).filter((e) => /Sync|HLS|Seek|Video/.test(e.tag) && !/session effect|Codecs/.test(e.msg)).slice(0, 18);
+        for (const e of did) say(`    ${((e.t - t0) / 1000).toFixed(2)}s ${e.tag} ${e.msg.slice(0, 80)} ${JSON.stringify(e.data).slice(0, 110)}`);
+      }
       const stops = await stopsAfterStart();
       say(`${stops === 0 ? "PASS" : "FAIL"} and neither stops in the five seconds after (${stops} samples)`);
+      told.stop();
+      // The landing is the start, not a skip: on 17 December a resume read
+      // "Host is seeking…" on the viewer's screen all through its loading.
+      const seeking = told.samples.filter((x) => /(?:Co-host|Host) is seeking…/.test(x.viewer.text)).length;
+      say(`${seeking === 0 ? "PASS" : "FAIL"} the viewer is never told the host is seeking for it (${seeking} samples)`);
     };
     try {
       const fast = { "u-host": 12_000, "u-viewer": 12_000 };
@@ -1364,9 +1405,11 @@ function Runner() {
       await pause(10_000);
       const from = latest.get("u-host")!.pos;
       sampler = sampleBoth();
+      const skippedAt = Date.now();
       hostKey("ArrowRight");
       await pause(4_000);
       sampler.stop();
+      const findMs = await findAllowedMs(skippedAt);
       const s = sampler.samples;
       const loadingHost = s.filter((x) => x.host.loading !== null).length;
       const loadingViewer = s.filter((x) => x.viewer.loading !== null).length;
@@ -1377,7 +1420,7 @@ function Runner() {
       say(`… skipped from ${from.toFixed(1)}s; 4s later the host is at ${h.pos.toFixed(1)}s, the viewer at ${v.pos.toFixed(1)}s`);
       say(`${h.pos > from + 12 ? "PASS" : "FAIL"} the host skipped`);
       say(`${loadingHost + loadingViewer === 0 ? "PASS" : "FAIL"} no loading screen on either (host ${loadingHost}, viewer ${loadingViewer} of ${s.length} samples)`);
-      say(`${hs.heldMs <= SKIP_HOLD_MAX_MS ? "PASS" : "FAIL"} the room waited only for the host's picture, a moment (${hs.heldMs} ms)`);
+      say(`${hs.heldMs <= SKIP_HOLD_MAX_MS + findMs ? "PASS" : "FAIL"} the room waited only for the host's picture, a moment (${hs.heldMs} ms${findMs ? `, ${findMs} ms of it the viewer's usual find` : ""})`);
       say(`${hs.stopped === 0 ? "PASS" : "FAIL"} neither picture stopped once both moved (${hs.stopped})`);
       say(`${told > 0 ? "PASS" : "FAIL"} the viewer is told the host is seeking, in the corner (${told} samples)`);
       say(`${Math.abs(v.pos - h.pos) < 0.5 ? "PASS" : "FAIL"} together (${Math.abs(v.pos - h.pos).toFixed(2)}s apart)`);
@@ -1410,9 +1453,11 @@ function Runner() {
     const rewind = async (presses: number) => {
       const from = latest.get("u-host")!.pos;
       sampler = sampleBoth();
+      const rewoundAt = Date.now();
       for (let i = 0; i < presses; i++) hostKey("ArrowLeft");
       await pause(4_000);
       sampler.stop();
+      const findMs = await findAllowedMs(rewoundAt);
       const x = sampler.samples;
       const loadingHost = x.filter((y) => y.host.loading !== null).length;
       const loadingViewer = x.filter((y) => y.viewer.loading !== null).length;
@@ -1422,7 +1467,7 @@ function Runner() {
       say(`back ${presses * 10}s from ${from.toFixed(1)}s: 4s later the host is at ${h.pos.toFixed(1)}s, the viewer at ${v.pos.toFixed(1)}s`);
       say(`${h.pos < from - presses * 10 + 6 ? "PASS" : "FAIL"} the host went back`);
       say(`${loadingHost + loadingViewer === 0 ? "PASS" : "FAIL"} no loading screen on either (host ${loadingHost}, viewer ${loadingViewer} of ${x.length} samples)`);
-      say(`${hs.heldMs <= SKIP_HOLD_MAX_MS ? "PASS" : "FAIL"} the room waited only for the host's picture, a moment (${hs.heldMs} ms)`);
+      say(`${hs.heldMs <= SKIP_HOLD_MAX_MS + findMs ? "PASS" : "FAIL"} the room waited only for the host's picture, a moment (${hs.heldMs} ms${findMs ? `, ${findMs} ms of it the viewer's usual find` : ""})`);
       say(`${hs.stopped === 0 ? "PASS" : "FAIL"} neither picture stopped once both moved (${hs.stopped})`);
       say(`${Math.abs(v.pos - h.pos) < 0.5 ? "PASS" : "FAIL"} together (${Math.abs(v.pos - h.pos).toFixed(2)}s apart)`);
     };
@@ -1741,6 +1786,30 @@ function Runner() {
       say(`the co-host's loading screen through the host's skip: ${[...coSaid].join(", ") || "never up"}`);
       say(`${coSaid.has("Host is seeking…") ? "PASS" : "FAIL"} a co-host is told the host is seeking`);
       say(`${!coSaid.has("Buffering…") ? "PASS" : "FAIL"} not that it is buffering`);
+
+      // The co-host skips, and the host straight after it, as on 17 December:
+      // each told of the other's, never of the other's over its own, and the
+      // co-host's bar going where the host went.
+      await pause(3_000);
+      sampler = sampleBoth();
+      for (let i = 0; i < 6; i++) viewerKey("ArrowRight");
+      await pause(700);
+      const hostSkipAt = Date.now();
+      for (let i = 0; i < 6; i++) hostKey("ArrowRight");
+      await pause(1_500);
+      await waitFor(playing, 40_000, "both to play from the host's skip");
+      await pause(1_000);
+      sampler.stop();
+      const afterHost = sampler.samples.filter((x) => x.t > hostSkipAt + 300);
+      const hostToldCo = afterHost.filter((x) => /Co-host is seeking…/.test(x.host.text)).length;
+      say(`${hostToldCo === 0 ? "PASS" : "FAIL"} the host, skipping after its co-host, is never told the co-host is seeking over its own skip (${hostToldCo} samples)`);
+      const coToldHost = sampler.samples.filter((x) => x.t > hostSkipAt && /Host is seeking…/.test(x.viewer.text)).length;
+      const coToldCo = afterHost.filter((x) => /Co-host is seeking…/.test(x.viewer.text)).length;
+      say(`${coToldHost > 0 && coToldCo === 0 ? "PASS" : "FAIL"} the co-host is told it is the host seeking (${coToldHost} samples), never the co-host (${coToldCo})`);
+      const endPct = latest.get("u-host")!.barPct;
+      const loadingBar = afterHost.filter((x) => x.viewer.loading !== null || x.viewer.paused).map((x) => x.viewer.barPct);
+      const off = loadingBar.filter((p) => Math.abs(p - endPct) > 6).length;
+      say(`${off === 0 ? "PASS" : "FAIL"} and the co-host's bar shows where the host went while it loads (${off} of ${loadingBar.length} samples elsewhere${off ? `: ${[...new Set(loadingBar.map((p) => p.toFixed(0)))].join(", ")}% against ${endPct.toFixed(0)}%` : ""})`);
     } catch (err) {
       say(`FAIL ${String(err)}`);
     } finally {
@@ -1953,8 +2022,9 @@ function Runner() {
         { host: ["Switching audio…"], viewer: ["Host is switching audio…"] });
       await phase("the host turns on a subtitle the players draw", () => press("host", ["Audio & Subtitles", "Subtitles", "English (SRT)"]),
         { host: [], viewer: [] });
+      // The viewer: the skip, and once its own picture is in, the host's wait (17 December).
       await phase("the host skips past what the copy has measured", async () => { await hold(2_000); for (let i = 0; i < 4; i++) hostKey("ArrowRight"); },
-        { host: ["Loading…", "Buffering…"], viewer: ["Host is seeking…"] });
+        { host: ["Loading…", "Buffering…"], viewer: ["Host is seeking…", "Waiting for host…"] });
       await phase("the host picks a subtitle that is burned in", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Subtitles", "English (PGS)"]); },
         { host: ["Switching subtitles…"], viewer: ["Host is switching subtitles…"] });
       await phase("the host turns subtitles off", async () => { await hold(2_000); press("host", ["Audio & Subtitles", "Subtitles", "None"]); },
@@ -2127,6 +2197,10 @@ function Runner() {
       const enoughAt = await waitFor(() => (events.get("u-viewer") ?? []).find((e) => e.t > joinedAt && /no longer short of picture/.test(e.msg))?.t, 60_000, "the viewer to have picture enough")
         .catch(() => null);
       await pause(5_000);
+      // The host eases off until the two are about level (lib/evenShare, 17
+      // December), the viewer's picture enough or not: as long as that takes.
+      await waitFor(() => (events.get("u-host") ?? []).some((e) => e.t > joinedAt && /back to downloading at full speed/.test(e.msg)), 90_000, "the host back at full speed")
+        .catch(() => null);
       const served = await api("/api/test/served") as Served[];
       const viewer = (events.get("u-viewer") ?? []).filter((e) => e.t >= joinedAt);
       const host = (events.get("u-host") ?? []).filter((e) => e.t >= joinedAt);
@@ -2159,8 +2233,12 @@ function Runner() {
       const hostStops = host.filter((e) => e.tag === "Video" && /buffer starved/.test(e.msg) && e.data.paused === false && e.data.seeking !== true);
       say(`${hostStops.length === 0 ? "PASS" : "FAIL"} the host never stops (${hostStops.length})`);
       // Once the viewer has picture enough — or its own is down to what it keeps whatever happens.
-      const backInHand = Number(host.find((e) => /back to downloading at full speed/.test(e.msg))?.data.inHandS ?? NaN);
-      say(`${easedAt && backAt && ((enoughAt && backAt >= enoughAt - 1000) || backInHand < 26) ? "PASS" : "FAIL"} and goes back to full speed once the viewer has picture enough, or its own needs it (${backAt ? `${((backAt - joinedAt) / 1000).toFixed(1)}s after the join, ${backInHand.toFixed(0)}s in hand` : "never"})`);
+      const back = host.find((e) => /back to downloading at full speed/.test(e.msg));
+      const backInHand = Number(back?.data.inHandS ?? NaN);
+      // Level: the host's lead over the one with least (lib/evenShare HOST_LEAD_S), or a server that doesn't say.
+      const backLeast = Number(back?.data.leastS ?? NaN);
+      const level = Number.isFinite(backLeast) ? backInHand - backLeast <= 10 + 2 : !!enoughAt && !!backAt && backAt >= enoughAt - 1000;
+      say(`${easedAt && backAt && (level || backInHand < 26) ? "PASS" : "FAIL"} and goes back to full speed once about level with the viewer, or its own picture needs it (${backAt ? `${((backAt - joinedAt) / 1000).toFixed(1)}s after the join, ${backInHand.toFixed(0)}s in hand${Number.isFinite(backLeast) ? ` against the viewer's ${backLeast}` : ""}` : "never"})`);
       const h = latest.get("u-host")!;
       const v = latest.get("u-viewer")!;
       say(`${Math.abs(v.pos - h.pos) < 1 && !v.paused && !h.paused ? "PASS" : "FAIL"} together at the end (${(v.pos - h.pos).toFixed(2)}s apart)`);
@@ -2226,14 +2304,20 @@ function Runner() {
       const hostLow = Math.min(...later.map((t) => t.host));
       say(`${stopsOf(host) === 0 ? "PASS" : "FAIL"} the host never stops (${stopsOf(host)})`);
       say(`${hostLow >= 20 ? "PASS" : "FAIL"} and from a minute in has picture enough for the room never to wait for it (at least ${hostLow.toFixed(0)} s)`);
-      const held = viewer.some((e) => /fetching no more than 30 s ahead/.test(e.msg));
+      // Held to a little past the host (lib/evenShare), or to 30 s as before it.
+      const held = viewer.some((e) => /fetching no more than \d+ s ahead/.test(e.msg));
       const short = trace.filter((t) => t.host < 20 && t.s >= 20);
       const viewerHigh = Math.max(...short.map((t) => t.viewer), 0);
       // Nothing to give way from: over HTTP/2, as through Discord's proxy, the
       // two had the upload about evenly — 12/12, 17/17 … 74/74 on 16 December —
       // and the viewer was never more than a segment or two ahead of the host.
       const level = short.every((t) => t.viewer - t.host <= 8);
-      say(`${held || short.length === 0 || level ? "PASS" : "FAIL"} the viewer gives way while the host is short (${held ? "held to 30 s ahead" : level ? "never held, never ahead of it" : "never held"}, at most ${viewerHigh.toFixed(0)} s in hand meanwhile)`);
+      say(`${held || short.length === 0 || level ? "PASS" : "FAIL"} the viewer gives way while the host is short (${held ? "held back" : level ? "never held, never ahead of it" : "never held"}, at most ${viewerHigh.toFixed(0)} s in hand meanwhile)`);
+      // Level, wherever each is, until both have a minute in hand: on 17
+      // December a far host held 2 to 11 s beside a viewer with 16 to 20.
+      const uneven = later.filter((t) => Math.min(t.host, t.viewer) < 60);
+      const mostAhead = Math.max(0, ...uneven.map((t) => t.viewer - t.host));
+      say(`${mostAhead <= 15 ? "PASS" : "FAIL"} from a minute in, the near viewer never much ahead of the far host until both have a minute (at most ${mostAhead.toFixed(0)} s more, ${uneven.length} of ${later.length} samples under a minute)`);
       say(`${stopsOf(viewer) === 0 ? "PASS" : "FAIL"} the viewer never stops (${stopsOf(viewer)})`);
       const h = latest.get("u-host")!;
       const v = latest.get("u-viewer")!;

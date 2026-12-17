@@ -587,6 +587,18 @@ export function recentSeeksMs(): number[] {
   }
 }
 
+/**
+ * How long this device usually takes to find a picture it holds after a
+ * skip, ms: the middle of the seeks kept (SEEKS_KEPT), so one slow one among
+ * quick ones doesn't count; null before it has any. Said to the server with
+ * each "clock", which dates a start after a skip for it (services/sync.ts
+ * startAllowance).
+ */
+export function usualFindMs(seeksMs: readonly number[]): number | null {
+  const recent = [...seeksMs.slice(-SEEKS_KEPT)].sort((a, b) => a - b);
+  return recent.length ? recent[Math.floor((recent.length - 1) / 2)] : null;
+}
+
 /** Add one, and keep the latest; what seekLeadS goes by after it. */
 export function rememberSeekMs(seeksMs: readonly number[], ms: number): number[] {
   const next = [...seeksMs, Math.round(ms)].slice(-SEEKS_KEPT);

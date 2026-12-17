@@ -27,6 +27,15 @@ interface SessionEntry {
    *  server. While ALLOWED_GUILD_IDS is set, a session is usable only once one
    *  of them is an allowed server — see sessionPermitted. */
   grants: SessionGrant[];
+  /**
+   * Made on a sign-in Discord's proxy signed (Proxy Authentication): the
+   * session itself then says the request is from inside Discord, where the
+   * proxy's own word goes missing. Firefox keeps no cookie in Discord's frame
+   * with its stricter privacy settings, and the proxy signs only what carries
+   * one: on 17 December its request for the page's script came unsigned and
+   * was refused, and the activity stayed black (proxy-auth.ts).
+   */
+  signed: boolean;
 }
 
 export interface SessionGrant {
@@ -70,13 +79,19 @@ try {
   const message = err instanceof Error ? err.message : String(err);
   if (!message.includes("duplicate column")) throw err;
 }
+try {
+  db.exec(`ALTER TABLE sessions ADD COLUMN signed INTEGER`);
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!message.includes("duplicate column")) throw err;
+}
 
 // Prepared statements for performance
 const insertStmt = db.prepare(
-  "INSERT OR REPLACE INTO sessions (token, user_id, created_at, guild_ids) VALUES (?, ?, ?, ?)",
+  "INSERT OR REPLACE INTO sessions (token, user_id, created_at, guild_ids, signed) VALUES (?, ?, ?, ?, ?)",
 );
 const selectStmt = db.prepare(
-  "SELECT user_id, created_at, guild_ids, grants FROM sessions WHERE token = ?",
+  "SELECT user_id, created_at, guild_ids, grants, signed FROM sessions WHERE token = ?",
 );
 const grantsStmt = db.prepare("UPDATE sessions SET grants = ? WHERE token = ?");
 const touchStmt = db.prepare("UPDATE sessions SET created_at = ? WHERE token = ?");
@@ -86,7 +101,7 @@ const countStmt = db.prepare("SELECT COUNT(*) as count FROM sessions");
 const deleteOldestStmt = db.prepare(
   "DELETE FROM sessions WHERE token IN (SELECT token FROM sessions ORDER BY created_at ASC LIMIT ?)"
 );
-const selectAllStmt = db.prepare("SELECT token, user_id, created_at, guild_ids, grants FROM sessions");
+const selectAllStmt = db.prepare("SELECT token, user_id, created_at, guild_ids, grants, signed FROM sessions");
 
 interface SessionRow {
   token: string;
@@ -94,6 +109,7 @@ interface SessionRow {
   created_at: number;
   guild_ids: string | null;
   grants: string | null;
+  signed: number | null;
 }
 
 /** At most this many instances per session: one sitting rarely opens more than a few. */
@@ -135,6 +151,7 @@ for (const row of existingRows) {
     userId: row.user_id,
     guildIds: parseGuildIds(row.guild_ids),
     grants: parseGrants(row.grants),
+    signed: row.signed === 1,
   });
 }
 console.log(`[Auth] Loaded ${existingRows.length} sessions from SQLite`);
@@ -155,7 +172,7 @@ setInterval(() => {
  *   null) when the lookup failed — that records "unverified", which is not the
  *   same as "member of nothing" and is treated differently at /register.
  */
-export function createSession(userId?: string, guildIds?: string[] | null): string {
+export function createSession(userId?: string, guildIds?: string[] | null, signed = false): string {
   const { count } = countStmt.get() as { count: number };
   if (count >= MAX_SESSIONS) {
     const toDelete = Math.floor(MAX_SESSIONS * 0.1);
@@ -169,6 +186,7 @@ export function createSession(userId?: string, guildIds?: string[] | null): stri
         userId: row.user_id,
         guildIds: parseGuildIds(row.guild_ids),
         grants: parseGrants(row.grants),
+        signed: row.signed === 1,
       });
     }
   }
@@ -176,8 +194,8 @@ export function createSession(userId?: string, guildIds?: string[] | null): stri
   const token = crypto.randomUUID();
   const now = Date.now();
   const guilds = guildIds ?? null;
-  insertStmt.run(token, userId ?? null, now, guilds ? JSON.stringify(guilds) : null);
-  sessionCache.set(token, { createdAt: now, userId: userId ?? null, guildIds: guilds, grants: [] });
+  insertStmt.run(token, userId ?? null, now, guilds ? JSON.stringify(guilds) : null, signed ? 1 : 0);
+  sessionCache.set(token, { createdAt: now, userId: userId ?? null, guildIds: guilds, grants: [], signed });
   return token;
 }
 
@@ -229,6 +247,7 @@ function getSession(token: string): SessionEntry | null {
     userId: row.user_id,
     guildIds: parseGuildIds(row.guild_ids),
     grants: parseGrants(row.grants),
+    signed: row.signed === 1,
   };
   sessionCache.set(token, session);
   renewIfStale(token, session, now);
@@ -251,6 +270,11 @@ export function getSessionGuildIds(token: string): string[] | null {
 
 export function isValidSession(token: string): boolean {
   return getSession(token) !== null;
+}
+
+/** Whether this session was made on a sign-in Discord's proxy signed — see SessionEntry.signed. */
+export function sessionSignedByDiscord(token: string): boolean {
+  return getSession(token)?.signed === true;
 }
 
 /** /register let this session into `instanceId`, in `guildId` (null in a DM). */

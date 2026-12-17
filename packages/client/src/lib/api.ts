@@ -190,8 +190,11 @@ function cachedGet<T = unknown>(path: string): Promise<T> {
 export async function apiPost<T = unknown>(
   path: string,
   body: Record<string, unknown>,
+  /** Added to the address and never said in an error: a ticket of Discord's (useDiscord). */
+  query?: Record<string, string>,
 ): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const search = query && Object.keys(query).length ? `?${new URLSearchParams(query).toString()}` : "";
+  const res = await fetch(`${BASE}${path}${search}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(body),

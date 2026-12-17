@@ -19,7 +19,7 @@ process.env.LOG_TO_FILE = "0";
 const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb } = await import("../src/routes/discord.js");
 const { createInternalSession, createSession, requireAuth, sessionHasInstance } = await import("../src/middleware/auth.js");
-const { proxyAuth, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
+const { proxyAuth, proxyAuthRefusal, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
 const { instanceLocation } = await import("../src/services/guild-access.js");
 
 let pass = 0;
@@ -134,6 +134,26 @@ delete process.env.DISCORD_CLIENT_ID;
 const internal = createInternalSession();
 check("the server's own session, from this machine, unsigned: through", (await call("GET", "/api/plex/library", internal, {})).status, 200);
 check("  an ordinary session the same way: still refused", (await call("GET", "/api/plex/library", member, {})).status, 401);
+
+// Firefox with its stricter privacy settings keeps no cookie in Discord's
+// frame, and the proxy signs only what carries one: on 17 December the page
+// came signed and its script didn't, was refused, and the activity stayed
+// black. The build files go through unsigned, and so does a session made on a
+// sign-in Discord signed (the client asks for a ticket for it).
+check("the page's script, unsigned: not refused (no such file here)", (await call("GET", "/assets/index-DL48uAfn.js", null, {})).status, 404);
+check("  a font beside the page, the same", (await call("GET", "/inter.woff2", null, {})).status, 404);
+check("  but nothing under /api that way", (await call("GET", "/api/plex/library.js", null, {})).status, 401);
+check("  nor a build file's name with a forged signature", (await call("GET", "/assets/index-DL48uAfn.js", null, forged)).status, 401);
+const firefox = createSession("u-firefox", [ALLOWED], true);
+check("a session Discord signed the sign-in of, registering unsigned: let in",
+  (await call("POST", "/api/register", firefox, {}, { instanceId: inAllowed, userId: "u-firefox", guildId: ALLOWED, channelId: CHANNEL })).status, 200);
+check("  and the library, unsigned", (await call("GET", "/api/plex/library", firefox, {})).status, 200);
+check("  its socket too", proxyAuthRefusal({} as never, firefox), null);
+check("  a forged signature with it: still refused", (await call("GET", "/api/plex/library", firefox, forged)).status, 401);
+check("  a payload naming somebody else with it: still refused", (await call("GET", "/api/plex/library", firefox, fresh({ user_id: "u-somebody-else" }))).status, 401);
+check("a session from an unsigned sign-in, unsigned: still refused", (await call("GET", "/api/plex/library", member, {})).status, 401);
+check("  its socket too", proxyAuthRefusal({} as never, member), "not through Discord");
+check("no session at all, unsigned: refused", proxyAuthRefusal({} as never, undefined), "not through Discord");
 
 check("where an instance id says it is", instanceLocation(inAllowed), { guildId: ALLOWED, channelId: CHANNEL });
 check("a DM's says nowhere", instanceLocation("i-1003-pc-444444444444444444"), null);

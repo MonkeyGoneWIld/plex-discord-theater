@@ -116,8 +116,8 @@ rememberStreamNotes(copy, {
 const host = await join(ghosts, "100000000000000001", "alex", AGENTS.desktop);
 host({ type: "play", ratingKey: "58861", title: "Ghost Stories — S01E03", subtitles: false, hlsSessionId: copy,
   position: 312, sessionOffset: 0, audioStreamId: 0, subtitleStreamId: 0 });
-await join(ghosts, "402115789012345678", "kit", AGENTS.iphone);
-await join(ghosts, "402115789012345679", "jo", AGENTS.firefox);
+const kit = await join(ghosts, "402115789012345678", "kit", AGENTS.iphone);
+const jo = await join(ghosts, "402115789012345679", "jo", AGENTS.firefox);
 const robin = await join(ghosts, "402115789012345680", "robin", AGENTS.chrome);
 robin({ type: "set-tracks", audioStreamId: 1, subtitleStreamId: 0 });
 const encode = crypto.randomUUID();
@@ -128,6 +128,12 @@ rememberStreamNotes(encode, {
 });
 await sleep(100);
 robin({ type: "variant-session", hlsSessionId: encode, sessionOffset: 0 });
+// Subtitles each player draws itself over the host's stream: kit English,
+// jo the SDH ones; kit turns them off a little later (Activity's Subtitle
+// column, History's Subtitles).
+kit({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 3, drawn: true });
+jo({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 4, drawn: true });
+setTimeout(() => kit({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 0, drawn: true }), 25_000);
 
 // A film, everyone on one copy.
 const film = "i-204417-fixture";

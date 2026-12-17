@@ -96,6 +96,13 @@ interface ViewerTotals {
   stalls: number;
   stalledMs: number;
   errors: number;
+  /**
+   * Every subtitle they had on while on a stream, in the order first used,
+   * with the seconds they watched with it: [Plex stream id, seconds], 0 for
+   * none (RoomClient.subtitleStreamId: the one they see, drawn by their own
+   * player or burned into their stream).
+   */
+  subtitles: Array<[number, number]>;
   dirty: boolean;
 }
 
@@ -271,6 +278,8 @@ export interface PlaySummary {
   cacheBytes: number;
   p2pBytes: number;
   stalls: number;
+  /** Every subtitle anybody used, in the order first used, 0 for none; null when not recorded (before December 2026). */
+  subtitles: number[] | null;
   /** The title's length, how far through it the session got (0 to 1), what it played of what was left when it
    *  started (0 to 1), and that in a word: see engagementOf. */
   durationS: number | null;
@@ -593,6 +602,8 @@ export class Recorder {
     // The title's length, from Plex, for how much of it a session watched (engagementOf).
     if (!has("plays", "duration_s")) this.db.exec("ALTER TABLE plays ADD COLUMN duration_s REAL");
     if (!has("play_viewers", "up_bytes")) this.db.exec("ALTER TABLE play_viewers ADD COLUMN up_bytes INTEGER NOT NULL DEFAULT 0");
+    // The subtitles each viewer used, with the time watched with each (ViewerTotals.subtitles); null before December 2026.
+    if (!has("play_viewers", "subtitles")) this.db.exec("ALTER TABLE play_viewers ADD COLUMN subtitles TEXT");
     if (Number(this.db.pragma("user_version", { simple: true })) < 2) this.db.transaction(() => mendHistory(this.db))();
     this.db.pragma("user_version = 2");
     // A play the last run never saw end ended where it was last seen.
@@ -750,9 +761,22 @@ export class Recorder {
         // The time since the last look is theirs if they were watching then
         // too: somebody who just came gets theirs from the next.
         const before = snap.clients.get(c.userId);
-        if (room.playing && c.watching && before?.connected && dt > 0) {
+        const counts = room.playing && c.watching && before?.connected && dt > 0;
+        if (counts) {
           v.watchedS += dt;
           v.dirty = true;
+        }
+        // The subtitle they see, from when they are on a stream: noted as soon
+        // as they have it, paused or not, and their watching time counted to it.
+        if (c.variantKey && room.ratingKey) {
+          const id = Number(c.subtitleStreamId) || 0;
+          let used = v.subtitles.find((u) => u[0] === id);
+          if (!used) {
+            used = [id, 0];
+            v.subtitles.push(used);
+            v.dirty = true;
+          }
+          if (counts) used[1] += dt;
         }
       }
       if (at - play.posAt >= POSITION_EVERY_MS || play.posPlaying !== room.playing) this.position(play, null, at, room.positionS, room.playing);
@@ -1034,7 +1058,7 @@ export class Recorder {
     let v = play.viewers.get(c.userId);
     if (!v) {
       v = { joinedAt: at, streamAt: at, watchedS: 0, httpBytes: 0, edgeBytes: 0, edgeHitBytes: 0, stalls: 0, stalledMs: 0,
-        errors: 0, dirty: false };
+        errors: 0, subtitles: [], dirty: false };
       play.viewers.set(c.userId, v);
     }
     return v;
@@ -1045,10 +1069,11 @@ export class Recorder {
       if (!v.dirty) continue;
       v.dirty = false;
       this.st(`UPDATE play_viewers SET watched_s = ?, http_bytes = ?, edge_bytes = ?,
-                 edge_hit_bytes = ?, stalls = ?, stalled_ms = ?, errors = ?
+                 edge_hit_bytes = ?, stalls = ?, stalled_ms = ?, errors = ?, subtitles = ?
                WHERE play_id = ? AND user_id = ?`)
         .run(v.watchedS, Math.round(v.httpBytes), Math.round(v.edgeBytes),
-          Math.round(v.edgeHitBytes), v.stalls, Math.round(v.stalledMs), v.errors, play.id, userId);
+          Math.round(v.edgeHitBytes), v.stalls, Math.round(v.stalledMs), v.errors,
+          v.subtitles.length ? JSON.stringify(v.subtitles.map(([id, sec]) => [id, Math.round(sec)])) : null, play.id, userId);
     }
   }
 
@@ -1542,7 +1567,8 @@ export class Recorder {
         (SELECT COALESCE(SUM(MAX(0, v.http_bytes - v.edge_hit_bytes)), 0) FROM play_viewers v WHERE v.play_id = p.id) AS bot,
         (SELECT COALESCE(SUM(MIN(v.http_bytes, v.edge_hit_bytes)), 0) FROM play_viewers v WHERE v.play_id = p.id) AS hit,
         (SELECT COALESCE(SUM(v.p2p_bytes), 0) FROM play_viewers v WHERE v.play_id = p.id) AS p2p,
-        (SELECT COALESCE(SUM(v.stalls), 0) FROM play_viewers v WHERE v.play_id = p.id) AS stalls
+        (SELECT COALESCE(SUM(v.stalls), 0) FROM play_viewers v WHERE v.play_id = p.id) AS stalls,
+        (SELECT json_group_array(v.subtitles) FROM play_viewers v WHERE v.play_id = p.id AND v.subtitles IS NOT NULL) AS subs
       FROM plays p
       WHERE (@before IS NULL OR p.id < @before)
         AND (@since IS NULL OR p.started_at >= @since) AND (@until IS NULL OR p.started_at < @until)
@@ -1561,7 +1587,7 @@ export class Recorder {
       ORDER BY p.id DESC LIMIT @limit`).all({ before, like, q, limit: page(opts.limit), ...f }) as Array<Record<string, unknown>>;
     return rows.map((r) => ({ ...playOf(r), viewers: Number(r.viewers), names: (parse(r.names) as string[] | null) ?? [],
       streams: Number(r.streams), reencoded: Number(r.reencoded), bytes: Number(r.bytes), botBytes: Number(r.bot),
-      cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls) }));
+      cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls), subtitles: subtitlesUsed(r.subs) }));
   }
 
   /** The servers sessions were watched in, most sessions first: the history's server filter. */
@@ -1580,6 +1606,7 @@ export class Recorder {
       .map((v) => ({
         userId: String(v.user_id), username: (v.username as string | null) ?? null, role: (v.role as string | null) ?? null,
         firstSeen: Number(v.first_seen), lastSeen: Number(v.last_seen),
+        subtitles: subtitlesOf(v.subtitles),
         ...viewerData({
           watchedS: Number(v.watched_s), httpBytes: Number(v.http_bytes), p2pBytes: Number(v.p2p_bytes),
           upBytes: Number(v.up_bytes ?? 0),
@@ -2490,7 +2517,26 @@ function cacheSums(r: Record<string, number>) {
  * from before December 2026, when players still shared video between them:
  * kept for the history, given only where there were any.
  */
-function viewerData(v: Omit<ViewerTotals, "joinedAt" | "streamAt"> & { p2pBytes?: number; upBytes?: number }): ViewerData {
+/** A viewer's subtitles as kept (ViewerTotals.subtitles): null when not recorded. */
+function subtitlesOf(value: unknown): Array<{ id: number; watchedS: number }> | null {
+  const list = parse(value);
+  if (!Array.isArray(list)) return null;
+  return list.filter((u): u is [number, number] => Array.isArray(u) && Number.isFinite(Number(u[0])))
+    .map(([id, sec]) => ({ id: Number(id), watchedS: Math.max(0, Math.round(Number(sec) || 0)) }));
+}
+
+/** Every viewer's subtitles together (`json_group_array` of the kept lists): each once, in the order first met. */
+function subtitlesUsed(value: unknown): number[] | null {
+  const lists = parse(value);
+  if (!Array.isArray(lists) || lists.length === 0) return null;
+  const ids: number[] = [];
+  for (const one of lists) {
+    for (const u of subtitlesOf(one) ?? []) if (!ids.includes(u.id)) ids.push(u.id);
+  }
+  return ids;
+}
+
+function viewerData(v: Omit<ViewerTotals, "joinedAt" | "streamAt" | "subtitles"> & { p2pBytes?: number; upBytes?: number }): ViewerData {
   return {
     watchedS: Math.round(v.watchedS),
     httpBytes: Math.round(v.httpBytes),

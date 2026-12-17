@@ -204,6 +204,14 @@ export interface PlaySummary extends Play {
   cacheBytes: number;
   p2pBytes: number;
   stalls: number;
+  /** Every subtitle anybody used, in the order first used, 0 for none; null when not recorded (before December 2026). */
+  subtitles?: number[] | null;
+}
+
+/** A subtitle a viewer had on, by Plex stream id (0 for none), and the seconds they watched with it. */
+export interface SubtitleUse {
+  id: number;
+  watchedS: number;
 }
 
 export interface PlayViewer extends ViewerData {
@@ -212,6 +220,8 @@ export interface PlayViewer extends ViewerData {
   role: string | null;
   firstSeen: number;
   lastSeen: number;
+  /** Their subtitles in the order first used; null when not recorded (before December 2026). */
+  subtitles?: SubtitleUse[] | null;
 }
 
 export interface PlayStream {

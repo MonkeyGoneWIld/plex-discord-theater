@@ -141,6 +141,15 @@ check("a stream back under a new session is a restart, not an end",
   [[null, "S2"], 0]);
 check("  and the old session's row is ended", rec.play(play1.id)!.streams.map((s) => [s.hlsSessionId, s.endedAt !== null]),
   [["S1", false], ["S2", true], ["S3", false]]);
+{
+  // The dashboard's Subtitles: every one used, kept with its watching time.
+  const robin = rec.play(play1.id)!.viewers.find((v) => v.userId === "222")!;
+  check("the subtitles each viewer used, in the order first used",
+    rec.play(play1.id)!.viewers.map((v) => [v.userId, (v.subtitles ?? []).map((u) => u.id)]), [["111", [0]], ["222", [0, 3]]]);
+  check("  the time watched with each adding up to what they watched",
+    [(robin.subtitles ?? []).reduce((sum, u) => sum + u.watchedS, 0), robin.subtitles!.every((u) => u.watchedS > 0)], [robin.watchedS, true]);
+  check("  and the session's list says every one anybody used", rec.history()[0].subtitles, [0, 3]);
+}
 
 console.log("\n— what each player got, and from where —");
 const health = (o: Any, at: number) => ({ t: at, level: "LOG", tag: "Health", msg: "sample", data: { session: "S3", ...o } });

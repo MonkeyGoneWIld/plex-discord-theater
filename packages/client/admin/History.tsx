@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, type HistoryFilters } from "./api";
 import { usePlaceNames } from "./names";
-import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep } from "./types";
+import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep, SubtitleUse } from "./types";
 import { bytes, clock, dateTime, dayDate, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
 import {
   BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, groupOf, PlaceName, SectionNav, useLoad, Where, Who,
@@ -9,7 +9,7 @@ import {
 } from "./parts";
 import { StreamCard } from "./streams";
 import { KeyMoments, SessionTimeline, Watched } from "./timeline";
-import { eventDetails, newestFirst, streamLabel, type EventContext } from "./events";
+import { eventDetails, newestFirst, streamLabel, trackName, type EventContext } from "./events";
 import { clientName, clientsOf, formatsText, rolesOf } from "./clients";
 import { MiniChart } from "./lazy";
 import { Icon } from "./icons";
@@ -21,6 +21,25 @@ import { healthSummary, type HealthSummary } from "./lanes";
 import { sessionLogsHref } from "./Logs";
 
 const PAGE = 50;
+
+/**
+ * The subtitles a viewer used, in the order first used: as recorded, with the
+ * time watched with each, or, for a session from before that was recorded,
+ * what their changes of subtitles name, without times.
+ */
+function subtitlesOf(v: PlayViewer, mine: PlayEvent[]): { used: Array<SubtitleUse & { known: boolean }>; recorded: boolean } {
+  if (v.subtitles) return { used: v.subtitles.map((u) => ({ ...u, known: true })), recorded: true };
+  const ids: number[] = [];
+  for (const e of mine) {
+    if (e.kind !== "subtitles") continue;
+    for (const id of [Number(e.detail?.from) || 0, Number(e.detail?.to) || 0]) if (!ids.includes(id)) ids.push(id);
+  }
+  return { used: ids.map((id) => ({ id, watchedS: 0, known: false })), recorded: false };
+}
+
+/** Subtitle names, each once: "English (SRT), Off". */
+const subtitleNames = (ids: number[], tracks: Record<string, string> | null) =>
+  [...new Set(ids.map((id) => trackName({ tracks }, id, "Off")))].join(", ");
 
 type Ending = { endedAt: number | null; endReason: string | null; endBy: string | null; endCause?: string | null };
 
@@ -268,7 +287,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
         ) : (
           <ol className={`plays${busy ? " updating" : ""}`}>
             <PlaysHead />
-            {plays.map((p) => <PlayRow key={p.id} p={p} sub={titleLine(info(p.ratingKey))} />)}
+            {plays.map((p) => <PlayRow key={p.id} p={p} sub={titleLine(info(p.ratingKey))} tracks={info(p.ratingKey)?.tracks ?? null} />)}
           </ol>
         )}
         <div className="pager">
@@ -299,7 +318,7 @@ function PlaysHead() {
   );
 }
 
-function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
+function PlayRow({ p, sub, tracks }: { p: PlaySummary; sub: string | null; tracks: Record<string, string> | null }) {
   const stallTone = p.stalls === 0 ? "good" : p.stalls > 5 ? "bad" : "warn";
   const viewers = `${p.viewers} ${p.viewers === 1 ? "viewer" : "viewers"}`;
   const buffering = p.stalls === 0 ? "No buffering" : `${p.stalls} buffering ${p.stalls === 1 ? "event" : "events"}`;
@@ -322,6 +341,9 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
             {sub ? `${sub} · ` : ""}<span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
           </span>
           <span className="play-sub"><Where guildId={p.guildId} channelId={p.channelId} /></span>
+          {p.subtitles && p.subtitles.length > 0 && (
+            <span className="play-sub with-icon"><Icon name="subtitles" size={13} />{subtitleNames(p.subtitles, tracks)}</span>
+          )}
         </span>
         <span className="play-col viewers-col">
           <span className="avatars">
@@ -561,7 +583,7 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
       <table className="table viewers">
         <thead>
           <tr>
-            <th>Viewer</th><th>Streams</th><th>Watched</th><th>Data received</th>{shared && <th className="num">Sent to viewers</th>}<th>Buffering</th>
+            <th>Viewer</th><th>Streams</th><th>Subtitles</th><th>Watched</th><th>Data received</th>{shared && <th className="num">Sent to viewers</th>}<th>Buffering</th>
             <th>Pauses</th><th>Loading</th><th className="num">Away</th>
             <th aria-label="Details" />
           </tr>
@@ -580,6 +602,8 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
             const streams = [...new Set(keys.map((k) => streamLabel(ctx, k)))];
             const shown = open === v.userId;
             const paused = pausers.get(v.userId);
+            const subs = subtitlesOf(v, mine);
+            const subChanges = mine.filter((e) => e.kind === "subtitles");
             return (
               <Fragment key={v.userId}>
                 <tr className={`link-row${shown ? " open" : ""}`} onClick={() => setOpen(shown ? null : v.userId)}>
@@ -595,6 +619,9 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                     </span>
                   </td>
                   <td className="nowrap">{streams.length ? streams.join(", ") : "—"}</td>
+                  <td>{subs.used.length
+                    ? subtitleNames(subs.used.map((u) => u.id), ctx.tracks ?? null)
+                    : <span className="muted">{subs.recorded ? "—" : "Not recorded"}</span>}</td>
                   <td className="nowrap">{clock(v.watchedS)}</td>
                   <td><DataCell d={v} /></td>
                   {shared && <td className="num">{(v.upBytes ?? 0) > 0 ? bytes(v.upBytes ?? 0) : "—"}</td>}
@@ -609,7 +636,7 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                 </tr>
                 {shown && (
                   <tr className="detail-row">
-                    <td colSpan={shared ? 10 : 9}>
+                    <td colSpan={shared ? 11 : 10}>
                       <div className="detail-groups quad">
                       <section className="detail-group">
                       <h5>User and client</h5>
@@ -637,6 +664,21 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                       <section className="detail-group">
                       <h5>Playback</h5>
                       <dl className="grid">
+                        <dt>Subtitles</dt>
+                        <dd>{subs.used.length === 0 ? (subs.recorded ? "None used" : "Not recorded for this session")
+                          : subs.used.map((u) => (
+                            <span key={u.id} className="client-span">{trackName(ctx, u.id, "Off")}
+                              {u.id > 0 && <span className="mono muted"> {u.id}</span>}
+                              <span className="muted"> · {u.known ? `${clock(u.watchedS)} watched` : "time not recorded"}</span></span>
+                          ))}</dd>
+                        {subChanges.length > 0 && <>
+                          <dt>Subtitle changes</dt>
+                          <dd>{subChanges.map((e) => (
+                            <span key={e.id} className="client-span">{trackName(ctx, e.detail?.from, "Off")} to {trackName(ctx, e.detail?.to, "Off")}
+                              <span className="muted"> · {timeOfDay(e.at)}{e.posS !== null ? ` · at ${clock(e.posS)}` : ""}
+                                {e.detail?.host ? ` · following ${String(e.detail.host)}` : ""}</span></span>
+                          ))}</dd>
+                        </>}
                         <dt>Loading at the start</dt><dd>{loadText(loads.start)}</dd>
                         <dt>Loading after seeks</dt><dd>{loadText(loads.seek)}</dd>
                         <dt>Away from Discord</dt><dd>{awayMs > 0 ? duration(awayMs) : "Never"}</dd>

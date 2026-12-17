@@ -180,7 +180,7 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
       <table className="table viewers">
         <thead>
           <tr>
-            <th>Viewer</th><th>Status</th><th>Stream</th>
+            <th>Viewer</th><th>Status</th><th>Stream</th><th>Subtitle</th>
             {sampled && <><th>Sync offset</th><th>Buffer</th></>}
             {recorded && <><th>Watched</th><th>Data received</th><th>Buffering</th></>}
             <th aria-label="Details" />
@@ -206,6 +206,8 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
                   </td>
                   <td><span className={`health ${st.tone}`}><span className={`dot ${st.tone}`} />{st.text}</span></td>
                   <td>{on ? <span className="nowrap">Stream {on.n} <DecisionBadge s={{ ...on.s, started: !!on.s.hlsSessionId }} /></span> : "—"}</td>
+                  {/* The one they see: drawn by their own player, or burned into their stream. */}
+                  <td>{on ? <span className={c.subtitleStreamId ? "" : "muted"}>{trackName({ tracks }, c.subtitleStreamId, "Off")}</span> : "—"}</td>
                   {sampled && <><td className="nowrap"><SyncCell c={c} /></td><td><AheadCell c={c} /></td></>}
                   {recorded && (c.data
                     ? <><td className="nowrap">{clock(c.data.watchedS)}</td><td><DataCell d={c.data} /></td>
@@ -215,7 +217,7 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
                 </tr>
                 {shown && (
                   <tr className="detail-row">
-                    <td colSpan={(recorded ? 7 : 4) + (sampled ? 2 : 0)}>
+                    <td colSpan={(recorded ? 8 : 5) + (sampled ? 2 : 0)}>
                       <div className="detail-groups">
                         <section className="detail-group">
                           <h5>User and client</h5>

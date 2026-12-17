@@ -20,6 +20,10 @@ import { plexClientIdOf, startPlexReports, type ReportState, type StreamNow } fr
 import { qualityKbps } from "./media-versions.js";
 import { adminHooks, type TransportType } from "./admin-hooks.js";
 import { codecMarksResetAt } from "./codec-marks.js";
+import { randomUUID } from "node:crypto";
+
+/** This start of the server, for its players to tell a restart: see the room's "state". */
+const SERVER_BOOT = randomUUID();
 
 /** Interval between WebSocket pings to detect dead connections. */
 const WS_PING_INTERVAL_MS = 30_000;
@@ -505,6 +509,13 @@ interface RoomState {
   hostSwitching: string | null;
   /** The reason everybody was last told about — see updateWaiting. */
   hostSwitchingAnnounced: string | null;
+  /**
+   * The room's stream carries on from the one before it under the host's
+   * picture (the play handler's `continues`): told to whoever comes back to
+   * the room after it was announced, for a player still on the old stream
+   * to go on into it the same way. Until the next play or stop.
+   */
+  streamContinues?: boolean;
   /**
    * Where the host has just skipped to, while its picture gets there — see
    * the heartbeat. A host that has to rebuild its stream for a skip still
@@ -2872,6 +2883,10 @@ export function attachWebSocketServer(server: Server): void {
           // This server's clock, which a client's own may be well off: its
           // presence timer goes by this one (client lib/serverClock).
           serverNow: Date.now(),
+          // Which start of this server it is: a player that hears another
+          // than before knows the room it comes back to was made again, and
+          // what it was playing goes on until its host says it again.
+          boot: SERVER_BOOT,
           ratingKey: room.state.ratingKey,
           title: room.state.title,
           subtitles: room.state.subtitles,
@@ -2883,6 +2898,8 @@ export function attachWebSocketServer(server: Server): void {
           gather: room.state.gatherSeq,
           hlsSessionId: room.state.hlsSessionId,
           sessionOffset: room.state.sessionOffset,
+          // Carrying on from the stream before it — see RoomState.streamContinues.
+          ...(room.state.streamContinues ? { continues: true } : {}),
           lastCommandAt: room.state.updatedAt,
           transportRevision: room.state.transportRevision,
           browseContext: room.state.browseContext,
@@ -3431,7 +3448,17 @@ export function attachWebSocketServer(server: Server): void {
             });
             break;
           }
+          /**
+           * A stream carrying on from the one before under the host's picture:
+           * the host lost the bot to a restart, played on from what it held,
+           * and went into a new stream of the same film without stopping (the
+           * client's Player, carrying on). The room goes on from where the
+           * host is, at once: nobody is gathered and nobody waits, and those
+           * still on the old stream carry on into this one the same way.
+           */
+          const continues = msg.continues === true && client.isHost;
           room.state.ratingKey = rk;
+          room.state.streamContinues = continues;
           room.state.title =
             typeof msg.title === "string" ? msg.title.slice(0, 500) : null;
           room.state.subtitles = Boolean(msg.subtitles);
@@ -3465,7 +3492,7 @@ export function attachWebSocketServer(server: Server): void {
               streamStartS: startPosition,
             });
           }
-          room.state.position = restartOfLiveItem && !clockBeforeStream ? clock : startPosition;
+          room.state.position = continues ? startPosition : restartOfLiveItem && !clockBeforeStream ? clock : startPosition;
           // Anchored now, with the position — before anything below reads the
           // clock. The waiting that a start opens stops the clock where it
           // stands, and it stood at `clock` plus the time since the last
@@ -3479,12 +3506,13 @@ export function attachWebSocketServer(server: Server): void {
           // does. A genuine start is only a request: `startPosition` is where a
           // transcode was asked to begin, and no frame of it exists yet. The
           // host's first heartbeat confirms it, within five seconds.
-          room.state.positionConfirmed = restartOfLiveItem && room.state.positionConfirmed;
+          // Carrying on, it is where the host's picture is.
+          room.state.positionConfirmed = continues || (restartOfLiveItem && room.state.positionConfirmed);
           // A stream announced before it has shown a frame — which is every
           // start, since the host announces as soon as the playlist is in. The
           // host's next heartbeat says when its picture is ready, and the room
           // starts with it; anybody whose picture isn't there yet catches up.
-          if (room.state.playing) openGather(room);
+          if (room.state.playing && !continues) openGather(room);
           // What the host restarted it for — their own quality, say, or
           // anything else that rebuilt it mid-film — for whoever is held
           // waiting for it without having been moved: see the client's
@@ -3493,8 +3521,8 @@ export function attachWebSocketServer(server: Server): void {
           const switching = restartOfLiveItem
             ? switchingOf(msg.switching) ?? (room.state.waiting ? room.state.hostSwitching : null)
             : null;
-          if (msg.waiting === true) room.state.hostSwitching = switching;
-          setHostWaiting(room, roomId, msg.waiting === true, "a stream is starting");
+          if (msg.waiting === true && !continues) room.state.hostSwitching = switching;
+          setHostWaiting(room, roomId, msg.waiting === true && !continues, "a stream is starting");
           // Where Plex was asked to start transcoding. Usually the same as the
           // position, and deliberately a separate field because it isn't when a
           // host re-announces a session it has already played some of: the room
@@ -3595,7 +3623,16 @@ export function attachWebSocketServer(server: Server): void {
             playing: room.state.playing,
             waiting: room.state.waiting,
             gather: room.state.gatherSeq,
+            ...(continues ? { continues: true } : {}),
           });
+          if (continues) {
+            logEvent("Sync", "the host carries on into a new stream under its picture: the room goes on from where it is", {
+              room: roomId.substring(0, 8),
+              session: sid.substring(0, 8),
+              posS: Number(room.state.position.toFixed(2)),
+              playing: room.state.playing,
+            });
+          }
           sendTo(ws, { type: "transport-state", playing: room.state.playing, transportRevision: room.state.transportRevision });
           // Everyone on the host's stream — which for a new title is everyone —
           // needs the session as well as the announcement: everyone who can
@@ -3611,7 +3648,7 @@ export function attachWebSocketServer(server: Server): void {
           const ask = playItemAsks.get(room);
           const askedBy = itemChanged && ask && ask.ratingKey === rk && Date.now() - ask.at < PLAY_ITEM_ASK_MS ? ask.username : null;
           if (itemChanged) playItemAsks.delete(room);
-          heard("play", undefined, undefined, itemChanged
+          heard("play", undefined, undefined, itemChanged && !continues
             ? { cause: askedBy ? "co-host" : causeOf("play", msg.cause), askedBy }
             : { rebuild: true });
           break;
@@ -3770,6 +3807,7 @@ export function attachWebSocketServer(server: Server): void {
           for (const c of room.clients) c.variantKey = null;
           destroyAllVariants(room);
           room.state.ratingKey = null;
+          room.state.streamContinues = false;
           room.state.title = null;
           room.state.hlsSessionId = null;
           room.state.sessionOffset = 0;

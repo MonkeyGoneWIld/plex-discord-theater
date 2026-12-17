@@ -1081,10 +1081,14 @@ export function hlsMasterUrl(
     subtitleStreamId?: number;
     /** A viewer's quality ceiling, kbps — see lib/quality.ts. */
     quality?: number;
+    /** Where the stream numbers its segments from: one carrying on from another
+     *  numbers on past its segments (the server's send-playlist withSequence). */
+    seq?: number;
   },
 ): string {
   const params = new URLSearchParams();
   if (options?.quality) params.set("quality", String(options.quality));
+  if (options?.seq && options.seq > 0) params.set("seq", String(Math.floor(options.seq)));
   if (options?.offset != null && options.offset > 0) params.set("offset", String(options.offset));
   // Which file to play, for a title that has more than one. Sent only by the
   // client that chose it — the server remembers it against the session, so a

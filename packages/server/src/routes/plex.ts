@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
 import { progressivePreview } from "../services/preview-stream.js";
-import { sendPlaylist } from "../services/send-playlist.js";
+import { sendPlaylist, sequenceOf } from "../services/send-playlist.js";
 import { plexFailure, plexFetch, plexFetchSegment, plexJSON, plexUrl } from "../services/plex.js";
 import { isUhd, UHD_MIN_WIDTH, playableVersionOrder, resolutionLabel, channelLabel, editionOf, transcodeFrame, plexReencodeKbps, qualityKbps, pictureFacts, type PictureFacts, type PictureSource } from "../services/media-versions.js";
 import { startPrefetch, stopPrefetch, getCachedSegment, updatePrefetchPosition } from "../services/segment-prefetch.js";
@@ -4222,6 +4222,12 @@ const sessionRatingKeys = new Map<string, string>();
  * process, and the ping says so (`known: false`) for its player to rebuild it.
  */
 const sessionsStarted = new Set<string>();
+/**
+ * Where each stream that carries on from another numbers its segments from
+ * (send-playlist.ts withSequence): said by the player that started it, and
+ * kept for everybody who asks for it after, so that all of them count alike.
+ */
+const sessionSequences = new LruMap<string, number>(2_000);
 
 /** Whether any stream of this title is running now. */
 function titleIsStreaming(ratingKey: string): boolean {
@@ -5772,6 +5778,13 @@ router.get(
       res.status(403).json({ error: "Not playing this in a room" });
       return;
     }
+
+    // A stream carrying on from another, numbered on from its segments: see
+    // sessionSequences. Its master, and so its playlist, says so to everybody.
+    const askedSeq = sequenceOf(req.query.seq);
+    if (askedSeq) sessionSequences.set(sessionId, askedSeq);
+    const seq = askedSeq ?? sessionSequences.get(sessionId) ?? null;
+    if (seq) res.locals.pdtSeq = seq;
 
     // Optional offset (seconds) — a real seek/restart. Parsed up front because a
     // request WITH an offset must start a fresh transcode at that position, while

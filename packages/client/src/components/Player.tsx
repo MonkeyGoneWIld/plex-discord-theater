@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import Hls from "hls.js";
+import Hls, { M3U8Parser, type LevelDetails } from "hls.js";
 import { Controls, PlayerTopBar, type ControlsHandle } from "./Controls";
 import { StatsOverlay } from "./StatsOverlay";
 import { TrackSwitcher } from "./TrackSwitcher";
@@ -80,6 +80,45 @@ import { ownStreamStart } from "../lib/ownStreamStart";
 import type { InviteResult } from "../hooks/useDiscord";
 
 const PING_INTERVAL_MS = 10_000; // 10s — matches Plex API recommendation for LAN timeline updates
+
+/**
+ * Carrying on through a server restart (spliceRef): the picture a player has
+ * to hold ahead to go on into a new stream without a rebuild, and the least,
+ * waiting for that stream, below which it gives way to the rebuild it would
+ * have been.
+ */
+const CARRY_ON_MIN_HELD_S = 6;
+const CARRY_ON_LAST_S = 2.5;
+/** How far before the end of what the host holds the stream it carries on
+ *  into starts: its segment there is in its first, whichever way it is cut. */
+const CARRY_ON_BACK_S = 8;
+/** At most this long to be back in the room and to have the new stream's
+ *  playlist reach the end of the picture held. */
+const CARRY_ON_MAX_MS = 60_000;
+
+/** Going on into a new stream of the same film without a rebuild — see spliceRef. */
+type Splice = (to: { sessionId: string; offsetS?: number; seq?: number }) => Promise<boolean>;
+
+const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A master playlist's first stream: its playlist's URL, against the master's,
+ * and its codecs. The master itself when it is a stream's own playlist.
+ */
+function firstVariantOf(text: string, masterUrl: string): { url: string; codecs: string | null } | null {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith("#EXT-X-STREAM-INF:")) continue;
+    const codecs = /CODECS="([^"]*)"/.exec(lines[i])?.[1] ?? null;
+    for (let j = i + 1; j < lines.length; j++) {
+      const uri = lines[j].trim();
+      if (!uri || uri.startsWith("#")) continue;
+      return { url: new URL(uri, masterUrl).href, codecs };
+    }
+    return null;
+  }
+  return text.includes("#EXTINF") ? { url: masterUrl, codecs: null } : null;
+}
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const DRIFT_THRESHOLD_S = 2;
 /**
@@ -3245,6 +3284,93 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     setTrackSwitching(switching.kind);
     setTrackSwitchByHost(switching.byHost);
   };
+  /**
+   * Going on into a new stream of the same film without a rebuild: the
+   * picture this player holds plays on, and hls.js takes the new stream's
+   * playlist in place of the old one's and goes on loading from the end of
+   * what the browser holds, in its segments. Every stream of a title is
+   * stamped in the film's own time (the server's plan.ts -copyts, Plex's
+   * clock), so the new one's segments land just where the old one's would
+   * have. Null with no stream here to go on from. Set by the stream effect.
+   *
+   * For a server restart. Nothing of a stream is left on the bot after one,
+   * and its player used to be rebuilt at once: on 17 December the host, at
+   * 23:28.9 with 48 s in hand, threw that away and stood 21.7 s while it was
+   * back in the room and had a new stream's picture, and Blah, 10.2 s ahead
+   * of it with 45 s in hand, was put back to meet it. Now the host plays on
+   * and goes on into a new stream behind its picture, and everybody on the
+   * old one follows it the same way (carryOntoRoomStream).
+   */
+  const spliceRef = useRef<Splice | null>(null);
+  /** Since when the host has been carrying on through a server restart, until it is on its new stream. */
+  const carryingOnSinceRef = useRef<number | null>(null);
+  /** The room's new stream this player is going on into without a rebuild, while it does. */
+  const carryingOntoRef = useRef<string | null>(null);
+  /**
+   * The room's stream this follower went on into without a rebuild, which
+   * `followSessionId` doesn't name — setting it rebuilds — so that a rebuild
+   * after it, for anything, is onto this one and not the stream before it,
+   * which the bot no longer has. Cleared whenever the room moves it on.
+   */
+  const carriedOnToRef = useRef<string | null>(null);
+  /**
+   * Loading stopped while the bot was out of reach, its picture playing on
+   * from what it held — set by the fatal-error handler (ridingOut) — to be
+   * taken up again when the bot is back and nothing else takes it up.
+   */
+  const rodeOutRef = useRef<{ hls: Hls; since: number } | null>(null);
+  /**
+   * Whether the bot is out of reach for this player, or its stream is being
+   * replaced under its picture: the connection to the room down, the server
+   * restarted with nothing said of what plays yet, or a stream being carried
+   * on into. A segment that fails then is the bot, not the stream, and a
+   * rebuild would throw away what is held for a stream nobody can make.
+   */
+  const ridingOut = (): boolean => {
+    const sync = syncStateRef.current;
+    return !sync?.connected || sync.serverRestartedAt !== null ||
+      carryingOnSinceRef.current !== null || carryingOntoRef.current !== null;
+  };
+  /**
+   * The room's stream moved on to one that carries on from this one under
+   * the host's picture (SyncState.continues): go on into it without a rebuild,
+   * with picture enough held to. True when that is under way, or this player
+   * is on it already; false to move onto it the usual way.
+   */
+  const carryOntoRoomStream = (to: string): boolean => {
+    if (carryingOntoRef.current === to) return true;
+    const sync = syncStateRef.current;
+    const v = videoRef.current;
+    const splice = spliceRef.current;
+    if (!sync?.continues || sync.hlsSessionId !== to || !splice || !v || !sessionIdRef.current ||
+      v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return false;
+    const heldS = bufferAheadSeconds(v);
+    if (heldS < CARRY_ON_LAST_S) {
+      logEvent("HLS", "the host's stream carries on into a new one, and this player holds too little to go with it: moving onto it", {
+        heldAheadS: Number(heldS.toFixed(2)),
+      });
+      return false;
+    }
+    carryingOntoRef.current = to;
+    logEvent("HLS", "the host's stream carries on into a new one: going on into it here, without a rebuild", {
+      from: sessionIdRef.current.substring(0, 8),
+      to: to.substring(0, 8),
+      heldAheadS: Number(heldS.toFixed(2)),
+    });
+    void splice({ sessionId: to }).then((ok) => {
+      if (carryingOntoRef.current !== to) return;
+      carryingOntoRef.current = null;
+      if (ok) {
+        carriedOnToRef.current = to;
+        return;
+      }
+      carriedOnToRef.current = null;
+      holdFrameForSwitch();
+      setFollowSessionId(to);
+      if (hlsDepsRef.current?.followSessionId === to) setRetryKey((k) => k + 1);
+    });
+    return true;
+  };
   // Read inside the stream-assignment effect, which must not re-run when this
   // changes — it is the thing doing the changing.
   const followSessionIdRef = useRef(followSessionId);
@@ -3255,11 +3381,13 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // two: a viewer driving their own transcode would have chased the host's.
     if (ownsSessionRef.current) return;
     if (!roomSessionId || roomSessionId === sessionIdRef.current) return;
+    if (carryOntoRoomStream(roomSessionId)) return;
     logEvent("HLS", "following the room onto a new session", {
       from: sessionIdRef.current?.substring(0, 8) ?? "none",
       to: roomSessionId.substring(0, 8),
     });
     holdFrameForSwitch();
+    carriedOnToRef.current = null;
     setFollowSessionId((prev) => (prev === roomSessionId ? prev : roomSessionId));
   }, [roomSessionId, isHost]);
 
@@ -3483,6 +3611,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
        * to run or will as soon as the assignment lands, and forcing it as well
        * only makes it do the work twice.
        */
+      if (carryOntoRoomStream(v.hlsSessionId)) {
+        setTrackSwitching(null);
+        return;
+      }
       const alreadyBuiltForThis = hlsDepsRef.current?.followSessionId === v.hlsSessionId;
       logEvent("HLS", "moving onto this stream's transcode", {
         variant: v.variantKey,
@@ -3497,6 +3629,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // the element no longer says.
       if (isHostRef.current) noteGoodPosition(videoRef.current);
       holdFrameForSwitch();
+      carriedOnToRef.current = null;
       setFollowSessionId(v.hlsSessionId);
       if (alreadyBuiltForThis) setRetryKey((k) => k + 1);
       return;
@@ -5483,6 +5616,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // endAtBreak, for the stall watchdog, which lives outside the block that
     // defines it. Null until there is an hls.js stream to end.
     let endTitleAtBreak: ((atS: number) => boolean) | null = null;
+    // This stream's way into a new one without a rebuild (spliceRef), to let
+    // go of with it.
+    let ownSplice: Splice | null = null;
 
     // Which dependency moved. This effect owns the whole HLS lifecycle, so
     // every restart in the log traces back to one of these — and "which one"
@@ -5566,7 +5702,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (syncStateRef.current?.hostWaiting) hostToldWaitingRef.current = true;
     } else {
       didAdoptRef.current = false;
-      sessionId = sessionOwner ? crypto.randomUUID() : followSessionId;
+      // A follower's: the one it went on into under its picture, if it did (carriedOnToRef).
+      sessionId = sessionOwner ? crypto.randomUUID() : carriedOnToRef.current ?? followSessionId;
     }
 
     // A host coming onto a stream it didn't start, in a room already playing
@@ -6102,6 +6239,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             // What the answer was — "part 3 of 8: HTTP 410", "… bytes,
             // expected …" — which the type alone never said.
             const status = error.status ?? refusedStatus(segment.url);
+            // Answered by the bot itself while the connection to the room is
+            // down — not Discord's 502 for a bot that isn't there: it is back,
+            // and the room is to be joined now, not at the next try. On 17
+            // December Blah's segments said so 1.4 s after the server was up,
+            // and its connection came back 11 s later.
+            if (!syncStateRef.current?.connected && (status === 403 || status === 404 || status === 410)) {
+              syncActionsRef.current?.reconnectNow();
+            }
             logWarn("Load", "segment error", {
               seg: eng.lastErrorSeg, error: error.type,
               ...(error.message && error.message !== error.type ? { message: error.message } : {}),
@@ -7358,6 +7503,26 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             });
           }
 
+          // The bot out of reach, or this stream being replaced under the
+          // picture (ridingOut): a segment failing then is the bot, not the
+          // stream. What is held plays on, and loading goes on when the bot
+          // is back — the room's stream carried on into, or this one again
+          // (rodeOutRef) — rather than a rebuild that throws the picture
+          // away. On 17 December Blah, the server restarting, held 45 s.
+          if (fragLoad && data.type === Hls.ErrorTypes.NETWORK_ERROR && ridingOut() &&
+            bufferAheadSeconds(video) > CARRY_ON_LAST_S) {
+            if (!rodeOutRef.current) {
+              logWarn("HLS", "the bot can't be reached: playing on from what this player holds", {
+                sn, httpStatus: data.response?.code, connected: syncStateRef.current?.connected ?? false,
+                serverRestarted: syncStateRef.current?.serverRestartedAt != null,
+                ...snapshot(video),
+              });
+            }
+            rodeOutRef.current = { hls, since: Date.now() };
+            hls.stopLoad();
+            return;
+          }
+
           // NETWORK_ERROR: try hls.startLoad() first (transient failures)
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !failedAgain && networkRetryRef.current < MAX_NETWORK_RETRIES) {
             networkRetryRef.current++;
@@ -7483,6 +7648,146 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             sessionIdRef.current = null;
           }
         });
+
+        /**
+         * Going on into a new stream of this title without a rebuild — see
+         * spliceRef. `offsetS`, for a stream this player starts, where it
+         * starts; without it, a stream somebody else drives. `seq`: where the
+         * new stream numbers its segments from, past the old one's, which
+         * hls.js would otherwise take its own for, as loaded already.
+         */
+        const splice: Splice = async (to) => {
+          const startedAt = Date.now();
+          const from = sessionIdRef.current;
+          const alive = () => mounted && hlsRef.current === hls;
+          const heldS = () => bufferAheadSeconds(video);
+          const fail = (reason: string, extra: Record<string, unknown> = {}): false => {
+            logWarn("HLS", "couldn't go on into the new stream here", {
+              reason, to: to.sessionId.substring(0, 8), tookMs: Date.now() - startedAt, ...extra, ...snapshot(video),
+            });
+            return false;
+          };
+          const level = hls.levels[hls.currentLevel] ?? hls.levels[hls.loadLevel] ?? hls.levels[0];
+          const levelIndex = level ? hls.levels.indexOf(level) : -1;
+          const oldDetails = level?.details;
+          if (!alive() || !level || levelIndex < 0 || !oldDetails) return fail("no stream here to go on from");
+          const own = to.offsetS !== undefined;
+          const burned = own ? sessionBurnedRef.current
+            : await subtitleToBurn(item.ratingKey, currentSubtitleStreamRef.current ?? subtitleStreamId ?? 0);
+          const streamQuality = own ? sessionQualityRef.current : await qualityForStart();
+          if (!alive()) return false;
+          const masterUrl = new URL(hlsMasterUrl(item.ratingKey, to.sessionId, {
+            quality: streamQuality,
+            subtitles: burned !== 0,
+            offset: to.offsetS,
+            audioStreamId: currentAudioStreamRef.current ?? audioStreamId ?? undefined,
+            subtitleStreamId: burned,
+            mediaIndex: own
+              ? mediaIndexRef.current
+                ?? (effectiveMediaIndexRef.current.ratingKey === item.ratingKey ? effectiveMediaIndexRef.current.index : undefined)
+              : undefined,
+            seq: to.seq,
+          }), location.href).href;
+          const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+          const getText = async (u: string): Promise<{ status: number; text: string }> => {
+            try {
+              const r = await fetch(u, { headers, cache: "no-store" });
+              return { status: r.status, text: r.ok ? await r.text() : "" };
+            } catch {
+              return { status: 0, text: "" };
+            }
+          };
+          // Its master. Refused while this player's connection to the room is
+          // made again: the bot gives a stream only to somebody in a room.
+          let master = await getText(masterUrl);
+          for (let tries = 1; master.status !== 200; tries++) {
+            if (!alive()) return false;
+            if (tries >= 7 || heldS() < CARRY_ON_LAST_S) return fail("its master didn't come", { status: master.status, tries });
+            await waitMs(Math.min(2000, 300 * 2 ** (tries - 1)));
+            master = await getText(masterUrl);
+          }
+          const variant = firstVariantOf(master.text, masterUrl);
+          if (!variant) return fail("its master lists no stream");
+          const codecsNow = (level.attrs as { CODECS?: string } | undefined)?.CODECS ?? null;
+          const same = (c: string | null) => c?.replace(/\s+/g, "").toLowerCase() ?? null;
+          if (variant.codecs && codecsNow && same(variant.codecs) !== same(codecsNow)) {
+            return fail("a stream of another kind", { was: codecsNow, now: variant.codecs });
+          }
+          // Its playlist, once it lists the segment the picture held runs out in.
+          let details: LevelDetails | null = null;
+          let atS = 0;
+          for (;;) {
+            const got = await getText(variant.url);
+            if (!alive()) return false;
+            atS = video.currentTime + heldS();
+            if (got.status === 200 && got.text.includes("#EXTINF")) {
+              const parsed = M3U8Parser.parseLevelPlaylist(got.text, variant.url, levelIndex,
+                "main" as Parameters<typeof M3U8Parser.parseLevelPlaylist>[3], 0, null);
+              if (parsed.fragments.some((f) => !f.gap && f.start <= atS + 0.01 && atS < f.start + f.duration)) {
+                details = parsed;
+                break;
+              }
+              if (!parsed.live) return fail("its playlist doesn't reach the end of the picture held", { atS: Number(atS.toFixed(2)) });
+            } else if (got.status !== 0 && got.status !== 404 && got.status !== 503) {
+              return fail("its playlist didn't come", { status: got.status });
+            }
+            if (heldS() < CARRY_ON_LAST_S) return fail("the picture held ran short while it was made", { atS: Number(atS.toFixed(2)) });
+            if (Date.now() - startedAt > CARRY_ON_MAX_MS) return fail("it took too long", { atS: Number(atS.toFixed(2)) });
+            await waitMs(1000);
+          }
+          // The same kind of segment, MPEG-TS or fragmented MP4, and laid out
+          // in film time like the old: where it says its first picture is,
+          // near where it was asked to start.
+          const firstOld = oldDetails.fragments.find((f) => !f.gap);
+          const firstNew = details.fragments.find((f) => !f.gap);
+          if (!firstNew || !!firstOld?.initSegment !== !!firstNew.initSegment) {
+            return fail("a stream of another kind", { container: firstNew?.initSegment ? "fmp4" : "ts" });
+          }
+          if (own && Math.abs(firstNew.start - (to.offsetS ?? 0)) > 30) {
+            return fail("its playlist isn't laid out in the film's time", { firstS: firstNew.start, askedS: to.offsetS });
+          }
+          if (details.startSN <= oldDetails.endSN) {
+            return fail("its segments are numbered as the old one's", { firstSn: details.startSN, oldEndSn: oldDetails.endSN });
+          }
+          // Into it. hls.js asks for the new playlist as this level's and goes
+          // on from the end of what the browser holds; the picture plays on.
+          hls.stopLoad();
+          segmentLoaderRef.current?.forgetFrom(atS);
+          (level.url as string[])[0] = variant.url;
+          level.details = undefined;
+          const loaded = new Promise<boolean>((resolve) => {
+            const onLoaded = (_e: unknown, data: { level: number }) => {
+              if (data.level !== levelIndex) return;
+              clearTimeout(timer);
+              hls.off(Hls.Events.LEVEL_LOADED, onLoaded);
+              resolve(true);
+            };
+            const timer = setTimeout(() => {
+              hls.off(Hls.Events.LEVEL_LOADED, onLoaded);
+              resolve(false);
+            }, 10_000);
+            hls.on(Hls.Events.LEVEL_LOADED, onLoaded);
+          });
+          rodeOutRef.current = null;
+          hls.startLoad(video.currentTime, true);
+          if (!(await loaded)) return fail("its playlist didn't load in the player");
+          if (!alive()) return false;
+          sessionIdRef.current = to.sessionId;
+          setActiveSessionId(to.sessionId);
+          sessionRegisteredRef.current = true;
+          sessionStartOffsetRef.current = firstNew.start;
+          forgottenSessionRef.current = null;
+          logEvent("HLS", "went on into the new stream, without a rebuild", {
+            from: from?.substring(0, 8) ?? "none",
+            to: to.sessionId.substring(0, 8),
+            fromS: Number(atS.toFixed(2)),
+            tookMs: Date.now() - startedAt,
+            ...snapshot(video),
+          });
+          return true;
+        };
+        ownSplice = splice;
+        spliceRef.current = splice;
 
         // This is the moment the server first hears about the session. Before
         // it, the id exists only in this tab — DELETEing it just makes the
@@ -8425,6 +8730,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             : null;
       }
       stopWaitingForRoom("the stream is being rebuilt");
+      // Its way into a new stream goes with it, and anything it was carrying on into.
+      if (ownSplice && spliceRef.current === ownSplice) spliceRef.current = null;
+      carryingOnSinceRef.current = null;
+      carryingOntoRef.current = null;
+      rodeOutRef.current = null;
       destroyLocal();
       if (restartTimerRef.current !== null) {
         clearTimeout(restartTimerRef.current);
@@ -9921,11 +10231,142 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const v = videoRef.current;
     if (!v || v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !ownsSessionRef.current) return;
     forgottenSessionRef.current = sessionId;
-    logWarn("Host", "the server has no record of this stream (it restarted), rebuilding it here", {
+    logWarn("Host", "the server has no record of this stream (it restarted)", {
       session: sessionId.substring(0, 8),
       ...snapshot(v),
     });
-    handleSeekRestartRef.current(v.currentTime, isHostRef.current);
+    // It answers again: into the room now, for the stream to carry on into.
+    syncActionsRef.current?.reconnectNow();
+    carryOnAfterRestart(v, "the stream's keep-alive");
+  }
+
+  /**
+   * The server restarted under the stream this host drives: play on from what
+   * is held, and go on into a new stream behind the picture — see spliceRef.
+   * Rebuilt at once, as it was, when there is too little held to, or this
+   * player drives a stream of its own rather than the room's (the room has
+   * to make it a place for that again first).
+   */
+  function carryOnAfterRestart(v: HTMLVideoElement, heardFrom: string) {
+    if (carryingOnSinceRef.current !== null) return;
+    const hls = hlsRef.current;
+    const heldS = bufferAheadSeconds(v);
+    if (!hls || !spliceRef.current || !isHostRef.current || heldS < CARRY_ON_MIN_HELD_S) {
+      logWarn("Host", "rebuilding the stream here after the server restarted", {
+        why: !isHostRef.current ? "not the host" : heldS < CARRY_ON_MIN_HELD_S ? "too little held to carry on" : "no stream to carry on from",
+        heldAheadS: Number(heldS.toFixed(2)),
+        heardFrom,
+      });
+      handleSeekRestartRef.current(v.currentTime, isHostRef.current);
+      return;
+    }
+    carryingOnSinceRef.current = Date.now();
+    // Nothing of it is left on the bot: what it asks for would only fail.
+    hls.stopLoad();
+    logEvent("Host", "the server restarted: playing on from what this player holds, and going on into a new stream behind it", {
+      heldAheadS: Number(heldS.toFixed(2)),
+      posS: Number(v.currentTime.toFixed(2)),
+      heardFrom,
+    });
+    void continueAfterRestart(hls);
+  }
+
+  // The room came back empty from a server restart (SyncState.serverRestartedAt),
+  // which can be heard before the stream's keep-alive says so.
+  useEffect(() => {
+    if (syncState?.serverRestartedAt == null) return;
+    const v = videoRef.current;
+    const sid = sessionIdRef.current;
+    if (!v || !sid || !ownsSessionRef.current || forgottenSessionRef.current === sid ||
+      v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    forgottenSessionRef.current = sid;
+    logWarn("Host", "the server restarted: the room came back empty", { session: sid.substring(0, 8), ...snapshot(v) });
+    carryOnAfterRestart(v, "the room");
+  }, [syncState?.serverRestartedAt]);
+
+  // Loading stopped while the bot was out of reach (rodeOutRef), taken up
+  // again once it is back and nothing else has: the room's stream carried on
+  // into does that itself.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const rode = rodeOutRef.current;
+      if (!rode) return;
+      if (hlsRef.current !== rode.hls) {
+        rodeOutRef.current = null;
+        return;
+      }
+      if (ridingOut()) return;
+      rodeOutRef.current = null;
+      const v = videoRef.current;
+      logEvent("HLS", "the bot is back: loading again", {
+        outS: Number(((Date.now() - rode.since) / 1000).toFixed(1)),
+        ...snapshot(v),
+      });
+      rode.hls.startLoad(v?.currentTime ?? -1, true);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  async function continueAfterRestart(hls: Hls) {
+    const since = carryingOnSinceRef.current;
+    const still = () => hlsRef.current === hls && carryingOnSinceRef.current === since && !!videoRef.current;
+    const giveUp = (reason: string) => {
+      if (!still()) return;
+      carryingOnSinceRef.current = null;
+      const v = videoRef.current!;
+      logWarn("Host", "couldn't carry on through the server restart: rebuilding the stream here", { reason, ...snapshot(v) });
+      handleSeekRestartRef.current(v.currentTime, isHostRef.current);
+    };
+    // Back in the room first: the bot gives a stream only to somebody playing in one.
+    for (;;) {
+      if (!still()) return;
+      const v = videoRef.current!;
+      const sync = syncStateRef.current;
+      if (sync?.connected && sync.isHost !== false) break;
+      if (!v.paused && bufferAheadSeconds(v) < CARRY_ON_LAST_S) return giveUp("the picture held ran short, waiting for the room");
+      if (Date.now() - (since ?? 0) > CARRY_ON_MAX_MS) return giveUp("the room didn't come back");
+      await waitMs(250);
+    }
+    const v = videoRef.current!;
+    const level = hls.levels[hls.currentLevel] ?? hls.levels[hls.loadLevel] ?? hls.levels[0];
+    const endSN = level?.details?.endSN;
+    // From a little before the end of what is held, so that its segment
+    // there is in its first, whichever way it is cut.
+    const heldTo = v.currentTime + bufferAheadSeconds(v);
+    const offsetS = Math.max(0, Math.floor(heldTo - CARRY_ON_BACK_S));
+    const sessionId = crypto.randomUUID();
+    // Numbered from the next hundred thousand past the old stream's last:
+    // a viewer's copy of its playlist, reloaded since this one's, can list a
+    // few more.
+    const seq = typeof endSN === "number" ? (Math.floor(endSN / 100_000) + 1) * 100_000 : undefined;
+    const ok = await spliceRef.current?.({ sessionId, offsetS, seq });
+    if (!ok) return giveUp("the new stream couldn't be gone on into");
+    if (!still()) return;
+    carryingOnSinceRef.current = null;
+    // The room, which the restart emptied, told what plays: this stream,
+    // from where this picture is, at once — and everybody still on the old
+    // one goes on into it as this player did (carryOntoRoomStream).
+    const now = videoRef.current!;
+    const item = itemRef.current;
+    const subtitle = currentSubtitleStreamRef.current ?? 0;
+    hostToldWaitingRef.current = false;
+    syncActionsRef.current?.sendPlay(
+      item.ratingKey, displayTitleRef.current, subtitlesOnRef.current, sessionId,
+      now.currentTime, offsetS,
+      currentAudioStreamRef.current ?? 0,
+      subtitle,
+      !now.paused,
+      subtitle !== 0 && sessionBurnedRef.current !== subtitle,
+      sessionQualityRef.current,
+      false,
+      null,
+      true,
+    );
+    logEvent("Host", "carried on through the server restart: the room is told what plays", {
+      session: sessionId.substring(0, 8),
+      posS: Number(now.currentTime.toFixed(2)),
+      tookMs: Date.now() - (since ?? Date.now()),
+    });
   }
 
   /**

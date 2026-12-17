@@ -5,7 +5,7 @@ import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messag
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { MARKS_CLEARED_EVENT, forgetMarksBefore } from "../lib/codecMarks";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
-import { logEvent } from "../lib/log";
+import { logEvent, logWarn } from "../lib/log";
 import { takePlayCause, takeSeekCause } from "../lib/commandCause";
 import { answersSent, transportReply, type SentTransport } from "../lib/transportFence";
 import { SnapshotFence, keepOwnWord } from "../lib/snapshotFence";
@@ -261,6 +261,19 @@ export interface SyncState {
    */
   trail: { session: string; upTo: number } | null;
   /**
+   * When this player heard the server had restarted, while it was playing:
+   * the room it came back to was a new one, empty, and what was playing here
+   * is kept — the picture goes on from what it holds — until the host says it
+   * again (RESTART_HOLD_MS at most). Null otherwise. See the "state" handler.
+   */
+  serverRestartedAt: number | null;
+  /**
+   * The host's last "play" carries on from the stream before it under the
+   * host's picture (the server's play, `continues`): whoever is on the old
+   * stream goes on into the new one without a rebuild — Player, carrying on.
+   */
+  continues: boolean;
+  /**
    * The least picture in hand of every other player watching, whole seconds,
    * as the server says ("others-loading"): each fetches only so far past it
    * (Player's evenShareCap), for the bot's upload to go to whoever has least.
@@ -432,6 +445,8 @@ export interface SyncActions {
     waiting?: boolean,
     /** What the host restarted it for — see SyncState.hostSwitching. */
     switching?: Switching | null,
+    /** It carries on from the stream before under the host's picture — see SyncState.continues. */
+    continues?: boolean,
   ) => void;
   /**
    * `atOnce`: this player's picture stops now, as the host's does. A co-host's
@@ -531,6 +546,13 @@ export interface SyncActions {
    * later had no way to be noticed.
    */
   retryConnection: () => void;
+  /**
+   * Connect again now rather than at the next try of the backoff: the bot is
+   * known to answer again — a stream's keep-alive just did, after a restart.
+   * The tries were 15 s apart by the end of a minute's restart, and a player
+   * carrying on through it needs the room for its new stream.
+   */
+  reconnectNow: () => void;
 }
 
 interface UseSyncOptions {
@@ -573,6 +595,8 @@ const INITIAL_STATE: SyncState = {
   othersLoading: false,
   hostLoading: false,
   trail: null,
+  serverRestartedAt: null,
+  continues: false,
   authFailed: false,
   reconnectFailed: false,
   browseContext: null,
@@ -587,11 +611,22 @@ const INITIAL_STATE: SyncState = {
  *  taken as one — see heldForAnswerAtRef. */
 const HOLD_ANSWER_GRACE_MS = 3000;
 
+/**
+ * How long what plays is kept through a server restart for the host to say it
+ * again — SyncState.serverRestartedAt. The host says it once it is back in
+ * the room with a stream of its own again: on 17 December that was 8 s after
+ * the server was, and its stream a few seconds more.
+ */
+const RESTART_HOLD_MS = 60_000;
+
 export function useSync({ instanceId, userId, username, enabled }: UseSyncOptions): {
   state: SyncState;
   actions: SyncActions;
 } {
   const [state, setState] = useState<SyncState>(INITIAL_STATE);
+  /** The state as last rendered, for a message handler to decide by. */
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const wsRef = useRef<WebSocket | null>(null);
   /**
    * The role this player was last told it has, so each change is logged once.
@@ -625,11 +660,21 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
   const sentTransportRef = useRef<SentTransport | null>(null);
   /** The room's snapshot against this player's own word on what plays — see lib/snapshotFence. */
   const snapshotFenceRef = useRef(new SnapshotFence());
+  /** Which start of the server this player last heard from — see SyncState.serverRestartedAt. */
+  const serverBootRef = useRef<string | null>(null);
+  /** Lets go of what was kept through a server restart once RESTART_HOLD_MS is up. */
+  const restartHoldTimerRef = useRef<number | null>(null);
+  const endRestartHold = () => {
+    if (restartHoldTimerRef.current !== null) window.clearTimeout(restartHoldTimerRef.current);
+    restartHoldTimerRef.current = null;
+  };
   /** What this player last said of its picture being short — said again to a
    *  new connection, which the server knows nothing of. */
   const loadingRef = useRef(false);
   const retryRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Connects again at once, while the connection is down — see reconnectNow. */
+  const connectNowRef = useRef<(() => void) | null>(null);
   // Bumped by retryConnection. It is a dependency of the connect effect, so a
   // bump tears the old socket down and starts the whole sequence again from a
   // clean attempt count — which is exactly what a manual retry should mean.
@@ -705,6 +750,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         quality = preferredQuality(),
         waiting = false,
         switching: Switching | null = null,
+        continues = false,
       ) => {
         // What started this title, if a control said (lib/commandCause): the
         // first play of it only, so a rebuild says nothing.
@@ -713,7 +759,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           type: "play", ratingKey, title, subtitles, hlsSessionId, position, sessionOffset,
           audioStreamId, subtitleStreamId, playing, subtitleDrawn, quality, waiting, switching,
           ...(cause ? { cause } : {}),
+          ...(continues ? { continues: true } : {}),
         });
+        endRestartHold();
         if (playing) heldForAnswerAtRef.current = Date.now();
         sentTransportRef.current = { playing, revision: knownRevisionRef.current, at: Date.now() };
         setState((prev) => {
@@ -751,8 +799,11 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             sessionOffset: sessionOffset ?? position ?? 0,
             // A stream the room is to run starts with everybody together: the
             // room always answers whether it is waiting, and this player holds
-            // until it does.
-            hostWaiting: playing || waiting,
+            // until it does. Not one carrying on under the picture: the room
+            // goes on with it and nobody waits.
+            hostWaiting: !continues && (playing || waiting),
+            serverRestartedAt: null,
+            continues: false,
           };
         });
       },
@@ -882,6 +933,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         setState((prev) => ({ ...prev, reconnectFailed: false }));
         setReconnectNonce((n) => n + 1);
       },
+      reconnectNow: () => connectNowRef.current?.(),
     }),
     [send],
   );
@@ -1029,7 +1081,66 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 roomPlaying: Boolean(msg.playing),
               });
             }
+            /**
+             * The server restarted: the room this player is back in was made
+             * again, and has nothing in it. What was playing here goes on from
+             * what the player holds until the host says it again — carrying on
+             * into a new stream under its picture (Player) — rather than being
+             * taken for the room stopping. On 17 December the empty room closed
+             * Blah's player 12 s after the server came back, at 1419.09 with
+             * 45 s in hand, and it came back on the host's new stream at
+             * 1408.92: 10.2 s seen twice, after 11.4 s of loading.
+             */
+            const boot = typeof msg.boot === "string" ? msg.boot : null;
+            const restarted = boot !== null && serverBootRef.current !== null && boot !== serverBootRef.current;
+            if (boot !== null) serverBootRef.current = boot;
+            if (msg.ratingKey) endRestartHold();
+            const had = stateRef.current;
+            const keepThroughRestart = (restarted || had.serverRestartedAt !== null) && !msg.ratingKey && !!had.ratingKey;
+            if (keepThroughRestart && had.serverRestartedAt === null) {
+              logEvent("Sync", "the server restarted: what plays here goes on until the host says it again", {
+                ratingKey: had.ratingKey ?? "none",
+                playing: had.playing,
+                session: had.hlsSessionId?.substring(0, 8) ?? "none",
+                keepS: RESTART_HOLD_MS / 1000,
+              });
+              endRestartHold();
+              restartHoldTimerRef.current = window.setTimeout(() => {
+                restartHoldTimerRef.current = null;
+                if (!active) return;
+                logWarn("Sync", "nobody said what plays after the server restarted: the room is empty");
+                setState((prev) => (prev.serverRestartedAt === null ? prev : {
+                  ...prev,
+                  ratingKey: null,
+                  title: null,
+                  playing: false,
+                  position: 0,
+                  positionAt: Date.now(),
+                  hostWaiting: false,
+                  hostSwitching: null,
+                  hlsSessionId: null,
+                  sessionOffset: 0,
+                  variant: null,
+                  commandSeq: prev.commandSeq + 1,
+                  serverRestartedAt: null,
+                  continues: false,
+                }));
+              }, RESTART_HOLD_MS);
+            }
             setState((prev) => {
+              if (keepThroughRestart && prev.ratingKey) {
+                const roster = (msg.participants as Participant[]) || [];
+                return {
+                  ...prev,
+                  serverRestartedAt: prev.serverRestartedAt ?? Date.now(),
+                  stateSeq: prev.stateSeq + 1,
+                  transportRevision: prev.transportRevision,
+                  hostUsername: (msg.hostUsername as string) || prev.hostUsername,
+                  participants: roster,
+                  isCoHost: roster.find((p) => p.userId === userId)?.isCoHost ?? false,
+                  isHost: roster.find((p) => p.userId === userId)?.isHost ?? prev.isHost,
+                };
+              }
               const next: SyncState = {
                 ...prev,
                 ratingKey: (msg.ratingKey as string) || null,
@@ -1080,6 +1191,10 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 isHost:
                   ((msg.participants as Participant[]) || []).find((p) => p.userId === userId)
                     ?.isHost ?? prev.isHost,
+                serverRestartedAt: null,
+                // Back after the host carried on into a new stream: this
+                // player, still on the old one, goes on into it the same way.
+                continues: msg.continues === true,
               };
               return keepOwnWord(next, prev, saidSince);
             });
@@ -1165,8 +1280,12 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             }));
             break;
           case "play":
+            endRestartHold();
             setState((prev) => ({
               ...prev,
+              serverRestartedAt: null,
+              // Carrying on from the stream before under the host's picture.
+              continues: msg.continues === true,
               ratingKey: (msg.ratingKey as string) || null,
               title: (msg.title as string) || null,
               subtitles: Boolean(msg.subtitles),
@@ -1277,8 +1396,11 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             break;
           }
           case "stop":
+            endRestartHold();
             setState((prev) => ({
               ...prev,
+              serverRestartedAt: null,
+              continues: false,
               ratingKey: null,
               title: null,
               hlsSessionId: null,
@@ -1483,9 +1605,21 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
     }
 
     connect();
+    connectNowRef.current = () => {
+      const ws = wsRef.current;
+      if (!active || (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING))) return;
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      logEvent("Sync", "the bot answers again: connecting to the room now, not at the next try");
+      connect();
+    };
 
     return () => {
       active = false;
+      connectNowRef.current = null;
+      endRestartHold();
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;

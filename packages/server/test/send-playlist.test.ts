@@ -6,7 +6,7 @@ import http from "node:http";
 import { gunzipSync } from "node:zlib";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { sendPlaylist } from "../src/services/send-playlist.js";
+import { sendPlaylist, sequenceOf, withSequence } from "../src/services/send-playlist.js";
 
 let pass = 0;
 let fail = 0;
@@ -28,6 +28,9 @@ const shortText = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nindex.m3u8\n";
 const app = express();
 app.get("/long", (req, res) => { void sendPlaylist(req, res, longText); });
 app.get("/short", (req, res) => { void sendPlaylist(req, res, shortText); });
+// A master whose route remembered a stream carrying on from another.
+app.get("/master-on", (req, res) => { res.locals.pdtSeq = 5000; void sendPlaylist(req, res, masterText); });
+const masterText = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS=\"avc1.640028,mp4a.40.2\"\n/api/plex/hls/seg?p=%2Fvideo%2Fs%2Fbase%2Findex.m3u8&token=t\n";
 const server = app.listen(0);
 const port = (server.address() as AddressInfo).port;
 
@@ -55,6 +58,23 @@ try {
 
   const short = await get("/short", "gzip");
   check("a short one goes as it is", [short.headers["content-encoding"], short.body.toString("utf8")], [undefined, shortText]);
+
+  // A stream carrying on from another numbers its segments on past the
+  // other's (Player, carrying on through a server restart).
+  check("a number to start from: whole, from 1", [sequenceOf("1"), sequenceOf("4242"), sequenceOf(7)], [1, 4242, 7]);
+  check("and nothing else", [sequenceOf("0"), sequenceOf("-3"), sequenceOf("1.5"), sequenceOf("x"), sequenceOf(undefined), sequenceOf("99999999999")], [null, null, null, null, null, null]);
+  const media = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:6.000,\n#EXT-X-GAP\ngap.ts\n#EXTINF:3.000,\n/api/plex/hls/seg?p=a&n=9\n";
+  check("a stream's playlist counts on from it", withSequence(media, 1234).split("\n")[2], "#EXT-X-MEDIA-SEQUENCE:1234");
+  check("from where it counted already", withSequence(media.replace(":0\n", ":7\n"), 10).split("\n")[2], "#EXT-X-MEDIA-SEQUENCE:17");
+  check("one that said none, from it", withSequence("#EXTM3U\n#EXTINF:3,\na.ts\n", 9).split("\n")[1], "#EXT-X-MEDIA-SEQUENCE:9");
+  check("its segments as they were", withSequence(media, 1234).split("\n").slice(3), media.split("\n").slice(3));
+  const master = withSequence(masterText, 77).split("\n");
+  check("a master's stream carries it in its URL", master[2], "/api/plex/hls/seg?p=%2Fvideo%2Fs%2Fbase%2Findex.m3u8&token=t&seq=77");
+  check("once", withSequence(withSequence(masterText, 77), 77).split("\n")[2], master[2]);
+  const remembered = await get("/master-on");
+  check("a master sent for a stream the route remembered says it", remembered.body.toString("utf8").includes("&seq=5000"), true);
+  const unasked = await get("/short");
+  check("one never asked for stays as it is", unasked.body.toString("utf8"), shortText);
 } finally {
   server.close();
 }

@@ -331,6 +331,27 @@ export class SegmentLoader {
     this.schedule();
   }
 
+  /**
+   * Let go of the stream the player has gone on from into another (Player,
+   * carrying on through a server restart): every download, which is of it,
+   * and what is held of it from `fromS` on, which the browser hasn't taken
+   * and hls.js, listing the new stream's segments, will never ask for. Kept,
+   * it counted as picture in hand that wasn't. What is held from before
+   * `fromS` stays, for going back over.
+   */
+  forgetFrom(fromS: number): void {
+    for (const d of [...this.downloads.values()]) this.callOff(d);
+    this.failures.clear();
+    for (const [url, [start]] of [...this.opts.held]) {
+      if (start < fromS) continue;
+      this.opts.held.delete(url);
+      const kept = this.kept.get(url);
+      if (kept) this.keptBytes -= kept.data.byteLength;
+      this.kept.delete(url);
+    }
+    this.schedule();
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;

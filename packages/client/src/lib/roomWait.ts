@@ -656,6 +656,110 @@ export function seekTimed(fromKeyS: number | null): boolean {
 }
 
 /**
+ * A seek to picture in the browser's buffer, timed: how long it took, and how
+ * far into its keyframe group it went (null when not known). Only those: one
+ * into what the segment loader holds waits on its hand-over too, and one into
+ * nothing on a download. On 16 December a viewer's seek into what its loader
+ * held took 1.0 s, was taken for its decoder, and every catch-up after went
+ * to the next keyframe, up to 5.9 s past the room, and stood there.
+ */
+export interface TimedSeek {
+  ms: number;
+  fromKeyS: number | null;
+}
+/** Where they are kept, as the plain times are (recentSeeksMs). */
+const SEEK_COSTS_KEY = "pdt:seekCosts";
+
+/** This device's last few timed seeks, with how far into their groups they went, oldest first. */
+export function recentSeekCosts(): TimedSeek[] {
+  try {
+    const kept = JSON.parse(localStorage.getItem(SEEK_COSTS_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(kept)) return [];
+    return kept
+      .filter((x): x is TimedSeek => !!x && typeof x === "object" && typeof (x as TimedSeek).ms === "number" && (x as TimedSeek).ms >= 0 &&
+        ((x as TimedSeek).fromKeyS === null || typeof (x as TimedSeek).fromKeyS === "number"))
+      .slice(-SEEKS_KEPT);
+  } catch {
+    return [];
+  }
+}
+
+/** Add one, and keep the latest. */
+export function rememberSeekCost(seeks: readonly TimedSeek[], ms: number, fromKeyS: number | null): TimedSeek[] {
+  const next = [...seeks, { ms: Math.round(ms), fromKeyS: fromKeyS === null ? null : Number(fromKeyS.toFixed(2)) }].slice(-SEEKS_KEPT);
+  try {
+    localStorage.setItem(SEEK_COSTS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage unavailable: this page still goes by them.
+  }
+  return next;
+}
+
+/** What any seek costs besides decoding: one onto a keyframe took 7 to 42 ms in Discord on 16 December. */
+export const SEEK_OVERHEAD_S = 0.05;
+
+/**
+ * Seconds this device takes to decode a second of film, from the keyframe on:
+ * the most its last few timed seeks say, from those that went far enough
+ * into their group to say anything (KEYFRAME_NEAR_S). Null when none did.
+ * A keyframe inside the group, nearer the place than its start, makes a seek
+ * read cheaper than it is; the most of a few is the safe one to go by.
+ */
+export function decodeCostPerS(seeks: readonly TimedSeek[]): number | null {
+  const costs = seeks
+    .slice(-SEEKS_KEPT)
+    .filter((x) => x.fromKeyS !== null && x.fromKeyS >= KEYFRAME_NEAR_S)
+    .map((x) => Math.max(0, x.ms / 1000 - SEEK_OVERHEAD_S) / (x.fromKeyS as number));
+  return costs.length ? Math.max(...costs) : null;
+}
+
+/** Decoding slower than this, seconds per second of film, no aim past the room gets there before it: onto a keyframe. */
+export const MAX_AIMED_COST_PER_S = 0.8;
+/** How much more than the decode is reckoned to take a catch-up allows, and a little besides. */
+const AIM_MARGIN = 1.25;
+const AIM_PAD_S = 0.05;
+
+/**
+ * Where a follower behind the room goes inside what it holds, so that its
+ * picture is there when the room is — by how fast this device decodes
+ * (decodeCostPerS) and how far into its keyframe group the place is: a seek
+ * decodes from the group's keyframe to the place, and the further past the
+ * room it aims the more there is to decode. So far past the room that the
+ * decode is done before the room gets there — or just onto the next keyframe,
+ * where there is next to nothing to decode, if that comes sooner. In one
+ * move: on 16 December, in Discord, a viewer whose seeks went at about eight
+ * times the film's speed aimed by how long its last seek took, at a place
+ * deeper into the group, came in behind again, and moved again — two and
+ * three moves after a skip, 1 s and more without its picture moving. Null when
+ * the place's group isn't known, or neither lands within reach.
+ */
+export function aimedCatchUp(
+  roomS: number,
+  groups: ReadonlyArray<{ start: number; duration: number; gap?: boolean }> | null | undefined,
+  costPerS: number,
+): { atS: number; onKey: boolean } | null {
+  if (!groups || !(costPerS >= 0)) return null;
+  const group = groups.find((g) => !g.gap && roomS >= g.start - 0.05 && roomS < g.start + g.duration);
+  if (!group) return null;
+  const next = groups.find((g) => !g.gap && g.start > roomS + 0.05);
+  const intoS = Math.max(0, roomS - group.start);
+  let aimed: number | null = null;
+  if (costPerS < MAX_AIMED_COST_PER_S) {
+    const leadS = ((SEEK_OVERHEAD_S + costPerS * intoS) / (1 - costPerS)) * AIM_MARGIN + AIM_PAD_S;
+    if (leadS <= MAX_SEEK_LEAD_S && (!next || roomS + leadS < next.start)) aimed = roomS + leadS;
+  }
+  let onKey: number | null = null;
+  if (next && next.start - roomS <= MAX_KEYFRAME_WAIT_S) {
+    const atS = next.start + KEYFRAME_INTO_S;
+    const needS = (SEEK_OVERHEAD_S + costPerS * KEYFRAME_INTO_S) * AIM_MARGIN + AIM_PAD_S;
+    if (atS - roomS >= needS) onKey = atS;
+  }
+  if (aimed !== null && (onKey === null || aimed <= onKey)) return { atS: aimed, onKey: false };
+  if (onKey !== null) return { atS: onKey, onKey: true };
+  return null;
+}
+
+/**
  * play() for a window a browser may not let start before something in it is
  * clicked (NotAllowedError). Refused with sound, it starts without
  * (`soundHeldBack`), which most browsers allow. Refused even without — the

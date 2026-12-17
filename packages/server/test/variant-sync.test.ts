@@ -1209,6 +1209,37 @@ console.log("\n— a skip inside the buffer —");
   await sleep(60);
   check("a viewer that hasn't got it holds nobody", host.last("room-waiting"), undefined);
 
+  // A host page that holds for its own skips says so with the skip: the
+  // room waits for its picture from the skip, its clock stood at the place,
+  // a skip somewhere it has as much as any. On 16 December, in Discord, a
+  // rewind into what the host's loader held took 1.8 s to show, with the
+  // room's clock running from the skip, and the viewer stood 4.2 s.
+  for (const c of [host, a, b]) c.clear();
+  host.send({ type: "seek", position: 300, ready: true, waiting: true });
+  await sleep(60);
+  check("held: viewers are told it is a skip the host has, and that the room waits for it",
+    [a.last("seek")?.ready, a.last("seek")?.waiting], [true, true]);
+  check("the room waits for the host's picture, from where it skipped to",
+    [a.last("room-waiting")?.waiting, near(a.last("room-waiting")?.position, 300, 0.05)], [true, "ok"]);
+  await sleep(400);
+  check("its clock stands there meanwhile", near(await clockOf("inst-inbuf"), 300, 0.05), "ok");
+  host.send({ type: "heartbeat", position: 300, playing: true, waiting: false, transportRevision: rev() });
+  await sleep(60);
+  const ran = a.last("room-waiting");
+  check("the host's picture ready: the room runs, for everybody at once", [ran?.waiting, b.last("room-waiting")?.waiting, typeof ran?.startsAt], [false, false, "number"]);
+  check("from where it skipped to", near(ran?.position, 300, 0.05), "ok");
+  // A co-host's skip saying the same is no hold of the host's.
+  host.send({ type: "set-cohost", userId: "u-b", value: true });
+  await sleep(60);
+  for (const c of [host, a, b]) c.clear();
+  b.send({ type: "seek", position: 320, ready: true, waiting: true });
+  await sleep(60);
+  check("a co-host's skip says nothing of the host holding", [host.last("seek")?.waiting, host.last("seek")?.ready], [undefined, false]);
+  host.send({ type: "heartbeat", position: 320, playing: true, waiting: false, transportRevision: rev() });
+  await sleep(60);
+  host.send({ type: "set-cohost", userId: "u-b", value: false });
+  await sleep(60);
+
   // A skip the host hasn't got waits for the host's picture, and nobody else's.
   for (const c of [host, a, b]) c.clear();
   host.send({ type: "seek", position: 900 });

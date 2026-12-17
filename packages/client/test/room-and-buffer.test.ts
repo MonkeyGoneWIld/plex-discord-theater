@@ -16,7 +16,7 @@
  * - A seek in front of a stream's first picture goes to it, and one waiting
  *   for its segment waits (lib/copyStart pictureAfterSeek).
  */
-import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBySizeOf, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S, playsOnFromHeld } from "../src/lib/roomWait";
+import { EARLY_STOP_MS, stopIsFirstGo, FIRST_GO_MAX_LEAD_S, SECOND_GO_MAX_LEAD_S, secondGoLanding, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, playAskingWhenRefused, KEYFRAME_INTO_S, LAND_INTO_SEGMENT_S, MAX_KEYFRAME_WAIT_S, MAX_SEEK_LEAD_S, MAX_WAIT_FOR_ROOM_S, SEEK_LEAD_UNKNOWN_S, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBySizeOf, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, waitsForRoom, lateStartS, LATE_START_MIN_S, playsOnFromHeld, aimedCatchUp, decodeCostPerS, recentSeekCosts, rememberSeekCost, SEEK_OVERHEAD_S } from "../src/lib/roomWait";
 import { coveredAheadS, forgetEvicted, heldRanges, type HeldSegment } from "../src/lib/bufferAhead";
 import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
@@ -395,6 +395,42 @@ console.log("\n— the last segment's time, kept across a reload —");
   check("one onto a keyframe isn't, nor washes out the slow ones", seekTimed(KEYFRAME_INTO_S), false);
   check("one whose segment isn't known is", seekTimed(null), true);
   check("the longest wait is a long segment", MAX_KEYFRAME_WAIT_S, 8);
+
+  // How fast this device decodes, from its seeks into the browser's buffer.
+  check("no timed seeks kept, nothing known", [recentSeekCosts(), decodeCostPerS(recentSeekCosts())], [[], null]);
+  // The viewer of 16 December, in Discord: 0.52 s for 4.27 s into a group,
+  // 0.65 s for 5.06 s.
+  let costs = rememberSeekCost(recentSeekCosts(), 522, 4.27);
+  costs = rememberSeekCost(costs, 649, 5.06);
+  check("kept for the next page", recentSeekCosts(), [{ ms: 522, fromKeyS: 4.27 }, { ms: 649, fromKeyS: 5.06 }]);
+  check("it decodes a second of film in about 0.12 s", Number(decodeCostPerS(costs)!.toFixed(3)), 0.118);
+  check("a seek onto a keyframe says nothing of it", decodeCostPerS([...costs, { ms: 13, fromKeyS: KEYFRAME_INTO_S }]), decodeCostPerS(costs));
+  check("nor one whose group isn't known", decodeCostPerS([{ ms: 300, fromKeyS: null }]), null);
+  check("the slowest of the last few is gone by", Number(decodeCostPerS([{ ms: 1_050, fromKeyS: 1 }, { ms: 250, fromKeyS: 2 }])!.toFixed(2)), 1);
+  kept.set("pdt:seekCosts", "{");
+  check("nothing readable kept, nothing known either", recentSeekCosts(), []);
+
+  // Where a catch-up goes by it: groups of 6 s, keyframes at 30, 36, 42.
+  const groups = [{ start: 30, duration: 6 }, { start: 36, duration: 6 }, { start: 42, duration: 6 }];
+  const decodeS = (atS: number, k: number) => {
+    const g = groups.filter((x) => x.start <= atS + 1e-9).pop()!;
+    return SEEK_OVERHEAD_S + k * (atS - g.start);
+  };
+  const early = aimedCatchUp(32, groups, 0.12)!;
+  check("2 s into a group, decoding at 8x: just past the room, inside the group", [early.onKey, early.atS > 32 && early.atS < 33], [false, true]);
+  check("  its picture there before the room is", decodeS(early.atS, 0.12) <= early.atS - 32, true);
+  check("  and not much before (a short wait on it)", early.atS - 32 - decodeS(early.atS, 0.12) < 0.2, true);
+  const deep = aimedCatchUp(35.5, groups, 0.12)!;
+  check("5.5 s in: the next keyframe, which comes sooner than an aim past the room", deep, { atS: 36 + KEYFRAME_INTO_S, onKey: true });
+  check("decoding at the film's speed: onto the next keyframe", aimedCatchUp(33, groups, 1), { atS: 36 + KEYFRAME_INTO_S, onKey: true });
+  check("  no further than the longest wait", aimedCatchUp(10, [{ start: 0, duration: 20 }, { start: 20, duration: 20 }], 1), null);
+  check("the room's group not known: nothing to go by", aimedCatchUp(29, groups, 0.12), null);
+  check("no groups: nothing", aimedCatchUp(32, null, 0.12), null);
+  // The viewer's skips back of 16 December: the room 0.15 s past where its
+  // picture came in, 4 s into a group, by its own seeks — one move, its
+  // picture in before the room got there.
+  const skipBack = aimedCatchUp(35.37, [{ start: 31.35, duration: 4.6 }, { start: 35.95, duration: 4.6 }], decodeCostPerS(costs)!)!;
+  check("16 December's skip back: one move, in before the room", skipBack.atS - 35.37 >= SEEK_OVERHEAD_S + 0.118 * (skipBack.onKey ? KEYFRAME_INTO_S : skipBack.atS - 31.35), true);
 }
 
 console.log("\n— picture enough in hand to go —");

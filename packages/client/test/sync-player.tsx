@@ -151,6 +151,7 @@ if (new URLSearchParams(location.search).has("newcomer")) {
   try {
     if (gen !== null && sessionStorage.getItem("pdt:test:gen") !== gen) {
       localStorage.removeItem("pdt:seekMs");
+      localStorage.removeItem("pdt:seekCosts");
       // Nor the quality the last run's player was sitting at (lib/quality).
       localStorage.removeItem("pdt:sittingQuality");
       sessionStorage.setItem("pdt:test:gen", gen);

@@ -739,8 +739,24 @@ const HOST_TRIP_MAX_MS = 1_000;
 function hostStartsAt(room: Room): number {
   let tripMs = 0;
   for (const c of room.clients) if (c.isHost && typeof c.tripMs === "number") tripMs = c.tripMs;
-  return Date.now() + Math.min(Math.max(tripMs, 0), HOST_TRIP_MAX_MS);
+  // And far enough on for everybody else watching to hear of it first, to
+  // within START_TRIP_MAX_MS: the host waits for it then too (the client's
+  // steerHost). Dated for the host's way alone, a viewer further than the
+  // host heard of the start after it, and started that much behind — 0.11 s
+  // for one 150 ms away with the host 40 (harness "Host's rewind very slow
+  // to show", 16 December).
+  let othersMs = 0;
+  for (const c of room.clients) {
+    if (!c.isHost && c.isWatching && typeof c.tripMs === "number") othersMs = Math.max(othersMs, Math.min(c.tripMs, START_TRIP_MAX_MS));
+  }
+  return Date.now() + Math.min(Math.max(tripMs, othersMs, 0), HOST_TRIP_MAX_MS);
 }
+/**
+ * The furthest a start is put off for a viewer's way to it, ms. One further
+ * than this starts that much late and catches up, rather than the room
+ * waiting longer for it at every start.
+ */
+const START_TRIP_MAX_MS = 400;
 
 /** What a host's stream can be rebuilt for — see RoomState.hostSwitching. */
 const SWITCHINGS = ["audio", "subtitle", "quality", "reload"];
@@ -3587,10 +3603,25 @@ export function attachWebSocketServer(server: Server): void {
           room.state.seekHold = { target: room.state.position, at: performance.now(), logged: false };
           persistProgress(room, undefined, true);
           // The host's skip to somewhere it already has the picture for, with
-          // the room running: the room goes straight on. Only the host's, since
-          // the room is the host: a co-host's buffer says nothing about it.
+          // the room running. Only the host's, since the room is the host: a
+          // co-host's buffer says nothing about it.
           const ready = msg.ready === true && client.isHost && room.state.playing && !room.state.waiting;
-          broadcast(room, ws, { type: "seek", position: room.state.position, byHost: client.isHost, ready, serverNow: Date.now() });
+          // The host holding for its own skip, as it says (Player,
+          // handleHostSeek): the room waits for its picture there from now,
+          // its clock stood at the place, and runs from when the host says
+          // its picture is ready (hostStartsAt) — everybody together. A skip
+          // somewhere it had, too: the room went straight on from those,
+          // its clock running from the skip, and the host's picture came as
+          // much as 1.8 s later — a rewind into what its loader held, in
+          // Discord on 16 December; the viewer judged against the clock,
+          // went 2.5 s past where the host was and stood 4.2 s in all.
+          // Viewers whose picture there is in hand show no loading screen
+          // for it a while (Player, HELD_SKIP_QUIET_MS). A page from before
+          // says nothing, and its skips go as before.
+          const holds = msg.waiting === true && client.isHost && room.state.playing && !!room.state.ratingKey;
+          broadcast(room, ws, {
+            type: "seek", position: room.state.position, byHost: client.isHost, ready, ...(holds ? { waiting: true } : {}), serverNow: Date.now(),
+          });
           // Otherwise the room starts from the new place with the host's
           // picture. Answered with "room-waiting" even when the host doesn't
           // wait, which is what a host holding for it is waiting to hear.
@@ -3602,9 +3633,10 @@ export function attachWebSocketServer(server: Server): void {
           // stream had there: on 11 December a co-host's skip to 15:19, before
           // the start of the host's stream, had the co-host play from 15:53
           // until the rebuild was announced.
-          if (room.state.playing && !ready) {
+          if (room.state.playing && (!ready || holds)) {
             openGather(room);
-            if (client.isHost) updateWaiting(room, roomId, "a seek");
+            if (holds) setHostWaiting(room, roomId, true, ready ? "the host's skip, to somewhere it holds" : "the host's skip");
+            else if (client.isHost) updateWaiting(room, roomId, "a seek");
             else setHostWaiting(room, roomId, true, "somebody else's seek");
           }
           heard("seek", undefined, undefined, { cause: causeOf("seek", msg.cause) });

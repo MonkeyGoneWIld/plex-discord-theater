@@ -154,11 +154,22 @@ export interface SyncState {
   /** Whether that seek was the host's, rather than a co-host's. */
   seekByHost: boolean;
   /**
-   * Whether the host made it somewhere it already had the picture for, which
-   * the room goes straight on from instead of waiting for the host's picture
-   * there.
+   * Whether the host made it somewhere it already had the picture for. The
+   * room waits for the host's picture there all the same (heldSkipWait), from
+   * a host page that says it holds for its skips: a skip it went straight on
+   * from ran the room's clock from the skip, ahead of the host by as long as
+   * its picture took — 1.8 s for a rewind into what its loader held, in
+   * Discord on 16 December, the viewer standing 4.2 s.
    */
   seekReady: boolean;
+  /**
+   * The room waiting for the host's picture after its skip to somewhere it
+   * had it (seekReady): a moment, as a rule. Nobody whose own picture there
+   * is in hand shows the loading screen for it until HELD_SKIP_QUIET_MS
+   * (Player); the picture stays where it is with "Host is seeking…". Until
+   * the room runs again, or anything else happens to it.
+   */
+  heldSkipWait: boolean;
   /**
    * After a skip the room went straight on from (seekReady), whether the host
    * has since said where its picture is, with it moving (its heartbeat at
@@ -509,6 +520,7 @@ const INITIAL_STATE: SyncState = {
   seekSeq: 0,
   seekByHost: true,
   seekReady: false,
+  heldSkipWait: false,
   hostMovedSinceSkip: true,
   lastCommandAt: 0,
   positionAt: 0,
@@ -705,7 +717,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         send({ type: "pause", position });
         sentTransportRef.current = { playing: false, revision: knownRevisionRef.current, at: Date.now() };
         if (!atOnce) return;
-        setState((prev) => ({ ...prev, playing: false, position, positionAt: Date.now(), hostWaiting: false }));
+        setState((prev) => ({ ...prev, playing: false, position, positionAt: Date.now(), hostWaiting: false, heldSkipWait: false }));
       },
       sendResume: (position: number, waiting?: boolean, hold = false) => {
         send({ type: "resume", position, waiting: waiting === true });
@@ -716,16 +728,21 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           // The room answers a resume with whether it is waiting; until then,
           // whoever asked to hold does.
           hostWaiting: hold || prev.hostWaiting,
+          heldSkipWait: false,
         }));
       },
       // Deliberately does not touch `playing`: a seek says where, not whether.
+      // `hold`: this player waits for the room to say it runs, and the room
+      // waits for this host's picture — said with the seek (waiting), so the
+      // server stops the clock with it rather than at the next heartbeat.
       sendSeek: (position: number, hold = false, ready = false) => {
         const cause = takeSeekCause();
-        send({ type: "seek", position, ...(ready ? { ready: true } : {}), ...(cause ? { cause } : {}) });
+        send({ type: "seek", position, ...(ready ? { ready: true } : {}), ...(hold ? { waiting: true } : {}), ...(cause ? { cause } : {}) });
         if (hold) heldForAnswerAtRef.current = Date.now();
         setState((prev) => ({
           ...prev, position, positionAt: Date.now(),
           hostWaiting: (hold && prev.playing) || prev.hostWaiting,
+          heldSkipWait: hold && ready && prev.playing,
         }));
       },
       sendStop: (cause?: "closed" | "finished") => {
@@ -1126,6 +1143,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                   : 0,
               hostDisconnected: false,
               hostMovedSinceSkip: true,
+              heldSkipWait: false,
               commandSeq: prev.commandSeq + 1,
               browseContext: null,
             }));
@@ -1138,6 +1156,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               positionAt: Date.now(),
               hostWaiting: false,
               hostMovedSinceSkip: true,
+              heldSkipWait: false,
               commandSeq: prev.commandSeq + 1,
             }));
             break;
@@ -1150,6 +1169,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               positionAt: startOf(msg),
               hostWaiting: msg.waiting === true,
               hostMovedSinceSkip: true,
+              heldSkipWait: false,
               gatherSeq: typeof msg.gather === "number" ? msg.gather : prev.gatherSeq,
               commandSeq: prev.commandSeq + 1,
             }));
@@ -1162,6 +1182,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             setState((prev) => ({
               ...prev,
               hostWaiting: waiting,
+              // The wait for the host's picture after its skip goes on, or is over.
+              heldSkipWait: waiting && prev.heldSkipWait,
               // Standing still, or run from the host's picture: nothing more to hear.
               hostMovedSinceSkip: true,
               // The room running again is the host's stream back. Said with
@@ -1173,19 +1195,28 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             }));
             break;
           }
-          case "seek":
+          case "seek": {
+            // The host holding for its own skip: the room waits for its
+            // picture from now, stood at the place (RoomState.hostWaiting).
+            // Said with the seek, so nothing here runs the clock from the skip
+            // in the moment before the "room-waiting" that follows it.
+            const waits = msg.waiting === true;
             setState((prev) => ({
               ...prev,
               position: (msg.position as number) ?? prev.position,
-              positionAt: typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
+              positionAt: waits ? 0 : typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
               commandSeq: prev.commandSeq + 1,
               seekSeq: prev.seekSeq + 1,
               seekByHost: msg.byHost !== false,
               seekReady: msg.ready === true,
-              hostMovedSinceSkip: msg.ready !== true,
+              // Waited for, the room runs from the host's picture: nothing more to hear.
+              hostMovedSinceSkip: waits || msg.ready !== true,
+              ...(waits ? { hostWaiting: true } : {}),
+              heldSkipWait: waits && msg.ready === true,
               hostSwitching: null,
             }));
             break;
+          }
           case "stop":
             setState((prev) => ({
               ...prev,
@@ -1199,6 +1230,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               playing: false,
               position: 0,
               hostWaiting: false,
+              heldSkipWait: false,
               hostSwitching: null,
               commandSeq: prev.commandSeq + 1,
               browseContext: null,
@@ -1240,6 +1272,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                 // is bound to look stalled: the room stood still on purpose.
                 positionAt: waiting || (stalled && !prev.hostWaiting) ? 0 : placedAt,
                 hostWaiting: waiting,
+                heldSkipWait: waiting && prev.heldSkipWait,
                 // The host's picture moving where it skipped to — said by the
                 // host (absent, from a server before it, taken as so).
                 hostMovedSinceSkip: prev.hostMovedSinceSkip || (!waiting && msg.moving !== false),

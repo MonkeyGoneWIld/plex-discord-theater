@@ -544,10 +544,13 @@ const LOADING_SCREEN_AFTER_MS = 500;
  * picture there is in hand shows the loading screen for it. The host's
  * picture is usually there in a tenth or two, and the room runs a round trip
  * after; it took 1.8 s for a rewind into what the host's loader held, in
- * Discord on 16 December. Until then the picture stays as it is, with "Host
- * is seeking…" — the room's wait, past this, is "Waiting for host…".
+ * Discord on 16 December, and the host goes on once it has a few seconds of
+ * it in hand (readyToGo) — in the harness's "Host's rewind very slow to
+ * show", every hand-over from its loader as slow, 3.6 to 4 s in all. Until
+ * then the picture stays as it is, with "Host is seeking…" — the room's
+ * wait, past this, is "Waiting for host…".
  */
-const HELD_SKIP_QUIET_MS = 3_000;
+const HELD_SKIP_QUIET_MS = 5_000;
 /** A dated start this near, or nearer, the host starts on at once — see steerHost. */
 const HOST_START_EARLY_S = 0.03;
 /** The longest a player landing past the room looks in the browser's cache for
@@ -3891,16 +3894,13 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const rebuilding = restartTimerRef.current !== null || isRestartPending();
       const r = rebuilding ? null : readyToGo(v);
       if (!rebuilding) noteReadiness(r);
-      // After its skip to somewhere it had the picture (SyncState.
-      // heldSkipWait): ready with the picture in and enough held from there,
-      // in the browser or the loader's memory — it came in already, and the
-      // few seconds in the browser readyToGo asks for only wait on the
-      // loader's hand-over. On 16 December that held the room 1.9 s more
-      // after the host's picture was in (harness "Host's rewind very slow to
-      // show"), and the loading screen came up.
-      const heldReady = !rebuilding && !!sync.heldSkipWait && !v.seeking &&
-        v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && enoughHeldAt(v, v.currentTime);
-      reportHostPicture(!(r?.ready || heldReady));
+      // After a skip to somewhere it had the picture (SyncState.heldSkipWait)
+      // as after any other: the few seconds readyToGo asks for in the browser,
+      // not the picture alone with the rest in the loader's memory. Gone on
+      // with 0.87 s in the browser, the host stopped 0.43 s for the loader's
+      // next hand-over and the viewer went on 0.54 s ahead of it (harness
+      // "Host's rewind very slow to show", 16 December).
+      reportHostPicture(!r?.ready);
       return;
     }
     if (hostHeldRef.current) {
@@ -7626,7 +7626,19 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               restartTimerRef.current === null && !isRestartPending()) {
             setRestartingTo(null);
           }
+          tellRoomAtOnce();
         };
+        /**
+         * A host the room waits for, its picture in where it went: said to the
+         * room now, not on the next tick of the quarter-second poll (steerHost).
+         * On 16 December the host's picture was in 0.48 s after a rewind into
+         * what its loader held, and the room ran 0.25 s after that, on the
+         * tick (harness "Rewind").
+         */
+        const tellRoomAtOnce = () => {
+          if (isHostRef.current && syncStateRef.current?.hostWaiting) steerHostRef.current(false, 0);
+        };
+        const onCanPlay = () => tellRoomAtOnce();
         // Cheap and frequent — this is what keeps the resume fallback current
         // between the coarser events above.
         const onTimeUpdate = () => {
@@ -7650,6 +7662,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         video.addEventListener("playing", onPlaying);
         video.addEventListener("seeking", onSeeking);
         video.addEventListener("seeked", onSeeked);
+        video.addEventListener("canplay", onCanPlay);
         video.addEventListener("timeupdate", onTimeUpdate);
         video.addEventListener("stalled", onStalled);
         video.addEventListener("suspend", onSuspend);
@@ -7663,6 +7676,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           video.removeEventListener("playing", onPlaying);
           video.removeEventListener("seeking", onSeeking);
           video.removeEventListener("seeked", onSeeked);
+        video.removeEventListener("canplay", onCanPlay);
           video.removeEventListener("timeupdate", onTimeUpdate);
           video.removeEventListener("stalled", onStalled);
           video.removeEventListener("suspend", onSuspend);

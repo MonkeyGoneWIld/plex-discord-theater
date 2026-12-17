@@ -2660,11 +2660,13 @@ function Runner() {
     // short of its end, as the far viewer did. On the near viewer's line of
     // "Viewers far away", its downloads held back 0.6 s from the skip: alone,
     // it came in with the room as often as not; on the far one's line it came
-    // in 1.7 to 2.3 s behind, past a moment.
-    await runPictureLittleLate(600, "kbps=8000&latencyMs=90", { presses: 2, lo: 2.85, hi: 3.15 });
+    // in 1.7 to 2.3 s behind, past a moment. And on a slower line till the
+    // skip, so that it holds no more than a few seconds ahead of itself, not
+    // the twenty that had it hold where the host went.
+    await runPictureLittleLate(600, "kbps=8000&latencyMs=90", { presses: 2, lo: 2.85, hi: 3.15, slowFlow: "kbps=2500&latencyMs=90" });
   }
 
-  async function runPictureLittleLate(stallMs = 2500, flow = "", aim?: { presses: number; lo: number; hi: number }) {
+  async function runPictureLittleLate(stallMs = 2500, flow = "", aim?: { presses: number; lo: number; hi: number; slowFlow?: string }) {
     setRunning(true);
     const moment = stallMs < 1000;
     const out: string[] = [moment
@@ -2676,23 +2678,48 @@ function Runner() {
     const hostSaid = () => events.get("u-host") ?? [];
     try {
       await startOnce("stream=copy4long&event=1&eventS=300&fresh=1", {}, 40_000);
-      if (flow) await api(`/api/test/flow?user=u-viewer&${flow}`);
-      if (aim) {
-        await pause(8_000);
-        await waitFor(() => {
-          const h = latest.get("u-host");
-          return !!h && !h.paused && h.pos > 14 && h.pos % 4 > aim.lo && h.pos % 4 < aim.hi;
-        }, 30_000, "the host a second into a segment");
-      } else {
-        await pause(10_000);
+      if (flow && !aim?.slowFlow) await api(`/api/test/flow?user=u-viewer&${flow}`);
+      type Said = ReturnType<typeof hostSaid>[number];
+      let from = 0;
+      let fromS = 0;
+      let hostPlaysAt: Said | undefined;
+      let viewerPlaysAt: Said | undefined;
+      // Aimed, the case (the viewer's picture in a moment behind the room) is
+      // a matter of a few tenths of a second either way: when its picture came
+      // in with the room after all, the host skips again, up to three times,
+      // rather than the check passing or failing on something it didn't try.
+      for (let attempt = 1; ; attempt++) {
+        if (aim?.slowFlow) await api(`/api/test/flow?user=u-viewer&${aim.slowFlow}`);
+        if (aim) {
+          await pause(attempt === 1 ? 8_000 : 10_000);
+          await waitFor(() => {
+            const h = latest.get("u-host");
+            return !!h && !h.paused && h.pos > 14 && h.pos % 4 > aim.lo && h.pos % 4 < aim.hi;
+          }, 30_000, "the host a second into a segment");
+        } else {
+          await pause(10_000);
+        }
+        if (aim?.slowFlow && flow) await api(`/api/test/flow?user=u-viewer&${flow}`);
+        from = Date.now();
+        fromS = latest.get("u-host")!.pos;
+        // The viewer's downloads held back from the skip on.
+        await api(`/api/test/stall?user=u-viewer&ms=${stallMs}`);
+        for (let i = 0; i < (aim?.presses ?? 9); i++) hostKey("ArrowRight");
+        const at = from;
+        hostPlaysAt = await waitFor(() => hostSaid().find((e) => e.t > at && e.tag === "Video" && e.msg === "playing"), 40_000, "the host's picture");
+        const vp = await waitFor(() => viewerSaid().find((e) => e.t > at && e.tag === "Video" && e.msg === "playing"), 40_000, "the viewer's picture");
+        viewerPlaysAt = vp;
+        if (!aim || attempt >= 3) break;
+        await pause(300);
+        const said = viewerSaid().find((e) => e.t >= vp.t - 50 && e.tag === "Sync" && /^its picture came in/.test(e.msg));
+        const b = Number(said?.data.behindS ?? NaN);
+        if (b > 0.15 && b < 1) break;
+        say(`    skip ${attempt}: its picture came in ${Number.isNaN(b) ? "with nothing said" : `${b.toFixed(2)}s behind the room`}, not the case: the host skips again`);
+        await api("/api/test/stall?user=u-viewer&ms=0");
       }
-      const from = Date.now();
-      const fromS = latest.get("u-host")!.pos;
-      // The viewer's downloads held back from the skip on.
-      await api(`/api/test/stall?user=u-viewer&ms=${stallMs}`);
-      for (let i = 0; i < (aim?.presses ?? 9); i++) hostKey("ArrowRight");
-      const hostPlays = await waitFor(() => hostSaid().find((e) => e.t > from && e.tag === "Video" && e.msg === "playing"), 40_000, "the host's picture");
-      const viewerPlays = await waitFor(() => viewerSaid().find((e) => e.t > from && e.tag === "Video" && e.msg === "playing"), 40_000, "the viewer's picture");
+      if (!hostPlaysAt || !viewerPlaysAt) throw new Error("no pictures");
+      const hostPlays = hostPlaysAt;
+      const viewerPlays = viewerPlaysAt;
       const lateS = (viewerPlays.t - hostPlays.t) / 1000;
       say(`    the viewer's picture came in ${lateS.toFixed(1)}s after the host's, at ${Number(viewerPlays.data.posS).toFixed(1)}s`);
       if (aim) {

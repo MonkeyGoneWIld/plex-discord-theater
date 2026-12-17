@@ -1088,6 +1088,10 @@ a.fact, .fact a { color: var(--accent); }
 /* The viewers tables: a heading wraps before the table scrolls (on a phone it scrolls anyway). */
 @media (min-width: 761px) { .table.viewers th { white-space: normal; vertical-align: bottom; } }
 .table.viewers th.num, .table.viewers td.num { padding-right: 20px; }
+/* Evenly spaced columns (parts.tsx, useEvenColumns): the room after each but the last. A row's
+   details, across every column, take the table's width and give it none. */
+.table.even tr > :not(:last-child) { padding-right: var(--pad-r, 10px); }
+.table.even .detail-row > td > * { contain: inline-size; }
 
 /* Phones and tablets: the bar of pages stays at the top, so a page's section links stop just under it. */
 @media (max-width: 900px) {
@@ -1115,6 +1119,10 @@ a.fact, .fact a { color: var(--accent); }
 .session-kpis.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @container (max-width: 620px) { .session-kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .session-kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Five: one row of five, or two of two with the last across both. */
+.session-kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@container (max-width: 760px) { .session-kpis.five { grid-template-columns: repeat(2, minmax(0, 1fr)); } .session-kpis.five > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 640px) { .session-kpis.five { grid-template-columns: repeat(2, minmax(0, 1fr)); } .session-kpis.five > :last-child { grid-column: 1 / -1; } }
 /* Wide lists: headings wrap onto two lines before the table scrolls sideways (desktop only). */
 @media (min-width: 761px) { .table.wrap-heads th { white-space: normal; vertical-align: bottom; } }
 /* A viewer's details, opened under their row: its groups side by side, as many as fit. */

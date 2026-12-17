@@ -3,7 +3,7 @@ import type { Client, Overview, PlayDetail, Room, Stream } from "./types";
 import { api } from "./api";
 import { BUFFER_TOP_S, drift, SessionTimeline } from "./timeline";
 import { ago, bytes, clock, dayTime, duration, quality, rate, seconds, zoneLabel } from "./format";
-import { BlockHead, BufferingCell, bufferingTone, DataCell, DecisionBadge, decisionOf, PlaceName } from "./parts";
+import { BlockHead, BufferingCell, bufferingTone, CacheKpi, DataCell, DecisionBadge, decisionOf, PlaceName, useEvenColumns } from "./parts";
 import { switchedText, trackName } from "./events";
 import { clientName, formatsText } from "./clients";
 import { StreamCard, type StreamInfo } from "./streams";
@@ -172,12 +172,13 @@ const ROLE: Record<string, string> = { host: "Host", "co-host": "Co-host", viewe
 
 function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> | null }) {
   const [open, setOpen] = useState<string | null>(null);
+  const even = useEvenColumns();
   const streamOf = new Map(room.streams.map((s, i) => [s.variantKey, { n: i + 1, s }]));
   const recorded = room.clients.some((c) => c.data);
   const sampled = room.clients.some((c) => typeof c.player?.aheadS === "number");
   return (
     <div className="table-wrap">
-      <table className="table viewers">
+      <table className="table viewers even" ref={even}>
         <thead>
           <tr>
             <th>Viewer</th><th>Status</th><th>Stream</th><th>Subtitle</th>
@@ -309,7 +310,7 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
           </div>
           <Progress positionS={room.positionS} durationS={durationS} state={state} />
           <Facts room={room} watching={watching} />
-          <div className={`session-kpis${recorded ? " four" : ""}`}>
+          <div className={`session-kpis${recorded ? " five" : ""}`}>
             <div className="kpi"><span className="kpi-label">Streams</span><span className="kpi-value">{room.streams.length}</span>
               <span className="kpi-sub"><DeliveryCounts streams={room.streams} /></span></div>
             <div className="kpi"><span className="kpi-label">Required bitrate</span><span className="kpi-value">{required ? bps(required) : "—"}</span>
@@ -318,6 +319,7 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
               <>
                 <div className="kpi"><span className="kpi-label">Data delivered</span><span className="kpi-value">{bytes(totals.total)}</span>
                   <SplitBar server={totals.server} cache={totals.cache} legend="compact" /></div>
+                <CacheKpi use={room.cache} />
                 <div className={`kpi ${health}`}><span className="kpi-label">Buffering</span>
                   <span className="kpi-value">{totals.stalls === 0 ? "None" : `${totals.stalls} ${totals.stalls === 1 ? "event" : "events"}`}</span>
                   <span className="kpi-sub">{totals.stalls ? `${duration(totals.stalledMs)} in total` : "No interruptions"}{totals.errors ? ` · ${totals.errors} errors` : ""}</span></div>

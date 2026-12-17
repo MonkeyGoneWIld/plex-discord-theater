@@ -4,7 +4,7 @@ import { usePlaceNames } from "./names";
 import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep, SubtitleUse } from "./types";
 import { bytes, clock, dateTime, dayDate, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
 import {
-  BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, groupOf, PlaceName, SectionNav, useLoad, Where, Who,
+  BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, CacheKpi, CachePlaces, cachePct, cacheShare, groupOf, PlaceName, SectionNav, useEvenColumns, useLoad, Where, Who,
   type EventGroup,
 } from "./parts";
 import { StreamCard } from "./streams";
@@ -287,7 +287,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
         ) : (
           <ol className={`plays${busy ? " updating" : ""}`}>
             <PlaysHead />
-            {plays.map((p) => <PlayRow key={p.id} p={p} sub={titleLine(info(p.ratingKey))} tracks={info(p.ratingKey)?.tracks ?? null} />)}
+            {plays.map((p) => <PlayRow key={p.id} p={p} sub={titleLine(info(p.ratingKey))} />)}
           </ol>
         )}
         <div className="pager">
@@ -318,7 +318,7 @@ function PlaysHead() {
   );
 }
 
-function PlayRow({ p, sub, tracks }: { p: PlaySummary; sub: string | null; tracks: Record<string, string> | null }) {
+function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
   const stallTone = p.stalls === 0 ? "good" : p.stalls > 5 ? "bad" : "warn";
   const viewers = `${p.viewers} ${p.viewers === 1 ? "viewer" : "viewers"}`;
   const buffering = p.stalls === 0 ? "No buffering" : `${p.stalls} buffering ${p.stalls === 1 ? "event" : "events"}`;
@@ -341,9 +341,6 @@ function PlayRow({ p, sub, tracks }: { p: PlaySummary; sub: string | null; track
             {sub ? `${sub} · ` : ""}<span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
           </span>
           <span className="play-sub"><Where guildId={p.guildId} channelId={p.channelId} /></span>
-          {p.subtitles && p.subtitles.length > 0 && (
-            <span className="play-sub with-icon"><Icon name="subtitles" size={13} />{subtitleNames(p.subtitles, tracks)}</span>
-          )}
         </span>
         <span className="play-col viewers-col">
           <span className="avatars">
@@ -369,6 +366,7 @@ function PlayRow({ p, sub, tracks }: { p: PlaySummary; sub: string | null; track
         <span className="play-col data-col">
           <strong>{bytes(p.bytes)}</strong>
           <SplitBar server={p.botBytes} cache={p.cacheBytes} peers={p.p2pBytes} legend={false} />
+          {cacheShare(p) !== null && <span className="play-label">Cache {cachePct(cacheShare(p)!)} effective</span>}
         </span>
         <span className="play-col health-col">
           <span className={`health ${stallTone}`}><span className={`dot ${stallTone}`} />{buffering}</span>
@@ -442,6 +440,7 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
                 <span className="kpi-sub">{transcoded ? `${transcoded} transcoded` : "Direct play / stream"}</span></div>
               <div className="kpi"><span className="kpi-label">Data delivered</span><span className="kpi-value">{bytes(server + cache + peers)}</span>
                 <SplitBar server={server} cache={cache} peers={peers} legend="compact" /></div>
+              <CacheKpi use={data.cache} />
               <div className={`kpi ${health}`}><span className="kpi-label">Buffering</span>
                 <span className="kpi-value">{stalls === 0 ? "None" : `${stalls} ${stalls === 1 ? "event" : "events"}`}</span>
                 <span className="kpi-sub">{stalls ? `${duration(stalledMs)} in total` : "No interruptions"}{errors ? ` · ${errors} errors` : ""}</span></div>
@@ -456,7 +455,7 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
 
       <SectionNav sections={[
         ["timeline", "Timeline"], ["viewers", "Viewers"], ["moments", "Key moments"], ["coverage", "Viewing coverage"],
-        ["streams", "Streams"], ["processing", "Media processing"], ...((data.shares?.length ?? 0) > 0 ? [["sharing", "Sharing between viewers"] as [string, string]] : []),
+        ["streams", "Streams"], ...(data.cache ? [["cache", "Discord cache"] as [string, string]] : []), ["processing", "Media processing"], ...((data.shares?.length ?? 0) > 0 ? [["sharing", "Sharing between viewers"] as [string, string]] : []),
         ["events", "Event log"],
       ]} />
 
@@ -480,6 +479,17 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
         <BlockHead title="Viewing coverage" />
         <Watched data={data} durationS={i?.durationS ?? null} />
       </section>
+
+      {data.cache && (
+        <section className="card" id="sec-cache">
+          <BlockHead title="Discord cache, by Cloudflare location" />
+          <p className="muted">
+            Viewers on the same stream at the same Cloudflare location can have from Discord&apos;s cache what one of them had from the server:
+            all they received but the most any one of them did. Of that, what the cache served.
+          </p>
+          <CachePlaces use={data.cache} streamOf={(key) => streamLabel(ctx, key)} nameOf={(id) => nameOf(id) ?? id} />
+        </section>
+      )}
 
       <section className="card" id="sec-streams">
         <BlockHead title={`Streams (${streams.length})`} />
@@ -574,13 +584,14 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
   health: Record<string, HealthPoint[]>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const even = useEvenColumns();
   const whole = [...lead, ...events];
   const pausers = new Map(pausesByPerson(pausesOf(events, end)).map((p) => [p.userId ?? "", p]));
   // What each sent other viewers: a play from before December 2026 only.
   const shared = viewers.some((v) => (v.upBytes ?? 0) > 0);
   return (
     <div className="table-wrap">
-      <table className="table viewers">
+      <table className="table viewers even" ref={even}>
         <thead>
           <tr>
             <th>Viewer</th><th>Streams</th><th>Subtitles</th><th>Watched</th><th>Data received</th>{shared && <th className="num">Sent to viewers</th>}<th>Buffering</th>

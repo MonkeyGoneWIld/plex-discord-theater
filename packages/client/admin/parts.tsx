@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { exportUrl, type HistoryFilters } from "./api";
-import type { Notes, ViewerData } from "./types";
+import type { CacheUse, Notes, ViewerData } from "./types";
 import { bytes, clock, duration, rate, short } from "./format";
 import { ChannelIcon, Icon } from "./icons";
 import { usePlaceNames } from "./names";
@@ -228,4 +228,111 @@ export function reasonText(reason: string): string {
   let out = reason;
   for (const [re, to] of REASON_WORDS) out = out.replace(re, to);
   return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+/** The least room after a column of an evenly spaced table, as the tables had before (10 px each side). */
+const EVEN_MIN_PAD = 10;
+
+/**
+ * A table whose columns sit evenly apart: each as wide as what it holds, and
+ * the room the page has left over shared out equally after every column but
+ * the last. Spread by the browser, as a table filling its width is, that room
+ * goes in proportion to what each column holds: Activity's Stream column, with
+ * its badge, had twice the gap after it of the others (17 December). Narrower
+ * than what it holds, the table is as before: its headings wrap, then it
+ * scrolls.
+ */
+export function useEvenColumns() {
+  const ref = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    const table = ref.current;
+    const wrap = table?.parentElement;
+    if (!table || !wrap) return;
+    let frame = 0;
+    const fit = () => {
+      const gaps = (table.tHead?.rows[0]?.cells.length ?? 0) - 1;
+      const room = wrap.clientWidth;
+      if (gaps < 1 || room <= 0) return;
+      const pad = parseFloat(table.style.getPropertyValue("--pad-r")) || EVEN_MIN_PAD;
+      // As wide as what it holds, at the room it has after each column now.
+      table.style.width = "max-content";
+      const natural = table.getBoundingClientRect().width;
+      table.style.width = "";
+      // A pixel short of the page, so that rounding never wraps a heading.
+      const next = Math.max(EVEN_MIN_PAD, Math.floor((pad + (room - 1 - natural) / gaps) * 10) / 10);
+      if (Math.abs(next - pad) >= 0.5) table.style.setProperty("--pad-r", `${next}px`);
+    };
+    const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+    fit();
+    const watch = new ResizeObserver(later);
+    watch.observe(wrap);
+    watch.observe(table);
+    return () => { watch.disconnect(); cancelAnimationFrame(frame); };
+  }, []);
+  return ref;
+}
+
+/** Of what Discord's cache could have answered, the share it did; null when nothing could have come from it. */
+export function cacheShare(u: { cacheableBytes?: number | null; cachedBytes?: number | null } | null | undefined): number | null {
+  return u && u.cacheableBytes && u.cacheableBytes > 0 ? Math.min(1, (u.cachedBytes ?? 0) / u.cacheableBytes) : null;
+}
+
+/** What Discord's cache did of what it could have, as a percentage: "82%". */
+export const cachePct = (share: number) => `${Math.round(share * 100)}%`;
+
+/**
+ * How well Discord's cache served a session: of what it could have answered
+ * (viewers on one stream at one Cloudflare location), the share it did.
+ */
+export function CacheKpi({ use }: { use: CacheUse | null | undefined }) {
+  const share = cacheShare(use);
+  return (
+    <div className="kpi" title="Viewers on the same stream at the same Cloudflare location can have from Discord's cache what one of them had from the server. Of what it could have served that way, the share it did.">
+      <span className="kpi-label">Cache effectiveness</span>
+      <span className="kpi-value">{share === null ? "—" : cachePct(share)}</span>
+      <span className="kpi-sub">
+        {!use ? "Not recorded" : share === null ? "No viewers shared a location" : `${bytes(use.cachedBytes)} of ${bytes(use.cacheableBytes)} possible`}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Discord's cache at each Cloudflare location and stream: who was there, what
+ * they received, what the cache could have answered and what it did.
+ */
+export function CachePlaces({ use, streamOf, nameOf }: {
+  use: CacheUse;
+  streamOf: (variantKey: string) => string;
+  nameOf: (userId: string) => string;
+}) {
+  const even = useEvenColumns();
+  return (
+    <div className="table-wrap">
+      <table className="table viewers even" ref={even}>
+        <thead>
+          <tr>
+            <th>Location</th><th>Stream</th><th>Viewers</th><th className="num">Received</th>
+            <th className="num">Possible from cache</th><th className="num">From cache</th><th className="num">Effectiveness</th>
+          </tr>
+        </thead>
+        <tbody>
+          {use.places.map((p) => {
+            const share = cacheShare(p);
+            return (
+              <tr key={`${p.colo} ${p.variantKey}`}>
+                <td className="mono">{p.colo}</td>
+                <td className="nowrap">{streamOf(p.variantKey)}</td>
+                <td>{p.viewers.map((v) => nameOf(v.userId)).join(", ")}</td>
+                <td className="num">{bytes(p.gotBytes)}</td>
+                <td className="num">{p.cacheableBytes > 0 ? bytes(p.cacheableBytes) : <span className="muted">None</span>}</td>
+                <td className="num">{bytes(p.cachedBytes)}</td>
+                <td className="num">{share === null ? <span className="muted">Alone here</span> : cachePct(share)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }

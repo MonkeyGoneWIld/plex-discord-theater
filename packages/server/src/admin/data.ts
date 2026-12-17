@@ -6,6 +6,7 @@ import { instanceHosts } from "../routes/discord.js";
 import { streamNotesOf } from "../services/stream-notes.js";
 import { isFfmpegSession, ffmpegSessionKnown, ffmpegProgress, type FfmpegProgress } from "../services/ffmpeg/engine.js";
 import { LOG_DIR } from "../services/logger.js";
+import type { CacheUse } from "./recorder.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -86,6 +87,8 @@ export interface RoomView extends Omit<AdminRoom, "variants" | "clients"> {
   names?: Record<string, string>;
   /** Its delivery over the last minutes, by source (admin/recorder.ts flowSeries). */
   flow?: { stepS: number; windowS: number; points: Array<[number, number, number]> } | null;
+  /** What Discord's cache could have answered of its play so far, and did (admin/recorder.ts CacheUse). */
+  cache?: CacheUse | null;
 }
 
 /** What one viewer's player sent another's, in a play from before December 2026. */

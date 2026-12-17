@@ -134,6 +134,11 @@ robin({ type: "variant-session", hlsSessionId: encode, sessionOffset: 0 });
 kit({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 3, drawn: true });
 jo({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 4, drawn: true });
 setTimeout(() => kit({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 0, drawn: true }), 25_000);
+// Where each player's segments come through Cloudflare (Discord's cache): alex,
+// kit and jo at Toronto on the host's stream, robin there too on its own.
+for (const [say, session] of [[host, copy], [kit, copy], [jo, copy], [robin, encode]] as const) {
+  say({ type: "hand", colo: "YYZ", session, sn: 1 });
+}
 
 // A film, everyone on one copy.
 const film = "i-204417-fixture";
@@ -145,8 +150,11 @@ rememberStreamNotes(filmCopy, {
 const filmHost = await join(film, "200000000000000001", "nightowl", AGENTS.vesktop);
 filmHost({ type: "play", ratingKey: "173951", title: "The Long Goodbye", subtitles: false, hlsSessionId: filmCopy,
   position: 4210, sessionOffset: 0, audioStreamId: 0, subtitleStreamId: 0 });
-await join(film, "200000000000000002", "marlowe", AGENTS.android);
+const marlowe = await join(film, "200000000000000002", "marlowe", AGENTS.android);
 filmHost({ type: "pause" });
+// Both at London.
+filmHost({ type: "hand", colo: "LHR", session: filmCopy, sn: 1 });
+marlowe({ type: "hand", colo: "LHR", session: filmCopy, sn: 1 });
 
 // An Activity opened with nothing chosen yet.
 const idle = "i-310021-fixture";

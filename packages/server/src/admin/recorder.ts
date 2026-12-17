@@ -141,6 +141,36 @@ interface OpenPlay {
   reachedEnd: boolean;
   /** The workarounds its streams needed, said once a play each. */
   issues: Set<string>;
+  /** Where each viewer's segments come from now: the Cloudflare location, as last said, and the stream they are on. */
+  where: Map<string, { colo: string; variantKey: string }>;
+}
+
+/**
+ * What Discord's cache could have answered of a play, and what it did.
+ *
+ * Its cache keeps what it answers at each Cloudflare location: a segment one
+ * viewer there has had from the server, another on the same stream there can
+ * have from the cache. So at each location and stream, everything its viewers
+ * received could have come from the cache but one copy, the most any one of
+ * them received: that is what it could have answered (cacheableBytes). What it
+ * did answer there counts up to that (cachedBytes): a viewer alone at a
+ * location, or one fetching again what it had, adds nothing. Counted from
+ * each player's own word on where its segments come from (RoomClient.hand)
+ * and on what the cache answered it (its Health samples).
+ */
+export interface CacheUse {
+  cacheableBytes: number;
+  cachedBytes: number;
+  /** By location and stream, those with the most received first. */
+  places: Array<{
+    colo: string;
+    variantKey: string;
+    viewers: Array<{ userId: string; gotBytes: number; hitBytes: number }>;
+    gotBytes: number;
+    hitBytes: number;
+    cacheableBytes: number;
+    cachedBytes: number;
+  }>;
 }
 
 /** Everything a play's players have had by one moment, by where it came from. */
@@ -278,14 +308,15 @@ export interface PlaySummary {
   cacheBytes: number;
   p2pBytes: number;
   stalls: number;
-  /** Every subtitle anybody used, in the order first used, 0 for none; null when not recorded (before December 2026). */
-  subtitles: number[] | null;
   /** The title's length, how far through it the session got (0 to 1), what it played of what was left when it
    *  started (0 to 1), and that in a word: see engagementOf. */
   durationS: number | null;
   progress: number | null;
   share: number | null;
   engagement: Engagement | null;
+  /** What Discord's cache could have answered, and did (CacheUse); null for a session from before they were counted. */
+  cacheableBytes: number | null;
+  cachedBytes: number | null;
 }
 
 const SCHEMA = `
@@ -424,6 +455,18 @@ CREATE TABLE IF NOT EXISTS play_flow (
   hit_bytes INTEGER NOT NULL DEFAULT 0,
   p2p_bytes INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (play_id, minute)
+);
+-- What each viewer of a play received at a Cloudflare location (colo) on a
+-- stream (variant_key), and what of it Discord's cache answered: what the
+-- cache could have answered, and did — see CACHE_BY_PLAY.
+CREATE TABLE IF NOT EXISTS play_cache (
+  play_id INTEGER NOT NULL,
+  colo TEXT NOT NULL,
+  variant_key TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  got_bytes INTEGER NOT NULL DEFAULT 0,
+  hit_bytes INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (play_id, colo, variant_key, user_id)
 );
 -- What one viewer's player sent another's in a play.
 CREATE TABLE IF NOT EXISTS play_shares (
@@ -766,6 +809,10 @@ export class Recorder {
           v.watchedS += dt;
           v.dirty = true;
         }
+        // Where their segments come from: the location as last said (it is
+        // said a few seconds into a stream), on the stream they are on.
+        const colo = c.colo ?? play.where.get(c.userId)?.colo;
+        if (colo && c.variantKey) play.where.set(c.userId, { colo, variantKey: c.variantKey });
         // The subtitle they see, from when they are on a stream: noted as soon
         // as they have it, paused or not, and their watching time counted to it.
         if (c.variantKey && room.ratingKey) {
@@ -1017,7 +1064,7 @@ export class Recorder {
     const play: OpenPlay = {
       id, ratingKey, events: 0, errorEvents: 0, playedS: 0, peak: 0, lastTick: at, startedAt: at, playAt: 0, seekAt: 0,
       posAt: 0, posPlaying: null, streams: new Map(), viewers: new Map(), flow: [], reachedEnd: false,
-      issues: new Set(),
+      issues: new Set(), where: new Map(),
     };
     this.open.set(roomId, play);
     const waiting = this.pendingIssues.filter((x) => x.ratingKey === ratingKey && at - x.at < ISSUE_WAIT_MS);
@@ -1257,6 +1304,13 @@ export class Recorder {
                ON CONFLICT (play_id, minute) DO UPDATE SET bot_bytes = bot_bytes + excluded.bot_bytes,
                  hit_bytes = hit_bytes + excluded.hit_bytes`)
         .run(now.play.id, Math.floor(entry.t / 60_000), Math.round(got - hit), Math.round(hit));
+      const where = now.play.where.get(userId);
+      if (where) {
+        this.st(`INSERT INTO play_cache (play_id, colo, variant_key, user_id, got_bytes, hit_bytes) VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (play_id, colo, variant_key, user_id) DO UPDATE SET got_bytes = got_bytes + excluded.got_bytes,
+                   hit_bytes = hit_bytes + excluded.hit_bytes`)
+          .run(now.play.id, where.colo, where.variantKey, userId, Math.round(got), Math.round(hit));
+      }
     }
     this.position(now.play, userId, entry.t, num(d.posS), !paused);
   }
@@ -1518,6 +1572,7 @@ export class Recorder {
       const play = this.open.get(room.id);
       room.playId = play?.id ?? null;
       room.flow = play ? flowSeries(play.flow, ov.at) : null;
+      room.cache = play ? this.cacheUse([play.id]).get(play.id) ?? null : null;
       for (const c of room.clients) {
         const v = play?.viewers.get(c.userId);
         if (v) c.data = viewerData(v);
@@ -1567,8 +1622,7 @@ export class Recorder {
         (SELECT COALESCE(SUM(MAX(0, v.http_bytes - v.edge_hit_bytes)), 0) FROM play_viewers v WHERE v.play_id = p.id) AS bot,
         (SELECT COALESCE(SUM(MIN(v.http_bytes, v.edge_hit_bytes)), 0) FROM play_viewers v WHERE v.play_id = p.id) AS hit,
         (SELECT COALESCE(SUM(v.p2p_bytes), 0) FROM play_viewers v WHERE v.play_id = p.id) AS p2p,
-        (SELECT COALESCE(SUM(v.stalls), 0) FROM play_viewers v WHERE v.play_id = p.id) AS stalls,
-        (SELECT json_group_array(v.subtitles) FROM play_viewers v WHERE v.play_id = p.id AND v.subtitles IS NOT NULL) AS subs
+        (SELECT COALESCE(SUM(v.stalls), 0) FROM play_viewers v WHERE v.play_id = p.id) AS stalls
       FROM plays p
       WHERE (@before IS NULL OR p.id < @before)
         AND (@since IS NULL OR p.started_at >= @since) AND (@until IS NULL OR p.started_at < @until)
@@ -1587,7 +1641,43 @@ export class Recorder {
       ORDER BY p.id DESC LIMIT @limit`).all({ before, like, q, limit: page(opts.limit), ...f }) as Array<Record<string, unknown>>;
     return rows.map((r) => ({ ...playOf(r), viewers: Number(r.viewers), names: (parse(r.names) as string[] | null) ?? [],
       streams: Number(r.streams), reencoded: Number(r.reencoded), bytes: Number(r.bytes), botBytes: Number(r.bot),
-      cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls), subtitles: subtitlesUsed(r.subs) }));
+      cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls) }))
+      .map((p) => {
+        const c = this.cacheUse([p.id]).get(p.id);
+        return { ...p, cacheableBytes: c?.cacheableBytes ?? null, cachedBytes: c?.cachedBytes ?? null };
+      });
+  }
+
+  /**
+   * What Discord's cache could have answered of plays, and did: see
+   * CacheUse. Only the plays that have any counted.
+   */
+  cacheUse(ids: number[]): Map<number, CacheUse> {
+    const out = new Map<number, CacheUse>();
+    if (ids.length === 0) return out;
+    const rows = this.st(`SELECT play_id, colo, variant_key, user_id, got_bytes, hit_bytes FROM play_cache
+        WHERE play_id IN (SELECT value FROM json_each(?)) ORDER BY play_id, colo, variant_key, got_bytes DESC`)
+      .all(JSON.stringify(ids)) as Array<{ play_id: number; colo: string; variant_key: string; user_id: string; got_bytes: number; hit_bytes: number }>;
+    for (const r of rows) {
+      const id = Number(r.play_id);
+      let use = out.get(id);
+      if (!use) out.set(id, use = { cacheableBytes: 0, cachedBytes: 0, places: [] });
+      let at = use.places.find((g) => g.colo === r.colo && g.variantKey === r.variant_key);
+      if (!at) use.places.push(at = { colo: r.colo, variantKey: r.variant_key, viewers: [], gotBytes: 0, cacheableBytes: 0, cachedBytes: 0, hitBytes: 0 });
+      at.viewers.push({ userId: r.user_id, gotBytes: Number(r.got_bytes), hitBytes: Number(r.hit_bytes) });
+    }
+    for (const use of out.values()) {
+      for (const at of use.places) {
+        at.gotBytes = at.viewers.reduce((sum, v) => sum + v.gotBytes, 0);
+        at.hitBytes = at.viewers.reduce((sum, v) => sum + v.hitBytes, 0);
+        at.cacheableBytes = at.gotBytes - Math.max(...at.viewers.map((v) => v.gotBytes));
+        at.cachedBytes = Math.min(at.hitBytes, at.cacheableBytes);
+        use.cacheableBytes += at.cacheableBytes;
+        use.cachedBytes += at.cachedBytes;
+      }
+      use.places.sort((a, b) => b.gotBytes - a.gotBytes);
+    }
+    return out;
   }
 
   /** The servers sessions were watched in, most sessions first: the history's server filter. */
@@ -1688,7 +1778,8 @@ export class Recorder {
       Array<Record<string, unknown>>)
       .map((p) => ({ id: Number(p.id), at: Number(p.at), kind: String(p.kind), hlsSessionId: (p.hls_session_id as string | null) ?? null,
         ms: Number(p.ms), ok: !!p.ok, detail: (parse(p.detail) as Record<string, unknown> | null) ?? {} }));
-    return { play, viewers, streams, events, lead, track, watched, shares, flow, positions, health, processing };
+    const cache = this.cacheUse([id]).get(id) ?? null;
+    return { play, viewers, streams, events, lead, track, watched, shares, flow, positions, health, processing, cache };
   }
 
   usage(opts: { limit?: unknown; before?: unknown } = {}) {
@@ -1997,6 +2088,15 @@ export class Recorder {
       g.stalledMs = int(r.stalled);
       g.errors = int(r.errors);
     });
+    // What Discord's cache could have answered, and did (CacheUse), by when the play started.
+    each(`SELECT ${bucketOf("p.started_at")} AS d, SUM(g.cacheable) AS cacheable, SUM(MIN(g.hit, g.cacheable)) AS cached
+      FROM (SELECT play_id, SUM(got_bytes) - MAX(got_bytes) AS cacheable, SUM(hit_bytes) AS hit FROM play_cache
+          WHERE play_id IN (SELECT id FROM plays WHERE started_at >= @from AND started_at < @to)
+          GROUP BY play_id, colo, variant_key) g
+        JOIN plays p ON p.id = g.play_id GROUP BY d`, (g, r) => {
+      g.cacheableBytes = int(r.cacheable);
+      g.cachedBytes = int(r.cached);
+    });
     each(`SELECT ${DAY} AS d, COUNT(*) AS streams, SUM(decision = 'copy') AS copies, SUM(decision = 'transcode') AS reencodes
       FROM play_streams WHERE started_at >= @from AND started_at < @to GROUP BY d`, (g, r) => {
       g.streams = int(r.streams);
@@ -2017,6 +2117,7 @@ export class Recorder {
       plays: sum("plays"), playedS: sum("playedS"), watchedS: sum("watchedS"), people: int(people.n),
       httpBytes: sum("httpBytes"), edgeBytes: edge, edgeHitBytes: sum("edgeHitBytes"), botBytes: sum("botBytes"),
       hitShare: edge > 0 ? sum("edgeHitBytes") / edge : null,
+      cacheableBytes: sum("cacheableBytes"), cachedBytes: sum("cachedBytes"),
       stalls: sum("stalls"), stalledMs: sum("stalledMs"), errors: sum("errors"),
       streams: sum("streams"), copies: sum("copies"), reencodes: sum("reencodes"),
       requests: sum("requests"), launches: sum("launches"),
@@ -2268,6 +2369,7 @@ export class Recorder {
       this.st(`DELETE FROM play_viewers WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM positions WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_flow WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
+      this.st(`DELETE FROM play_cache WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_health WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st("DELETE FROM processing WHERE at < @before").run({ before });
       this.st("DELETE FROM traffic WHERE minute < @minute").run({ minute: Math.floor(before / 60_000) });
@@ -2337,11 +2439,14 @@ export interface GraphDay {
   /** What the bot's port sent, and its busiest minute, in kilobits a second. */
   sentBytes: number;
   peakKbps: number;
+  /** What Discord's cache could have answered of the plays started then, and did (CacheUse). */
+  cacheableBytes: number;
+  cachedBytes: number;
 }
 
 function emptyDay(day: number): GraphDay {
   return { day, plays: 0, playedS: 0, peakViewers: 0, people: 0, watchedS: 0, httpBytes: 0, edgeBytes: 0, edgeHitBytes: 0,
-    botBytes: 0, stalls: 0, stalledMs: 0, errors: 0, streams: 0, copies: 0, reencodes: 0, requests: 0, launches: 0,
+    cacheableBytes: 0, cachedBytes: 0, botBytes: 0, stalls: 0, stalledMs: 0, errors: 0, streams: 0, copies: 0, reencodes: 0, requests: 0, launches: 0,
     sentBytes: 0, peakKbps: 0 };
 }
 
@@ -2512,11 +2617,6 @@ function cacheSums(r: Record<string, number>) {
   };
 }
 
-/**
- * A viewer's totals for the dashboard. `p2pBytes` and `upBytes` are a play's
- * from before December 2026, when players still shared video between them:
- * kept for the history, given only where there were any.
- */
 /** A viewer's subtitles as kept (ViewerTotals.subtitles): null when not recorded. */
 function subtitlesOf(value: unknown): Array<{ id: number; watchedS: number }> | null {
   const list = parse(value);
@@ -2525,17 +2625,11 @@ function subtitlesOf(value: unknown): Array<{ id: number; watchedS: number }> | 
     .map(([id, sec]) => ({ id: Number(id), watchedS: Math.max(0, Math.round(Number(sec) || 0)) }));
 }
 
-/** Every viewer's subtitles together (`json_group_array` of the kept lists): each once, in the order first met. */
-function subtitlesUsed(value: unknown): number[] | null {
-  const lists = parse(value);
-  if (!Array.isArray(lists) || lists.length === 0) return null;
-  const ids: number[] = [];
-  for (const one of lists) {
-    for (const u of subtitlesOf(one) ?? []) if (!ids.includes(u.id)) ids.push(u.id);
-  }
-  return ids;
-}
-
+/**
+ * A viewer's totals for the dashboard. `p2pBytes` and `upBytes` are a play's
+ * from before December 2026, when players still shared video between them:
+ * kept for the history, given only where there were any.
+ */
 function viewerData(v: Omit<ViewerTotals, "joinedAt" | "streamAt" | "subtitles"> & { p2pBytes?: number; upBytes?: number }): ViewerData {
   return {
     watchedS: Math.round(v.watchedS),

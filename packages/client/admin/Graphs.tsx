@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type GraphPeriod } from "./api";
 import type { GraphDay, Graphs as GraphData, PersonPlay, SystemLoad } from "./types";
 import { bytes, clock, dayDate, dayTime, duration, hourLabel, shortTime, zoneLabel } from "./format";
-import { reasonText, SectionNav, useLoad } from "./parts";
+import { cachePct, cacheShare, reasonText, SectionNav, useLoad } from "./parts";
 import { PROCESSING_HELP, PROCESSING_NAMES, PROCESSING_ORDER } from "./processing";
 import { usePlaceNames } from "./names";
 import { clientName } from "./clients";
@@ -321,8 +321,10 @@ function GraphsBody({ g }: { g: GraphData }) {
       hit: r.edgeHitBytes / unit.div,
       fsCopy: x.fsCopyN ? x.fsCopySum / x.fsCopyN : null,
       fsEnc: x.fsEncN ? x.fsEncSum / x.fsEncN : null,
+      cacheEffect: r.cacheableBytes > 0 ? Math.min(100, (r.cachedBytes / r.cacheableBytes) * 100) : null,
     };
   });
+  const effect: Series[] = [{ key: "cacheEffect", label: "Cache effectiveness", color: COLORS[1] }];
   const one = (key: string, label: string): Series[] => [{ key, label, color: COLORS[0] }];
   const data: Series[] = [
     { key: "bot", label: "Server", color: COLORS[0] },
@@ -452,6 +454,13 @@ function GraphsBody({ g }: { g: GraphData }) {
         <div className="charts">
           <ChartCard title={`Data delivered ${per}, by source`} series={data} table={table(data, inUnit)} wide>
             <Columns rows={chartRows} x="label" series={data} fmt={inUnit} axisFmt={unitAxis} decimals stacked tipTitle={tipTitle} height={240} />
+          </ChartCard>
+          <ChartCard title={`Discord cache effectiveness ${per}`} wide
+            sub={cacheShare(t) === null
+              ? "Of what viewers on the same stream at the same Cloudflare location could have had from Discord's cache, the share it served. No viewers shared a location in this period."
+              : `Of what viewers on the same stream at the same Cloudflare location could have had from Discord's cache, the share it served: ${cachePct(cacheShare(t)!)} over the period, ${bytes(t.cachedBytes)} of ${bytes(t.cacheableBytes)}.`}
+            series={effect} table={table(effect, (n) => `${Math.round(n)}%`)}>
+            <Columns rows={chartRows} x="label" series={effect} fmt={(n) => `${Math.round(n)}%`} axisFmt={(n) => `${Math.round(n)}%`} tipTitle={tipTitle} />
           </ChartCard>
         </div>
         <Upload g={g} rows={rows} per={per} label={rowLabel} />

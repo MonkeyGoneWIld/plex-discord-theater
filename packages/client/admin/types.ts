@@ -115,6 +115,8 @@ export interface Room {
   names?: Record<string, string>;
   /** Delivery over the last minutes: [time, server, Discord cache], bits a second. */
   flow?: { stepS: number; windowS: number; points: Array<[number, number, number]> } | null;
+  /** What Discord's cache could have answered of its session so far, and did. */
+  cache?: CacheUse | null;
 }
 
 /** What one viewer's player sent another's, by user id: a play from before December 2026. */
@@ -204,8 +206,30 @@ export interface PlaySummary extends Play {
   cacheBytes: number;
   p2pBytes: number;
   stalls: number;
-  /** Every subtitle anybody used, in the order first used, 0 for none; null when not recorded (before December 2026). */
-  subtitles?: number[] | null;
+  /** What Discord's cache could have answered, and did (CacheUse); null for a session from before they were counted. */
+  cacheableBytes?: number | null;
+  cachedBytes?: number | null;
+}
+
+/**
+ * What Discord's cache could have answered of a session, and did. At each
+ * Cloudflare location, on each stream, everything its viewers received could
+ * have come from the cache but one copy, the most any one of them received;
+ * what the cache answered there counts up to that.
+ */
+export interface CacheUse {
+  cacheableBytes: number;
+  cachedBytes: number;
+  /** By location and stream, those with the most received first. */
+  places: Array<{
+    colo: string;
+    variantKey: string;
+    viewers: Array<{ userId: string; gotBytes: number; hitBytes: number }>;
+    gotBytes: number;
+    hitBytes: number;
+    cacheableBytes: number;
+    cachedBytes: number;
+  }>;
 }
 
 /** A subtitle a viewer had on, by Plex stream id (0 for none), and the seconds they watched with it. */
@@ -278,6 +302,8 @@ export interface PlayDetail {
   health?: Record<string, HealthPoint[]>;
   /** How long each step of preparing the title and its streams took. */
   processing?: ProcessingStep[];
+  /** What Discord's cache could have answered, and did; null for a session from before they were counted. */
+  cache?: CacheUse | null;
 }
 
 /**
@@ -462,6 +488,9 @@ export interface GraphDay {
   /** What the bot's port sent, and its busiest minute in kilobits a second. */
   sentBytes: number;
   peakKbps: number;
+  /** What Discord's cache could have answered of the sessions started then, and did (CacheUse). */
+  cacheableBytes: number;
+  cachedBytes: number;
 }
 
 /** The bot's upload over minutes something played. */

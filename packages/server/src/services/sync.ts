@@ -1387,6 +1387,8 @@ export interface AdminRoom {
     av1Encode: boolean;
     /** Its browser's user agent: which Discord app, or browser, on which system. */
     device: string | null;
+    /** The Cloudflare location its segments come through, as it last said (RoomClient.hand): "YYZ". */
+    colo?: string | null;
   }>;
   /** Viewers who left a stream of their own a moment ago, kept for them. */
   away: Array<{ userId: string; ratingKey: string | null; variantKey: string; quality: number }>;
@@ -1445,6 +1447,7 @@ export function adminRooms(now = Date.now()): AdminRoom[] {
         caps: PLAYER_CAPS.filter((cap) => c.caps[cap]),
         av1Encode: c.av1Encode,
         device: c.device,
+        colo: c.hand?.colo ?? null,
       })),
       away: [...room.away].map(([userId, a]) => ({
         userId, ratingKey: a.ratingKey, variantKey: a.variantKey, quality: a.quality,

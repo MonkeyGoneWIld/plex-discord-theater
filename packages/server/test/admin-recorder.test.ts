@@ -148,7 +148,6 @@ check("  and the old session's row is ended", rec.play(play1.id)!.streams.map((s
     rec.play(play1.id)!.viewers.map((v) => [v.userId, (v.subtitles ?? []).map((u) => u.id)]), [["111", [0]], ["222", [0, 3]]]);
   check("  the time watched with each adding up to what they watched",
     [(robin.subtitles ?? []).reduce((sum, u) => sum + u.watchedS, 0), robin.subtitles!.every((u) => u.watchedS > 0)], [robin.watchedS, true]);
-  check("  and the session's list says every one anybody used", rec.history()[0].subtitles, [0, 3]);
 }
 
 console.log("\n— what each player got, and from where —");

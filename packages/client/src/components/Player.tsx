@@ -7376,6 +7376,16 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             url: data.frag?.url ?? data.url,
             ...snapshot(videoRef.current),
           });
+          // The bot itself said no (not Discord's 502 for a bot that isn't
+          // there) while the connection to the room is down: it is back, and
+          // the room is to be joined now, which also says what plays. On 17
+          // December Blah asked the old stream's master five times over 13 s,
+          // refused each time, and was back in the room 17 s after the server.
+          const answered = data.response?.code;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !syncStateRef.current?.connected &&
+              (answered === 403 || answered === 404 || answered === 410)) {
+            syncActionsRef.current?.reconnectNow();
+          }
 
           // A media error on a stream that uses HEVC, AV1, Opus or FLAC is this
           // device failing to decode what it said it could. Those are only

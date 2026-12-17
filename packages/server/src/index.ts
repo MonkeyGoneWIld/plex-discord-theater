@@ -379,6 +379,9 @@ const allowedGuildCount = (process.env.ALLOWED_GUILD_IDS || "")
 
 const server = app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
+  // How long from the process starting to taking requests: a player rides a
+  // restart out on what it holds, so this is what it has to cover.
+  console.log(`[Startup] taking requests ${process.uptime().toFixed(1)} s after the process started`);
   reportIntegrations();
   startDataCleanup(directStreamCacheDir());
   // Pre-fill the detail-page caches (metadata, cast, collections, related) in

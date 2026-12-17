@@ -80,11 +80,42 @@ const stmtEvictOldest = db.prepare<[number], { freed: number }>(
  * so that was happening on the event loop of a server whose main job is
  * proxying video segments, roughly 200 times over while a library page loads.
  */
-let totalBytes = (
-  db.prepare<[], { total: number }>(
-    "SELECT COALESCE(SUM(LENGTH(data)), 0) AS total FROM thumbs",
-  ).get() ?? { total: 0 }
-).total;
+/*
+ * Seeded from a total the database keeps itself (thumbs_size, kept by the
+ * triggers below), not by adding up every image at each start: that read the
+ * whole table, and on the test bot's 49 GB of it the server took 55 s to
+ * start, every start (17 December), longer than a player holds, so a restart
+ * mid-film always stopped the picture. The images are added up once, the
+ * first time a database without the total is opened.
+ */
+const seedStartedAt = performance.now();
+// INSERT OR REPLACE deletes the row it replaces, and that delete runs the
+// delete trigger only with this on.
+db.pragma("recursive_triggers = ON");
+const seeded = db.transaction(() => {
+  db.exec("CREATE TABLE IF NOT EXISTS thumbs_size (id INTEGER PRIMARY KEY CHECK (id = 1), bytes INTEGER NOT NULL)");
+  const had = db.prepare<[], { bytes: number }>("SELECT bytes FROM thumbs_size WHERE id = 1").get();
+  if (!had) db.exec("INSERT INTO thumbs_size (id, bytes) SELECT 1, COALESCE(SUM(LENGTH(data)), 0) FROM thumbs");
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS thumbs_size_insert AFTER INSERT ON thumbs BEGIN
+      UPDATE thumbs_size SET bytes = bytes + LENGTH(NEW.data) WHERE id = 1;
+    END;
+    CREATE TRIGGER IF NOT EXISTS thumbs_size_delete AFTER DELETE ON thumbs BEGIN
+      UPDATE thumbs_size SET bytes = bytes - LENGTH(OLD.data) WHERE id = 1;
+    END;
+    CREATE TRIGGER IF NOT EXISTS thumbs_size_update AFTER UPDATE OF data ON thumbs BEGIN
+      UPDATE thumbs_size SET bytes = bytes + LENGTH(NEW.data) - LENGTH(OLD.data) WHERE id = 1;
+    END;
+  `);
+  return !had;
+})();
+let totalBytes = Math.max(0,
+  db.prepare<[], { bytes: number }>("SELECT bytes FROM thumbs_size WHERE id = 1").get()?.bytes ?? 0);
+console.log(
+  `[ThumbCache] ${Math.round(totalBytes / 1024 ** 2)} MB kept of ${Math.round(MAX_BYTES / 1024 ** 2)} MB,`,
+  seeded ? `added up from every image (once) in ${Math.round(performance.now() - seedStartedAt)} ms`
+    : `read in ${Math.round(performance.now() - seedStartedAt)} ms`,
+);
 
 /** How often expired rows are swept. Was once per write; nothing about expiry
  *  is urgent enough to justify that, and `get` rejects stale rows anyway. */

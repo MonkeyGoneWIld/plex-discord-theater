@@ -1017,6 +1017,30 @@ console.log("\n— the room waits for the host's picture alone —");
   host.send({ type: "seek", position: 1500 });
   await sleep(60);
   check("the host's own skip isn't dated on", a.last("room-waiting")?.startsAt, undefined);
+
+  // The host's skip into what it holds, its picture there: the start dated
+  // in the skip itself, counted from the host's sending it. The room runs
+  // from then, with no wait and no second word to wait for (17 December: the
+  // word came 3 s late to the host and 4.6 s late to a viewer, queued behind
+  // the segments they were fetching).
+  host.send({ type: "heartbeat", position: 1500, playing: true, waiting: false, transportRevision: rev() });
+  host.send({ type: "clock", t0: Date.now(), rttMs: 200 });
+  await sleep(30);
+  host.send({ type: "clock", t0: Date.now(), rttMs: 200 });
+  await sleep(30);
+  check("the host is told how far on to date such a skip, its own way included", Number(host.last("clock")?.skipStartMs) >= 100, true);
+  host.clear(); a.clear(); b.clear();
+  const sentAt = Date.now();
+  host.send({ type: "seek", position: 1600, ready: true, startsInMs: 500 });
+  await sleep(60);
+  const datedAt = Number(a.last("seek")?.startsAt);
+  check("a dated skip reaches everybody with its start", [a, b].map((c) => c.last("seek")?.startsAt), [datedAt, datedAt]);
+  check("…its way here taken off: 400 ms on", datedAt - sentAt >= 380 && datedAt - sentAt <= 470, true);
+  check("…and nobody waits", [host.count("room-waiting"), a.count("room-waiting"), b.count("room-waiting")], [0, 0, 0]);
+  check("…the clock standing till then", near(await clockOf("inst-gather"), 1600, 0.05), "ok");
+  await sleep(700);
+  const readAt = Date.now();
+  check("…then running from it", near(await clockOf("inst-gather"), 1600 + (readAt - datedAt) / 1000 + 0.04, 0.15), "ok");
   host.send({ type: "clock", t0: Date.now(), rttMs: 0 });
   await sleep(30);
 

@@ -174,6 +174,9 @@ if (new URLSearchParams(location.search).has("engineMiB")) {
 // ?heldMs=: what the segment loader holds handed over that much later, as a
 // heavy picture's decode from its keyframe takes — 0.46 s for a rewind in 4K
 // in Discord on 12 December (lib/segmentLoader).
+// ?quiet: the film's sound taken as quiet throughout, so a speed nudge
+// (lib/quietSound) plays whenever it is wanted — the fixture's tone never is.
+if (new URLSearchParams(location.search).has("quiet")) (globalThis as { __pdtQuiet?: boolean }).__pdtQuiet = true;
 if (new URLSearchParams(location.search).has("heldMs")) {
   (globalThis as { __pdtHeldMs?: number }).__pdtHeldMs = Number(new URLSearchParams(location.search).get("heldMs"));
 }
@@ -371,6 +374,17 @@ window.addEventListener("message", (e: MessageEvent) => {
   });
   events.push({ t: realNow(), tag: "Fixture", msg: "picture frozen", data: { posS: v.currentTime } });
   v.dispatchEvent(new Event("waiting"));
+});
+
+// A picture put somewhere else in what it holds, by the runner: a player
+// ahead of the room or behind it, as one ends up after a hiccup or a reload.
+window.addEventListener("message", (e: MessageEvent) => {
+  const m = e.data as { kind?: string; byS?: number };
+  if (m?.kind !== "jump" || typeof m.byS !== "number") return;
+  const v = document.querySelector("video");
+  if (!v) return;
+  events.push({ t: realNow(), tag: "Fixture", msg: "jumped", data: { byS: m.byS, fromS: v.currentTime } });
+  v.currentTime += m.byS;
 });
 
 window.addEventListener("message", async (e: MessageEvent) => {

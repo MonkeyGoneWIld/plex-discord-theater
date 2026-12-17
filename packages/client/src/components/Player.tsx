@@ -44,11 +44,11 @@ import { getLevel, setLevel, MAX_LEVEL, routeOf, keepBoostRunning, releaseBoost 
 import { carryTrackPrefs, describeWatched, endTrackSitting, isCommentary, mergeTrackPrefs, saveTrackPrefs, startingAudioPref, startingSubtitlePref, titleTrackPrefs, tracksForNewItem, type TrackPrefs } from "../lib/trackPrefs";
 import type { PlexItem, PlexMeta, SkipMarker } from "../lib/api";
 import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThrough";
-import { roomPositionNow, roomStartsInS } from "../hooks/useSync";
+import { roomPositionNow, roomStartsInS, skipStartAllowanceMs } from "../hooks/useSync";
 import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
 import { evenShare } from "../lib/evenShare";
-import { shortestRoundTripMs } from "../lib/serverClock";
+import { START_AHEAD_MAX_MS, shortestRoundTripMs } from "../lib/serverClock";
 import { FIRST_GO_MAX_LEAD_S, HLS_LOOKUP_TOLERANCE_S, heldNothingYet, secondGoLanding,playAskingWhenRefused, LAND_FASTEST_WITHIN_MS, LAND_INTO_SEGMENT_S, LAND_LOOK_AHEAD_S, MAX_WAIT_FOR_ROOM_S, SLOW_SEEK_MS, cameFromCache, catchUpLeadS, keyframeLanding, landingBySize, landingBySizeOf, landingBytesPerS, landingFor, recentSeeksMs, recentSegmentBytesPerS, recentSegmentMs, rememberSeekMs, rememberSegmentMs, resumeAheadAt, aimedCatchUp, decodeCostPerS, recentSeekCosts, rememberSeekCost, type TimedSeek, roomWaitOutcome, seekLeadS, seekTimed, seeksSlow, settleForward, transferMs, firstGoLimitS, waitsForRoom, stopIsFirstGo, lateStartS, playsOnFromHeld } from "../lib/roomWait";
 import { MAX_START_BACK_S, READY_AHEAD_S, READY_TOLERANCE_S, enoughToStart, landingShortOfEnd, nextSegmentInS, pictureStartFor, pictureAfterSeek } from "../lib/copyStart";
 import { pausesAtOnce } from "../lib/pressIntent";
@@ -132,6 +132,29 @@ const NO_REPEAT_KEYS = new Set([" ", "m", "M", "i", "I"]);
  * threshold produced a stutter each, every few seconds, for the whole film.
  */
 const HARD_SYNC_DRIFT_S = 4;
+/**
+ * How far ahead of the room a viewer plays on, slowed by the speed nudge
+ * (lib/softSync) till the room is level, rather than standing still for it.
+ * Past this it is the room having gone somewhere else, and it waits for it
+ * (lib/roomWait). Standing still, its picture froze while everybody else's
+ * played: on 17 December, after the bot's container was reloaded, a viewer
+ * 4 s ahead of the host stood 4 s, and the user would rather have the offset
+ * closed by the nudge.
+ */
+const AHEAD_NUDGE_MAX_S = 10;
+/**
+ * How long the host's picture has, after its skip into what it holds, to be
+ * there before the room is told the skip with a dated start
+ * (handleHostSeek). Slower than this, the room waits for it as before.
+ */
+const DATED_SKIP_FIND_MAX_MS = 1_000;
+/**
+ * The least a dated skip's start is put off, ms: for the others' pictures
+ * there, which take a moment to decode however near they are, when the
+ * server knows of no time of theirs to find one yet (its allowance 2 ms in
+ * the harness's first rewind, 17 December, the viewer's picture 0.1 s on).
+ */
+const DATED_SKIP_MIN_MS = 200;
 /**
  * Within this of the room a viewer is in step: 0.15 s, where the nudge starts
  * too (lib/softSync). A wait ahead of the room ends inside it, and a catch-up
@@ -3843,6 +3866,15 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    */
   /** The host's start for a start dated further off than its own way — see steerHost. */
   const hostStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * A skip of the host's into what it holds, waiting for its picture there
+   * before the room is told (handleHostSeek): the start is dated from then.
+   */
+  const datedSkipRef = useRef<{ cancel: () => void } | null>(null);
+  const cancelDatedSkip = useCallback(() => {
+    datedSkipRef.current?.cancel();
+    datedSkipRef.current = null;
+  }, []);
   const steerHostRef = useRef<(starved: boolean, starvedMs: number) => void>(() => {});
   const steerHost = useCallback((starved: boolean, starvedMs: number) => {
     const v = videoRef.current;
@@ -3992,6 +4024,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // at 0:00 for the four seconds the new stream took. The new one plays
       // when the room runs again, on the next tick after its manifest.
       if (restartTimerRef.current !== null || isRestartPending()) return;
+      // A skip into what it holds, its picture there still to come: the room
+      // hasn't been told yet, and its start is dated once it has.
+      if (datedSkipRef.current) return;
       // A start dated for everybody watching to hear of it first (services/
       // sync.ts hostStartsAt), further off than this player's own way: then,
       // not as it is heard — the room's clock runs from then.
@@ -6594,7 +6629,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             toleranceS: JOIN_SETTLE_TOLERANCE_S,
             seekedBackS: DRIFT_THRESHOLD_S,
           });
-          const waitHereForRoom = backAheadAt !== null && !!sync?.playing;
+          // Played on from there, the nudge closing the lead, unless it is
+          // further ahead than that (AHEAD_NUDGE_MAX_S): no freeze.
+          const waitHereForRoom = backAheadAt !== null && !!sync?.playing && backAheadAt - roomS > AHEAD_NUDGE_MAX_S;
           /** Where the room was, for a follower landing a little past it. */
           let joinAheadOf: number | null = null;
           if (backAheadAt !== null) {
@@ -6813,7 +6850,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         // Picture enough to start on: what comes after it may download two at
         // a time now — see simultaneousHttpDownloads.
         hls.on(Hls.Events.FRAG_LOADING, (_e, data) => {
-          if (data.frag.type === "main" && followRoomUntilFirstInRef.current) {
+          // Picture only: an fMP4 stream's init segment (the ffmpeg engine's) comes first, at 0 and no length.
+          if (data.frag.type === "main" && data.frag.sn !== "initSegment" && followRoomUntilFirstInRef.current) {
             firstFetch = { start: data.frag.start, end: data.frag.start + data.frag.duration };
           }
         });
@@ -8510,7 +8548,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Sync play/pause state
     if (holdForHost) {
       if (!video.paused) video.pause();
-    } else if (syncState.playing && staysAhead && aheadS > DRIFT_THRESHOLD_S) {
+    } else if (syncState.playing && staysAhead && aheadS > AHEAD_NUDGE_MAX_S) {
       waitForRoom(video, roomNow, "command");
     } else if (syncState.playing && video.paused && !roomWaitRef.current) {
       // A follower stopped a little ahead of the room — the pause reached it a
@@ -8629,16 +8667,24 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // the time the word came. On 12 December, in Discord, a viewer of
           // Endgame in 4K went 0.13 s past the host's skip that way, and played
           // that far ahead of it once the room ran.
-          const toS = isNewSeek && !syncState.seekReady && syncState.playing ? syncState.position : roomNow;
+          // The host's skip into what it holds, dated (SyncState.seekDated):
+          // to the place, held there till the start — as the host is.
+          const dated = isNewSeek && syncState.seekDated && syncState.playing && roomStartsInS(syncState) > START_STILL_AHEAD_S;
+          const toS = isNewSeek && (!syncState.seekReady || dated) && syncState.playing ? syncState.position : roomNow;
           logEvent("Sync", "viewer correcting to room position", {
             fromS: video.currentTime,
             toS,
             driftS: drift,
             ...(toS !== roomNow ? { roomWaitsThere: true } : {}),
+            ...(dated ? { startsInS: Number(roomStartsInS(syncState).toFixed(2)) } : {}),
           });
           lastDriftCorrectionRef.current = Date.now();
           resetPlaybackRate(video);
           video.currentTime = toS;
+          if (dated) {
+            video.pause();
+            startWithRoom(video, roomStartsInS(syncState), DRIFT_THRESHOLD_S, "the room starts from the host's skip in a moment");
+          }
         }
       }
     }
@@ -8761,8 +8807,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       }
     }
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-      // Nothing to show yet; play as soon as there is, if the room is.
-      if (syncState.playing && video.paused && !roomWaitRef.current) video.play().catch(() => {});
+      // Nothing to show yet; play as soon as there is, if the room is. Not
+      // a start set for later (startWithRoom): the host's dated skip has this
+      // player held at the place till then, and played here it went 0.25 s
+      // ahead of the host (harness "Host's rewind slow to show", 17 December).
+      if (syncState.playing && video.paused && !roomWaitRef.current && lateStartRef.current === null) video.play().catch(() => {});
       return;
     }
     // Stopped on purpose, for the room to catch up — see waitForRoom — or
@@ -8777,7 +8826,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // itself, dated for when the host's picture goes (roomPositionNow).
       const room = roomPositionNow(syncState);
       const ahead = syncState.ratingKey === itemRef.current.ratingKey ? video.currentTime - room : 0;
-      if (ahead > DRIFT_THRESHOLD_S && waitsForRoom(ahead)) {
+      if (ahead > AHEAD_NUDGE_MAX_S && waitsForRoom(ahead)) {
         waitForRoom(video, room, "the host started again behind this player");
         return;
       }
@@ -8969,57 +9018,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const drift = Math.abs(signedDrift);
 
     /**
-     * Behind the room past its tolerance on two heartbeats running, with
-     * picture held where the room is: one step there, inside what it holds
-     * (catchUpWithRoom's heldOnly), no oftener than BEHIND_STEP_EVERY_MS. The
-     * nudge below plays only while the film is quiet: on 11 December a viewer
-     * left 1.4 s behind by a skip whose word came late stayed so through a
-     * pause and after it (harness "Viewers far away"), and one in Discord
-     * stayed 2.6 s behind after its picture stopped. Never past what it holds:
-     * a seek there is the stutter this effect is guarded against.
+     * Behind the room or ahead of it, within the band: the nudge below closes
+     * it, nothing stepped over and nothing stood still for. A step forward
+     * skipped what it stepped over, and a hold ahead froze the picture while
+     * everybody else's played: on 17 December, after the bot's container was
+     * reloaded, a viewer 4 s ahead of the host stood 4 s ("ahead of the room
+     * on two heartbeats, holding till it gets here"). The user would rather a
+     * larger offset, closed by the nudge, than a freeze or a skip. Ahead of
+     * it, as far as AHEAD_NUDGE_MAX_S.
      */
-    const behindNow = signedDrift < -SYNC_TOLERANCE_S && drift <= HARD_SYNC_DRIFT_S;
-    const beatsBehind = behindNow ? behindBeatsRef.current + 1 : 0;
-    behindBeatsRef.current = beatsBehind;
-    // A skip since the last is a new place, with its own step: on 16 December
-    // the far viewer of "Viewers far away" stepped 5.7 s before the host's
-    // skip, came in 0.54 s behind after it, and could not step again for the
-    // rest of the 30 s.
-    const stepDue = Date.now() - behindStepAtRef.current >= BEHIND_STEP_EVERY_MS || behindStepSeqRef.current !== syncState.seekSeq;
-    if (beatsBehind >= 2 && stepDue && !video.seeking &&
-        syncState.ratingKey === itemRef.current.ratingKey &&
-        catchUpWithRoom("behind the room on two heartbeats", false, false, true)) {
-      behindStepAtRef.current = Date.now();
-      behindStepSeqRef.current = syncState.seekSeq;
-      behindBeatsRef.current = 0;
-      return;
-    }
-    /**
-     * And ahead of it past its tolerance on two heartbeats running: still for
-     * as long as it is ahead, then on with the room (startWithRoom) — nothing
-     * shown twice. A viewer whose seek back was done before the host's played
-     * on 0.45 s ahead of it (harness "Rewind", 11 December), the nudge, which
-     * plays only while the film is quiet, not closing it.
-     */
-    const aheadNow = signedDrift > SYNC_TOLERANCE_S && drift <= HARD_SYNC_DRIFT_S;
-    const beatsAhead = aheadNow ? aheadBeatsRef.current + 1 : 0;
-    aheadBeatsRef.current = beatsAhead;
-    if (beatsAhead >= 2 && stepDue && !video.seeking &&
-        !roomWaitRef.current && syncState.ratingKey === itemRef.current.ratingKey) {
-      behindStepAtRef.current = Date.now();
-      behindStepSeqRef.current = syncState.seekSeq;
-      aheadBeatsRef.current = 0;
-      logEvent("Sync", "ahead of the room on two heartbeats, holding till it gets here", {
-        aheadS: Number(signedDrift.toFixed(2)),
-        ...snapshot(video),
-      });
-      resetPlaybackRate(video);
-      video.pause();
-      startWithRoom(video, signedDrift, HARD_SYNC_DRIFT_S, "ahead of the room on two heartbeats");
-      return;
-    }
-
-    if (drift <= HARD_SYNC_DRIFT_S) {
+    behindBeatsRef.current = 0;
+    aheadBeatsRef.current = 0;
+    if (drift <= HARD_SYNC_DRIFT_S || (signedDrift > 0 && signedDrift <= AHEAD_NUDGE_MAX_S && syncState.ratingKey === itemRef.current.ratingKey)) {
       // Close enough to close the gap by playing at a slightly different speed,
       // which nobody can see, instead of seeking, which everybody can. A seek
       // discards the fragment hls.js has in flight and reloads from the target,
@@ -9598,6 +9608,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Somewhere new on purpose: any wait for the room was about where we were.
     lastSeekAtRef.current = Date.now();
     hostSeekBeatRef.current = Date.now();
+    cancelDatedSkip();
     skipWaitRef.current = true;
     cushionWaitRef.current.wentOn = null;
     stopWaitingForRoom("seeking");
@@ -9733,14 +9744,77 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // with the seek, the room waits from it: what this player has told it
       // (hostToldWaitingRef), so the word that the picture is ready goes.
       const ready = pictureHeldAt(video, positionSeconds) && enoughHeldAt(video, positionSeconds);
-      const hold = ready ? holdsForHeldSkip() : holdsForSeek();
-      if (hold && !video.paused) {
+      const allowanceMs = skipStartAllowanceMs();
+      if (ready && allowanceMs !== null && holdsForHeldSkip()) {
+        // Into what it holds, with others watching: once this picture is
+        // there, the room is told with the start dated in the skip — far
+        // enough on for everybody to hear of it and find their picture (the
+        // server's allowance) — and this picture starts then (steerHost, as
+        // for any start dated ahead). No wait for the room's word, which came
+        // 3 s late on 17 December, queued behind the segments being fetched,
+        // and 4.6 s late to the viewer, which stood on its picture 8 s.
+        // Told before this picture was there, the room ran from the date and
+        // the picture came after it: the viewer 0.3 s ahead (harness "Host's
+        // rewind slow to show"). Not there within DATED_SKIP_FIND_MAX_MS, the
+        // room waits for it as before.
+        if (!video.paused) video.pause();
         hostHeldRef.current = true;
-        video.pause();
+        hostToldWaitingRef.current = false;
+        const target = positionSeconds;
+        const askedAt = Date.now();
+        const tell = (dated: boolean) => {
+          cancelDatedSkip();
+          forgetHeardSeek();
+          if (dated) {
+            // And as long as this picture took to find there: the others'
+            // pictures, of the same place in the same stream, take about as
+            // long. Dated for the server's word alone, a viewer far away
+            // heard of it as the host started, took 0.34 s to find its
+            // picture, and played 0.2 s behind (harness "Host's rewind slow
+            // to show", 17 December; the host's had taken 0.74 s).
+            const foundMs = Date.now() - askedAt;
+            const startsInMs = Math.min(START_AHEAD_MAX_MS, Math.max(allowanceMs, DATED_SKIP_MIN_MS, foundMs));
+            syncActionsRef.current?.sendSeek(target, false, true, false, startsInMs);
+            // Started at the date, not on the next look at the room: on its
+            // next tick (steerHost, every half second) this picture started
+            // 0.2 s after the room's clock (harness "Rewind", 17 December).
+            if (hostStartTimerRef.current !== null) clearTimeout(hostStartTimerRef.current);
+            hostStartTimerRef.current = setTimeout(() => {
+              hostStartTimerRef.current = null;
+              if (isHostRef.current) steerHostRef.current(false, 0);
+            }, startsInMs);
+            logEvent("Seek", "into what it holds: the room's start dated with the skip", {
+              toS: Number(target.toFixed(2)), startsInMs, foundMs, allowanceMs,
+            });
+          } else {
+            hostToldWaitingRef.current = true;
+            syncActionsRef.current?.sendSeek(target, true, true);
+            logEvent("Seek", "into what it holds, its picture slow there: the room waits for it", {
+              toS: Number(target.toFixed(2)), waitedMs: Date.now() - askedAt,
+            });
+          }
+        };
+        const onSeeked = () => {
+          if (!video.seeking && Math.abs(video.currentTime - target) < 0.5) tell(true);
+        };
+        video.addEventListener("seeked", onSeeked);
+        const timer = setTimeout(() => tell(false), DATED_SKIP_FIND_MAX_MS);
+        datedSkipRef.current = {
+          cancel: () => {
+            video.removeEventListener("seeked", onSeeked);
+            clearTimeout(timer);
+          },
+        };
+      } else {
+        const hold = ready ? holdsForHeldSkip() : holdsForSeek();
+        if (hold && !video.paused) {
+          hostHeldRef.current = true;
+          video.pause();
+        }
+        if (hold) hostToldWaitingRef.current = true;
+        forgetHeardSeek();
+        syncActionsRef.current?.sendSeek(positionSeconds, hold, ready);
       }
-      if (hold) hostToldWaitingRef.current = true;
-      forgetHeardSeek();
-      syncActionsRef.current?.sendSeek(positionSeconds, hold, ready);
     }
     if (wasBuffered) return;
     // In the engine's memory: the picture is a moment away, and the loading

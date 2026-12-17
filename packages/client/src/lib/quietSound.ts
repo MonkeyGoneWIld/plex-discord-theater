@@ -118,6 +118,9 @@ function follow(ear: Ear): void {
 
 /** Whether `video`'s sound has been quiet for QUIET_FOR_MS. */
 function quietNow(video: HTMLMediaElement): boolean {
+  // The sync harness's players with ?quiet (test/sync-player): its tone is
+  // never quiet, and a nudge there would never play.
+  if ((globalThis as { __pdtQuiet?: boolean }).__pdtQuiet) return true;
   const ear = earOf(video);
   if (!ear || !ctx) return false;
   if (ctx.state !== "running") {
@@ -152,6 +155,7 @@ export function wantNudge(video: HTMLMediaElement, rate: number): void {
     had.rate = rate;
     return;
   }
+  logEvent("Sync", "a speed nudge wanted, played only while the sound is quiet", { rate });
   const nudge: Nudge = { rate, wantedAt: performance.now(), playedMs: 0, timer: setInterval(() => {
     const quiet = quietNow(video);
     if (quiet) nudge.playedMs += LOOK_MS;

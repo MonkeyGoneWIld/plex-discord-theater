@@ -761,7 +761,7 @@ function hostStartsAt(room: Room): number {
  * after, a catch-up move later. A device slower than that still catches up
  * by itself: the room doesn't wait longer for one player.
  */
-function startAllowance(room: Room, afterSkip: boolean): { ms: number; findMs: number } {
+function startAllowance(room: Room, afterSkip: boolean): { ms: number; findMs: number; othersMs: number } {
   let tripMs = 0;
   for (const c of room.clients) if (c.isHost && typeof c.tripMs === "number") tripMs = c.tripMs;
   // And far enough on for everybody else watching to hear of it first, to
@@ -782,7 +782,7 @@ function startAllowance(room: Room, afterSkip: boolean): { ms: number; findMs: n
     }
   }
   const ms = Math.min(Math.max(tripMs, othersMs, 0), HOST_TRIP_MAX_MS);
-  return { ms, findMs: ms === othersMs ? findMs : 0 };
+  return { ms, findMs: ms === othersMs ? findMs : 0, othersMs };
 }
 /**
  * The furthest a start is put off for a viewer's way to it, ms. One further
@@ -3249,7 +3249,14 @@ export function attachWebSocketServer(server: Server): void {
       // lib/serverClock). The room is held within 0.15 s by it (3 December).
       if (type === "clock") {
         if (typeof msg.t0 === "number" && Number.isFinite(msg.t0)) {
-          sendTo(ws, { type: "clock", t0: msg.t0, serverNow: Date.now() });
+          // And to the host, how far on a skip of its into what it holds
+          // starts: its own way here, and then everybody else's way and time
+          // to find their picture (startAllowance). It dates its own start by
+          // it, counted from sending the skip (the seek, `startsInMs`).
+          sendTo(ws, {
+            type: "clock", t0: msg.t0, serverNow: Date.now(),
+            ...(client.isHost ? { skipStartMs: Math.min((client.tripMs ?? 0) + startAllowance(room, true).othersMs, HOST_TRIP_MAX_MS) } : {}),
+          });
         }
         // And how long the way is, by the shortest trip it has read — see
         // RoomClient.tripMs.
@@ -3692,8 +3699,27 @@ export function attachWebSocketServer(server: Server): void {
           // so nobody shows "Host is seeking…" for it (the client's
           // SyncState.seekStart; a resume, 17 December).
           const start = msg.start === true && client.isHost;
+          // The host's skip into what it holds, its picture there already in
+          // and dated by itself (`startsInMs`, from its clock's skipStartMs):
+          // the room runs from then, said with the skip — no wait, and no
+          // second word to wait for. On 17 December the host's skip into
+          // what both players held had its picture in 44 ms, and the word
+          // that the room ran reached it 3 s later and the viewer 4.6 s
+          // later, queued behind the segments both were fetching; the viewer
+          // stood on its picture 8 s.
+          const datedMs = ready && !holds && typeof msg.startsInMs === "number" && Number.isFinite(msg.startsInMs)
+            ? Math.min(Math.max(0, msg.startsInMs), HOST_TRIP_MAX_MS) : null;
+          const startsAt = datedMs !== null ? Date.now() + Math.max(0, datedMs - (client.tripMs ?? 0)) : null;
+          if (startsAt !== null) {
+            room.state.updatedAt = startsAt;
+            logEvent("Sync", "room running from the host's skip into what it holds", {
+              room: roomId?.substring(0, 8) ?? "?", posS: Number(room.state.position.toFixed(2)),
+              startsInMs: startsAt - Date.now(),
+            });
+          }
           broadcast(room, ws, {
             type: "seek", position: room.state.position, byHost: client.isHost, ready, ...(holds ? { waiting: true } : {}), ...(start ? { start: true } : {}), serverNow: Date.now(),
+            ...(startsAt !== null ? { startsAt } : {}),
           });
           // Otherwise the room starts from the new place with the host's
           // picture. Answered with "room-waiting" even when the host doesn't

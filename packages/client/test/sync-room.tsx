@@ -3234,14 +3234,16 @@ function Runner() {
         say(`    ${f.user}: ${f.where}`);
       }
       hostQuery = "&net=40,10";
-      viewerQuery = `&net=${far[0].net}&clock=${far[0].clock}`;
+      // Their sound quiet throughout, so the nudge plays as it would in a
+      // quiet stretch of a film: it closes what a step used to (17 December).
+      viewerQuery = `&net=${far[0].net}&clock=${far[0].clock}&quiet`;
       setHostOn(false);
       setFrames(nextFrames);
       await pause(100);
       const gen = currentGen;
       trailGen = String(gen);
       const farSrc = (i: number, again = "") =>
-        `${location.protocol}//${i === 1 ? `v2.localhost:${Number(port) + 1}` : `v3.localhost:${port}`}/test/sync-player.html?user=${far[i].user}&autojoin${extra}&net=${far[i].net}&clock=${far[i].clock}${again}&gen=${gen}`;
+        `${location.protocol}//${i === 1 ? `v2.localhost:${Number(port) + 1}` : `v3.localhost:${port}`}/test/sync-player.html?user=${far[i].user}&autojoin${extra}&net=${far[i].net}&clock=${far[i].clock}&quiet${again}&gen=${gen}`;
       setMoreViewers([farSrc(1), farSrc(2)]);
       await waitFor(() => viewers.every((u) => latest.get(u)?.joined), 60_000, "the viewers to join");
       setHostOn(true);
@@ -3328,6 +3330,76 @@ function Runner() {
    * it never saw. It goes back to where the room stands instead, fetching what
    * it jumped over as it does for a pause, and starts with the host.
    */
+  /**
+   * A viewer that ends up ahead of the room or behind it, within a few
+   * seconds: it plays on, its speed nudged (lib/softSync), and is never
+   * stood still for the room nor stepped over what it holds. On 17 December,
+   * after the bot's container was reloaded, a viewer 4 s ahead of the host
+   * stood 4 s for it; the user would rather a larger offset closed by the
+   * nudge than a freeze or a skip. The fixture's sound is a tone that is never
+   * quiet, so the nudge is only wanted here, never played: the gap stays.
+   */
+  async function runAheadOrBehind() {
+    setRunning(true);
+    const out: string[] = ["— a viewer ahead of the room or behind it plays on, nudged —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    const keepViewer = viewerQuery;
+    try {
+      // Its sound quiet throughout, so the nudge plays as it would in a
+      // quiet stretch of a film.
+      viewerQuery = `${keepViewer}&quiet`;
+      await startOnce("stream=copy", {});
+      await pause(20_000);
+      // Ahead only: put back by a seek of its own, a player waits on its
+      // decoder there and is caught up as a picture that stopped is, which is
+      // not this. Behind the room, within the band, is "Viewers far away".
+      const gapNow = () => {
+        const now = Date.now();
+        return posAt(latest.get("u-viewer")!, now) - posAt(latest.get("u-host")!, now);
+      };
+      const startedAt = Date.now();
+      for (const [byS, label] of [[3, "3 s ahead"], [3, "3 s more ahead"]] as const) {
+        const at = Date.now();
+        (viewerFrame.current?.contentWindow as Window | null | undefined)?.postMessage({ kind: "jump", byS }, "*");
+        await pause(1_000);
+        const firstGap = gapNow();
+        await pause(8_000);
+        const ev = (events.get("u-viewer") ?? []).filter((e) => e.t > at && e.t < at + 9_000);
+        const stops = ev.filter((e) => e.tag === "Video" && e.msg === "pause");
+        const moves = ev.filter((e) => e.tag === "Sync" && /holding till it gets here|^catching up with the room|waiting for it here|starting as the room gets here/.test(e.msg) ||
+          e.tag === "Viewer" && /heartbeat drift correction|going past it to wait/.test(e.msg));
+        // Wanted since the first jump: one already playing is kept, its speed
+        // changed, and says nothing.
+        const nudge = [...(events.get("u-viewer") ?? [])].reverse().find((e) => e.t > startedAt && e.t < at + 9_000 && e.tag === "Sync" && /^a speed nudge wanted/.test(e.msg));
+        const h = latest.get("u-host")!;
+        const v = latest.get("u-viewer")!;
+        const now = Date.now();
+        const gap = posAt(v, now) - posAt(h, now);
+        const ahead = gap > 0.15;
+        const behind = gap < -0.15;
+        say(`${label}: the viewer ${gap >= 0 ? `${gap.toFixed(2)}s ahead of` : `${(-gap).toFixed(2)}s behind`} the host 9 s on`);
+        say(`${!v.paused && !h.paused ? "PASS" : "FAIL"} both playing`);
+        say(`${stops.length === 0 ? "PASS" : "FAIL"} the viewer's picture never stood still (${stops.length})`);
+        say(`${moves.length === 0 ? "PASS" : "FAIL"} nor waited for the room or was moved${moves.length ? ` (${moves.map((e) => e.msg).join("; ")})` : ""}`);
+        if (ahead || behind) {
+          const rate = nudge ? Number(nudge.data.rate) : NaN;
+          say(`${nudge && (ahead ? rate < 1 : rate > 1) ? "PASS" : "FAIL"} a nudge ${ahead ? "slower" : "faster"} wanted for it (${nudge ? rate : "none"})`);
+        }
+        const closed = firstGap - gap;
+        say(`${closed >= 0.2 ? "PASS" : "FAIL"} and the gap closing by the nudge: ${firstGap.toFixed(2)}s to ${gap.toFixed(2)}s in 8 s`);
+      }
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      viewerQuery = keepViewer;
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
   async function runHostStopsWhileViewerAhead() {
     setRunning(true);
     const out: string[] = ["— the host's picture stops while a viewer waits ahead of the room —"];
@@ -3711,6 +3783,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runFarAway()}>Viewers far away</button>
         <button disabled={running} onClick={() => void runCoHostThroughHostReload()}>Co-host through the host's device switch</button>
         <button disabled={running} onClick={() => void runHostFarAway()}>Host far away</button>
+        <button disabled={running} onClick={() => void runAheadOrBehind()}>Viewer ahead or behind plays on</button>
         <button disabled={running} onClick={() => void runHostStopsWhileViewerAhead()}>Host stops while a viewer waits ahead</button>
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>

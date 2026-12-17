@@ -169,6 +169,12 @@ export interface SyncState {
    */
   seekPlacedAt: number;
   /**
+   * The last seek heard was the host's skip into what it holds, with the
+   * room's start dated by it (`startsAt`): the room runs from then, with no
+   * wait and no second word. A follower goes there and starts then.
+   */
+  seekDated: boolean;
+  /**
    * Whether the host made it somewhere it already had the picture for. The
    * room waits for the host's picture there all the same (heldSkipWait), from
    * a host page that says it holds for its skips: a skip it went straight on
@@ -337,6 +343,17 @@ function startOf(msg: Record<string, unknown>): number {
  * host's picture is ahead of a player nearer the server than the host
  * (startOf); roomPositionNow counts it already.
  */
+/**
+ * How far on the host dates the room's start after a skip of its into what it
+ * holds, ms (services/sync.ts startAllowance, said to the host with each
+ * "clock"): for everybody watching to hear of it and find their picture.
+ * Null till the server has said, or from a server that doesn't.
+ */
+let skipStartMs: number | null = null;
+export function skipStartAllowanceMs(): number | null {
+  return skipStartMs;
+}
+
 export function roomStartsInS(state: Pick<SyncState, "playing" | "positionAt"> & { hostWaiting?: boolean }): number {
   if (!state.playing || !state.positionAt || state.hostWaiting) return 0;
   return Math.max(0, state.positionAt - Date.now()) / 1000;
@@ -430,7 +447,7 @@ export interface SyncActions {
   /** `hold`: as for sendResume. Only while the room is playing, since only
    *  then does a seek get an answer. `ready`: the host has the picture there
    *  already — see SyncState.seekReady. */
-  sendSeek: (position: number, hold?: boolean, ready?: boolean, start?: boolean) => void;
+  sendSeek: (position: number, hold?: boolean, ready?: boolean, start?: boolean, startsInMs?: number) => void;
   /** Whether this player is short of picture, for the others to ease off the
    *  bot meanwhile — see SyncState.othersLoading. Said again on reconnecting. */
   sendLoading: (short: boolean) => void;
@@ -544,6 +561,7 @@ const INITIAL_STATE: SyncState = {
   seekByHost: true,
   seekStart: false,
   seekPlacedAt: 0,
+  seekDated: false,
   seekReady: false,
   heldSkipWait: false,
   hostMovedSinceSkip: true,
@@ -760,12 +778,14 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       // `hold`: this player waits for the room to say it runs, and the room
       // waits for this host's picture — said with the seek (waiting), so the
       // server stops the clock with it rather than at the next heartbeat.
-      sendSeek: (position: number, hold = false, ready = false, start = false) => {
+      sendSeek: (position: number, hold = false, ready = false, start = false, startsInMs?: number) => {
         const cause = takeSeekCause();
-        send({ type: "seek", position, ...(ready ? { ready: true } : {}), ...(hold ? { waiting: true } : {}), ...(start ? { start: true } : {}), ...(cause ? { cause } : {}) });
+        // A start dated with the skip (the host's into what it holds): it plays then.
+        const dated = !hold && ready && typeof startsInMs === "number" ? Math.round(startsInMs) : null;
+        send({ type: "seek", position, ...(ready ? { ready: true } : {}), ...(hold ? { waiting: true } : {}), ...(start ? { start: true } : {}), ...(dated !== null ? { startsInMs: dated } : {}), ...(cause ? { cause } : {}) });
         if (hold) heldForAnswerAtRef.current = Date.now();
         setState((prev) => ({
-          ...prev, position, positionAt: Date.now(),
+          ...prev, position, positionAt: Date.now() + (dated ?? 0),
           hostWaiting: (hold && prev.playing) || prev.hostWaiting,
           heldSkipWait: hold && ready && prev.playing,
         }));
@@ -960,6 +980,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         switch (msg.type) {
           case "clock":
             if (typeof msg.t0 === "number" && typeof msg.serverNow === "number") noteRoundTrip(msg.t0, msg.serverNow);
+            skipStartMs = typeof msg.skipStartMs === "number" && Number.isFinite(msg.skipStartMs) ? msg.skipStartMs : null;
             break;
           case "transport-state": {
             const revision = typeof msg.transportRevision === "number" ? msg.transportRevision : undefined;
@@ -1233,19 +1254,23 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             // Said with the seek, so nothing here runs the clock from the skip
             // in the moment before the "room-waiting" that follows it.
             const waits = msg.waiting === true;
+            // The host's skip into what it holds, its start dated with it.
+            const dated = !waits && typeof msg.startsAt === "number";
             setState((prev) => ({
               ...prev,
               position: (msg.position as number) ?? prev.position,
-              positionAt: waits ? 0 : typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
+              positionAt: waits ? 0 : dated ? localTimeOfStart(msg.startsAt as number) : typeof msg.serverNow === "number" ? localStartOf(msg.serverNow) : Date.now(),
               commandSeq: prev.commandSeq + 1,
               seekSeq: prev.seekSeq + 1,
               seekByHost: msg.byHost !== false,
               seekStart: msg.start === true,
               seekPlacedAt: typeof msg.serverNow === "number" ? localTimeOf(msg.serverNow) : Date.now(),
+              seekDated: dated,
               seekReady: msg.ready === true,
-              // Waited for, the room runs from the host's picture: nothing more to hear.
-              hostMovedSinceSkip: waits || msg.ready !== true,
-              ...(waits ? { hostWaiting: true } : {}),
+              // Waited for, the room runs from the host's picture: nothing
+              // more to hear. Dated, the room runs from the date.
+              hostMovedSinceSkip: waits || dated || msg.ready !== true,
+              ...(waits ? { hostWaiting: true } : dated ? { hostWaiting: false } : {}),
               heldSkipWait: waits && msg.ready === true,
               hostSwitching: null,
             }));

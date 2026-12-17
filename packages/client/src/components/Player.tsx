@@ -9057,6 +9057,12 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   useEffect(() => {
     const s = syncStateRef.current;
     if (!s || s.stateSeq === 0 || !isHostRef.current) return;
+    // The room a restart emptied (SyncState.serverRestartedAt) is told what
+    // plays by the host's carrying on (continueAfterRestart), or the rebuild
+    // after it. Its resume here, into the empty room, held the room for the
+    // host's picture and paused it, and the carrying on then told the room
+    // it was paused: on 17 December both pictures stood at 5844.06.
+    if (s.serverRestartedAt !== null) return;
     const video = videoRef.current;
     const sid = sessionIdRef.current;
     const currentItem = itemRef.current;
@@ -10365,7 +10371,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       now.currentTime, offsetS,
       currentAudioStreamRef.current ?? 0,
       subtitle,
-      !now.paused,
+      // Playing unless paused on purpose: a picture held for the room is
+      // playing as far as the room is concerned (as the re-assert says).
+      !now.paused || hostHeldRef.current,
       subtitle !== 0 && sessionBurnedRef.current !== subtitle,
       sessionQualityRef.current,
       false,

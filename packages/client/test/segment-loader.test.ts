@@ -380,5 +380,20 @@ console.log("\nWhat hls.js waits on: under way or held back, until it is in or l
   r.loader.destroy();
 }
 
+console.log("\nA gap lists nothing to fetch");
+{
+  // A player gone on into a new stream stands in what the new stream lists as
+  // a gap, before where it starts (Player, carrying on through a server
+  // restart): on 17 December both players asked for it, answered 404.
+  for (const i of [0, 1, 2]) (fragments[i] as { gap?: boolean }).gap = true;
+  const r = rig({ slots: 3, windowS: 20 });
+  r.setPlayhead(1);
+  r.process();
+  await sleep(1);
+  check("the window ahead skips the gaps it starts in", r.running(), [3, 4, 5]);
+  for (const i of [0, 1, 2]) delete (fragments[i] as { gap?: boolean }).gap;
+  r.loader.destroy();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

@@ -65,6 +65,8 @@ export interface ListedFragment {
   start: number;
   duration: number;
   sn: number | string;
+  /** EXT-X-GAP: nothing there to fetch. */
+  gap?: boolean;
 }
 
 export interface SegmentLoaderOptions {
@@ -404,6 +406,11 @@ export class SegmentLoader {
     for (const f of fragments) {
       if (f.start >= until) break;
       if (f.start + f.duration <= anchor + 0.05 || seen.has(f.url)) continue;
+      // A gap lists nothing to fetch (hls.js never asks for one), and all of
+      // a stream's share one URL. A player gone on into a new stream stands
+      // in what that stream lists as a gap, before where it starts: on 17
+      // December both players asked for it six times, answered 404.
+      if (f.gap) continue;
       out.push({ url: f.url, externalId: f.sn, startTime: f.start, endTime: f.start + f.duration });
     }
     return out;

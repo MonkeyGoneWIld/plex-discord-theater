@@ -2501,6 +2501,19 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * this player back where it was, rather than on the room's clock behind it.
    */
   const aheadAtRebuildRef = useRef<{ ratingKey: string; atS: number; roomAtS: number } | null>(null);
+  /**
+   * A follower put back where it was by that, no more than AHEAD_NUDGE_MAX_S
+   * ahead of the room: it showed what lies before there in the stream before
+   * this one, so the room's start doesn't send it back over it. It plays on
+   * from there and the nudge closes the lead. For the seek it was put back in.
+   * On 17 December, after the test bot restarted, Blah came back 2.2 s ahead
+   * of the host's rebuilt stream and was sent back to the room's start, to
+   * see those 2.2 s twice.
+   */
+  const keptLeadRef = useRef<{ ratingKey: string; seekSeq: number } | null>(null);
+  const keepsLeadOverRoom = (sync: SyncState | null | undefined): boolean =>
+    !!sync && keptLeadRef.current !== null && keptLeadRef.current.ratingKey === sync.ratingKey &&
+    keptLeadRef.current.seekSeq === sync.seekSeq;
   /** When anything last sent this player, or the room, somewhere by seeking. */
   const lastSeekAtRef = useRef(0);
   /** Host: what the room was last told about this player's picture — see
@@ -4103,7 +4116,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     if (sync.seekSeq !== appliedSeekSeqRef.current) return;
     if (v.readyState < HTMLMediaElement.HAVE_METADATA || v.seeking || !(sync.position > 0)) return;
     const behindS = sync.position - v.currentTime;
-    const startsHere = !streamShownRef.current && !roomWaitRef.current &&
+    const startsHere = !streamShownRef.current && !roomWaitRef.current && !keepsLeadOverRoom(sync) &&
       behindS < -0.3 && behindS >= -MAX_START_BACK_S - 0.5;
     if (behindS <= GATHER_BEHIND_TOLERANCE_S && !startsHere) return;
     logEvent("Sync", "going to where the room starts from", {
@@ -6632,6 +6645,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // Played on from there, the nudge closing the lead, unless it is
           // further ahead than that (AHEAD_NUDGE_MAX_S): no freeze.
           const waitHereForRoom = backAheadAt !== null && !!sync?.playing && backAheadAt - roomS > AHEAD_NUDGE_MAX_S;
+          keptLeadRef.current = backAheadAt !== null && !waitHereForRoom && sync
+            ? { ratingKey: itemRef.current.ratingKey, seekSeq: sync.seekSeq } : null;
           /** Where the room was, for a follower landing a little past it. */
           let joinAheadOf: number | null = null;
           if (backAheadAt !== null) {
@@ -6640,6 +6655,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               toS: backAheadAt,
               roomPosS: Number(roomS.toFixed(2)),
               roomPlaying: !!sync?.playing,
+              playsOnFromHere: keptLeadRef.current !== null,
             });
             video.currentTime = backAheadAt;
           } else if (rejoiningLiveRoom) {
@@ -7704,7 +7720,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               // its first frame till then, rather than that far ahead of it.
               resetPlaybackRate(video);
               video.pause();
-              startWithRoom(video, -behindS, HARD_SYNC_DRIFT_S, "its picture in before the room starts");
+              startWithRoom(video, keepsLeadOverRoom(sync) ? startsInS : -behindS, HARD_SYNC_DRIFT_S, "its picture in before the room starts");
             }
           }
           if (movedOn) caughtUpAtRef.current = Date.now();
@@ -8794,7 +8810,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // player had said it was ready, and it played three seconds ahead. With
     // its picture in or not.
     if (syncState.playing && video.paused && !roomWaitRef.current && !streamShownRef.current &&
-        syncState.ratingKey === itemRef.current.ratingKey) {
+        syncState.ratingKey === itemRef.current.ratingKey && !keepsLeadOverRoom(syncState)) {
       const room = roomPositionNow(syncState);
       const ahead = video.currentTime - room;
       if (room > 0 && ahead > 0.3 && ahead <= MAX_START_BACK_S + 0.5) {
@@ -8844,7 +8860,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (streamShownRef.current) startWithRoom(video, ahead, DRIFT_THRESHOLD_S, "the room started again");
       // A picture where a skip sent it, not shown yet, with the room's start
       // dated for the host's picture still to come (roomStartsInS): then.
-      else if (roomStartsInS(syncState) > START_STILL_AHEAD_S && ahead > 0) startWithRoom(video, ahead, DRIFT_THRESHOLD_S, "the room starts in a moment");
+      // Put back ahead of the room where it was (keptLeadRef): starts with the
+      // room, the lead kept for the nudge, not held while the room gets there.
+      else if (roomStartsInS(syncState) > START_STILL_AHEAD_S && ahead > 0) {
+        startWithRoom(video, keepsLeadOverRoom(syncState) ? roomStartsInS(syncState) : ahead, DRIFT_THRESHOLD_S, "the room starts in a moment");
+      }
       else video.play().catch(() => {});
     } else if (!syncState.playing && !video.paused) {
       logEvent("Sync", "following room into pause", snapshot(video));

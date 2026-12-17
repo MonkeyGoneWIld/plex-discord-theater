@@ -91,33 +91,8 @@ const PING_INTERVAL_MS = 10_000; // 10s — matches Plex API recommendation for 
 const PAUSE_FRAME_MATCH_S = 0.02;
 /** Further from the host's frame than this, a paused follower is left where it is: going back that far would play it all again. */
 const PAUSE_FRAME_MAX_S = 10;
-/** Which stopped frame each fading canvas has drawn, so that it is drawn once. */
-const drawnShots = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
-/** How long the frame a paused follower stopped on takes to fade into the host's. */
-const PAUSE_FADE_MS = 200;
-/** Gone into the host's frame by this, whether or not the element said it got there. */
+/** The host's frame faded in by this, whether or not the element said it got there. */
 const PAUSE_FADE_BACKSTOP_MS = 1500;
-/**
- * The frame on screen, at the size it is shown (never past the film's own), on
- * a canvas of its own; null with nothing drawable.
- */
-function captureShown(video: HTMLVideoElement): HTMLCanvasElement | null {
-  const { videoWidth, videoHeight } = video;
-  if (videoWidth === 0 || videoHeight === 0 || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
-  const dpr = window.devicePixelRatio || 1;
-  const scale = Math.min(1, Math.max((video.clientWidth * dpr) / videoWidth, (video.clientHeight * dpr) / videoHeight));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(videoWidth * scale));
-  canvas.height = Math.max(1, Math.round(videoHeight * scale));
-  const ctx = canvas.getContext("2d", { alpha: false });
-  if (!ctx) return null;
-  try {
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  } catch {
-    return null;
-  }
-  return canvas;
-}
 /** Whether the browser itself holds the picture at `t`, so that going there shows it at once. */
 function heldInBrowserAt(video: HTMLVideoElement, t: number): boolean {
   const b = video.buffered;
@@ -1400,8 +1375,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   // Whether the last frame is standing in for a stream that is being rebuilt.
   // Cleared the moment real frames resume — see the `playing` handler.
   const [holdingFrame, setHoldingFrame] = useState(false);
-  /** The frame a paused follower stopped on, over the picture as it goes to the host's, then fading into it. */
-  const [pauseFade, setPauseFade] = useState<{ shot: HTMLCanvasElement; fading: boolean } | null>(null);
   /**
    * Legacy room queue state, which currently has nothing to open it.
    *
@@ -9279,33 +9252,39 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (!heldInBrowserAt(video, target)) return;
       // Gone back to the host's frame at once, the picture jumped back by
       // what it had played past it, 70 to 450 ms after it stopped, while the
-      // decoder got there (17 December): it looked like a stutter. The frame
-      // it stopped on stays over it till then, and fades into the host's. Not
-      // over an HDR picture, which a canvas can't show as bright.
-      const range = streamNotesRef.current?.range;
-      const shot = range && !/^SDR/i.test(range) ? null : captureShown(video);
+      // decoder got there (17 December): it looked like a stutter. The
+      // browser's view transition keeps the page as it is, the frame it
+      // stopped on, till the host's is in, then fades one into the other: a
+      // copy of what is on the screen, an HDR film the browser maps for an
+      // SDR screen as shown. Not on a screen showing HDR, whose brightness a
+      // copy may not keep; nor in a browser without view transitions.
+      const fades = typeof document.startViewTransition === "function" && !hdrScreen();
       logEvent("Sync", "paused on the host's frame", {
         fromS: Number(video.currentTime.toFixed(3)),
         toS: Number(target.toFixed(3)),
         offS: Number(offS.toFixed(3)),
-        faded: !!shot,
+        faded: fades,
       });
       resetPlaybackRate(video);
-      if (shot) setPauseFade({ shot, fading: false });
-      video.currentTime = target;
-      if (!shot) return;
-      let landed = false;
-      const fade = () => {
-        if (landed) return;
-        landed = true;
-        video.removeEventListener("seeked", fade);
-        clearTimeout(backstop);
-        // Once the host's frame is painted under it.
-        requestAnimationFrame(() => requestAnimationFrame(() =>
-          setPauseFade((f) => (f && f.shot === shot ? { ...f, fading: true } : f))));
-      };
-      video.addEventListener("seeked", fade);
-      const backstop = setTimeout(fade, PAUSE_FADE_BACKSTOP_MS);
+      if (!fades) {
+        video.currentTime = target;
+        return;
+      }
+      const shownAt = performance.now();
+      const fade = document.startViewTransition(() => new Promise<void>((there) => {
+        const done = () => {
+          clearTimeout(backstop);
+          video.removeEventListener("seeked", done);
+          there();
+        };
+        const backstop = setTimeout(done, PAUSE_FADE_BACKSTOP_MS);
+        video.addEventListener("seeked", done);
+        video.currentTime = target;
+      }));
+      fade.finished.then(() => logEvent("Sync", "faded into the host's frame", { ms: Math.round(performance.now() - shownAt) }),
+        () => logEvent("Sync", "the fade into the host's frame was cut short"));
+      fade.ready.catch(() => {});
+      fade.updateCallbackDone.catch(() => {});
     };
     // Still on its way to where the pause or a skip sent it: once there.
     if (video.seeking) {
@@ -9314,17 +9293,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     }
     align();
   }, [syncState?.playing, syncState?.position, syncState?.commandSeq, syncState?.seekSeq, isHost]);
-  // Playing again, or another title: the stopped frame goes, fading as it would.
-  useEffect(() => {
-    if (!pauseFade) return;
-    if (syncState?.playing || pauseFade.fading) {
-      if (!pauseFade.fading) setPauseFade({ ...pauseFade, fading: true });
-      // Gone after its fade, whether or not the fade said it ended.
-      const gone = setTimeout(() => setPauseFade((f) => (f === pauseFade || f?.shot === pauseFade.shot ? null : f)), PAUSE_FADE_MS + 150);
-      return () => clearTimeout(gone);
-    }
-  }, [pauseFade, syncState?.playing]);
-  useEffect(() => () => setPauseFade(null), [item.ratingKey]);
 
   /**
    * Nobody else's picture starts while the host's hasn't, whatever starts it.
@@ -11581,28 +11549,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             el.height = src.height;
             el.getContext("2d")?.drawImage(src, 0, 0);
           }}
-        />
-      )}
-
-      {/* The frame a paused viewer stopped on, fading into the host's — see
-          pauseFade. Decorative, under every real overlay. */}
-      {pauseFade && (
-        <canvas
-          aria-hidden="true"
-          style={{
-            ...styles.heldFrame, ...zoomPictureStyle, ...(isPip ? { objectFit: "cover" as const } : {}),
-            opacity: pauseFade.fading ? 0 : 1,
-            transition: `opacity ${PAUSE_FADE_MS}ms ease-in-out`,
-          }}
-          ref={(el) => {
-            const shot = pauseFade.shot;
-            if (!el || drawnShots.get(el) === shot) return;
-            el.width = shot.width;
-            el.height = shot.height;
-            el.getContext("2d")?.drawImage(shot, 0, 0);
-            drawnShots.set(el, shot);
-          }}
-          onTransitionEnd={() => setPauseFade((f) => (f?.fading ? null : f))}
         />
       )}
 

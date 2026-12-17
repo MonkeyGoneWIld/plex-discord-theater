@@ -2894,6 +2894,16 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   /** Whether the element was paused when the pipeline was last torn down.
    *  Null on a first build, and after being consumed. */
   const pausedBeforeRebuildRef = useRef<boolean | null>(null);
+  /**
+   * The element's play state before a recovery tore its stream down, for the
+   * cleanup that follows: the host's wedge and loader restarts call
+   * destroyLocal first and rebuild after, and the element was emptied, so
+   * paused, by the time the cleanup looked. With the room saying it plays that did no
+   * harm; after the test bot restarted on 17 December the room came back
+   * empty and paused, the host's rebuild held paused, said so, and the room
+   * stood at 21:12 with both pictures ready.
+   */
+  const pausedAtTeardownRef = useRef<boolean | null>(null);
   // When the in-flight restart was committed, and when we first started holding
   // a newer target back for it. Both exist so neither wait can last forever —
   // see isRestartPending and the commit below.
@@ -7437,6 +7447,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             // Wait 2s then restart transcode at saved position
             setTimeout(() => {
               if (!mounted) return;
+              pausedAtTeardownRef.current = videoRef.current?.paused ?? null;
               destroyLocal();
               if (sessionIdRef.current && sessionRegisteredRef.current) {
                 logEvent("Host", "stopping session for recovery restart", {
@@ -8333,6 +8344,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               session: sessionIdRef.current?.substring(0, 8) ?? "none",
               ...snapshot(v),
             });
+            pausedAtTeardownRef.current = v.paused;
             destroyLocal();
             if (sessionIdRef.current && sessionRegisteredRef.current) {
               pendingStopRef.current = stopSession(sessionIdRef.current, "wedge-recovery").catch(() => {});
@@ -8392,7 +8404,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // And the play state with it, for the same reason: whatever comes next is
       // a rebuild of what was already here, so it should come back the way it
       // went away. Read at manifest-ready above.
-      pausedBeforeRebuildRef.current = videoRef.current?.paused ?? null;
+      pausedBeforeRebuildRef.current = pausedAtTeardownRef.current ?? videoRef.current?.paused ?? null;
+      pausedAtTeardownRef.current = null;
       // And where this player had got to, if that was ahead of the room — so
       // the rebuild doesn't put it back on the room's clock and show it the
       // same seconds again. Not across a seek: then going back was the point.

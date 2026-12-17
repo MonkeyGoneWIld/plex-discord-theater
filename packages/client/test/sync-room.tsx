@@ -268,6 +268,63 @@ function Runner() {
     }
   }
 
+  /**
+   * The host skipping on while a viewer's first segment is still on its way:
+   * the viewer lets that segment go and fetches the one the room went to.
+   * On 17 December the host's resume landed on its next keyframe 113 ms
+   * after a viewer's playlist came; the viewer fetched the 7.8 MB segment it
+   * had asked for, which the room never played, and only then the one it
+   * started in — its picture 3 s later than it had to be.
+   */
+  async function runSkipBeforeFirstSegment() {
+    setRunning(true);
+    const out: string[] = ["— the host skips on while the viewer's first segment is held back —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    latest.clear();
+    events.clear();
+    try {
+      hostQuery = "&resume=60";
+      await api("/api/test/reset");
+      setHostOn(false);
+      setFrames(nextFrames);
+      await waitFor(() => latest.get("u-viewer")?.joined, 60_000, "the viewer to join");
+      await api("/api/test/stall?user=u-viewer&ms=6000");
+      const began = Date.now();
+      setHostOn(true);
+      await waitFor(() => firstPlay("u-host"), 45_000, "the host to start");
+      // The viewer has its playlist and is waiting on its first segment.
+      await waitFor(() => (events.get("u-viewer") ?? []).some((e) => e.tag === "HLS" && e.msg === "manifest parsed"), 10_000, "the viewer's playlist");
+      const from = latest.get("u-host")!.pos;
+      const skippedAt = Date.now();
+      for (let i = 0; i < 3; i++) hostKey("ArrowRight");
+      await waitFor(() => firstPlay("u-viewer"), 45_000, "the viewer to start");
+      const redirected = (events.get("u-viewer") ?? []).find((e) => /the room moved before the first segment came in/.test(e.msg));
+      say(`… the host skipped on from ${from.toFixed(1)}s, ${((skippedAt - began) / 1000).toFixed(1)}s after it started the film`);
+      say(`${redirected ? "PASS" : "FAIL"} the viewer, its first segment not in, loads from where the room went (${redirected ? `${redirected.data.fromS}s to ${redirected.data.toS}s${redirected.data.lettingGoS ? `, letting go of ${redirected.data.lettingGoS}s` : ""}` : "not said"})`);
+      // By what it took in: the fixture's count of bytes sent goes on after
+      // the player lets a download go (the HTTP/2 front doesn't pass that on).
+      const [goneFrom, goneTo] = String(redirected?.data.lettingGoS ?? "").split("-").map(Number);
+      const goneSeg = goneTo > goneFrom ? Math.round(goneFrom / (goneTo - goneFrom)) : null;
+      const segsIn = (events.get("u-viewer") ?? []).filter((e) => e.tag === "Load" && e.msg === "segment in").map((e) => Number(e.data.seg));
+      say(`${goneSeg !== null && !segsIn.includes(goneSeg) ? "PASS" : "FAIL"} and lets go of the segment it had asked for (${goneSeg === null ? "none named" : `segment ${goneSeg}`}; first in: ${segsIn.slice(0, 4).join(", ") || "none"})`);
+      await pause(3_000);
+      say(`${apartNow() < 1 ? "PASS" : "FAIL"} in step with the room seconds after it starts (${apartNow().toFixed(2)}s apart)`);
+      await pause(3_000);
+      const h = latest.get("u-host")!;
+      const v = latest.get("u-viewer")!;
+      const apart = Math.abs(v.pos - h.pos);
+      say(`${apart < 0.5 && !v.paused && !h.paused ? "PASS" : "FAIL"} and they play on together (${apart.toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      hostQuery = "";
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
   /** How far apart the two players are, by their latest reports. */
   const apartNow = () => {
     const h = latest.get("u-host");
@@ -1327,7 +1384,10 @@ function Runner() {
       const told = sampleBoth();
       const since = Date.now();
       // The viewer's playlists a moment slower than the host's start moving
-      // on to its keyframe, as through Discord's proxy on 17 December.
+      // on to its keyframe, as through Discord's proxy on 17 December. (The
+      // start moving on after the viewer has asked for its first segment is
+      // "Skip before a viewer's first segment": here the viewer hears of the
+      // stream only once the host has landed.)
       // Each stream's segments at addresses of its own, as the bot's are:
       // the browser's cache doesn't answer for the last start's.
       const late = await startOnce("stream=copy4&event=1&sessionUrls=1", speed, uploadKbps, "", async () => {
@@ -1345,10 +1405,12 @@ function Runner() {
       // the room never played, and came in 2.1 s behind it.
       const leftSeg = `seg${String(Math.floor(43.4 / 4)).padStart(3, "0")}.ts`;
       const movedOff = land && toS >= (Math.floor(43.4 / 4) + 1) * 4 - 0.05;
-      const viewerGot = (await api("/api/test/served") as Served[]).filter((x) => x.user === "u-viewer" && x.at >= since);
-      const wasted = movedOff ? viewerGot.filter((x) => x.seg === leftSeg).length : 0;
-      say(`${wasted === 0 ? "PASS" : "FAIL"} the viewer fetches nothing for where the start moved off (${movedOff ? `${leftSeg} ${wasted} times` : "it didn't move off a segment"})`);
-      say(`    the viewer's downloads: ${viewerGot.slice(0, 8).map((x) => `${x.seg}${x.part ? ` ${x.part}` : ""} at ${((x.at - since) / 1000).toFixed(1)}s`).join(", ") || "none"}`);
+      const viewerGot = (await api("/api/test/served") as Served[]).filter((x) => x.user === "u-viewer" && x.at >= since)
+        .sort((a, b) => (a.askedAt ?? a.at) - (b.askedAt ?? b.at));
+      const left = movedOff ? viewerGot.filter((x) => x.seg === leftSeg) : [];
+      const leftMB = left.reduce((n, x) => n + (x.sent ?? x.bytes ?? 0), 0) / 1e6;
+      say(`${left.length === 0 ? "PASS" : "FAIL"} the viewer fetches nothing for where the start moved off (${movedOff ? `${leftSeg} ${left.length} times, ${leftMB.toFixed(1)} MB` : "it didn't move off a segment"})`);
+      say(`    the viewer's downloads: ${viewerGot.slice(0, 8).map((x) => `${x.seg}${x.part ? ` ${x.part}` : ""} at ${(((x.askedAt ?? x.at) - since) / 1000).toFixed(1)}s`).join(", ") || "none"}`);
       if (coveredS !== null) say(`${late.startS < coveredS + 1 ? "PASS" : "FAIL"} as soon as from a point the first segment covers (${late.startS.toFixed(1)}s against ${coveredS.toFixed(1)}s)`);
       // Its first picture no sooner than its playlist lets it: the rest of the way, as ever.
       say(`${Math.abs(late.apartMs) < 700 + LIST_MS ? "PASS" : "FAIL"} together, the viewer's playlists ${LIST_MS} ms later (${late.apartMs} ms apart)`);
@@ -3643,6 +3705,7 @@ function Runner() {
         <button disabled={running} onClick={() => void run()}>{running ? "Running…" : "Run"}</button>
         <button disabled={running} onClick={() => void runSeeks()}>Seeks and pauses</button>
         <button disabled={running} onClick={() => void runSlowViewer(5000)}>Slow viewer</button>
+        <button disabled={running} onClick={() => void runSkipBeforeFirstSegment()}>Skip before a viewer's first segment</button>
         <button disabled={running} onClick={() => void runSlowViewer(20000)}>Very slow viewer</button>
         <button disabled={running} onClick={() => void runViewerStall()}>Viewer stalls</button>
         <button disabled={running} onClick={() => void runFarAway()}>Viewers far away</button>

@@ -1839,6 +1839,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const manifestParsedAtRef = useRef(0);
   const pictureShownRef = useRef(false);
   /**
+   * Set while this follower's stream, started where the room stood
+   * (startByRoom), has its playlist and none of its picture in yet: given the
+   * room as a seek just put it, loads from there if that is outside the
+   * segment it is fetching (the stream effect; called for every seek heard).
+   * On 17 December the host's resume landed
+   * on the next keyframe 113 ms after a viewer's playlist came: the first
+   * segment had been asked for from where the room was, 7.8 MB the room never
+   * played, and the one it started in came after it, the picture 3 s late.
+   */
+  const followRoomUntilFirstInRef = useRef<((r: SyncState) => void) | null>(null);
+  /**
    * Since the picture last moved: whether this player was sent somewhere new
    * (a seek of any kind), and whether the room ran on while it had nothing to
    * play there. A picture that then comes in is one nobody here has seen, and
@@ -5833,6 +5844,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         }
         /** Whether this stream starts loading where the room stands (roomStartFor), and not anywhere else. */
         let startByRoom = joinsRoom && hlsConfig.startPosition !== undefined;
+        /** The segment of picture this stream is fetching before its first is in (followRoomUntilFirstInRef). */
+        let firstFetch: { start: number; end: number } | null = null;
         // The stream kept for a new screen begins where its run began, long
         // before the picture: loading starts at the picture instead.
         if (keptForScreen && startOffset > 0) {
@@ -6451,6 +6464,29 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 fromS: Number(wasS.toFixed(2)), toS: Number(nowS.toFixed(2)),
               });
             }
+            // And after, until its first segment is in: a seek that takes the
+            // room out of the segment being fetched (firstFetch) has it fetch
+            // the one the room went to instead (hls.startLoad cancels the
+            // other); one inside it moves only where it lands.
+            let loadingFromS = nowS !== null && Math.abs(nowS - wasS) > 0.5 ? nowS : wasS;
+            followRoomUntilFirstInRef.current = (r) => {
+              if (!mounted) return;
+              const toS = roomStartFor(r);
+              if (toS === null || Math.abs(toS - loadingFromS) <= 0.5) return;
+              const fromS = loadingFromS;
+              loadingFromS = toS;
+              const fetching = firstFetch;
+              const within = fetching !== null && toS >= fetching.start && toS < fetching.end;
+              if (!within) hls.startLoad(toS);
+              video.currentTime = toS;
+              const span = fetching ? `${fetching.start.toFixed(2)}-${fetching.end.toFixed(2)}` : undefined;
+              logEvent("HLS", within
+                ? "the room moved before the first segment came in, within it: landing where it is now"
+                : "the room moved before the first segment came in: loading from where it is now", {
+                fromS: Number(fromS.toFixed(2)), toS: Number(toS.toFixed(2)),
+                ...(span ? within ? { fetchingS: span } : { lettingGoS: span } : {}),
+              });
+            };
           }
           logEvent("HLS", "manifest parsed", {
             session: sessionId?.substring(0, 8),
@@ -6776,7 +6812,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
         // Picture enough to start on: what comes after it may download two at
         // a time now — see simultaneousHttpDownloads.
+        hls.on(Hls.Events.FRAG_LOADING, (_e, data) => {
+          if (data.frag.type === "main" && followRoomUntilFirstInRef.current) {
+            firstFetch = { start: data.frag.start, end: data.frag.start + data.frag.duration };
+          }
+        });
         hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          // Its first picture is in: where it goes from here is the landing's business.
+          followRoomUntilFirstInRef.current = null;
           if (mounted && enoughAhead(video)) coverStart();
         });
 
@@ -8281,6 +8324,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
     return () => {
       mounted = false;
+      followRoomUntilFirstInRef.current = null;
       // Grab the frame before the pipeline goes, so whatever comes next has
       // something to show instead of black. This runs for every rebuild: the
       // host's own seek restart, a subtitle change, and — the case that matters
@@ -8429,6 +8473,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // same seek can't be re-applied by the next unrelated command.
     const isNewSeek = syncState.seekSeq !== appliedSeekSeqRef.current;
     appliedSeekSeqRef.current = syncState.seekSeq;
+    // A stream still waiting for its first segment loads from where the room went.
+    if (isNewSeek && (!amHost || hostCatchUpRef.current)) followRoomUntilFirstInRef.current?.(syncState);
     if (isNewSeek) {
       lastSeekAtRef.current = Date.now();
       skipWaitRef.current = true;

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { followDrag } from "./dragAcross";
 import type { HealthPoint, PlayDetail, PlayEvent, ProcessingStep, TrackPoint } from "./types";
 import { clock, quality, seconds, shortTime, timeOfDay } from "./format";
 import { decisionOf, reasonText } from "./parts";
@@ -213,6 +214,8 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   // Kept in a ref as well, so a quick drag reads where it started.
   const pickRef = useRef<{ a: number; b: number } | null>(null);
   const setPick = (p: { a: number; b: number } | null) => { pickRef.current = p; setPickState(p); };
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
   const [eachViewer, setEachViewer] = useState(false);
   const [hover, setHover] = useState<Hover | null>(null);
   // The readout's height, for keeping it on screen: the tallest it has been while the pointer is on the chart,
@@ -230,6 +233,9 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   const w0 = zoom ? Math.min(Math.max(startAll, zoom.from), endAll - 1000) : win.ms === Infinity ? startAll : Math.max(startAll, endAll - win.ms);
   const w1 = zoom ? Math.max(w0 + 1000, Math.min(endAll, zoom.to)) : Math.max(w0 + 1000, endAll);
   const x = (t: number) => ((t - w0) / (w1 - w0)) * trackW;
+  // What a drag reads as it goes: this drawing's, as a live session's timeline moves on.
+  const now = useRef({ w0, w1, zooms, trackW, left: labelW + gapW });
+  now.current = { w0, w1, zooms, trackW, left: labelW + gapW };
   /** A stretch of time on a track, cut to what is in view: [left, width] in pixels, or null. */
   const place = (from: number, to: number): [number, number] | null => {
     const a = Math.max(from, w0);
@@ -298,9 +304,6 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
     const box = e.currentTarget.getBoundingClientRect();
     const left = box.left + labelW + gapW;
     const f = (e.clientX - left) / trackW;
-    const p = pickRef.current;
-    // Dragging: where it has got to, held to the tracks' ends.
-    if (p) setPick({ ...p, b: w0 + (w1 - w0) * Math.min(1, Math.max(0, f)) });
     if (f < 0 || f > 1) { if (e.pointerType !== "touch") setHover(null); return; }
     setHover({ t: w0 + (w1 - w0) * f, x: e.clientX - left, y: e.clientY - box.top, h: box.height, touch: e.pointerType === "touch",
       vy: e.clientY, clear: stuckBottom(), vx: e.clientX, edge: sideEdge() });
@@ -314,13 +317,27 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
     if (f < 0 || f > 1) return;
     const t = w0 + (w1 - w0) * f;
     setPick({ a: t, b: t });
+    // Dragging: where it has got to, held to the tracks' ends, past them too, till the button comes up (followDrag).
+    const body = e.currentTarget;
+    stopDrag.current?.();
+    stopDrag.current = followDrag((clientX) => {
+      const p = pickRef.current;
+      const { w0: a, w1: b, trackW: w, left } = now.current;
+      const g = (clientX - (body.getBoundingClientRect().left + left)) / w;
+      if (p) setPick({ ...p, b: a + (b - a) * Math.min(1, Math.max(0, g)) });
+    }, (clientX) => {
+      stopDrag.current = null;
+      if (clientX === null) setPick(null);
+      else onUp();
+    });
   };
   /** And ends: a stretch of at least a second, and 1% of what is shown, is zoomed into; a click is not a zoom. */
   const onUp = () => {
     const p = pickRef.current;
     setPick(null);
-    if (!p || Math.abs(p.b - p.a) < Math.max(1000, (w1 - w0) / 100)) return;
-    setZooms([...zooms, { from: Math.min(p.a, p.b), to: Math.max(p.a, p.b) }]);
+    const { w0: a, w1: b, zooms: were } = now.current;
+    if (!p || Math.abs(p.b - p.a) < Math.max(1000, (b - a) / 100)) return;
+    setZooms([...were, { from: Math.min(p.a, p.b), to: Math.max(p.a, p.b) }]);
   };
 
   const grid = (h: number) => ticks.map((t) => <line key={t} className="tl-grid" x1={x(t)} x2={x(t)} y1={0} y2={h} />);
@@ -745,8 +762,8 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
       )}
       <div className={`tl-body zoomable${pick ? " picking" : ""}`} role="img"
         aria-label="Session timeline: playback, position in the title, streams, viewers, data delivered, sync and buffer over time"
-        onPointerMove={onMove} onPointerDown={onDown} onPointerUp={onUp}
-        onPointerLeave={(e) => { if (e.pointerType !== "touch") setHover(null); setPick(null); }}>
+        onPointerMove={onMove} onPointerDown={onDown}
+        onPointerLeave={(e) => { if (e.pointerType !== "touch") setHover(null); }}>
         {playbackRow}
         {positionRow}
         {playbackKey}

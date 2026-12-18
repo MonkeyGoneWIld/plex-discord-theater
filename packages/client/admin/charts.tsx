@@ -1,5 +1,6 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { followDrag } from "./dragAcross";
 import { dayTime, shortTime } from "./format";
 import { niceTicks, timeTicks } from "./lanes";
 import { useWidth } from "./timeline";
@@ -188,25 +189,33 @@ export function Lines({ rows, series, fmt, axisFmt = fmt, height = 200, from, to
     if (!plot || plot.width <= 0) return null;
     return from + Math.min(1, Math.max(0, (clientX - plot.left) / plot.width)) * (to - from);
   };
+  // What a drag reads as it goes: this drawing's, as the chart moves on with the time.
+  const now = useRef({ timeAt, from, to, onZoom });
+  now.current = { timeAt, from, to, onZoom };
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
   const zoomEvents = onZoom ? {
+    // The drag goes on past the chart's edges, held to its ends, till the button comes up (followDrag).
     onPointerDown: (e: React.PointerEvent) => {
       if (e.pointerType === "touch" || e.button !== 0) return;
       const t = timeAt(e.clientX);
-      if (t !== null) setPick({ a: t, b: t });
+      if (t === null) return;
+      setPick({ a: t, b: t });
+      stopDrag.current?.();
+      stopDrag.current = followDrag((clientX) => {
+        const p = pickRef.current;
+        const b = now.current.timeAt(clientX);
+        if (p && b !== null) setPick({ ...p, b });
+      }, (clientX) => {
+        stopDrag.current = null;
+        const p = pickRef.current;
+        const { timeAt: at, from: f0, to: f1, onZoom: zoom } = now.current;
+        const b = clientX === null ? null : at(clientX) ?? p?.b;
+        setPick(null);
+        // A stretch of at least 1% of the width; a click is not a zoom.
+        if (p && b != null && zoom && Math.abs(b - p.a) >= (f1 - f0) / 100) zoom(Math.min(p.a, b), Math.max(p.a, b));
+      });
     },
-    onPointerMove: (e: React.PointerEvent) => {
-      const p = pickRef.current;
-      const t = p && timeAt(e.clientX);
-      if (p && t !== null) setPick({ ...p, b: t });
-    },
-    onPointerUp: (e: React.PointerEvent) => {
-      const p = pickRef.current;
-      const b = timeAt(e.clientX) ?? p?.b;
-      setPick(null);
-      // A stretch of at least 1% of the width; a click is not a zoom.
-      if (p && b != null && Math.abs(b - p.a) >= (to - from) / 100) onZoom(Math.min(p.a, b), Math.max(p.a, b));
-    },
-    onPointerLeave: () => setPick(null),
   } : {};
   const { ticks, stepMs } = timeTicks(from, to, Math.max(0, width - 70), width < 560 ? 76 : 110);
   // The value axis: a fixed top (a percentage), or round steps over the data and any threshold line.

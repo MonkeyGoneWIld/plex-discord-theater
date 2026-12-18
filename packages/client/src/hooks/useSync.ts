@@ -366,6 +366,16 @@ let skipStartMs: number | null = null;
 export function skipStartAllowanceMs(): number | null {
   return skipStartMs;
 }
+/**
+ * How far ahead of the host's picture its pause is set, ms (services/sync.ts
+ * hostPauseLeadMs, said to the host with each "clock"; lib/roomFrame). 0 with
+ * nobody else watching; null till the server has said, or from a server that
+ * doesn't, and the host's picture stops as it is pressed.
+ */
+let pauseLeadMs: number | null = null;
+export function hostPauseLeadMs(): number | null {
+  return pauseLeadMs;
+}
 
 export function roomStartsInS(state: Pick<SyncState, "playing" | "positionAt"> & { hostWaiting?: boolean }): number {
   if (!state.playing || !state.positionAt || state.hostWaiting) return 0;
@@ -1033,6 +1043,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           case "clock":
             if (typeof msg.t0 === "number" && typeof msg.serverNow === "number") noteRoundTrip(msg.t0, msg.serverNow);
             skipStartMs = typeof msg.skipStartMs === "number" && Number.isFinite(msg.skipStartMs) ? msg.skipStartMs : null;
+            pauseLeadMs = typeof msg.pauseLeadMs === "number" && Number.isFinite(msg.pauseLeadMs) ? msg.pauseLeadMs : null;
             break;
           case "transport-state": {
             const revision = typeof msg.transportRevision === "number" ? msg.transportRevision : undefined;
@@ -1050,6 +1061,11 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             setState((prev) => ({
               ...prev,
               playing: Boolean(msg.playing),
+              // The reply to a pause says where the room stops: for a
+              // co-host's, a trip ahead of where its picture was (lib/roomFrame).
+              ...(!msg.playing && typeof msg.position === "number" && Number.isFinite(msg.position)
+                ? { position: msg.position, positionAt: Date.now() }
+                : {}),
               // The reply to a heartbeat says whether the room is waiting too,
               // which mends a "room-waiting" that went missing.
               ...(typeof msg.waiting === "boolean" && Date.now() - heldForAnswerAtRef.current > HOLD_ANSWER_GRACE_MS

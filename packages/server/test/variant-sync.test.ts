@@ -1093,6 +1093,80 @@ console.log("\n— the room waits for the host's picture alone —");
   [host, a, b].forEach((c) => c.close());
 }
 
+console.log("\n— a pause set a trip ahead, for everybody to stop on —");
+{
+  // 17 December: the viewer heard of the host's pause 257 ms after it, 0.25 s
+  // past the host's frame, and went back to it. Set a trip ahead, everybody
+  // hears of it before they get there and stops on it (the client's
+  // lib/roomFrame).
+  instanceHosts.set("inst-pause", { hostUserId: "u-host", guildId: null, channelId: null, createdAt: Date.now() });
+  const host = new Client("u-host", "host");
+  await host.connect("inst-pause");
+  const a = new Client("u-a", "a");
+  await a.connect("inst-pause");
+  host.send({ type: "watching", value: true });
+  await sleep(60);
+  const rev = () => host.last("transport-state")?.transportRevision;
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: uuid(), position: 600, sessionOffset: 600,
+    audioStreamId: 1, subtitleStreamId: 0, waiting: false,
+  });
+  await sleep(60);
+  host.send({ type: "clock", t0: Date.now(), rttMs: 200 });
+  await sleep(30);
+  check("nobody else watching, the host's pause is set nowhere ahead", host.last("clock")?.pauseLeadMs, 0);
+  a.send({ type: "watching", value: true });
+  a.send({ type: "clock", t0: Date.now(), rttMs: 300 });
+  await sleep(30);
+  host.send({ type: "clock", t0: Date.now(), rttMs: 200 });
+  await sleep(30);
+  check("a viewer watching: the host's way here, the viewer's from here, and 80 ms", host.last("clock")?.pauseLeadMs, 100 + 150 + 80);
+  check("a viewer is told none", a.last("clock")?.pauseLeadMs, undefined);
+  // Each answer is worked out before the way it carries is taken: twice.
+  a.send({ type: "clock", t0: Date.now(), rttMs: 4000 });
+  host.send({ type: "clock", t0: Date.now(), rttMs: 2000 });
+  await sleep(30);
+  host.send({ type: "clock", t0: Date.now(), rttMs: 2000 });
+  await sleep(30);
+  check("no further ahead than 700 ms", host.last("clock")?.pauseLeadMs, 700);
+  a.send({ type: "clock", t0: Date.now(), rttMs: 300 });
+  host.send({ type: "clock", t0: Date.now(), rttMs: 200 });
+  await sleep(30);
+
+  // The host's pause is where it set it: passed on as it is.
+  a.clear(); host.clear();
+  host.send({ type: "pause", position: 612.33 });
+  await sleep(60);
+  check("the host's pause reaches everybody where it set it", a.last("pause")?.position, 612.33);
+  check("…and its answer says the same", host.last("transport-state")?.position, 612.33);
+  check("…where the room stands", near(await clockOf("inst-pause"), 612.33, 0.001), "ok");
+
+  // A co-host's: a trip ahead of the room's clock, for the host too.
+  host.send({ type: "set-cohost", userId: "u-a", value: true });
+  host.send({ type: "resume", position: 612.33, waiting: false });
+  await sleep(60);
+  host.send({ type: "heartbeat", position: 612.6, playing: true, waiting: false, transportRevision: rev() });
+  await sleep(400);
+  host.clear(); a.clear();
+  const running = await clockOf("inst-pause");
+  a.send({ type: "pause", position: 500 });
+  await sleep(60);
+  const at = Number(host.last("pause")?.position);
+  // The probe's way out and back is a few tens of ms of clock on top.
+  check("a co-host's pause reaches the host set ahead of the room's clock: the furthest way, 150 ms, and 80", at - running >= 0.22 && at - running <= 0.36, true);
+  check("…and the co-host is told the same place", a.last("transport-state")?.position, at);
+  check("…where the room stands", near(await clockOf("inst-pause"), at, 0.001), "ok");
+  // A co-host's pause of a room already waiting for the host: no clock running, nothing set ahead.
+  host.send({ type: "resume", position: at, waiting: true });
+  await sleep(60);
+  host.clear();
+  a.send({ type: "pause", position: 500 });
+  await sleep(60);
+  check("a co-host's pause of a room waiting is where it waits", host.last("pause")?.position, at);
+  [host, a].forEach((c) => c.close());
+}
+
 console.log("\n— a skip that rebuilds the host's stream —");
 {
   // Backrooms: the host skipped from 0:59 to 25:54, past what its copy had

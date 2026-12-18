@@ -796,6 +796,48 @@ function startAllowance(room: Room, afterSkip: boolean): { ms: number; findMs: n
   return { ms, findMs: ms === othersMs ? findMs : 0, othersMs };
 }
 /**
+ * How far ahead of the host's picture its pause is set, ms (the client's
+ * lib/roomFrame): its way here and the furthest watching player's way from
+ * here, each to START_TRIP_MAX_MS, and PAUSE_SPARE_MS for the trip being a
+ * little longer than the shortest one read. Every player then hears of it
+ * before it gets there, and stops on the frame as the host does, rather than
+ * going back to it after: on 17 December the viewer heard of the host's
+ * pause 257 ms after it, 0.25 s past the host's frame. Nobody else watching,
+ * none: the host's picture stops as it is pressed.
+ */
+function hostPauseLeadMs(room: Room, host: RoomClient): number {
+  let othersMs = -1;
+  for (const c of room.clients) {
+    if (c === host || !c.isWatching) continue;
+    othersMs = Math.max(othersMs, typeof c.tripMs === "number" ? Math.min(c.tripMs, START_TRIP_MAX_MS) : 0);
+  }
+  if (othersMs < 0) return 0;
+  const hostMs = typeof host.tripMs === "number" ? Math.min(host.tripMs, START_TRIP_MAX_MS) : 0;
+  return Math.min(hostMs + othersMs + PAUSE_SPARE_MS, PAUSE_LEAD_MAX_MS);
+}
+/**
+ * How far ahead of the room's clock a co-host's pause is set, ms: the
+ * furthest way from here of everybody it stops, the host and the co-host
+ * included, and PAUSE_SPARE_MS. The host's picture stops on the frame too,
+ * so its next word on where it stopped agrees with everybody's.
+ */
+function roomPauseLeadMs(room: Room): number {
+  let ms = 0;
+  for (const c of room.clients) {
+    if (!c.isHost && !c.isWatching) continue;
+    ms = Math.max(ms, typeof c.tripMs === "number" ? Math.min(c.tripMs, START_TRIP_MAX_MS) : 0);
+  }
+  return Math.min(ms + PAUSE_SPARE_MS, PAUSE_LEAD_MAX_MS);
+}
+/** Spare on a pause's lead for a trip longer than the shortest read, ms. */
+const PAUSE_SPARE_MS = 80;
+/**
+ * The furthest a pause is set ahead, ms: a player further away than this
+ * hears of it past the frame and goes back to it.
+ */
+const PAUSE_LEAD_MAX_MS = 700;
+
+/**
  * The furthest a start is put off for a viewer's way to it, ms. One further
  * than this starts that much late and catches up, rather than the room
  * waiting longer for it at every start.
@@ -3273,9 +3315,13 @@ export function attachWebSocketServer(server: Server): void {
           // starts: its own way here, and then everybody else's way and time
           // to find their picture (startAllowance). It dates its own start by
           // it, counted from sending the skip (the seek, `startsInMs`).
+          // And how far ahead of its picture its pause is set (hostPauseLeadMs).
           sendTo(ws, {
             type: "clock", t0: msg.t0, serverNow: Date.now(),
-            ...(client.isHost ? { skipStartMs: Math.min((client.tripMs ?? 0) + startAllowance(room, true).othersMs, HOST_TRIP_MAX_MS) } : {}),
+            ...(client.isHost ? {
+              skipStartMs: Math.min((client.tripMs ?? 0) + startAllowance(room, true).othersMs, HOST_TRIP_MAX_MS),
+              pauseLeadMs: hostPauseLeadMs(room, client),
+            } : {}),
           });
         }
         // And how long the way is, by the shortest trip it has read — see
@@ -3661,7 +3707,17 @@ export function attachWebSocketServer(server: Server): void {
           // changes: a co-host's is the room's clock, which runs only while the
           // room plays. Read after, it was the host's last report, up to a
           // heartbeat behind where the room stood.
-          const pausedAt = positionForCommand(room, client, msg.position);
+          // A co-host's is set a trip ahead of the room's clock, as the host's
+          // own is ahead of its picture (hostPauseLeadMs): everybody stops on
+          // that frame as they come to it, the host too (roomPauseLeadMs).
+          const running = !client.isHost && room.state.playing && !room.state.waiting && !!room.state.ratingKey;
+          const leadMs = running ? roomPauseLeadMs(room) : 0;
+          const pausedAt = positionForCommand(room, client, msg.position) + leadMs / 1000;
+          if (leadMs > 0) {
+            logEvent("Sync", "a co-host's pause, set ahead for everybody to stop on", {
+              room: roomId.substring(0, 8), posS: Number(pausedAt.toFixed(3)), leadMs,
+            });
+          }
           setTransport(room, false);
           room.state.position = pausedAt;
           // Only the host's pause carries an observed playhead; a co-host's is
@@ -3673,7 +3729,9 @@ export function attachWebSocketServer(server: Server): void {
           room.state.updatedAt = Date.now();
           persistProgress(room, undefined, true);
           room.state.awaitingHostTransport = !client.isHost;
-          sendTo(ws, { type: "transport-state", playing: room.state.playing, transportRevision: room.state.transportRevision });
+          // With where it stops, for a co-host: the pause it sent was where
+          // its own picture was, and it stops where the room does.
+          sendTo(ws, { type: "transport-state", playing: room.state.playing, transportRevision: room.state.transportRevision, position: room.state.position });
           broadcast(room, ws, { type: "pause", position: room.state.position, transportRevision: room.state.transportRevision });
           heard("pause");
           break;

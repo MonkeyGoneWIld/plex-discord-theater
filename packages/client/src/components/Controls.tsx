@@ -8,7 +8,7 @@ import {
 import { createPreviewMotion, type SpeedTier } from "../lib/previewMotion";
 import { loadVolume } from "../lib/volume";
 import { previewPassPath, takePreviewStart } from "../lib/previewPrefetch";
-import { intentHolds, intentRecheckMs, pausesAtOnce, shownPlaying, type PressIntent } from "../lib/pressIntent";
+import { intentHolds, intentRecheckMs, shownPlaying, type PressIntent } from "../lib/pressIntent";
 import { dropParkedPreview, parkPreview, takeParkedPreview } from "../lib/previewKeep";
 import type { PreviewPass, PreviewStatus } from "../lib/previewStatus";
 import { getLevel, setLevel, boostAvailable, BOOST_ACCENT, MAX_LEVEL } from "../lib/audioBoost";
@@ -875,12 +875,15 @@ export function Controls({
     if (resuming) {
       if (onSyncResume) onSyncResume(video.currentTime);
       else video.play();
+    } else if (onSyncPause) {
+      // In a room the player stops the picture: the host's plays on to the
+      // room's frame (lib/roomFrame), a co-host's stops with the room's
+      // answer (lib/pressIntent pausesAtOnce).
+      onSyncPause(video.currentTime);
     } else {
-      // A co-host's picture stops with the room's answer (lib/pressIntent pausesAtOnce).
-      if (pausesAtOnce(isHost, !!onSyncPause)) video.pause();
-      onSyncPause?.(video.currentTime);
+      video.pause();
     }
-  }, [videoRef, canControl, held, onSyncPause, onSyncResume, noteIntent, isHost]);
+  }, [videoRef, canControl, held, onSyncPause, onSyncResume, noteIntent]);
 
   /** Where along the bar a client X coordinate falls, 0-1. Null if unmeasurable. */
   const pctFromClientX = useCallback((clientX: number): number | null => {

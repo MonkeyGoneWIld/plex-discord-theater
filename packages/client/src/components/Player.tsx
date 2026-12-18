@@ -44,7 +44,8 @@ import { getLevel, setLevel, MAX_LEVEL, routeOf, keepBoostRunning, releaseBoost 
 import { carryTrackPrefs, describeWatched, endTrackSitting, isCommentary, mergeTrackPrefs, saveTrackPrefs, startingAudioPref, startingSubtitlePref, titleTrackPrefs, tracksForNewItem, type TrackPrefs } from "../lib/trackPrefs";
 import type { PlexItem, PlexMeta, SkipMarker } from "../lib/api";
 import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThrough";
-import { roomPositionNow, roomStartsInS, skipStartAllowanceMs } from "../hooks/useSync";
+import { hostPauseLeadMs, roomPositionNow, roomStartsInS, skipStartAllowanceMs } from "../hooks/useSync";
+import { DEFAULT_FRAME_S, ON_FRAME_S, frameLength, hostPauseAtS, runOnToS, stopsOnThisFrame } from "../lib/roomFrame";
 import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
 import { evenShare } from "../lib/evenShare";
@@ -87,12 +88,20 @@ const PING_INTERVAL_MS = 10_000; // 10s — matches Plex API recommendation for 
  * waiting for that stream, below which it gives way to the rebuild it would
  * have been.
  */
-/** A follower paused within this of the host's frame is on it: half a frame at 24 fps. */
-const PAUSE_FRAME_MATCH_S = 0.02;
-/** Further from the host's frame than this, a paused follower is left where it is: going back that far would play it all again. */
+/** Further from the room's frame than this, a paused follower is left where it is: going back that far would play it all again. */
 const PAUSE_FRAME_MAX_S = 10;
-/** The host's frame faded in by this, whether or not the element said it got there. */
-const PAUSE_FADE_BACKSTOP_MS = 1500;
+/**
+ * Playing on to the room's frame, the clock's stop this long after the frame
+ * should have come, for a page drawing no frames (hidden): the frame's own
+ * stop comes first wherever frames are drawn.
+ */
+const RUN_ON_BACKSTOP_MS = 250;
+/** Held up on the way to the room's frame, the longest it waits on for it before stopping where the room did. */
+const RUN_ON_WAIT_MAX_MS = 5000;
+/** The element's speed, for timing a run on to the room's frame. */
+function rateOf(video: HTMLVideoElement): number {
+  return video.playbackRate > 0 ? video.playbackRate : 1;
+}
 /** Whether the browser itself holds the picture at `t`, so that going there shows it at once. */
 function heldInBrowserAt(video: HTMLVideoElement, t: number): boolean {
   const b = video.buffered;
@@ -2826,6 +2835,131 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     if (hold) hostHeldRef.current = true;
     syncActionsRef.current?.sendResume(position, waiting, hold);
   }, []);
+  /**
+   * A pause set ahead of where the picture is (lib/roomFrame): this player
+   * plays on to the room's frame and stops on it as it is shown, as every
+   * other player does, so that nothing goes back. Null while none is.
+   */
+  const plannedStopRef = useRef<{ atS: number; seekSeq: number | undefined; cancel: () => void } | null>(null);
+  /** Stop playing on to the room's frame: the room started again, or went somewhere; or, `pauseNow`, stop here. */
+  const cancelPlannedStop = useCallback((why: string, pauseNow: boolean) => {
+    const stop = plannedStopRef.current;
+    if (!stop) return;
+    plannedStopRef.current = null;
+    stop.cancel();
+    const video = videoRef.current;
+    logEvent("Sync", "no longer playing on to the room's frame", {
+      why, atS: Number(stop.atS.toFixed(3)), ...(video ? snapshot(video) : {}),
+    });
+    if (pauseNow && video && !video.paused) video.pause();
+  }, []);
+  /**
+   * Play on to `atS` and stop on the frame showing it — see plannedStopRef.
+   * By the frames as they are shown, the stop is the frame itself; and by the
+   * clock a moment after, for a page drawing none, whose picture goes back
+   * to the frame unseen. False when this player isn't playing towards it
+   * (lib/roomFrame runOnToS): it stops where it is.
+   */
+  const stopOnRoomFrame = useCallback((video: HTMLVideoElement, atS: number, why: string): boolean => {
+    const armed = plannedStopRef.current;
+    if (armed && Math.abs(armed.atS - atS) < 0.0005) return true;
+    if (armed) {
+      plannedStopRef.current = null;
+      armed.cancel();
+    }
+    if (video.paused || video.seeking || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return false;
+    const runOnS = runOnToS(video.currentTime, atS);
+    if (runOnS === null) return false;
+    const byFrame = typeof video.requestVideoFrameCallback === "function";
+    const startedAt = performance.now();
+    let frameS = DEFAULT_FRAME_S;
+    let lastFrameAt: number | null = null;
+    let frameCall: number | null = null;
+    let backstop: ReturnType<typeof setTimeout> | null = null;
+    // Sent somewhere on the way — a skip pressed while the host's picture
+    // plays on — or stopped by something else: that stands, and the frame's
+    // stop would undo it. Stopped where it went, with the room paused.
+    const leftOff = (e: Event) => {
+      if (plannedStopRef.current !== stop) return;
+      plannedStopRef.current = null;
+      cancel();
+      logEvent("Sync", "no longer playing on to the room's frame", { why: e.type === "seeking" ? "the picture went somewhere" : "the picture stopped", atS: Number(atS.toFixed(3)), ...snapshot(video) });
+      if (e.type === "seeking" && !syncStateRef.current?.playing && !video.paused) video.pause();
+    };
+    const cancel = () => {
+      if (frameCall !== null) video.cancelVideoFrameCallback(frameCall);
+      if (backstop !== null) clearTimeout(backstop);
+      frameCall = null;
+      backstop = null;
+      video.removeEventListener("seeking", leftOff);
+      video.removeEventListener("pause", leftOff);
+    };
+    const stop = { atS, seekSeq: syncStateRef.current?.seekSeq, cancel };
+    const finish = (how: string) => {
+      if (plannedStopRef.current !== stop) return;
+      plannedStopRef.current = null;
+      cancel();
+      // Stopped by something else on the way: that stands.
+      if (video.paused) return;
+      const pastS = video.currentTime - atS;
+      resetPlaybackRate(video);
+      video.pause();
+      // To the room's place itself, inside the frame now shown — the same
+      // frame, so nothing moves — and back to it for a page that drew none
+      // and played past it. Where every player is, so that the host's word
+      // on where it stopped, and the room's, are the frame's.
+      if (Math.abs(video.currentTime - atS) > 0.0005) video.currentTime = atS;
+      logEvent("Sync", "stopped on the room's frame", {
+        why, how, atS: Number(atS.toFixed(3)), pastS: Number(pastS.toFixed(3)),
+        frameMs: Math.round(frameS * 1000), ranMs: Math.round(performance.now() - startedAt),
+      });
+    };
+    if (byFrame) {
+      const onFrame = (_now: number, frame: VideoFrameCallbackMetadata) => {
+        frameCall = null;
+        if (plannedStopRef.current !== stop) return;
+        frameS = frameLength(lastFrameAt, frame.mediaTime, frameS);
+        lastFrameAt = frame.mediaTime;
+        if (stopsOnThisFrame(frame.mediaTime, frameS, atS)) finish("on its frame");
+        else frameCall = video.requestVideoFrameCallback(onFrame);
+      };
+      frameCall = video.requestVideoFrameCallback(onFrame);
+    }
+    // By the clock: a moment after the frame should have come. Short of it
+    // still, the picture held up for its next segment, it waits on for the
+    // frame — a few seconds, then stops where the room did.
+    const byClock = () => {
+      backstop = null;
+      if (plannedStopRef.current !== stop) return;
+      const shortS = atS - video.currentTime;
+      if (byFrame && shortS > frameS && performance.now() - startedAt < RUN_ON_WAIT_MAX_MS) {
+        backstop = setTimeout(byClock, (shortS / rateOf(video)) * 1000 + RUN_ON_BACKSTOP_MS);
+        return;
+      }
+      finish("by the clock");
+    };
+    backstop = setTimeout(byClock, (runOnS / rateOf(video)) * 1000 + (byFrame ? RUN_ON_BACKSTOP_MS : 0));
+    video.addEventListener("seeking", leftOff);
+    video.addEventListener("pause", leftOff);
+    plannedStopRef.current = stop;
+    logEvent("Sync", "playing on to the room's frame", {
+      why, atS: Number(atS.toFixed(3)), runOnS: Number(runOnS.toFixed(3)), ...snapshot(video),
+    });
+    return true;
+  }, []);
+  /**
+   * The host's pause, or a co-host's taken by the host: the room's frame, a
+   * trip ahead of the host's picture with anybody else watching
+   * (hostPauseLeadMs), played on to; or here, stopped at once. Where the
+   * room stops, to tell it.
+   */
+  const pauseHostForRoom = useCallback((video: HTMLVideoElement, here: number): number => {
+    if (plannedStopRef.current) return plannedStopRef.current.atS;
+    const atS = hostPauseAtS(here, hostPauseLeadMs(), video.playbackRate);
+    if (atS > here && Math.abs(here - video.currentTime) < 0.25 && stopOnRoomFrame(video, atS, "the host's pause")) return atS;
+    video.pause();
+    return here;
+  }, [stopOnRoomFrame]);
   /** Stop here until the room gets here. Safe to call again while waiting. */
   const waitForRoom = useCallback((video: HTMLVideoElement, roomS: number, why: string) => {
     resetPlaybackRate(video);
@@ -2992,6 +3126,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * (services/sync.ts, the heartbeat).
    */
   const hostPositionForRoom = useCallback((): number => {
+    // Playing on to the room's frame: that is where the room is.
+    if (plannedStopRef.current) return plannedStopRef.current.atS;
     // Catching up with the room, the room's clock is the place, as the
     // heartbeat says (sendHostHeartbeat): a pause pressed while waiting ahead
     // of it would have put everybody where this player waits.
@@ -3076,6 +3212,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    */
   const sendHostHeartbeat = useCallback(() => {
     const v = videoRef.current;
+    // Playing on to the room's frame, the room paused there: its word comes
+    // as it stops (the acknowledgement), not one that says it plays.
+    if (plannedStopRef.current) return;
     if (hostCatchUpRef.current) {
       const sync = syncStateRef.current;
       if (sync?.playing && !sync.hostWaiting && sync.ratingKey) {
@@ -8917,7 +9056,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (!amHost && !isNewSeek) startWithRoom(video, aheadS, DRIFT_THRESHOLD_S, "the room started again");
       else video.play().catch(() => {});
     } else if (!syncState.playing && !video.paused) {
-      video.pause();
+      // On to the room's frame, if this player is coming to it, and stopped
+      // on it; else here (stopOnRoomFrame). The host too, for a co-host's.
+      const runsOn = !isNewSeek && !roomWaitRef.current && syncState.ratingKey === itemRef.current.ratingKey &&
+        stopOnRoomFrame(video, syncState.position, amHost ? "somebody else's pause" : "the room's pause");
+      if (!runsOn) video.pause();
     }
 
     // Every command this client acts on, with both positions. This is where the
@@ -8943,7 +9086,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
      * DRIFT_THRESHOLD_S, the correction below.
      */
     const pausedBehindS = roomNow - video.currentTime;
-    if (!amHost && !syncState.playing && !isNewSeek && roomNow > 0 && pausedBehindS > SYNC_TOLERANCE_S &&
+    if (!amHost && !syncState.playing && !isNewSeek && !plannedStopRef.current && roomNow > 0 && pausedBehindS > SYNC_TOLERANCE_S &&
         pausedBehindS <= DRIFT_THRESHOLD_S && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         syncState.ratingKey === itemRef.current.ratingKey && !roomWaitRef.current) {
       logEvent("Sync", "paused behind where the room paused, going there", {
@@ -9113,7 +9256,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // which is playing as far as the room is concerned: a host whose join was
     // answered only once its picture was in and holding for the room to start
     // paused the room, and the film never started.
-    if (video.paused && !hostHeldRef.current) syncActionsRef.current?.sendPause(video.currentTime);
+    // Playing on to the room's frame is paused, there.
+    if (plannedStopRef.current) syncActionsRef.current?.sendPause(plannedStopRef.current.atS);
+    else if (video.paused && !hostHeldRef.current) syncActionsRef.current?.sendPause(video.currentTime);
     else sendRoomResume(video.currentTime);
   }, [syncState?.stateSeq]);
 
@@ -9218,6 +9363,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       }
       else video.play().catch(() => {});
     } else if (!syncState.playing && !video.paused) {
+      // On to the room's frame, as in the command effect.
+      if (syncState.ratingKey === itemRef.current.ratingKey && !roomWaitRef.current &&
+          stopOnRoomFrame(video, syncState.position, "the room's pause")) return;
       logEvent("Sync", "following room into pause", snapshot(video));
       resetPlaybackRate(video);
       video.pause();
@@ -9225,18 +9373,32 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   }, [syncState?.playing, syncState?.commandSeq, syncState?.hostWaiting, isHost]);
 
   /**
-   * Paused with the room, everybody shows the host's frame.
+   * Playing on to the room's frame ends with the pause it was for: the room
+   * running again carries on from here, and a skip goes where it went,
+   * stopped. And with the title.
+   */
+  useEffect(() => {
+    const stop = plannedStopRef.current;
+    if (!stop) return;
+    if (syncState?.playing) cancelPlannedStop("the room started again", false);
+    else if (syncState?.seekSeq !== stop.seekSeq) cancelPlannedStop("the room went somewhere else", true);
+  }, [syncState?.playing, syncState?.seekSeq, cancelPlannedStop]);
+  useEffect(() => () => cancelPlannedStop("a new title", false), [item.ratingKey, cancelPlannedStop]);
+
+  /**
+   * Paused with the room, everybody shows the room's frame.
    *
-   * The room's place while paused is where the host's picture stopped: its
-   * own pause says it, and a co-host's is put right by the host's next
-   * heartbeat. A follower stopped where the pause found it, a trip through
-   * Discord's proxy later: of 165 pauses viewers heard on 11 to 17
-   * December, 147 found them past the host's frame, by 0.28 s at the median
-   * and 0.81 s at the 90th percentile, and 5 within 0.02 s. A host pauses to
-   * show something in the frame (the user, 17 December), so a follower goes
-   * to it, back or on: only within what its browser holds, so that it is
-   * there at once, nothing loaded, and within PAUSE_FRAME_MAX_S. Playing on
-   * from there, it plays again what it had shown past the frame.
+   * The room's place while paused is the frame it stopped on: set a trip
+   * ahead of the host's picture, or of the room's clock for a co-host's
+   * pause, and played on to by everybody who hears of it before they get
+   * there (stopOnRoomFrame, lib/roomFrame). This is for the rest: a player
+   * whose word came past the frame, further away than the lead allows for,
+   * or one that stopped behind it — a host pauses to show something in the
+   * frame (the user, 17 December). Back or on to it, only within what its
+   * browser holds, so that it is there at once, nothing loaded, and within
+   * PAUSE_FRAME_MAX_S. Gone back, it plays again what it had shown past the
+   * frame. Not faded into it: the fade showed both frames at once, and went
+   * on for a quarter of a second (the user, 17 December: "really bad").
    */
   useEffect(() => {
     if (isHostRef.current || !syncState || syncState.playing) return;
@@ -9248,43 +9410,15 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (!video.paused || video.seeking || roomWaitRef.current || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
       const target = sync.position;
       const offS = video.currentTime - target;
-      if (!(target > 0) || Math.abs(offS) <= PAUSE_FRAME_MATCH_S || Math.abs(offS) > PAUSE_FRAME_MAX_S) return;
+      if (!(target > 0) || Math.abs(offS) <= ON_FRAME_S || Math.abs(offS) > PAUSE_FRAME_MAX_S) return;
       if (!heldInBrowserAt(video, target)) return;
-      // Gone back to the host's frame at once, the picture jumped back by
-      // what it had played past it, 70 to 450 ms after it stopped, while the
-      // decoder got there (17 December): it looked like a stutter. The
-      // browser's view transition keeps the page as it is, the frame it
-      // stopped on, till the host's is in, then fades one into the other: a
-      // copy of what is on the screen, an HDR film the browser maps for an
-      // SDR screen as shown. Not on a screen showing HDR, whose brightness a
-      // copy may not keep; nor in a browser without view transitions.
-      const fades = typeof document.startViewTransition === "function" && !hdrScreen();
-      logEvent("Sync", "paused on the host's frame", {
+      logEvent("Sync", offS > 0 ? "paused past the room's frame, back to it" : "paused short of the room's frame, on to it", {
         fromS: Number(video.currentTime.toFixed(3)),
         toS: Number(target.toFixed(3)),
         offS: Number(offS.toFixed(3)),
-        faded: fades,
       });
       resetPlaybackRate(video);
-      if (!fades) {
-        video.currentTime = target;
-        return;
-      }
-      const shownAt = performance.now();
-      const fade = document.startViewTransition(() => new Promise<void>((there) => {
-        const done = () => {
-          clearTimeout(backstop);
-          video.removeEventListener("seeked", done);
-          there();
-        };
-        const backstop = setTimeout(done, PAUSE_FADE_BACKSTOP_MS);
-        video.addEventListener("seeked", done);
-        video.currentTime = target;
-      }));
-      fade.finished.then(() => logEvent("Sync", "faded into the host's frame", { ms: Math.round(performance.now() - shownAt) }),
-        () => logEvent("Sync", "the fade into the host's frame was cut short"));
-      fade.ready.catch(() => {});
-      fade.updateCallbackDone.catch(() => {});
+      video.currentTime = target;
     };
     // Still on its way to where the pause or a skip sent it: once there.
     if (video.seeking) {
@@ -10535,13 +10669,35 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     syncActionsRef.current?.sendSeek(positionSeconds, hold, ready);
   }, [handleHostSeek, pictureHeldAt, enoughHeldAt, forgetHeardSeek]);
 
+  /**
+   * Pause pressed by somebody who runs the room, or a request for one taken.
+   * The host's picture plays on to the room's frame (pauseHostForRoom) and a
+   * player on its own stops here; a co-host's stops with the room's answer,
+   * where the room does (lib/pressIntent pausesAtOnce). Pressed again while
+   * the host's plays on to the frame, it is the same pause.
+   */
+  const pressPause = useCallback((video: HTMLVideoElement) => {
+    if (plannedStopRef.current) return;
+    hostHeldRef.current = false;
+    const sync = syncActionsRef.current;
+    const here = hostPositionForRoom();
+    if (!pausesAtOnce(isHostRef.current, !!sync)) {
+      sync?.sendPause(here, false);
+      return;
+    }
+    let at = here;
+    if (sync && isHostRef.current) at = pauseHostForRoom(video, here);
+    else video.pause();
+    sync?.sendPause(at, true);
+  }, [hostPositionForRoom, pauseHostForRoom]);
+
   // The control bar's play/pause. It reports the element's own currentTime,
   // which reads 0 while the element has no media, and the place being left
   // while a skip rebuilds the stream — see hostPositionForRoom.
   const sendPauseForControls = useCallback(() => {
-    hostHeldRef.current = false;
-    syncActionsRef.current?.sendPause(hostPositionForRoom(), pausesAtOnce(isHostRef.current, true));
-  }, [hostPositionForRoom]);
+    const video = videoRef.current;
+    if (video) pressPause(video);
+  }, [pressPause]);
   const sendResumeForControls = useCallback(() => {
     sendRoomResume(hostPositionForRoom());
   }, [hostPositionForRoom, sendRoomResume]);
@@ -10571,11 +10727,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // Started when the room is — see sendRoomResume.
       sendRoomResume(hostPositionForRoom());
     } else {
-      hostHeldRef.current = false;
-      // A co-host's picture stops with the room's answer, as the host's does.
-      const atOnce = pausesAtOnce(isHostRef.current, !!syncActionsRef.current);
-      if (atOnce) video.pause();
-      syncActionsRef.current?.sendPause(hostPositionForRoom(), atOnce);
+      pressPause(video);
     }
     // Acknowledge the input. Clicking the picture otherwise gives no feedback
     // until the frame moves, which on a paused-to-playing transition can be
@@ -11951,9 +12103,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 // outlive the state it was about by a frame or two, and pausing
                 // an already-paused video would broadcast a spurious command.
                 if (video && wantPause && !video.paused) {
-                  const atOnce = pausesAtOnce(isHostRef.current, !!syncActions);
-                  if (atOnce) video.pause();
-                  syncActions?.sendPause(hostPositionForRoom(), atOnce);
+                  pressPause(video);
                 } else if (video && !wantPause && video.paused) {
                   void video.play();
                   sendRoomResume(hostPositionForRoom());

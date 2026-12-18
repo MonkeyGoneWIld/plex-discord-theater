@@ -93,10 +93,14 @@ seconds of the bot being back; no reload is needed.
    server and channel by name, and when the room opened.
 2. **Figures.** Streams by delivery method, the bitrate the players require,
    the data delivered with its split by source (server and Discord cache),
-   and buffering in green, amber or red.
+   cache effectiveness, and buffering in green, amber or red. **Cache
+   effectiveness:** viewers on the same stream at the same Cloudflare location
+   can have from Discord's cache what one of them had from the server. Of what
+   the cache could have served that way, it gives the share it did, with both
+   amounts. It shows a dash when no two viewers shared a location.
 3. **Viewers.** Each viewer's role and client (the Discord desktop app, the
    Discord app on a phone, Vesktop, or a browser, with the operating system),
-   status, stream, sync offset from the session position to a hundredth of a
+   status, stream, subtitle track, sync offset from the session position to a hundredth of a
    second (as the player's Stats show it), buffer in seconds
    with its trend over the last 10 minutes of the current stream on the
    timeline's 0 to 150 second scale (amber under 10 seconds), watch time, data received with
@@ -137,13 +141,32 @@ session says so, by name, while either is the case.
 ## History
 
 At the top, sessions per day over the last 30 days, with a link to
-Statistics. Below it, every session, newest first, each with its poster: the
-title, when it started, the host, the Discord server and channel, who watched,
-how long it played, the delivery method of its streams, the data delivered
-with its split, and its buffering events.
+Statistics. Below it, every session, newest first, each with its poster, in
+columns: **Started** (the date and time), **Title** (with the host and the
+Discord server and channel), **Viewers**, **Played** (how long it played, and
+the title's length), **Progress**, **Stream** (the delivery method of its
+streams), **Data** (delivered, with its split by source) and **Buffering**,
+then how the session ended. On a phone each session is a compact card.
+
+**Progress** is how far into the title the session got, and a word for how
+much it played of what was left of the title when it started, so a session
+that began halfway through is judged on the second half:
+
+| Word | Played of what was left |
+|---|---|
+| Watching | Still playing |
+| Watched | 90% or more, or 50% or more and it got to the end |
+| Engaged | 50% to 90% |
+| Sampled | 20% to 50% |
+| Abandoned | Under 20%, or under a minute |
 
 Search finds a title, a viewer's name or Discord user ID, or a server or
-channel ID. **CSV** and **JSON** export every session the search finds.
+channel ID, as you type. **Filters** narrows the list by progress, stream
+(direct play or stream, transcoded, or no stream), buffering (none or some),
+viewers (one, or two or more), Discord server, and when it started (today, the
+last 7, 30 or 90 days, or between two dates). A filter that is set shows in
+the accent colour, with a cross to clear it. **CSV** and **JSON** export every
+session the search and filters find.
 
 Select a session to open it. Its header shows how it ended, the title, when it
 started, the host, the server and channel, and **Logs for this session**,
@@ -151,7 +174,7 @@ which opens the server log of that day filtered to the session's time (a
 session over midnight UTC has a link for each day's file). Below the header,
 the session's figures: time played (with the start and end position), viewers
 (with the most at once), streams, data delivered with its split by source,
-buffering, and pauses.
+cache effectiveness (as on Activity), buffering, and pauses.
 
 ![A session in the history: its figures, timeline and viewers](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-session.png)
 
@@ -161,10 +184,11 @@ figures:
 | Section | Shows |
 |---|---|
 | Session timeline | See [Session timeline](#session-timeline) below. |
-| Viewers | Each viewer's role and client, the streams they were on, watch time, data received, buffering, pauses, loading times and time away from Discord. Select a viewer for their details in four groups. **User and client:** Discord user ID, when they were first and last seen, their roles over the session and when each began, and each client they watched on with the formats it can play (a viewer who moved from their computer to their phone shows both). **Playback:** loading at the start and after seeks, time away from Discord, and each pause. **Player health:** from the player's reports every 10 seconds, the sync offset (average and largest; none for the host, whom the session follows), the buffer and the media element buffer in seconds (average and lowest), frames dropped out of frames rendered, the playback rate range while correcting sync, and the player's peak memory. **Data:** received from the server and from Discord's cache. A host is in the room before they choose a title, so what they joined on and as is taken from just before the session. |
+| Viewers | Each viewer's role and client, the streams they were on, the subtitles they used, watch time, data received, buffering, pauses, loading times and time away from Discord. Select a viewer for their details in four groups. **User and client:** Discord user ID, when they were first and last seen, their roles over the session and when each began, and each client they watched on with the formats it can play (a viewer who moved from their computer to their phone shows both). **Playback:** loading at the start and after seeks, time away from Discord, and each pause. **Player health:** from the player's reports every 10 seconds, the sync offset (average and largest; none for the host, whom the session follows), the buffer and the media element buffer in seconds (average and lowest), frames dropped out of frames rendered, the playback rate range while correcting sync, and the player's peak memory. **Data:** received from the server and from Discord's cache. A host is in the room before they choose a title, so what they joined on and as is taken from just before the session. |
 | Key moments | The significant events and their causes, newest first: a stream starting and why, the host changing a track and who followed, a viewer changing stream, quality or subtitles, a change of host or co-host and how it happened, Skip Intro and Skip Credits, a stream ending early, long buffering, and errors. This is where to look when a second stream started part way through. |
 | Viewing coverage | One bar per viewer across the title's runtime, and one for all viewers: the portions they watched, with buffering (a red bar) and player errors (a red diamond) where they happened in the title. For sessions recorded from this version on, each viewer's portions are coloured by how the video reached them: green for direct play or direct stream, amber for transcode. A viewer who joined onto the host's stream is shown on the stream the host was on; striped grey marks a portion whose delivery method was not recorded. The all-viewers bar is grey. Above them, a Seeks row draws each seek as an arc from where it left to where it landed, labelled as on the position line, and a tick where the title finished. |
 | Streams | Each stream, as on Activity |
+| Discord cache | Shown for sessions recorded from v2.4.0 on. For each Cloudflare location and stream: the viewers there, what they received, what Discord's cache could have served them (all they received but the most any one of them did), what it served, and the effectiveness. |
 | Media processing | How long the server took to prepare the title and its streams. **Startup** totals file analysis, stream setup and the first segment; each of those has its own figure. Below, every step with its time, the stream it applies to, its duration, its result and its details: file analysis (reading the file's video, audio and subtitle tracks), stream setup (from the stream request to FFmpeg running), first segment (from FFmpeg start to the first playable segment, as a remux or a transcode), full-file remux or transcode (through to the end of the file), subtitle extraction (a whole track, or the lines around the current position), image subtitle conversion (PGS), external subtitle loading, seek preview generation, and a stream that stopped with an error. |
 | Sharing between viewers | Shown only for sessions from before December 2026, when players still shared video with each other: what each player sent another, largest first. Those sessions also keep what each viewer received from and sent to other viewers. |
 | Event log | Every event, newest first. Select one or more types (playback; viewers; streams and tracks; loading, buffering and errors) to show only those; with none selected, every event is shown. Each event names who did it and how: a seek says whether it came from Skip Intro, Skip Credits, the jump controls or the seek bar; a viewer moving to another client says from which to which; a change of host says how it happened (handed over; requested and accepted; requested with no answer in time, and whether the host was away from Discord; taken back by the host it was passed from; the host leaving, or not reconnecting in time; the host reconnecting in time); a co-host says who granted or removed it; a request for host that was not granted says why (declined by the host, or ended because the requester left or the role changed first, with whether the host was away from Discord and how long they had to respond); a title whose audio ends before its video says where each ends (the audio is padded with silence to the end); and a session's end says whether the title finished, the host closed the player, started the next episode or started a different title. Select an event for its details. |
@@ -177,7 +201,10 @@ the server starts on it.
 
 The session on one time axis, so that a change in one row lines up with its
 cause in another. For a long session, **Whole session**, **Last 30 min** and
-**Last 10 min** choose the period shown.
+**Last 10 min** choose the period shown, and **Custom…** a period of your own
+within the session. Drag across the timeline with the mouse to zoom into that
+stretch; a drag that goes past either end runs to that end. **Zoom out** goes
+back one zoom and **Reset zoom** back to the period chosen.
 
 - **Playback:** playing, paused, or waiting for the host.
 - **Position:** where in the title the session was, from the start of the
@@ -230,13 +257,14 @@ delivered (with the share served by Discord's cache), the share of streams
 transcoded, and buffering. The charts follow in six groups, each linked from
 the bar under the figures:
 
-- **Usage.** Sessions and watch time per day; sessions by hour of the day,
-  by weekday, and both together as a grid (darker cells had more sessions).
+- **Usage.** Sessions and watch time per day; how far sessions got (the
+  Progress words of [History](#history)); sessions by hour of the day, by
+  weekday, and both together as a grid (darker cells had more sessions).
 - **Users, titles and servers.** The most active users, the most watched
   titles and the most active Discord servers, by watch time, and watch time
   per day by server.
-- **Data delivery.** Data delivered per day by source, and the server's
-  upload (below).
+- **Data delivery.** Data delivered per day by source, Discord's cache
+  effectiveness per day (as on Activity), and the server's upload (below).
 - **Streams and processing.** Streams per day by delivery method, transcode
   reasons (the most common first, and per day: the three most common each in
   a colour, the rest together), the median time from FFmpeg start to the
@@ -343,7 +371,7 @@ whole file** clears that.
   last so many hours or days, a date range or a time range). The period shown
   and its step are above the figures. Drag across a chart with the mouse to
   zoom that chart alone into that stretch, down to 10 minutes in one-minute
-  steps; its header then shows the stretch and step, **Zoom out** (back one
+  steps (a drag that goes past either end runs to that end); its header then shows the stretch and step, **Zoom out** (back one
   zoom) and **Reset zoom** (back to the period chosen). A new period resets
   every chart. The
   charts: CPU usage of the machine and of the bot
@@ -357,6 +385,12 @@ whole file** clears that.
   history** deletes everything older than the number of days you enter:
   **Preview deletion** shows what would be deleted, and nothing is deleted
   until you confirm. Sessions in progress are never deleted.
+- **Playback checks on devices.** A device that fails to decode a stream,
+  drops frames on it or whose picture sticks remembers that and gets a lighter
+  stream of its own, and tries again by itself after two weeks. **Reset for
+  every device** has every device try everything again: those in a watch
+  party at once, the rest when they next join. Each viewer can do the same
+  for their own device under Settings in the Activity.
 - **Configuration.** Every environment setting the server reads, grouped by
   area. They are shown for reference. To change one, edit your compose file
   or `.env` and restart the container.

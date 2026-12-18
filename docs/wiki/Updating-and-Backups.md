@@ -33,10 +33,12 @@ docker compose up -d --build
 2. Ask anyone who had the Activity open to close it and open it again, which
    loads the new version.
 
-Restarting the server interrupts watch parties in progress for a few seconds.
-Players reconnect on their own and the stream restarts where it was. Sign-ins
-are stored for 24 hours and survive a restart, so nobody has to authorize the
-Activity again. To avoid interrupting anyone, update between watch parties.
+Watch parties in progress carry on through a restart. Every player keeps
+playing what it already holds, reconnects as soon as the server answers, and
+moves onto a new stream without stopping. A player with little held, or a
+restart that takes longer than what it holds, waits for the server and then
+goes on where the room is. Sign-ins are stored for 24 hours and survive a
+restart, so nobody has to authorize the Activity again.
 
 ## Change a setting
 

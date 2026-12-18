@@ -57,6 +57,20 @@ buffers on their own screen while everyone else keeps watching, then rejoins
 the room's position. A viewer who is still loading when the room starts joins
 in where the room has reached.
 
+### Does everyone see the same frame when the host pauses?
+
+Yes. A pause is set a fraction of a second ahead, on a frame every player
+reaches before it hears of the pause, and every player stops on that frame.
+The host's picture plays on for that moment after the press, about a third of
+a second in a typical room. Nobody's picture goes back. See
+[Controls for the host and co-hosts](Using-the-Activity#controls-for-the-host-and-co-hosts).
+
+### What happens if the server restarts during a watch party?
+
+The watch party carries on. Every player keeps playing what it already holds,
+reconnects as soon as the server answers, and moves onto a new stream without
+stopping. A server restart needs nothing from anyone in the room.
+
 ### What happens when the host leaves?
 
 Someone else becomes host straight away and playback continues. The room

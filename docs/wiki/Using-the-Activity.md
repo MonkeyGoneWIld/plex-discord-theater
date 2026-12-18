@@ -71,6 +71,14 @@ timing and look have their own button in the player bar.
 A viewer has no play, skip or episode buttons, and the seek bar shows where
 the room is without being draggable. Use **Ask to pause** instead.
 
+When the host pauses, everyone stops on the same frame, so the host can pause
+to show the room something on screen. A pause reaches each player a moment
+after it is pressed, so the room stops a fraction of a second ahead, on a
+frame every player reaches before it hears of the pause: the host's picture
+plays on for that moment (about a third of a second in a typical room, at most
+0.7 seconds) and stops there with everyone else. Nobody's picture goes back.
+With nobody else watching, the host's picture stops at once.
+
 ![A viewer's player, with a note that the host paused](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/viewer-player.jpg)
 
 ### Keyboard shortcuts
@@ -234,6 +242,7 @@ every title starts with for you, on this device.
 | Subtitle look | Size, position, colour, background, font, bold and italic, with a sample line |
 | Watch history | **All watch parties**, or **Only when I host** |
 | Saved settings | Reset everything to the defaults |
+| Playback on this device | What this device was found unable to play smoothly (such as 10-bit video, HEVC or 5.1 AAC sound), each converted for it since a date and tried again after two weeks. **Try again now** tries them all again at once. |
 
 A language chosen here stays until you change it here. "Last choice" follows
 what you pick while watching.
@@ -282,6 +291,8 @@ while.
 | **Stream interrupted — Reconnecting...** | The video stream stopped. The player is restarting it where you were. |
 | **Stream lost**, with **Retry** and **Go Back** | The stream couldn't be restarted. Select **Retry**, or go back and start the title again. |
 | **Host is seeking…** | The host skipped, and your player is loading the new position. |
+| **Co-host is seeking…** | A co-host skipped, and your player is loading the new position. |
+| **Waiting for host…** | Your picture is ready, and the room is waiting for the host's player to be ready too, so that everyone starts together. |
 | **Host is switching audio…** | The host changed tracks, and your player is moving to the new stream. |
 | **Buffering a lot?** | Playback keeps stalling because your connection can't keep up with the stream. **Try** switches to the suggested quality; **Not now** hides the suggestion for 10 minutes. It goes away by itself once playback recovers. |
 | **The picture has stopped on this device, though the video is here.** | Your device's video decoder has stopped. Quit Discord fully (right-click its icon by the clock, then **Quit Discord**) and open it again. Closing the Activity isn't enough. |

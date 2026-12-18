@@ -14,7 +14,7 @@ quality.
 **[Features](#features)** ·
 **[For server owners](#for-server-owners)**
 
-Current release: **v2.3.2** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
+Current release: **v2.4.0** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
 
 > [!WARNING]
 > **This project was built with AI.** It was developed primarily with
@@ -26,7 +26,7 @@ Current release: **v2.3.2** · `ghcr.io/monkeygonewild/plex-discord-theater:late
 
 | | |
 |---|---|
-| **One room, one timeline** | The host plays, pauses and seeks, and everyone stays in step. No screen sharing, no countdowns. |
+| **One room, one timeline** | The host plays, pauses and seeks, and everyone stays in step, down to stopping on the same frame. No screen sharing, no countdowns. |
 | **Your whole library** | Browse the same home screen, libraries, search and title pages you know from Plex. |
 | **Everyone's own choices** | Each viewer picks their audio track, subtitles and quality without changing anyone else's. |
 | **The original picture** | Files your viewers can play are sent as they are, 4K and HDR included. Nothing is re-encoded unless it has to be. |
@@ -134,7 +134,8 @@ flowchart LR
   [plex-qbt-manager](https://github.com/MonkeyGoneWIld/plex-qbt-manager) makes
   room in qBittorrent's upload while people watch.
 - **Private by design.** Plex tokens never reach a browser, and the Activity
-  can be limited to your own Discord servers.
+  can be limited to your own Discord servers and to requests that come
+  through Discord.
 
 ![The Theater Dashboard's Activity page: a session in progress with its figures, streams and viewers](docs/screenshots/dashboard-now-playing.png)
 

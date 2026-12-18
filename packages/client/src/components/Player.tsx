@@ -2874,6 +2874,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const startedAt = performance.now();
     let frameS = DEFAULT_FRAME_S;
     let lastFrameAt: number | null = null;
+    // When this page last drew a frame of it: one drawing none (hidden, or a
+    // frame Chrome doesn't draw off screen) is stopped by the clock on time.
+    let drawnAt: number | null = null;
     let frameCall: number | null = null;
     let backstop: ReturnType<typeof setTimeout> | null = null;
     // Sent somewhere on the way — a skip pressed while the host's picture
@@ -2918,6 +2921,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const onFrame = (_now: number, frame: VideoFrameCallbackMetadata) => {
         frameCall = null;
         if (plannedStopRef.current !== stop) return;
+        drawnAt = performance.now();
         frameS = frameLength(lastFrameAt, frame.mediaTime, frameS);
         lastFrameAt = frame.mediaTime;
         if (stopsOnThisFrame(frame.mediaTime, frameS, atS)) finish("on its frame");
@@ -2925,20 +2929,30 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       };
       frameCall = video.requestVideoFrameCallback(onFrame);
     }
-    // By the clock: a moment after the frame should have come. Short of it
-    // still, the picture held up for its next segment, it waits on for the
-    // frame — a few seconds, then stops where the room did.
+    // By the clock, as the frame should come. Frames being drawn, the frame's
+    // own stop is given a moment more; none drawn, the clock stops it now
+    // (on the rig, a player off screen ran 0.25 s past the frame waiting for
+    // one). Short of it still, the picture held up for its next segment, it
+    // waits on for the frame — a few seconds, then stops where the room did.
+    let graceGiven = false;
     const byClock = () => {
       backstop = null;
       if (plannedStopRef.current !== stop) return;
+      const now = performance.now();
       const shortS = atS - video.currentTime;
-      if (byFrame && shortS > frameS && performance.now() - startedAt < RUN_ON_WAIT_MAX_MS) {
-        backstop = setTimeout(byClock, (shortS / rateOf(video)) * 1000 + RUN_ON_BACKSTOP_MS);
+      if (byFrame && shortS > frameS && now - startedAt < RUN_ON_WAIT_MAX_MS) {
+        backstop = setTimeout(byClock, (shortS / rateOf(video)) * 1000);
         return;
       }
-      finish("by the clock");
+      const drawing = drawnAt !== null && now - drawnAt < RUN_ON_BACKSTOP_MS;
+      if (byFrame && drawing && !graceGiven) {
+        graceGiven = true;
+        backstop = setTimeout(byClock, RUN_ON_BACKSTOP_MS);
+        return;
+      }
+      finish(drawing || !byFrame ? "by the clock" : "by the clock, no frames drawn");
     };
-    backstop = setTimeout(byClock, (runOnS / rateOf(video)) * 1000 + (byFrame ? RUN_ON_BACKSTOP_MS : 0));
+    backstop = setTimeout(byClock, (runOnS / rateOf(video)) * 1000);
     video.addEventListener("seeking", leftOff);
     video.addEventListener("pause", leftOff);
     plannedStopRef.current = stop;
@@ -10682,12 +10696,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const sync = syncActionsRef.current;
     const here = hostPositionForRoom();
     if (!pausesAtOnce(isHostRef.current, !!sync)) {
+      logEvent("Sync", "pause pressed, stopping where the room does", { hereS: Number(here.toFixed(3)), ...snapshot(video) });
       sync?.sendPause(here, false);
       return;
     }
     let at = here;
     if (sync && isHostRef.current) at = pauseHostForRoom(video, here);
     else video.pause();
+    logEvent("Sync", "pause pressed", { hereS: Number(here.toFixed(3)), atS: Number(at.toFixed(3)), leadMs: hostPauseLeadMs() });
     sync?.sendPause(at, true);
   }, [hostPositionForRoom, pauseHostForRoom]);
 

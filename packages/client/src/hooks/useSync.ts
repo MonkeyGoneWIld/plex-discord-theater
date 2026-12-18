@@ -1058,6 +1058,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               break;
             }
             if (answersSent(sent, revision)) sentTransportRef.current = null;
+            if (!msg.playing && typeof msg.position === "number") {
+              logEvent("Sync", "the room's answer: paused", { atS: Number(msg.position.toFixed(3)), revision: revision ?? "none" });
+            }
             setState((prev) => ({
               ...prev,
               playing: Boolean(msg.playing),

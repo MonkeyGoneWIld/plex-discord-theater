@@ -31,10 +31,15 @@ function check(name: string, actual: unknown, expected: unknown) {
   else { fail++; console.log(`  FAIL ${name}\n         expected ${e}\n         actual   ${a}`); }
 }
 
-const films = Array.from({ length: 601 }, (_, i) => ({
+const firstFilms = Array.from({ length: 601 }, (_, i) => ({
   ratingKey: String(1000 + i), title: `Film ${i}`, type: "movie", updatedAt: 1, addedAt: 601 - i,
   thumb: `/library/metadata/${1000 + i}/thumb/1`,
 }));
+/** The library of the Plex server the settings name later on. */
+const others = [{ ratingKey: "1000", title: "Another film", type: "movie", updatedAt: 1, addedAt: 1, thumb: "/library/metadata/1000/thumb/1" }];
+let answering = "first";
+/** Called as a title's details are asked for. */
+let onDetails = (_ratingKey: string) => {};
 const built = new Set<string>();
 const transcodes: string[] = [];
 
@@ -51,12 +56,17 @@ const plex = http.createServer((req, res) => {
     res.end(Buffer.alloc(200, 1));
     return;
   }
+  if (p === "/identity") return send({ machineIdentifier: answering });
+  const films = answering === "first" ? firstFilms : others;
   if (p === "/library/sections") return send({ Directory: [{ key: "1", type: "movie" }] });
   if (p === "/library/sections/1/all") return send({ Metadata: films, totalSize: films.length });
   const film = /^\/library\/metadata\/(\d+)$/.exec(p);
   const one = film && films.find((f) => f.ratingKey === film[1]);
   if (one) {
-    if (!url.searchParams.has("includeCollections")) built.add(one.ratingKey);
+    if (!url.searchParams.has("includeCollections")) {
+      built.add(one.ratingKey);
+      onDetails(one.ratingKey);
+    }
     return send({ Metadata: [one] });
   }
   res.writeHead(404);
@@ -84,6 +94,28 @@ console.log("— a nearly full image cache —");
 check("THUMB_CACHE_MAX_SIZE takes a unit", thumbCache.usage().maxBytes, 1024);
 check("posters stop once the cache is 90% full: five of 200 bytes in 1 KB", transcodes.length, 5);
 check("…so nothing was pushed out to make room", thumbCache.usage().bytes, 1000);
+
+console.log("— another Plex server, with a pass under way —");
+{
+  const { lookAtPlexServer } = await import("../src/services/plex-server.js");
+  const { findIndexedLibraryItem } = await import("../src/services/library-index.js");
+  const { clearDetailCache } = await import("../src/services/detail-cache.js");
+  const port = (api.address() as AddressInfo).port;
+  await lookAtPlexServer();
+  const film = (title: string) => findIndexedLibraryItem({ type: "movie", title } as never)?.title ?? null;
+  check("its library is known by title to start with", [film("Film 7"), film("Another film")], ["Film 7", null]);
+  clearDetailCache();
+  built.clear();
+  let changed = false;
+  onDetails = () => {
+    if (built.size < 5 || changed) return;
+    changed = true;
+    answering = "second";
+    void lookAtPlexServer();
+  };
+  await runWarmPass(port);
+  check("the pass stops there, and goes through the new one's", [changed, built.size < 100, film("Film 7"), film("Another film")], [true, true, null, "Another film"]);
+}
 
 api.close();
 plex.close();

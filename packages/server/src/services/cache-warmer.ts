@@ -14,6 +14,7 @@ import { detailCacheMatches, markDetailCacheVersion } from "./detail-cache.js";
 import { replaceLibraryIndex } from "./library-index.js";
 import { numberSetting } from "./env-settings.js";
 import { liveSettings, onSettings } from "./live-settings.js";
+import { onOtherPlexServer } from "./plex-server.js";
 import * as thumbCache from "./thumb-cache.js";
 import {
   BACKDROP_SIZE,
@@ -90,7 +91,8 @@ liveSettings([
     ? Infinity
     : numberSetting("WARM_CACHE_MAX_ITEMS", 600);
   ITEM_DELAY_MS = numberSetting("WARM_CACHE_DELAY_MS", 250);
-  INTERVAL_MS = numberSetting("WARM_CACHE_INTERVAL_MIN", 240, 1) * 60 * 1000;
+  // setInterval takes no more than this, 24.8 days, and one past it runs at once, over and over.
+  INTERVAL_MS = Math.min(numberSetting("WARM_CACHE_INTERVAL_MIN", 240, 1) * 60 * 1000, 2 ** 31 - 1);
 });
 
 /** What startCacheWarmer was given, for starting again when its settings change. */
@@ -98,6 +100,9 @@ let started: { port: number; isBusy: () => boolean } | null = null;
 let starting: NodeJS.Timeout | null = null;
 let timer: NodeJS.Timeout | null = null;
 let running = false;
+/** Counts the Plex servers there have been: a pass over the last one's library stops (whenIdle). */
+let library = 0;
+class OtherServer extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -218,6 +223,8 @@ interface PassContext {
   busyPollMs: number;
   /** Set once the image cache reaches ARTWORK_CACHE_SHARE. No more artwork this pass. */
   cacheFull: boolean;
+  /** Which server's library it is of. */
+  library: number;
 }
 
 interface ArtworkTally {
@@ -232,11 +239,16 @@ interface ArtworkTally {
  * Every request here lands on the Plex server that is transcoding the room's
  * stream. One poster costs it little, but a first pass is tens of thousands
  * of them, and that is better spent between films than during one.
+ *
+ * And end the pass if the settings name another Plex server since: its titles
+ * go by the same numbers.
  */
 async function whenIdle(ctx: PassContext): Promise<void> {
+  if (ctx.library !== library) throw new OtherServer();
   if (!ctx.isBusy()) return;
   console.log("[warm] paused while a room is playing");
   while (ctx.isBusy()) await sleep(ctx.busyPollMs);
+  if (ctx.library !== library) throw new OtherServer();
   console.log("[warm] resumed");
 }
 
@@ -257,6 +269,7 @@ async function warmImage(
   url: string | null,
   size: ArtworkSize,
 ): Promise<void> {
+  if (ctx.library !== library) throw new OtherServer();
   if (!url || ctx.cacheFull) return;
   const { bytes, maxBytes } = thumbCache.usage();
   if (bytes >= maxBytes * ARTWORK_CACHE_SHARE) {
@@ -403,7 +416,8 @@ async function warmEpisodes(ctx: PassContext, shows: CatalogItem[]): Promise<voi
       );
       seasons = children.MediaContainer.Metadata ?? [];
       episodes = leaves.MediaContainer.Metadata ?? [];
-    } catch {
+    } catch (err) {
+      if (err instanceof OtherServer) throw err;
       continue;
     }
     await sleep(ITEM_DELAY_MS);
@@ -465,10 +479,12 @@ export async function runWarmPass(port: number, options: WarmOptions = {}): Prom
     isBusy: options.isBusy ?? (() => false),
     busyPollMs: options.busyPollMs ?? BUSY_POLL_MS,
     cacheFull: false,
+    library,
   };
   try {
     await whenIdle(ctx);
     const catalog = await libraryCatalog();
+    if (ctx.library !== library) throw new OtherServer();
     replaceLibraryIndex(catalog);
     const candidates = [...catalog]
       .sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
@@ -478,11 +494,17 @@ export async function runWarmPass(port: number, options: WarmOptions = {}): Prom
     if (ARTWORK) await warmTitleArtwork(ctx, candidates);
     if (EPISODES) await warmEpisodes(ctx, candidates.filter((item) => item.type === "show"));
   } catch (err) {
-    console.warn("[warm] pass failed:", err);
+    if (!(err instanceof OtherServer)) console.warn("[warm] pass failed:", err);
   } finally {
     running = false;
   }
+  // The new one's library now, not at the next interval. Turned off meanwhile, it is not to be.
+  if (ctx.library !== library && ENABLED) {
+    console.log("[warm] the settings name another Plex server: starting again with its library");
+    await runWarmPass(port, options);
+  }
 }
+onOtherPlexServer(() => { library++; });
 
 /**
  * Begin warming in the background. No-op when WARM_CACHE=0. `isBusy` reports

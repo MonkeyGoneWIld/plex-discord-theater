@@ -193,17 +193,33 @@ export async function waitUntilOpen(instanceId: string, ms: number): Promise<boo
   return true;
 }
 
-// Somebody taken off the list, or personal chats turned off, takes what they
-// had open with them. What is still allowed carries on.
-onSettings(ACCESS_SETTINGS, () => {
-  const now = Date.now();
+/**
+ * Somebody taken off the list, or personal chats turned off, takes what they
+ * had open with them. What is still allowed carries on. Asked as the server
+ * starts too: a list kept in the compose file changes with a restart, and what
+ * was open came back from the data folder whoever had opened it.
+ */
+export function endWhatIsNoLongerAllowed(now = Date.now()): void {
   for (const i of instances.values()) {
     if (i.ended) continue;
     const may = userAllowed(i.openedBy)
       || (!i.guildId && personalChatsOn() && guildAllowed(i.viaGuild));
     if (!may && !(i.guildId && guildAllowed(i.guildId))) end(i, "access", now);
   }
-});
+}
+onSettings(ACCESS_SETTINGS, () => endWhatIsNoLongerAllowed());
+endWhatIsNoLongerAllowed();
+
+/**
+ * End the ones everybody has left, or whose time is up, asked about or not
+ * (sync.ts checkRoomsAccess, every ten seconds). Discord gives the next start
+ * another id, so nobody asked about an old one again: it stayed open in the
+ * data folder, and each restart, which takes everyone to have been there a
+ * moment ago, opened it for ten minutes more to whoever knew its id.
+ */
+export function endEmptyInstances(now = Date.now()): void {
+  for (const i of instances.values()) if (!i.ended) instanceState(i.instanceId, now);
+}
 
 export function closeOpenInstancesDb(): void {
   db.close();

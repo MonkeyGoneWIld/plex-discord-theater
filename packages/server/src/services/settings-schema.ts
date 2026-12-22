@@ -337,7 +337,7 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "Includes every season and episode of the shows that are prepared.",
   },
   {
-    name: "WARM_CACHE_INTERVAL_MIN", group: "storage", label: "Refresh every", type: "number", unit: "hours", scale: 60, min: 0.5, max: 720, standard: 4, only: { name: "WARM_CACHE", is: "on" },
+    name: "WARM_CACHE_INTERVAL_MIN", group: "storage", label: "Refresh every", type: "number", unit: "hours", scale: 60, min: 0.5, max: 500, standard: 4, only: { name: "WARM_CACHE", is: "on" },
     help: "How often the prepared titles are checked for changes.",
   },
   {
@@ -402,7 +402,7 @@ export const CONTAINER_SETTINGS: ReadonlyArray<{ name: string; label: string; st
 const SIZE = /^(\d+(?:\.\d+)?)\s*([KMGT])?B?$/i;
 const GIGS: Record<string, number> = { K: 1 / 1024 ** 2, M: 1 / 1024, G: 1, T: 1024 };
 const tidy = (n: number) => String(Math.round(n * 1000) / 1000);
-/** How the server's own readers take a setting turned off, whichever word is used. */
+/** A setting turned off, whichever word the compose file uses for it (settings-store.ts puts the reader's own in force). */
 const OFF_WORDS = ["0", "off", "false", "no"];
 
 /** `value`, as the environment has it, in the page's own terms: "" when it is empty or can't be read. */

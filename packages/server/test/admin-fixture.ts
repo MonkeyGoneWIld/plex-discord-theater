@@ -4,7 +4,8 @@
  * then http://localhost:3730 (or `npm run dev:admin -w packages/client` for
  * the page itself on 5174, rebuilt on every change). The password is
  * ADMIN_PASSWORD, or "admin-fixture" when that is unset; FIXTURE_FIRST_RUN=1
- * is a server just installed, with no password and nothing filled in.
+ * is a server just installed, with no password and nothing filled in, and
+ * FIXTURE_LOST=1 one whose saved settings couldn't be read.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -41,6 +42,7 @@ if (!firstRun) {
     MEDIA_PATH_MAP: "/data/media=>/media", DIRECT_STREAM_MAX_KBPS: "150000", WARM_CACHE: "0",
   });
 }
+if (process.env.FIXTURE_LOST === "1") fs.writeFileSync(path.join(process.env.THUMB_CACHE_DIR, "settings.json"), "");
 await import("../src/services/settings-store.js");
 
 const { createAdminApp, adminDbPath } = await import("../src/admin/server.js");

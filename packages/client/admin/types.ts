@@ -193,6 +193,8 @@ export interface ConfigView {
   groups: Array<{ id: string; title: string; about: string; settings: SettingField[] }>;
   /** Required and still empty: the Activity waits for them. */
   missing: string[];
+  /** The saved settings couldn't be read: the Activity waits for the ones shown to be confirmed. */
+  lost: boolean;
   passwordSetAt: number | null;
   container: Array<{ name: string; label: string; standard: string; value: string | null }>;
 }

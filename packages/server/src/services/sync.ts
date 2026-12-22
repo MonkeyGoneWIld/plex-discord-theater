@@ -4,7 +4,7 @@ import { countAsSigned, isValidSession, getSessionUserId, sessionPermitted, sess
 import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
 import { ACCESS_SETTINGS, instanceLocation, userAllowed, type Access } from "./guild-access.js";
 import { onSettings } from "./live-settings.js";
-import { instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
+import { endEmptyInstances, instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
 import { instanceHosts, updateInstanceHost, touchInstance } from "../routes/discord.js";
 import {
   declineRequest, dropRequest, handedOver, hostRequestsOn, hostWentAway, mayReclaim, newHostRequests, startRequest, viewFor, whyNot,
@@ -2657,6 +2657,7 @@ export function checkRoomsAccess(): void {
     room.clients.clear();
     for (const c of clients) c.ws.close(ACCESS_ENDED_CLOSE, "Access ended");
   }
+  endEmptyInstances();
 }
 /** The socket's close code for it, so a page doesn't dial again. */
 const ACCESS_ENDED_CLOSE = 4403;

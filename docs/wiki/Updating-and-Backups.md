@@ -100,6 +100,7 @@ keeps it in the `app-data` volume.
 | File or folder | Holds | Back it up |
 |---|---|---|
 | `settings.json` | Every setting, API keys and tokens included. Only the server's own user can read it. | Yes |
+| `settings.copy.json` | The same again, used if `settings.json` can't be read | No: written with it |
 | `admin-auth.json` | The dashboard's password, as a hash | Yes |
 | `plex-accounts.sqlite` | Linked Plex accounts, with their tokens encrypted | Yes |
 | `watch-history.sqlite` | The Activity's watch history and history settings | Yes |

@@ -17,6 +17,11 @@ Settings are saved in `settings.json` in the data folder. The Settings page
 shows every value in full, API keys and tokens included, to whoever is signed
 in to the dashboard.
 
+A copy is kept beside it, in `settings.copy.json`, and is used if the file is
+damaged, by a power cut for example. If neither can be read, the Activity stays
+closed rather than open to everyone: the dashboard says so, and it opens again
+once you have checked the settings and selected **Confirm settings**.
+
 ### Settings in the compose file
 
 Every setting also has the name in the **Variable** column below, and can be

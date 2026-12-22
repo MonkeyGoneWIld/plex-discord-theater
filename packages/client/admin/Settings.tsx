@@ -109,6 +109,15 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
     }).finally(() => setBusy(false));
   };
 
+  /** After the saved ones were lost: these are right, and the activity may go by them. */
+  const confirmAll = () => {
+    setBusy(true);
+    api.saveConfig({}, false, true).then((r) => {
+      setConfig(r.config);
+      setDone("Confirmed. The activity is open again.");
+    }).catch(onError).finally(() => setBusy(false));
+  };
+
   const groups = [...config.groups.map(({ id, title, about }) => ({ id, title, about })), DASHBOARD];
   const group = groups.find((g) => g.id === route)?.id ?? groups[0].id;
   const words = find.trim().toLowerCase();
@@ -146,6 +155,18 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
             <p>The activity opens once these settings are filled in: {config.missing.map((n) => all.find((s) => s.name === n)?.label ?? n).join(", ")}.</p>
           </div>
           {group !== "connection" && <a className="button ghost" href="#settings/connection">Open Connection</a>}
+        </div>
+      )}
+
+      {config.lost && (
+        <div className="set-setup" role="status">
+          <Icon name="alert" size={18} />
+          <div>
+            <strong>The saved settings could not be read</strong>
+            <p>The activity is paused. Check that every setting is correct, including who is allowed under Access, then confirm to open it again.</p>
+          </div>
+          <button type="button" disabled={busy || changes > 0 || config.missing.length > 0} onClick={confirmAll}
+            title={changes > 0 ? "Save the changes first" : undefined}>Confirm settings</button>
         </div>
       )}
 

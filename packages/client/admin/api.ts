@@ -57,7 +57,9 @@ export const api = {
   changePassword: (current: string, password: string) => post<{ ok: true }>("/api/password/change", { current, password }),
   config: () => call<ConfigView>("/api/config"),
   /** `confirmed`: whoever is saving has seen what it does to the people watching. */
-  saveConfig: (settings: Record<string, string>, confirmed = false) => post<{ changed: string[]; config: ConfigView }>("/api/config", { settings, confirmed }),
+  /** `checked`: the owner has looked at them all since the saved ones were lost. */
+  saveConfig: (settings: Record<string, string>, confirmed = false, checked = false) =>
+    post<{ changed: string[]; config: ConfigView }>("/api/config", { settings, confirmed, checked }),
   checkConfig: (check: string) => post<{ ok: boolean; text: string }>("/api/config/check", { check }),
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST" }),
   overview: () => call<Overview>("/api/overview"),

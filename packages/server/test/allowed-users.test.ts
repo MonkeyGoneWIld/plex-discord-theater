@@ -7,11 +7,13 @@
  * servers start it in personal chats too. All of it is changed while running.
  */
 import Database from "better-sqlite3";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { promisify } from "node:util";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "allowed-users-"));
 const LISTED = "111111111111111111";
@@ -29,7 +31,7 @@ const { saveSettings } = await import("../src/services/settings-store.js");
 const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb, instanceHosts } = await import("../src/routes/discord.js");
 const { createSession, requireAuth } = await import("../src/middleware/auth.js");
-const { EMPTY_FOR_MS, instanceState, loadOpenInstances } = await import("../src/services/open-instances.js");
+const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances } = await import("../src/services/open-instances.js");
 const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer } = await import("../src/services/sync.js");
 const { WebSocket } = await import("ws");
 
@@ -137,6 +139,35 @@ check("  for longer: over", instanceState(a.instanceId, Date.now() + EMPTY_FOR_M
 check("  and whoever comes back has no way in", (await arrive(GUEST, [OTHER], a)).code, "guild-not-permitted");
 backdate(b.instanceId, "seen_at", 3 * HOUR);
 check("time the server was down isn't time everyone was gone", instanceState(b.instanceId), "open");
+{
+  // Left by everybody, and nobody asked about it again: its next start has another id.
+  const gone = inServer(5, OTHER);
+  await arrive(VIP, [OTHER], gone);
+  endEmptyInstances(Date.now() + EMPTY_FOR_MS + 1_000);
+  loadOpenInstances();
+  check("one nobody asked about again is over too, and stays so through a restart",
+    [instanceState(gone.instanceId), (await arrive(GUEST, [OTHER], gone)).code], ["left", "guild-not-permitted"]);
+  // The rest of these are about the other one, which was as empty.
+  await arrive(VIP, [OTHER], b);
+}
+{
+  // The user taken off a list kept in the compose file: the server is started again with it.
+  const theirs = inServer(6, OTHER);
+  await arrive(VIP, [OTHER], theirs);
+  const code = `const o = await import(${JSON.stringify(new URL("../src/services/open-instances.ts", import.meta.url).href)});
+    console.log("OUT" + o.instanceState(${JSON.stringify(theirs.instanceId)}, Date.now()));`;
+  const file = path.join(dir, "restarted.mts");
+  fs.writeFileSync(file, code);
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "allowed-users-restarted-"));
+  const db = new Database(path.join(dir, "open-instances.sqlite"));
+  await db.backup(path.join(other, "open-instances.sqlite"));
+  db.close();
+  const { stdout: text } = await promisify(execFile)(process.execPath, [path.resolve(import.meta.dirname, "../../../node_modules/tsx/dist/cli.mjs"), file],
+    { encoding: "utf8", env: { ...process.env, THUMB_CACHE_DIR: other, ALLOWED_USER_IDS: MEMBER } });
+  check("the user who opened it taken off in compose: over once the server is back",
+    [instanceState(theirs.instanceId), text.split("OUT")[1]?.trim()], ["open", "access"]);
+  fs.rmSync(other, { recursive: true, force: true });
+}
 
 console.log("\n— personal chats —");
 const c = inChat(10);

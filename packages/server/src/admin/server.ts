@@ -19,7 +19,7 @@ import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
 import { personalChatsOn } from "../services/guild-access.js";
-import { readGiven, saveSettings, settingsMissing, settingsPage } from "../services/settings-store.js";
+import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
 import { CONTAINER_SETTINGS } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
 import { settingsEffects } from "../services/settings-effects.js";
@@ -139,7 +139,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const token = cookieToken(req);
     const signedIn = sessions.valid(token);
     if (signedIn) res.setHeader("Set-Cookie", sessionCookie(req, token));
-    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: signedIn && settingsMissing().length > 0 });
+    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: signedIn && (settingsMissing().length > 0 || settingsLost()) });
   });
 
   const admin = requireAdmin(sessions);
@@ -265,7 +265,8 @@ export function createAdminApp(opts: AdminOptions): express.Express {
         return;
       }
     }
-    const result = saveSettings(given as Record<string, unknown>);
+    // `checked`: the owner has looked at them since the saved ones were lost.
+    const result = saveSettings(given as Record<string, unknown>, (req.body as { checked?: unknown }).checked === true);
     if (!result.ok) {
       res.status(400).json({ error: "Some settings could not be saved", errors: result.errors });
       return;

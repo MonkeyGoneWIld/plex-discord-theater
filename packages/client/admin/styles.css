@@ -1228,6 +1228,8 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 @media (max-width: 640px) {
   .set-find, .set-find input { width: 100%; }
   .set-setup { flex-wrap: wrap; }
+  .set-setup > div { flex-basis: calc(100% - 30px); }
+  .set-setup > button { flex: 1; justify-content: center; }
   .set-row { grid-template-columns: minmax(0, 1fr); }
   .set-control { justify-content: flex-start; }
   .set-below { text-align: left; }

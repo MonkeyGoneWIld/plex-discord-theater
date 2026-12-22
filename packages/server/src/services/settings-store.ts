@@ -29,6 +29,8 @@ const dataDir = process.env.THUMB_CACHE_DIR
   ? path.resolve(process.env.THUMB_CACHE_DIR)
   : path.resolve(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), "../../data");
 export const SETTINGS_FILE = path.join(dataDir, "settings.json");
+/** The same again, written after it: what is read should that one be damaged. */
+export const SETTINGS_COPY = path.join(dataDir, "settings.copy.json");
 
 /** Each setting's value, as the environment has it. "" is one cleared in the dashboard. */
 const values = new Map<string, string>();
@@ -39,12 +41,39 @@ const compose = new Map<string, string>();
 /** What to say in the log once there is one: this is read before the logger. */
 const notes: Array<{ warn: boolean; text: string }> = [];
 
+/**
+ * The saved settings were there and couldn't be read, nor could their copy.
+ * What compose gives may be only some of them, the lists of who is allowed
+ * perhaps not among it, and with neither list anyone may use the activity. So
+ * it waits, until the owner has looked at them in the dashboard and said so.
+ */
+let lost = false;
+export function settingsLost(): boolean {
+  return lost;
+}
+
 const inForce = (name: string): string => values.get(name) ?? "";
 
 function put(name: string): void {
-  const value = inForce(name);
+  let value = inForce(name);
+  // A switch goes by its reader's own word, as the page shows it: most take
+  // only "0" for off, and DIRECT_STREAM=false was shown off and was on.
+  const def = settingDef(name);
+  if (value && def?.type === "switch") value = shownSetting(def, value) === "on" ? def.on : def.off;
   if (value) process.env[name] = value;
   else delete process.env[name];
+}
+
+/** Written whole and on the disk before it takes the old one's place: a power cut leaves one or the other. */
+function writeWhole(file: string, body: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, body, { mode: 0o600, flush: true });
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing was written */ }
+    throw err;
+  }
 }
 
 function write(): boolean {
@@ -53,18 +82,36 @@ function write(): boolean {
     about: "Settings of plex-discord-theater. Change them in the dashboard: this file is read only when the server starts.",
     values: Object.fromEntries([...values].filter(([, v]) => v !== "").sort(([a], [b]) => a.localeCompare(b))),
     edited: [...edited].sort(),
-  }, null, 2);
-  const tmp = `${SETTINGS_FILE}.${process.pid}.tmp`;
+    ...(lost ? { unconfirmed: true } : {}),
+  }, null, 2) + "\n";
   try {
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(tmp, `${body}\n`, { mode: 0o600 });
-    fs.renameSync(tmp, SETTINGS_FILE);
-    return true;
+    writeWhole(SETTINGS_FILE, body);
   } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing was written */ }
     console.error("[Settings] couldn't save the settings:", err instanceof Error ? err.message : String(err));
     return false;
   }
+  keepCopy(body);
+  return true;
+}
+
+function keepCopy(body: string): void {
+  try {
+    writeWhole(SETTINGS_COPY, body);
+  } catch (err) {
+    console.warn("[Settings] couldn't write the copy of the settings:", err instanceof Error ? err.message : String(err));
+  }
+}
+
+interface Saved { values: Record<string, unknown>; edited?: unknown; unconfirmed?: unknown }
+/** A settings file's text and what it holds; throws when it holds no settings. A Windows editor's mark at the start is no harm. */
+function readSaved(file: string): { text: string; saved: Saved } {
+  const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  const saved = JSON.parse(text) as Partial<Saved> | null;
+  if (!saved || typeof saved !== "object" || !saved.values || typeof saved.values !== "object" || Array.isArray(saved.values)) {
+    throw new Error("there are no settings in it");
+  }
+  return { text, saved: saved as Saved };
 }
 
 /**
@@ -84,18 +131,43 @@ function keepLinkKey(before: ReadonlyMap<string, string>): string | null {
 }
 
 function load(): void {
-  let saved: { values?: Record<string, unknown>; edited?: unknown } = {};
+  let saved: Partial<Saved> = {};
   let had = false;
+  /** Read from the copy: settings.json is to be written again. */
+  let restored = false;
   try {
-    saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")) as typeof saved;
+    const read = readSaved(SETTINGS_FILE);
+    saved = read.saved;
     had = true;
+    // The copy of one from before there were copies, or changed by hand since.
+    let copy: string | null = null;
+    try { copy = fs.readFileSync(SETTINGS_COPY, "utf8"); } catch { /* none yet */ }
+    if (copy !== read.text) keepCopy(read.text);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      // Kept to be looked at, not written over.
+      // Kept to be looked at. Left in its place as well until it is written
+      // over: gone, and not written, the next start would find none and take
+      // this for a new server.
       const aside = `${SETTINGS_FILE}.unreadable-${Date.now()}`;
-      try { fs.renameSync(SETTINGS_FILE, aside); } catch { /* left where it is */ }
-      notes.push({ warn: true, text: `settings.json couldn't be read and was set aside as ${path.basename(aside)}: ${err instanceof Error ? err.message : String(err)}` });
+      try {
+        fs.copyFileSync(SETTINGS_FILE, aside);
+        fs.chmodSync(aside, 0o600);
+      } catch { /* only where it is, then */ }
+      const why = `settings.json couldn't be read (${err instanceof Error ? err.message : String(err)}), and is kept as ${path.basename(aside)}`;
+      try {
+        saved = readSaved(SETTINGS_COPY).saved;
+        had = true;
+        restored = true;
+        notes.push({ warn: true, text: `${why}: the copy of it, ${path.basename(SETTINGS_COPY)}, is used` });
+      } catch {
+        lost = true;
+        notes.push({ warn: true, text: `${why}. There is no copy that can be: the activity waits until the settings have been checked and confirmed in the dashboard` });
+      }
     }
+  }
+  if (saved.unconfirmed === true) {
+    lost = true;
+    notes.push({ warn: true, text: "the settings were lost and haven't been confirmed in the dashboard since: the activity waits for that" });
   }
   for (const def of SETTINGS) {
     const v = saved.values?.[def.name];
@@ -119,8 +191,8 @@ function load(): void {
   for (const def of SETTINGS) put(def.name);
 
   const same = had && before.size === values.size && [...values].every(([k, v]) => before.get(k) === v);
-  if (!same && values.size) {
-    if (write()) {
+  if (restored || lost || (!same && values.size)) {
+    if (write() && !same && values.size) {
       const taken = [...values.keys()].filter((n) => before.get(n) !== values.get(n)).length;
       notes.push({ warn: false, text: `${taken} setting${taken === 1 ? "" : "s"} taken from the environment and saved; ${taken === 1 ? "it" : "they"} can be changed in the dashboard, and removed from the compose file` });
     }
@@ -151,6 +223,8 @@ export interface SettingView extends ShownDef {
 export interface SettingsPage {
   groups: Array<{ id: SettingGroup; title: string; about: string; settings: SettingView[] }>;
   missing: string[];
+  /** The saved ones couldn't be read: the activity waits for these to be confirmed (settingsLost). */
+  lost: boolean;
 }
 
 /** `shown` says what a setting left empty comes to where that isn't fixed (guild-access.ts). */
@@ -169,6 +243,7 @@ export function settingsPage(shown: Record<string, string> = {}): SettingsPage {
   return {
     groups: SETTING_GROUPS.map((g) => ({ ...g, settings: SETTINGS.filter((s) => s.group === g.id).map(view) })),
     missing: settingsMissing(),
+    lost,
   };
 }
 
@@ -193,8 +268,12 @@ export function readGiven(given: Record<string, unknown>): { ok: true; next: Map
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, next };
 }
 
-/** Save what the page sent: all of it, or nothing if any of it is wrong. In force once this returns. */
-export function saveSettings(given: Record<string, unknown>): SaveResult {
+/**
+ * Save what the page sent: all of it, or nothing if any of it is wrong. In
+ * force once this returns. `checked`: the owner has looked at them all since
+ * the saved ones were lost, and the activity may go by them.
+ */
+export function saveSettings(given: Record<string, unknown>, checked = false): SaveResult {
   const read = readGiven(given);
   if (!read.ok) return read;
   const { next } = read;
@@ -206,15 +285,20 @@ export function saveSettings(given: Record<string, unknown>): SaveResult {
   }
   keepLinkKey(before);
   const changed = SETTINGS.map((s) => s.name).filter((n) => (before.get(n) ?? "") !== inForce(n));
-  if (!changed.length) return { ok: true, changed };
+  const found = lost && checked;
+  if (!changed.length && !found) return { ok: true, changed };
+  if (found) lost = false;
   if (!write()) {
+    if (found) lost = true;
     // Not saved, so not in force either: a restart would quietly undo it.
     values.clear();
     for (const [k, v] of before) values.set(k, v);
     edited.clear();
     for (const n of wasEdited) edited.add(n);
-    return { ok: false, errors: { [changed[0]!]: "The settings could not be saved. Check that the data folder can be written to" } };
+    return { ok: false, errors: { [changed[0] ?? SETTINGS[0]!.name]: "The settings could not be saved. Check that the data folder can be written to" } };
   }
+  if (found) console.log("[Settings] confirmed in the dashboard after they were lost: the activity goes by them");
+  if (!changed.length) return { ok: true, changed };
   for (const n of changed) put(n);
   // The names, never the values.
   console.log("[Settings] changed in the dashboard:", changed.join(", "));

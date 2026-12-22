@@ -1,7 +1,7 @@
 import "dotenv/config";
 // The settings saved in the dashboard, into process.env before anything reads
 // one: every import below is evaluated after this one.
-import { reportSettings, settingsMissing } from "./services/settings-store.js";
+import { reportSettings, settingsLost, settingsMissing } from "./services/settings-store.js";
 // Installs the console tee as a side effect of being imported, so every later
 // line also lands in <data>/logs. Must stay above the imports below: ESM
 // evaluates modules in import order, and auth.ts / watch-history.ts both log
@@ -59,6 +59,8 @@ liveSettings(["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "PLEX_URL", "PLEX_TO
   if (missing.length) console.warn(`[Settings] the activity waits for these to be set in the dashboard: ${missing.join(", ")}`);
   else if (was) console.log("[Settings] everything the activity needs is set");
 });
+/** Nothing missing, and the settings are the owner's own (settings-store.ts settingsLost). */
+const ready = () => missing.length === 0 && !settingsLost();
 const NOT_SET_UP = {
   code: "not-set-up",
   error: "This activity has not been set up yet. Its owner can finish the setup in the dashboard.",
@@ -191,7 +193,7 @@ const logLimiter = rateLimit({
 // Nothing works until the required settings are in: said as that, and not as
 // whatever would fail first.
 app.use("/api", (req, res, next) => {
-  if (missing.length === 0 || req.path === "/health") next();
+  if (ready() || req.path === "/health") next();
   else res.status(503).json(NOT_SET_UP);
 });
 
@@ -239,7 +241,7 @@ const HEALTH_TTL_MS = 20_000;
 
 app.get("/api/health", async (_req, res) => {
   // Waiting to be set up isn't ill: there is no Plex to reach yet.
-  if (missing.length > 0) {
+  if (!ready()) {
     res.json({ status: "setup", plex: "not set", uptimeS: Math.round(process.uptime()) });
     return;
   }
@@ -325,7 +327,7 @@ app.get("*", (req, res) => {
     res.status(404).json({ error: "Not found" });
     return;
   }
-  if (missing.length > 0) {
+  if (!ready()) {
     res.setHeader("Cache-Control", "no-store");
     res.type("html").send(SETUP_PAGE);
     return;

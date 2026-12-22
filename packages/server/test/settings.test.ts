@@ -72,6 +72,20 @@ check("  a required one can't be emptied", start(dir, {}, "return s.saveSettings
 check("a key is shown as it is, for the admin to check which one is used",
   start(dir, { PLEX_TOKEN: "the-token" }, "return [view('PLEX_TOKEN').value, view('PLEX_TOKEN').set]"), ["the-token", true]);
 
+const quiet = folder();
+check("log files turned on with the server started without them: written from then on, and not after they are turned off",
+  start(quiet, { LOG_TO_FILE: "0", LOG_DIR: path.join(quiet, "logs") }, `
+    const { closeLogger } = await import(${JSON.stringify(new URL("../src/services/logger.ts", import.meta.url).href)});
+    const fs = await import("node:fs");
+    console.log("before");
+    s.saveSettings({ LOG_TO_FILE: "on" });
+    console.log("while on");
+    s.saveSettings({ LOG_TO_FILE: "off" });
+    console.log("after");
+    closeLogger();
+    const text = fs.readdirSync(process.env.LOG_DIR).map((f) => fs.readFileSync(process.env.LOG_DIR + "/" + f, "utf8")).join("");
+    return ["before", "while on", "after"].map((w) => text.includes(w));`), [false, true, false]);
+
 console.log("\n— what must outlast a change —");
 const linked = folder();
 start(linked, { DISCORD_CLIENT_SECRET: "the old secret" }, "");
@@ -81,11 +95,39 @@ check("a new Discord secret keeps the old one as the key of the linked Plex acco
 const elsewhere = folder();
 start(elsewhere, { DISCORD_CLIENT_SECRET: "the old secret" }, "");
 check("  and so does one changed in compose", start(elsewhere, { DISCORD_CLIENT_SECRET: "another" }, "return process.env.PLEX_LINK_SECRET"), "the old secret");
+
+console.log("\n— a file that can't be read —");
 const broken = folder();
-fs.writeFileSync(path.join(broken, "settings.json"), "{ not json");
-check("a file that can't be read is set aside, not written over",
-  [start(broken, { PLEX_URL: "http://plex:32400" }, "return process.env.PLEX_URL"), fs.readdirSync(broken).some((f) => f.startsWith("settings.json.unreadable-"))],
-  ["http://plex:32400", true]);
+const LISTED = "100000000000000001";
+const settings = path.join(broken, "settings.json");
+start(broken, { PLEX_URL: "http://plex:32400" }, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LISTED}" })`);
+const whole = fs.readFileSync(settings, "utf8");
+check("a copy is kept beside it, as it was last saved", fs.readFileSync(path.join(broken, "settings.copy.json"), "utf8") === whole, true);
+const tell = "return [process.env.ALLOWED_GUILD_IDS ?? null, process.env.PLEX_URL ?? null, s.settingsLost()]";
+for (const [what, text] of [["cut short", whole.slice(0, 40)], ["empty", ""], ["zeros after a power cut", "\0".repeat(200)], ["null", "null"], ["a list", "[]"], ["its values gone", '{"version":1}']] as const) {
+  fs.writeFileSync(settings, text);
+  check(`${what}: the copy is used, who is allowed with it, and written back`,
+    [start(broken, {}, tell), fs.readFileSync(settings, "utf8") === whole], [[LISTED, "http://plex:32400", false], true]);
+}
+check("  what was in it is kept to be looked at",
+  fs.readdirSync(broken).filter((f) => f.startsWith("settings.json.unreadable-")).some((f) => fs.readFileSync(path.join(broken, f), "utf8") === whole.slice(0, 40)), true);
+fs.writeFileSync(settings, `\uFEFF${whole.replace("http://plex:32400", "http://other:32400")}`);
+check("changed by hand, in an editor that puts a mark at the start: read as it is",
+  start(broken, {}, tell), [LISTED, "http://other:32400", false]);
+const both = () => { for (const f of [settings, path.join(broken, "settings.copy.json")]) fs.writeFileSync(f, "{ not json"); };
+both();
+check("neither can be read: what compose gives, and the activity waits for the owner",
+  start(broken, { PLEX_URL: "http://plex:32400" }, "return [process.env.PLEX_URL, process.env.ALLOWED_GUILD_IDS ?? null, s.settingsLost(), s.settingsPage().lost]"),
+  ["http://plex:32400", null, true, true]);
+check("  through another restart, and a change to one of them",
+  [start(broken, {}, "return s.settingsLost()"), start(broken, {}, `return [s.saveSettings({ ALLOWED_GUILD_IDS: "${LISTED}" }), s.settingsLost()]`), start(broken, {}, "return s.settingsLost()")],
+  [true, [{ ok: true, changed: ["ALLOWED_GUILD_IDS"] }, true], true]);
+check("  until they are confirmed, once and for all",
+  [start(broken, {}, "return [s.saveSettings({}, true), s.settingsLost()]"), start(broken, {}, tell)],
+  [[{ ok: true, changed: [] }, false], [LISTED, "http://plex:32400", false]]);
+check("  confirming what was never lost changes nothing", start(broken, {}, "return s.saveSettings({}, true)"), { ok: true, changed: [] });
+fs.rmSync(settings);
+check("taken away on purpose, to start over: a new server, whatever the copy says", start(broken, {}, tell), [null, null, false]);
 
 console.log("\n— each setting —");
 const { SETTINGS, SETTING_GROUPS, readSetting, settingDef, shownSetting } = await import("../src/services/settings-schema.js");
@@ -100,6 +142,11 @@ check("in the units a person would use, and back",
 check("a switch as the code reads it: off by a word, and by its own word when saved",
   [round("HOST_REQUESTS", "false"), round("DISCORD_PROXY_AUTH", "require"), round("DISCORD_PROXY_AUTH", ""), round("DEBUG", "0")],
   [["off", { value: "off" }], ["on", { value: "require" }], ["off", { value: "" }], ["off", { value: "0" }]]);
+const words = folder();
+check("a word from compose that its reader wouldn't know is put in force as its reader's own",
+  start(words, { DIRECT_STREAM: "off", DEBUG: "true", HOST_REQUESTS: "false", LOG_TO_FILE: "no" },
+    "return ['DIRECT_STREAM', 'DEBUG', 'HOST_REQUESTS', 'LOG_TO_FILE'].map((n) => [process.env[n], view(n).value])"),
+  [["0", "off"], ["1", "on"], ["off", "off"], ["0", "off"]]);
 check("every one is in a group, once, with something to say for itself in a few sentences",
   [SETTINGS.filter((s) => !SETTING_GROUPS.some((g) => g.id === s.group)).map((s) => s.name), SETTINGS.length - new Set(SETTINGS.map((s) => s.name)).size,
     SETTINGS.filter((s) => s.help.length < 20 || s.help.length > 420 || !s.help.endsWith(".")).map((s) => s.name)], [[], 0, []]);
@@ -124,6 +171,6 @@ const walk = (d: string) => {
 walk(path.join(root, "packages/server/src"));
 check("  and every one the code reads is on the list", [...read].filter((n) => !known.has(n) && !NOT_SETTINGS.has(n) && !n.startsWith("PDT_")).sort(), []);
 
-for (const d of [dir, linked, elsewhere, broken]) fs.rmSync(d, { recursive: true, force: true });
+for (const d of [dir, linked, elsewhere, broken, words, quiet]) fs.rmSync(d, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { format } from "node:util";
-import { liveSettings } from "./live-settings.js";
+import { liveSettings, onSettings } from "./live-settings.js";
 
 /**
  * File-backed logging.
@@ -34,6 +34,8 @@ let ENABLED!: boolean;
 let MAX_FILE_BYTES!: number;
 let RETENTION_DAYS!: number;
 liveSettings(["LOG_TO_FILE", "LOG_MAX_FILE_MB", "LOG_RETENTION_DAYS"], () => {
+  // Being turned off: what was said up to now is still written.
+  if (ENABLED && process.env.LOG_TO_FILE === "0") flush();
   ENABLED = process.env.LOG_TO_FILE !== "0";
   MAX_FILE_BYTES = Math.max(1, Number(process.env.LOG_MAX_FILE_MB) || 64) * 1024 * 1024;
   RETENTION_DAYS = Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 7);
@@ -293,3 +295,6 @@ export function closeLogger(): void {
 }
 
 initLogger();
+// Turned on while the server runs, having started without: the console is teed
+// from then on. Once is enough, whatever it is turned to after (`installed`).
+onSettings(["LOG_TO_FILE"], () => initLogger());

@@ -390,6 +390,25 @@ check("a play a crashed server never ended ends where it was last seen",
   [after.title, after.endReason, after.endedAt === lastSeen], ["Millennium Actress", "server restarted", true]);
 next.close();
 
+console.log("\n— who was turned away —");
+{
+  const door = new Recorder({ dbPath: path.join(process.env.THUMB_CACHE_DIR, "door.sqlite"), now: () => t, source, instances: () => new Map() });
+  const tried = (o: Any = {}) => door.refused({ at: t, userId: "402115789012345690", username: null, guildId: "333000444000000001", ...o });
+  const day = 86_400_000;
+  tried();
+  tried({ at: t + 400, username: "sam", guildName: "Weekend Watchers" });
+  tried({ at: t + 5 * 60_000 });
+  tried({ at: t + 1_000, userId: "402115789012345691", username: "noor", guildId: null });
+  tried({ userId: "not an id" });
+  check("a page asking several times over is one try; a name heard later is added", door.turnedAway(0).map((r) => [r.username, r.guildName, r.times]),
+    [["sam", "Weekend Watchers", 2], ["noor", null, 1]]);
+  check("  those from long ago aren't shown", door.turnedAway(t + 60_000).map((r) => r.username), ["sam"]);
+  check("  none of it counts as use of the Activity", [door.places().length, door.people().length], [0, 0]);
+  door.trim(t + day);
+  check("  and it goes with the history from then", door.turnedAway(0).length, 0);
+  door.close();
+}
+
 console.log("\n— a new stream's counters, Discord's cache's too —");
 {
   // A player's Discord cache figures start again with each stream. Its next

@@ -122,7 +122,7 @@ export function App() {
         <a className="brand" href="#activity" aria-label="Theater Dashboard"><Logo /><span>Theater<br /><small>Dashboard</small></span></a>
         <button type="button" className="nav-toggle" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>
           <Icon name={here.id} /><span>{here.label}</span>
-          {here.id !== "activity" && sessions > 0 && <span className="nav-count" title="Sessions now">{sessions}</span>}
+          {here.id === "activity" && sessions > 0 && <span className="nav-count">{sessions}</span>}
           <Icon name="chevron" size={15} />
         </button>
         <nav id="pages" aria-label="Pages">

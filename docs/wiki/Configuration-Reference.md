@@ -77,15 +77,21 @@ that it has not been set up yet.
 
 ## Access
 
-Who can start the Activity, and where. With both lists empty, anyone who can
-launch your application can use it anywhere.
+Who can start the Activity, and where. Anyone who can launch your application
+can use it anywhere, until you turn on **Limit who can use the activity**. From
+then on only the servers and people on your lists can start it.
+
+Add them here by ID, or select **Allow** beside them on the dashboard's
+**Users** and **Discord Servers** pages. Those pages also show who tried to
+open the Activity in the last 30 days and was turned away.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| **Allowed servers** | `ALLOWED_GUILD_IDS` | Any server | Every member of these Discord servers can start and join the Activity there. |
-| **Allowed users** | `ALLOWED_USER_IDS` | Nobody | These people can start the Activity in any server and in any personal chat. Everyone there can then join. |
+| **Limit who can use the activity** | `ACCESS_LISTS` | Off, or on when one of the lists below comes from your compose file or an earlier version | Off: everyone, in any server. On: only the servers and people on the two lists can start it. |
+| **Allowed servers** | `ALLOWED_GUILD_IDS` | None | Every member of these Discord servers can start and join the Activity there. |
+| **Allowed users** | `ALLOWED_USER_IDS` | None | These people can start the Activity in any server and in any personal chat. Everyone there can then join. |
 | **Time limit in other servers** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long an Activity started by an allowed user can run in a server that isn't on the list |
-| **Personal chats** | `ALLOW_PERSONAL_CHATS` | On with both lists empty, otherwise off | Allows the Activity in direct messages and group calls |
+| **Personal chats** | `ALLOW_PERSONAL_CHATS` | On while access isn't limited, otherwise off | Allows the Activity in direct messages and group calls |
 | **Host requests** | `HOST_REQUESTS` | On | Lets anyone ask an away host for the host role. See [Roles and Permissions](Roles-and-Permissions). |
 | **Require requests through Discord** | `DISCORD_PROXY_AUTH` | Off | Accepts only requests signed by Discord, so the server can't be used from a browser outside Discord. Turn on **Proxy Authentication** under **Activities → Settings** in the Developer Portal first. |
 | **Discord public key** | `DISCORD_PUBLIC_KEY` | Read from Discord | Checks those signatures. Enter it only if the server can't reach Discord. |

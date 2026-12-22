@@ -1157,6 +1157,8 @@ a.fact, .fact a { color: var(--accent); }
 /* ── Who may use the activity, beside a user or a server ── */
 .access-control { display: inline-flex; align-items: center; gap: 8px; }
 .room-meta + .access-control { margin-top: 10px; }
+.table .access-control { margin-top: 5px; }
+.table .access-control .small-button { padding: 2px 9px; }
 .access-control .badge { gap: 4px; }
 button.access-remove { color: var(--muted); font-size: 12.5px; }
 button.access-remove:hover { color: var(--bad); }
@@ -1176,7 +1178,7 @@ dialog.ask .set-asks-buttons { margin-top: 16px; }
 .setup-card > p { margin: 0; }
 .setup-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; }
 .setup-list li { display: flex; gap: 10px; }
-.setup-list .icon { color: var(--accent); margin-top: 2px; }
+.setup-list .setup-dot { flex: none; color: var(--accent); font-weight: 600; }
 .setup-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
 .setup-steps li { display: inline-flex; align-items: center; gap: 8px; }
 .setup-steps .on { color: var(--text); }

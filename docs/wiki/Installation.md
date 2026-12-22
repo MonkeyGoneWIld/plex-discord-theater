@@ -67,9 +67,10 @@ docker compose logs plex-discord-theater | grep Admin
 Open `http://<your server>:3730`, enter the code, and choose a password of 12
 characters or more. See [Dashboard](Dashboard#open-it-the-first-time).
 
-### 4. Fill in the connection
+### 4. Follow the introduction
 
-Under **Settings → Connection**:
+The dashboard then asks for what the Activity needs, and for a few recommended
+settings. Each step is saved and tested as you continue:
 
 | Setting | Value |
 |---|---|
@@ -80,11 +81,13 @@ Under **Settings → Connection**:
 | **Plex server token** | The server owner's Plex token |
 | **Plex account token** | Recommended: pages for titles you don't own, and Seerr sign-in |
 
-Save, then select **Test** beside the Discord secret and the Plex token. The
-changes are in effect at once; nothing needs restarting.
+The changes are in effect at once; nothing needs restarting. All of it can be
+changed later under **Settings**, where **Test** checks a connection again. To
+leave the introduction and return to it, select **Set up later**, then
+**Continue setup** under **Settings**.
 
-Under **Access**, list the Discord servers or people that may use the
-Activity. With both lists empty, anyone who can launch your application can.
+Anyone who can launch your application can use the Activity, unless you turn on
+**Limit who can use the activity** and choose the servers and people yourself.
 See [Access](Configuration-Reference#access).
 
 ### Image tags

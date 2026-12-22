@@ -65,7 +65,7 @@ function PeopleList({ onError }: { onError: (e: unknown) => void }) {
           <table className="table rows wrap-heads">
             <thead>
               <tr>
-                <th>User</th>{access.lists?.on && <th>Access</th>}<th>Last seen</th><th>Sessions</th><th>Hosted</th><th>Launches</th>
+                <th>User</th><th>Last seen</th><th>Sessions</th><th>Hosted</th><th>Launches</th>
                 <th>Watch time</th><th>Data received</th><th>Buffering</th><th>Requests</th><th>Last watched</th>
               </tr>
             </thead>
@@ -89,8 +89,8 @@ function PersonRow({ p, access }: { p: PersonSummary; access: AccessState }) {
       <td>
         <a href={`#people/${p.userId}`} onClick={(e) => e.stopPropagation()}><strong>{p.username ?? p.userId}</strong></a>
         {p.username && <div className="mono muted small nowrap" title="Discord user ID">{p.userId}</div>}
+        <AccessControl access={access} kind="user" id={p.userId} name={p.username ?? p.userId} />
       </td>
-      {access.lists?.on && <td className="nowrap"><AccessControl access={access} kind="user" id={p.userId} name={p.username ?? p.userId} /></td>}
       <td className="nowrap">{dayTime(p.lastSeen)}</td>
       <td>{p.plays}</td>
       <td>{p.hosted || "—"}</td>

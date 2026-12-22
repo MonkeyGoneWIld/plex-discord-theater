@@ -178,7 +178,9 @@ so the same image works for everyone. See
 
 ### Can I limit which Discord servers can use it?
 
-Yes. List them under **Settings → Access → Allowed servers** in the dashboard.
+Yes. Turn on **Limit who can use the activity** under **Settings → Access** in
+the dashboard, then list your servers there or select **Allow** beside them on
+the **Discord Servers** page.
 The server checks each person's membership with Discord. Personal chats have a
 switch of their own. See [Access](Configuration-Reference#access).
 

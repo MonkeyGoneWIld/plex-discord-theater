@@ -104,7 +104,7 @@ export const SETTINGS: readonly SettingDef[] = [
 
   // ── Access ────────────────────────────────────────────────────
   {
-    name: "ACCESS_LISTS", group: "access", label: "Limit access to allowed servers and users", type: "switch", on: "1", off: "0", standard: false,
+    name: "ACCESS_LISTS", group: "access", label: "Limit who can use the activity", type: "switch", on: "1", off: "0", standard: false,
     help: "When off, anyone can use the activity in any Discord server. When on, only the servers and users you allow can start it, and anyone there can then join. You can add them here, or from the Users and Discord Servers pages.",
   },
   {

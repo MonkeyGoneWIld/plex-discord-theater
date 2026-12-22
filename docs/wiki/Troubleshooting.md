@@ -75,7 +75,7 @@ Check these in order, in the
 | Message | Cause |
 |---|---|
 | **Setup required** | The required settings haven't been entered yet. Open the [dashboard](Dashboard#open-it-the-first-time) and fill in **Settings → Connection**. |
-| **Server not authorized** | This Discord server isn't under **Allowed servers**, and nobody under **Allowed users** has started the Activity in this channel. |
+| **Server not authorized** | Access is limited, and this Discord server isn't under **Allowed servers**, and nobody under **Allowed users** has started the Activity in this channel. |
 | **Not available in this chat** | The Activity was opened in a personal chat by someone who can't start it there. Turn on **Personal chats**, or add the person under **Allowed users**. |
 | **Session timed out** | An allowed user started it in a server that isn't on the list, and the time limit has passed. An allowed user can start it again at once. |
 | **Membership not confirmed** | Discord didn't answer when the server asked which servers this person is in. Close the Activity and open it again. |

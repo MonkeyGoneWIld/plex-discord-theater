@@ -41,8 +41,12 @@ It runs on a port of its own, apart from the Activity. Times are shown in your b
    password of 12 characters or more.
 
 The code proves that you run the server: whoever finds the page first can't
-claim it without reading the log. A new server then opens on Settings, where
-the values Discord and Plex need are filled in.
+claim it without reading the log.
+
+An introduction follows on a new server. It asks for what the Activity needs,
+your Discord application and your Plex server, then for a few recommended
+settings, and tests each one as you continue. **Set up later** leaves it, and
+**Continue setup** under Settings returns to it.
 
 > [!NOTE]
 > With an earlier version, the password was `ADMIN_PASSWORD` in the compose
@@ -341,6 +345,11 @@ says since when.
 
 ## Users
 
+While [access is limited](Configuration-Reference#access), **Allow** beside a
+person lets them start the Activity anywhere, and **Remove** takes that back.
+**Waiting for access** lists whoever tried to open it in the last 30 days
+without having access.
+
 At the top, the most active users of the last 30 days by watch time. Below,
 everyone who has used the Activity, most recently active first, with their
 Discord user ID under the name: when they were last seen, sessions, sessions
@@ -363,6 +372,10 @@ co-host and viewer. The sections follow in this order:
 - **Requests.** Every title they requested.
 
 ## Discord Servers
+
+While [access is limited](Configuration-Reference#access), **Allow** and
+**Remove** beside a server do the same for everyone in it, and **Waiting for
+access** lists the servers it was opened in without having access.
 
 Watch time per day by server. Then each Discord server the Activity was used
 in, and each of its channels: launches, joins, users, sessions and time

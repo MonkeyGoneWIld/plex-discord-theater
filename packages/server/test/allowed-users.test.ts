@@ -33,6 +33,7 @@ const { default: discordRoutes, closeInstanceDb, instanceHosts } = await import(
 const { createSession, requireAuth } = await import("../src/middleware/auth.js");
 const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances } = await import("../src/services/open-instances.js");
 const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer } = await import("../src/services/sync.js");
+const { setAdminHooks } = await import("../src/services/admin-hooks.js");
 const { WebSocket } = await import("ws");
 
 let pass = 0;
@@ -88,6 +89,10 @@ function backdate(instanceId: string, column: "opened_at" | "seen_at", byMs: num
 }
 const HOUR = 3_600_000;
 
+/** What the dashboard is told of who was turned away. */
+const away: Array<[string, string | null]> = [];
+setAdminHooks({ refused: (e) => { away.push([e.userId, e.guildId]); } });
+
 console.log("— a server that isn't on the list —");
 const a = inServer(1, OTHER);
 let t0 = Date.now();
@@ -99,6 +104,7 @@ check("an allowed user can", [vip.status, vip.library], [200, 200]);
 const guest = await arrive(GUEST, [OTHER], a);
 check("  and anyone there can then join", [guest.status, guest.library], [200, 200]);
 check("  not from outside that server", (await arrive(FRIEND, [LISTED], a)).status, 403);
+check("  the dashboard hears of the one turned away, and nothing of a server somebody isn't in", away, [[GUEST, OTHER]]);
 check("  nor another activity in it", (await ask(guest.token, "/api/register", { ...inServer(2, OTHER), userId: GUEST })).status, 403);
 // Opened together, the guest's page can be first.
 const b = inServer(3, OTHER);

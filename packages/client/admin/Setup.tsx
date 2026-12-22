@@ -56,6 +56,9 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
   const fields = step ? step.fields.map((n) => all.get(n)).filter((s): s is SettingField => !!s && applies(s)) : [];
   const empty = fields.filter((s) => s.required && !valueOf(s.name).trim());
   const last = at > STEPS.length;
+  /** What was saved and then didn't work, in its own words: nobody can watch until the required ones do. */
+  const wrong = Object.entries(tried).flatMap(([check, t]) => (!t.busy && !t.ok ? [{ check, text: t.text }] : []));
+  const notReady = config.missing.length > 0 || wrong.some((w) => w.check === "discord" || w.check === "plex");
 
   const change = (s: SettingField, value: string) => {
     setDraft((d) => {
@@ -76,7 +79,10 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
       const given = Object.fromEntries(Object.entries(draft).filter(([n]) => fields.some((s) => s.name === n)));
       let now = config;
       if (Object.keys(given).length) {
-        now = (await api.saveConfig(given, confirmed)).config;
+        // While something required is still empty nobody can be using it: what
+        // is wrong is shown by the test below, beside the field, and not asked
+        // about first as well.
+        now = (await api.saveConfig(given, confirmed || config.missing.length > 0)).config;
         setConfig(now);
         setDraft((d) => Object.fromEntries(Object.entries(d).filter(([n]) => !(n in given))));
       }
@@ -93,7 +99,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
         setTried((t) => ({ ...t, [c]: { busy: false, ...r } }));
         return r.ok;
       }));
-      if (results.every(Boolean)) setAt(at + 1);
+      if (confirmed || results.every(Boolean)) setAt(at + 1);
       else setAnyway(true);
     } catch (e) {
       if (e instanceof NeedsConfirming) setEffects(e.effects);
@@ -111,7 +117,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
   return (
     <main className="setup">
       <div className="card setup-card">
-        <div className="signin-brand"><Logo size={36} /><h1>{at === 0 ? "Welcome" : last ? (config.missing.length ? "Almost done" : "Setup is complete") : step!.title}</h1></div>
+        <div className="signin-brand"><Logo size={36} /><h1>{at === 0 ? "Welcome" : last ? (notReady ? "Almost done" : "Setup is complete") : step!.title}</h1></div>
         {at > 0 && !last && (
           <ol className="setup-steps" aria-label="Steps">
             {STEPS.map((s, i) => (
@@ -126,8 +132,8 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
           <>
             <p>This bot plays your Plex library as a Discord activity, in sync for everyone in the room. Two connections are needed before the activity can open:</p>
             <ul className="setup-list">
-              <li><Icon name="check" size={16} /><span><strong>Discord.</strong> The ID and client secret of your Discord application, and the public HTTPS address of this server.</span></li>
-              <li><Icon name="check" size={16} /><span><strong>Plex.</strong> The address of your Plex server and its token.</span></li>
+              <li><span className="setup-dot">1</span><span><strong>Discord.</strong> The ID and client secret of your Discord application, and the public HTTPS address of this server.</span></li>
+              <li><span className="setup-dot">2</span><span><strong>Plex.</strong> The address of your Plex server and its token.</span></li>
             </ul>
             <p className="muted">After that, you can add a few recommended settings. Each field has a More info button that explains where to find the value, and everything can be changed later under Settings.</p>
           </>
@@ -149,6 +155,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
                 <ul>
                   <li>Under Activities, Settings, turn on Enable Activities.</li>
                   <li>Under Activities, URL Mappings, set the root mapping to {host ? <span className="mono">{host}</span> : "your public address, without https://"}.</li>
+                  <li>Under OAuth2, add {host ? <span className="mono">https://{host}</span> : "your public address"} as a redirect.</li>
                   <li>Under App Testers, add the people who will watch. This is needed until Discord has verified the application.</li>
                 </ul>
               </div>
@@ -156,8 +163,16 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
           </>
         )}
 
+        {last && wrong.length > 0 && (
+          <div className="note setup-portal">
+            <strong>To be corrected under Settings</strong>
+            <ul>{wrong.map((w) => <li key={w.check}>{w.text}.</li>)}</ul>
+          </div>
+        )}
         {last && (config.missing.length ? (
           <p>The activity opens once these settings are filled in: {config.missing.map((n) => all.get(n)?.label ?? n).join(", ")}.</p>
+        ) : notReady ? (
+          <p>Nobody can watch until this is corrected. The settings under Connection can be tested there at any time.</p>
         ) : (
           <>
             <p>The activity is open. To start it, open a channel in your Discord server, select the rocket icon and choose your application.</p>
@@ -175,8 +190,8 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
           {!last && <button type="button" className="link" disabled={busy} onClick={step?.optional ? () => setAt(at + 1) : later}>{step?.optional ? "Skip" : "Set up later"}</button>}
           {last ? (
             <>
-              <a className="button ghost" href="#settings">All settings</a>
-              <a className="button" href="#activity">Open the dashboard</a>
+              <a className={notReady ? "button" : "button ghost"} href="#settings/connection">Settings</a>
+              <a className={notReady ? "button ghost" : "button"} href="#activity">Dashboard</a>
             </>
           ) : at === 0 ? <button type="button" onClick={() => setAt(1)}>Start</button> : (
             <button type="button" disabled={busy || empty.length > 0} title={empty.length ? `Fill in ${empty.map((s) => s.label).join(", ")}` : undefined} onClick={() => void next(effects !== null)}>

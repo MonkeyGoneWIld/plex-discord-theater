@@ -205,10 +205,10 @@ The log shows a setup code for the dashboard.
 ### 4. Set it up in the dashboard
 
 Open `http://<your server>:3730`, enter the setup code, and choose a password.
-Then fill in **Settings → Connection**: the Application ID and Client Secret,
-your public HTTPS address, and your Plex address and token. For Plex on the
-same machine, the address is `http://host.docker.internal:32400`. Each one has
-**More info** on where to find it, and a **Test** button.
+A short introduction then asks for what is needed: the Application ID and
+Client Secret, your public HTTPS address, and your Plex address and token. For
+Plex on the same machine, the address is `http://host.docker.internal:32400`.
+Each one has **More info** on where to find it, and is tested as you continue.
 
 Changes take effect as soon as they are saved. Every setting is explained in the
 [Configuration Reference](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Configuration-Reference).

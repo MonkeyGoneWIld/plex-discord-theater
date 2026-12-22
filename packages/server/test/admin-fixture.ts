@@ -98,6 +98,9 @@ for (const [id, name, guildId] of [["999000111000000001", "Film Club", null], ["
   recorder.place({ at: Date.now(), kind: guildId ? "channel" : "guild", id, name, guildId,
     channelType: guildId ? (id === "444000333000000001" ? 0 : 2) : null });
 }
+// Two who aren't on the lists of who may use it, and tried: one in a server of their own, one in a personal chat.
+for (const e of [{ userId: "402115789012345690", username: "sam", guildId: "333000444000000001", guildName: "Weekend Watchers" },
+  { userId: "402115789012345691", username: "noor", guildId: null }]) recorder.refused({ at: Date.now() - 25 * 60_000, ...e });
 const access = new AdminPassword(process.env.THUMB_CACHE_DIR, (text) => console.log(`[Admin] ${text}`), password);
 access.offerSetup(`http://localhost:${port}`);
 const server = http.createServer(createAdminApp({ password: access, recorder, titles: fixtureTitles,

@@ -6,7 +6,8 @@
  * Every tick of a run has to drop frames, not the run on average: a decoder
  * that can't keep up drops in every stretch from the first, while a spike —
  * a tab-out, a resize, another program busy for a moment — drops in one and
- * not the next. Four ticks, eight seconds of play, are enough to tell.
+ * not the next. Four ticks, eight seconds of play, are enough to tell; the
+ * question about 10 bits waits for more (tenBit.ts).
  *
  * A tick only says something about the decoder when the page itself painted
  * as often as the film had frames. On 29 October a laptop dropped 37.5% —
@@ -27,8 +28,8 @@ export const DROP_TICK_S = 2;
 export const DROPPED_SHARE = 0.05;
 /** Ticks in a row: eight seconds of play. */
 export const DROPPED_TICKS = 4;
-/** A run's ticks fall within this many seconds; older ones are let go. */
-const RUN_SPAN_S = 20;
+/** A run's ticks fall within this many times its own length; older ones are let go. */
+const RUN_SPAN = 2.5;
 /** Fewer frames due than this a second is a picture that isn't moving. */
 const MOVING_FPS = 6;
 /** Paints, of the frames due, below which the page held the picture back. */
@@ -57,15 +58,15 @@ export function tickVerdict(tick: DropTick): TickVerdict {
 }
 
 /** The run of dropping ticks, ending with this one; empty when a smooth one breaks it. */
-export function nextDropRun(run: readonly DropTick[], tick: DropTick): DropTick[] {
+export function nextDropRun(run: readonly DropTick[], tick: DropTick, ticks = DROPPED_TICKS): DropTick[] {
   const verdict = tickVerdict(tick);
   if (verdict === "smooth") return [];
-  const recent = run.filter((t) => tick.at - t.at <= RUN_SPAN_S);
-  return verdict === "skipped" ? recent : [...recent, tick].slice(-DROPPED_TICKS);
+  const recent = run.filter((t) => tick.at - t.at <= RUN_SPAN * ticks * DROP_TICK_S);
+  return verdict === "skipped" ? recent : [...recent, tick].slice(-ticks);
 }
 
 /** Whether a run says this device's decoder can't keep up. */
-export const cantKeepUp = (run: readonly DropTick[]) => run.length >= DROPPED_TICKS;
+export const cantKeepUp = (run: readonly DropTick[], ticks = DROPPED_TICKS) => run.length >= ticks;
 
 /** Paints a second over a stretch, for the log; null with nothing to go by. */
 export function paintRate(painted: number, seconds: number): number | null {

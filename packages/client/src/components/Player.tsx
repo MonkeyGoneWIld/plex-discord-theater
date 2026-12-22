@@ -20,6 +20,9 @@ import { formatMediaTitle } from "../lib/format";
 import { logEvent, logWarn, logError } from "../lib/log";
 import { takePageStalls, watchPageStalls } from "../lib/pageStalls";
 import { memoryShortAtBytes } from "../lib/memoryCeiling";
+import {
+  DepthWatch, TEN_BIT_TICKS, declineTenBit, decodingOf, depthRecord, eightBitOf, mayAskTenBit, setTenBitTranscoded, tenBitCause,
+} from "../lib/tenBit";
 import { capsUsed, frameTransfer, hdrScreen, hdrScreenQuery, markUnplayable, type Cap } from "../lib/codecs";
 import { cantKeepUp, DROP_TICK_S, nextDropRun, paintRate, type DropTick } from "../lib/frameDrops";
 import { lookVerdict, STUCK_TICK_S, stuckLongEnough, stuckSince, type PictureLook } from "../lib/stuckPicture";
@@ -517,6 +520,8 @@ const HOLE_JUMP_AFTER_MS = 3_000;
 const REBUFFER_STARTUP_MS = 10_000;
 /** How long "not now" holds. */
 const REBUFFER_SNOOZE_MS = 10 * 60_000;
+/** How long the word on where to undo a transcode of 10-bit video stays up. */
+const TEN_BIT_NOTICE_MS = 12_000;
 
 /**
  * How far into an episode the next one's subtitles are read ahead, as a share
@@ -1402,9 +1407,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const [offerLowerQuality, setOfferLowerQuality] = useState<number | null>(null);
   const offerLowerQualityRef = useRef<number | null>(null);
   offerLowerQualityRef.current = offerLowerQuality;
+  /** 10-bit video dropping frames here, and certainly because it is 10-bit (lib/tenBit): the question, then
+   *  a word on where to undo a yes. */
+  const [tenBitAsk, setTenBitAsk] = useState<"ask" | "done" | null>(null);
   /** When this player last stalled for want of data, for taking the hint down
    *  once it has stopped — see lib/bufferingOffer, takeOfferDown. */
   const lastStarvedAtRef = useRef(0);
+  useEffect(() => {
+    if (tenBitAsk !== "done") return;
+    const t = setTimeout(() => setTenBitAsk(null), TEN_BIT_NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [tenBitAsk]);
   /** The seconds this player spent starved, recently — see lib/bufferingOffer. */
   const starvedSecondsRef = useRef<number[]>([]);
   /** Until when starving isn't counted: a stream starting, or "not now". */
@@ -2608,14 +2621,19 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const frameCountRef = useRef<{ shown: number; dropped: number; at: number } | null>(null);
   /**
    * What this player gives up of the picture on this stream should its
-   * decoder fall behind — AV1, 10 bits of HEVC, or HEVC: a device that
-   * decodes it, but too slowly, drops a steady share of its frames. When
-   * every tick of a run drops them, with nothing else to blame
-   * (frameDrops.ts), the room puts this player on a lighter stream of its
-   * own, and this device remembers it (markUnplayable): it is never offered
-   * that picture again.
+   * decoder fall behind — AV1, or HEVC: a device that decodes it, but too
+   * slowly, drops a steady share of its frames. When every tick of a run
+   * drops them, with nothing else to blame (frameDrops.ts), the room puts
+   * this player on a lighter stream of its own, and this device remembers it
+   * (markUnplayable): it is not offered that picture again until the mark
+   * lapses. 10 bits are given up only by the viewer, who is asked (tenBit.ts).
    */
   const pictureCapRef = useRef<Cap | null>(null);
+  /** The stream's video codec, as its segments say it. */
+  const pictureCodecRef = useRef<string | null>(null);
+  /** What this stream's bit depth has played like here (lib/tenBit), and whether 10 bits have been judged on it. */
+  const depthWatchRef = useRef<DepthWatch | null>(null);
+  const tenBitJudgedRef = useRef(false);
   /** The screen this player's init segment was last asked for (xhrSetup): HDR
    *  labelled for each screen is asked for again when the screen changes. */
   const initScreenRef = useRef<"sdr" | "hdr" | null>(null);
@@ -2680,12 +2698,40 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    * Every DROP_TICK_S of play: whether this device's decoder keeps up with
    * the picture (pictureCapRef, frameDrops.ts). Eight seconds of it falling
    * behind, with the page painting freely, moves this player onto a lighter
-   * stream and keeps it off that picture on this device from then on.
+   * stream and keeps it off that picture on this device from then on; of a
+   * 10-bit picture, thirty, and the viewer is asked (lib/tenBit).
    */
   const dropTickRef = useRef<{ shown: number; dropped: number; paints: number; at: number } | null>(null);
   /** 4K given up on this device for dropping frames: what drops next is the codec's. */
   const uhdDroppedRef = useRef(false);
   useEffect(() => {
+    /** Thirty seconds of a 10-bit picture dropping frames: asked about if 10 bits are certainly why. Once a stream. */
+    const judgeTenBit = (run: DropTick[], pixels: number) => {
+      const v = videoRef.current;
+      const codec = pictureCodecRef.current;
+      if (!v || !codec) return;
+      tenBitJudgedRef.current = true;
+      const seconds = run.reduce((n, t) => n + t.seconds, 0);
+      const shown = run.reduce((n, t) => n + t.shown, 0);
+      const dropped = run.reduce((n, t) => n + t.dropped, 0);
+      const fps = (shown + dropped) / seconds;
+      const [width, height] = [v.videoWidth, v.videoHeight];
+      void Promise.all([decodingOf(codec, width, height, fps), decodingOf(eightBitOf(codec), width, height, fps)]).then(([ten, eight]) => {
+        // Another stream since.
+        if (pictureCodecRef.current !== codec || !tenBitJudgedRef.current) return;
+        const cause = tenBitCause({ rate: pixels * fps, record: depthRecord(), ten, eight });
+        const ask = cause.sure && mayAskTenBit();
+        logWarn("Video", ask ? "10-bit video drops frames on this device, and 8-bit wouldn't: asking the viewer whether they want it transcoded"
+          : cause.sure ? "10-bit video drops frames on this device; the viewer said no to a transcode within the week"
+          : "10-bit video drops frames on this device, but it isn't certain that 10 bits are why: left as it is", {
+          why: cause.why, codec, size: `${width}x${height}`, framesShown: shown, framesDropped: dropped,
+          droppedPct: Math.round((100 * dropped) / (shown + dropped)), pageFps: run.map((t) => paintRate(t.painted, t.seconds)).join(","),
+          tenBit: ten ? `${ten.smooth ? "smooth" : "not smooth"}, ${ten.powerEfficient ? "GPU" : "CPU"}` : "unknown",
+          eightBit: eight ? `${eight.smooth ? "smooth" : "not smooth"}, ${eight.powerEfficient ? "GPU" : "CPU"}` : "unknown",
+        });
+        if (ask) setTenBitAsk("ask");
+      });
+    };
     const timer = setInterval(() => {
       const v = videoRef.current;
       const quality = v?.getVideoPlaybackQuality?.();
@@ -2700,20 +2746,26 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         ? "uhd" : pictureCapRef.current;
       // Not across a rebuilt stream, whose count starts again, nor a timer
       // that ran late (a hidden page), which isn't a tick of play.
-      if (!pictureCap || !last || now.shown < last.shown || now.dropped < last.dropped) return;
+      if (!last || now.shown < last.shown || now.dropped < last.dropped) return;
       const seconds = at - last.at;
       if (seconds < 0.75 * DROP_TICK_S || seconds > 1.5 * DROP_TICK_S) return;
       const clean = !v.paused && !v.seeking && !document.hidden && !unfocusedRef.current &&
         Math.abs(v.playbackRate - 1) <= 0.1 && performance.now() - dropDisturbedAtRef.current > (seconds + 1) * 1000;
-      const run = nextDropRun(droppedWindowsRef.current, {
-        shown: now.shown - last.shown, dropped: now.dropped - last.dropped, painted: now.paints - last.paints, seconds, at, clean,
-      });
+      const tick: DropTick = { shown: now.shown - last.shown, dropped: now.dropped - last.dropped, painted: now.paints - last.paints, seconds, at, clean };
+      const pixels = v.videoWidth * v.videoHeight;
+      depthWatchRef.current?.tick(tick, pixels);
+      if (!pictureCap) return;
+      const tenBit = pictureCap === "tenBit" || pictureCap === "hi10";
+      const run = nextDropRun(droppedWindowsRef.current, tick, tenBit ? TEN_BIT_TICKS : undefined);
       droppedWindowsRef.current = run;
-      if (!cantKeepUp(run)) return;
-      // Still dropping on the same stream after 10 bits are given up —
-      // Plex made it, and has no 8-bit one of its own — HEVC goes next.
+      if (!cantKeepUp(run, tenBit ? TEN_BIT_TICKS : undefined)) return;
+      if (tenBit) {
+        droppedWindowsRef.current = [];
+        if (!tenBitJudgedRef.current) judgeTenBit(run, pixels);
+        return;
+      }
       if (pictureCap === "uhd") uhdDroppedRef.current = true;
-      else pictureCapRef.current = pictureCap === "tenBit" ? "hevc" : null;
+      else pictureCapRef.current = null;
       droppedWindowsRef.current = [];
       const shown = run.reduce((n, t) => n + t.shown, 0);
       const dropped = run.reduce((n, t) => n + t.dropped, 0);
@@ -6596,20 +6648,29 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         silentRebuildsRef.current = 0;
         audioDecodedRef.current = null;
         pictureCapRef.current = null;
+        pictureCodecRef.current = null;
+        depthWatchRef.current = null;
+        tenBitJudgedRef.current = false;
         droppedWindowsRef.current = [];
+        // The question was about the stream before.
+        setTenBitAsk((was) => (was === "ask" ? null : was));
         hls.on(Hls.Events.BUFFER_CODECS, (_e, data) => {
           const { video, audio } = splitCodecs(data as Parameters<typeof splitCodecs>[0]);
           streamCaps = capsUsed(video, audio);
           streamHasAudioRef.current = !!audio;
           // What the room is told this player can't play smoothly, should it
-          // drop frames: AV1 or VP9, which go to HEVC; 10 bits of H.264 or
-          // HEVC, which go to 8; HEVC Main, which goes to H.264 (sync.ts
-          // ownStreamFor).
+          // drop frames: AV1 or VP9, which go to HEVC; HEVC Main, which goes
+          // to H.264 (sync.ts ownStreamFor). 10 bits of H.264 or HEVC, which
+          // go to 8, only if the viewer says so (lib/tenBit).
           pictureCapRef.current = streamCaps.includes("av1") ? "av1"
             : streamCaps.includes("vp9") ? "vp9"
             : streamCaps.includes("hi10") ? "hi10"
             : streamCaps.includes("hevc") ? /^(hvc1|hev1)\.[a-c]?2\./i.test(video ?? "") ? "tenBit" : "hevc"
             : null;
+          pictureCodecRef.current = video ?? null;
+          // AV1 and VP9 are told apart by codec, not by bits.
+          const cap = pictureCapRef.current;
+          depthWatchRef.current = cap === "av1" || cap === "vp9" ? null : new DepthWatch(cap === "tenBit" || cap === "hi10" ? 10 : 8);
         });
 
         // Copied or re-encoded, and how far a copied stream's playlist reaches.
@@ -12022,6 +12083,42 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         </div>
       )}
 
+      {/* 10-bit video this device can't keep up with: asked, never decided for them (lib/tenBit). */}
+      {!isPip && offerLowerQuality === null && tenBitAsk !== null && (
+        <div style={styles.qualityHint} role="status">
+          {tenBitAsk === "ask" ? (
+            <>
+              <span>This device is having difficulty with 10-bit video. Would you like to switch to a transcoded stream?</span>
+              <button className="btn" style={styles.qualityHintBtn}
+                onClick={() => {
+                  logEvent("Player", "took the transcode offered for 10-bit video");
+                  setTenBitTranscoded(true);
+                  setTenBitAsk("done");
+                }}
+              >
+                Switch
+              </button>
+              <button className="btn" style={styles.qualityHintQuiet}
+                onClick={() => {
+                  logEvent("Player", "declined the transcode offered for 10-bit video: not asked again for a week");
+                  declineTenBit();
+                  setTenBitAsk(null);
+                }}
+              >
+                Not now
+              </button>
+            </>
+          ) : (
+            <>
+              <span>10-bit video is now transcoded for you. You can turn this off at any time in Settings on the home page.</span>
+              <button className="btn" style={styles.qualityHintClose} aria-label="Close" title="Close" onClick={() => setTenBitAsk(null)}>
+                {"\u2715"}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {confirmingEnd && createPortal((() => {
         const otherCount = (syncState?.participants ?? []).filter(
           (p) => p.userId !== selfUserId,
@@ -12363,6 +12460,7 @@ const styles: Record<string, React.CSSProperties> = {
     left: "50%",
     bottom: "calc(110px + var(--saib, 0px))",
     transform: "translateX(-50%)",
+    width: "max-content",
     maxWidth: "calc(100% - 32px)",
     display: "flex",
     alignItems: "center",
@@ -12381,6 +12479,11 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "6px 12px", borderRadius: "999px", border: "none",
     background: "#e5a00d", color: "#000", fontSize: "12px", fontWeight: 700,
     cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+  },
+  qualityHintQuiet: {
+    padding: "6px 12px", borderRadius: "999px", border: "none",
+    background: "rgba(255,255,255,0.08)", color: "#ddd", fontSize: "12px", fontWeight: 600,
+    cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", flexShrink: 0,
   },
   qualityHintClose: {
     width: 26, height: 26, borderRadius: "50%", border: "none",

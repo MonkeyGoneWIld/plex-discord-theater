@@ -154,8 +154,8 @@ export interface PlayerCaps {
   /**
    * A 10-bit picture plays smoothly: an HDR film, a 10-bit SDR file, an HDR
    * film mapped to SDR in HEVC Main10. Said by every player that decodes HEVC
-   * or AV1, and taken back by one that keeps dropping frames on such a picture
-   * (the client's Player.tsx): casey's laptop dropped 10 to 39% of the
+   * or AV1, and taken back when its viewer has 10 bits made 8 for them (the
+   * client's lib/tenBit; until 21 December, by dropping frames on one): casey's laptop dropped 10 to 39% of the
    * frames of 10-bit HEVC in 5 of 14 streams from 22 to 29 October, and at
    * most 2.2% of 8-bit ones, Plex's 8-bit HEVC of Deadpool included. Without
    * it a player gets HEVC in 8 bits, a stream of its own (seatOf).
@@ -327,7 +327,7 @@ export function planCopy(
   if (codec === "vp9" && (video.bitDepth ?? 8) > 10) return no(`${video.bitDepth}-bit VP9`);
   if (codec === "vp9" && !req.vp9Ok) return no("VP9: not decoded by this player");
   const tenBit = pictureBits(video) > 8;
-  if (tenBit && req.tenBitOk === false) return no(`${pictureBits(video)}-bit picture: frames dropped on this player`);
+  if (tenBit && req.tenBitOk === false) return no(`${pictureBits(video)}-bit picture: transcoded at this viewer's request`);
   const hdr = hdrClass(video);
   // No HDR10 picture under the Dolby Vision: only a tone mapper that applies
   // it draws it right (Phase 2).

@@ -28,8 +28,12 @@ const episode: PlexItem = {
   ratingKey: "clean", title: "Episode One", type: "episode", thumb: null,
   showTitle: "Test Show", parentIndex: 1, index: 1, duration: 120_000,
 };
-window.fetch = async (input) => {
-  const url = String(input);
+const realFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  // Segments come by fetch (lib/segmentLoader).
+  const seg = url.match(/\/api\/plex\/hls\/([^/]+)\/[^/]+\/(seg.+)$/) ?? url.match(/:3999\/(\w+)\/(seg.+)$/);
+  if (seg) return realFetch(`${STREAMS}/${seg[1]}/${seg[2]}`, { signal: init?.signal });
   if (url.includes("/played-threshold")) return Response.json({ threshold: 0.9 });
   if (url.includes("/meta/")) return Response.json({ ...episode, partId: null, markers: [], genres: [], versions: [], audioTracks: [], subtitleTracks: [] });
   if (url.includes("/siblings/")) return Response.json({ episode: true, prev: null, next: null });

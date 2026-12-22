@@ -5,6 +5,7 @@ import { endedBy, type Refused } from "../lib/refusals";
 import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow, shortestRoundTripMs } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { MARKS_CLEARED_EVENT, forgetMarksBefore } from "../lib/codecMarks";
+import { TEN_BIT_EVENT } from "../lib/tenBit";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
 import { logEvent, logWarn } from "../lib/log";
 import { takePlayCause, takeSeekCause } from "../lib/commandCause";
@@ -729,6 +730,16 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
     window.addEventListener(MARKS_CLEARED_EVENT, onCleared);
     return () => window.removeEventListener(MARKS_CLEARED_EVENT, onCleared);
   }, [restoreCodecs]);
+  // 10 bits made 8 for this viewer, or as they are again (lib/tenBit).
+  useEffect(() => {
+    const onTenBit = () => {
+      const { tenBit, hi10 } = playerCaps();
+      logEvent("Codecs", tenBit ? "10-bit video as it is again, as this viewer chose" : "10-bit video made 8-bit for this viewer, as they chose");
+      send({ type: "caps", tenBit, hi10 });
+    };
+    window.addEventListener(TEN_BIT_EVENT, onTenBit);
+    return () => window.removeEventListener(TEN_BIT_EVENT, onTenBit);
+  }, [send]);
 
   const actions: SyncActions = useMemo(
     () => ({

@@ -38,6 +38,14 @@ const RESET_KEY = "pdt:codec-marks-reset-at";
 
 export const ALL_MARKABLE: readonly Cap[] = ["hevc", "tenBit", "uhd", "av1", "vp9", "hi10", "opus", "flac", "ac3", "eac3", "surround"];
 
+/**
+ * 10 bits are no longer given up for dropping frames: the viewer is asked,
+ * and says so in Settings (tenBit.ts). Marks made for it before 21 December
+ * are let go.
+ */
+const TEN_BIT: ReadonlySet<Cap> = new Set<Cap>(["tenBit", "hi10"]);
+const asksNow = (why: MarkWhy | undefined) => why === undefined || why === "dropped frames";
+
 /** The HEVC mark kept its old key (hevc.ts). */
 const keyOf = (cap: Cap) => (cap === "hevc" ? "pdt:hevc-failed" : `pdt:codec-failed:${cap}`);
 
@@ -58,13 +66,13 @@ function readMark(cap: Cap): Mark | null {
   if (!raw) return null;
   try {
     const p = JSON.parse(raw) as Partial<Mark> | null;
-    if (p && typeof p === "object" && typeof p.at === "number" && Number.isFinite(p.at)) {
+    if (p && typeof p === "object" && typeof p.at === "number" && Number.isFinite(p.at) && !(TEN_BIT.has(cap) && asksNow(p.why))) {
       return { at: p.at, strikes: Math.max(1, Math.floor(Number(p.strikes) || 1)), ...(p.why ? { why: p.why } : {}) };
     }
   } catch {
     // Not JSON: "1", from before marks were dated.
   }
-  // Undated, from rougher judging than now: tried again.
+  // Undated, from rougher judging than now, or 10 bits': tried again.
   try { s.removeItem(keyOf(cap)); } catch { /* left as it is */ }
   return null;
 }

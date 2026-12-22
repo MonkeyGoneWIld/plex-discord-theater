@@ -2,6 +2,7 @@ import { AUDIO_PREF_KEY, SUBTITLE_PREF_KEY, SUBTITLE_WHEN_KEY, TITLE_TRACKS_KEY 
 import { ZOOM_PREFS_KEY } from "./videoZoom";
 import { VOLUME_KEY } from "./volume";
 import { DEFAULT_QUALITY_KEY, setDefaultQuality } from "./quality";
+import { TEN_BIT_KEY, setTenBitTranscoded, tenBitTranscoded } from "./tenBit";
 import { SUBTITLE_STYLE_KEY, forgetSubtitleStyle } from "./subtitleStyle";
 
 /**
@@ -23,6 +24,7 @@ export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
   { key: DEFAULT_QUALITY_KEY, label: "default quality" },
   { key: VOLUME_KEY, label: "volume" },
   { key: ZOOM_PREFS_KEY, label: "zoom for each show and film" },
+  { key: TEN_BIT_KEY, label: "10-bit video choice" },
 ];
 
 /**
@@ -32,6 +34,7 @@ export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
  */
 export function resetSavedSettings(): number {
   let cleared = 0;
+  const tenBit = tenBitTranscoded();
   for (const { key } of SAVED_SETTINGS) {
     try {
       if (localStorage.getItem(key) !== null) cleared++;
@@ -42,5 +45,7 @@ export function resetSavedSettings(): number {
   }
   forgetSubtitleStyle();
   setDefaultQuality(0);
+  // Said to the room, for the stream everyone else has.
+  if (tenBit) setTenBitTranscoded(false);
   return cleared;
 }

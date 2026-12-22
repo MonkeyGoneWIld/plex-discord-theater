@@ -213,6 +213,7 @@ export function SectionNav({ sections }: { sections: Array<[string, string]> }) 
 
 /** A transcode reason as the server recorded it (services/ffmpeg/plan.ts), in the dashboard's terms; older sessions' reasons too. */
 const REASON_WORDS: Array<[RegExp, string]> = [
+  [/(\d+)-bit picture: transcoded at this viewer's request/, "$1-bit video: transcoded at the viewer's request"],
   [/(\d+)-bit picture: frames dropped on this player/, "$1-bit video: frames dropped by the client"],
   [/: not decoded by this player/, ": not supported by the client"],
   [/: not decoded by Discord's player/, ": not supported by Discord's player"],

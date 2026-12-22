@@ -16,6 +16,7 @@
  * gets what everyone can play.
  */
 import { markActive, markFailed, type MarkWhy } from "./codecMarks";
+import { tenBitTranscoded } from "./tenBit";
 import { canPlayHevcTranscode, isHevcCodec } from "./hevc";
 import { logEvent } from "./log";
 
@@ -48,10 +49,9 @@ export interface Caps {
    */
   hdr: boolean;
   /**
-   * A 10-bit picture plays smoothly (the server's plan.ts PlayerCaps.tenBit).
-   * Said unless this device's decoder fell behind on one before (Player.tsx
-   * pictureCapRef, remembered by markUnplayable), or the browser's own
-   * record says 10 bits drop frames here where 8 don't (smoothness).
+   * A 10-bit picture is sent as it is (the server's plan.ts PlayerCaps.tenBit).
+   * Said unless this viewer has 10 bits made 8 for them (tenBit.ts). Until
+   * 21 December the browser's guess, or frames dropped, took it back unasked.
    */
   tenBit: boolean;
   /**
@@ -62,8 +62,8 @@ export interface Caps {
    */
   uhd: boolean;
   /**
-   * 10-bit H.264 (High 10) is decoded (the server's PlayerCaps.hi10): the
-   * browser says it is supported and smooth here. Chromium decodes it in
+   * 10-bit H.264 (High 10) is decoded (the server's PlayerCaps.hi10), and
+   * this viewer hasn't asked for 8 bits (tenBit.ts). Chromium decodes it in
    * software.
    */
   hi10: boolean;
@@ -108,7 +108,8 @@ function supports(type: string): boolean {
 }
 
 let av1Smooth = false;
-/** 10-bit H.264 at 1080p, as the browser says: supported and smooth. */
+/** 10-bit H.264 at 1080p, as the browser says: supported. Whether it is smooth is in the log only. */
+let hi10Decodes = false;
 let hi10Smooth = false;
 /** High 10 at level 4.0, 1080p; VP9 profiles 0 and 2 (8 and 10 bits). */
 const HI10_CODEC = "avc1.6E0028";
@@ -119,8 +120,7 @@ const VP9_CODECS = ["vp09.00.40.08", "vp09.02.40.10"];
  * codec, size and frame rate has played on this device — the frames it
  * dropped, and whether the GPU decoded them — and answers "smooth" from it.
  *
- * HEVC, or its 10 bits, are only kept back when the lighter picture is
- * smooth where they aren't: a page held to 15 frames a second drops frames
+ * HEVC is only kept back when the lighter picture is smooth where it isn't: a page held to 15 frames a second drops frames
  * whatever it plays (frameDrops.ts), and its record says so of H.264 too.
  */
 const smoothness: {
@@ -142,7 +142,7 @@ try {
       });
     }, () => {});
   void ask(AV1_CODECS[0], 6_000_000).then((info) => { av1Smooth = info.supported && info.smooth && info.powerEfficient; }, () => {});
-  void ask(HI10_CODEC, 8_000_000).then((info) => { hi10Smooth = info.supported && info.smooth; }, () => {});
+  void ask(HI10_CODEC, 8_000_000).then((info) => { hi10Decodes = info.supported; hi10Smooth = info.supported && info.smooth; }, () => {});
   void Promise.all([ask("avc1.640028", 8_000_000), ask("hvc1.1.6.L120.90", 8_000_000), ask("hvc1.2.4.L120.90", 8_000_000)])
     .then(([h264, hevc, tenBit]) => {
       smoothness.h264 = h264.supported ? h264.smooth : null;
@@ -174,10 +174,10 @@ export function playerCaps(): Caps {
     eac3: !failedHere("eac3") && supports('audio/mp4; codecs="ec-3"'),
     av1Encode: av1,
     hdr: hdrScreen(),
-    tenBit: !failedHere("tenBit") && !rougherThan(smoothness.tenBit, smoothness.hevc),
+    tenBit: !failedHere("tenBit") && !tenBitTranscoded(),
     uhd: !failedHere("uhd") && !rougherThan(smoothness.uhdH264, smoothness.h264) &&
       !(hevc && rougherThan(smoothness.uhdHevc, smoothness.hevc)),
-    hi10: !failedHere("hi10") && supports(`video/mp4; codecs="${HI10_CODEC}"`) && hi10Smooth,
+    hi10: !failedHere("hi10") && !tenBitTranscoded() && supports(`video/mp4; codecs="${HI10_CODEC}"`) && hi10Decodes,
     vp9: !failedHere("vp9") && VP9_CODECS.every((c) => supports(`video/mp4; codecs="${c}"`)),
     surround: !failedHere("surround") && !surroundAacDoubtful(typeof navigator === "undefined" ? "" : navigator.userAgent),
   };

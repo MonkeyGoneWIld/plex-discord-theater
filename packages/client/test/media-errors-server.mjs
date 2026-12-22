@@ -10,6 +10,8 @@
 //            other way Plex pads it, which parses cleanly
 //   middle — segments 20-22 (60-69s) unparseable: a bad patch mid-film
 //   clean  — nothing broken
+//   tenbit — HEVC Main 10, nothing broken: sync-room-server.ts's HDR stream,
+//            which it makes when first run (ten-bit.html)
 // Needs ffmpeg on the PATH the first time, to generate the stream.
 import http from "node:http";
 import fs from "node:fs";
@@ -20,7 +22,8 @@ import { spawnSync } from "node:child_process";
 
 const PORT = 3999;
 const dir = path.join(os.tmpdir(), "plex-theater-media-errors");
-const broken = { tail: [37], silent: [], middle: [20, 21, 22], clean: [] };
+const broken = { tail: [37], silent: [], middle: [20, 21, 22], clean: [], tenbit: [] };
+const TEN_BIT = path.join(os.tmpdir(), "plex-theater-hdr-stream");
 const soundOnly = { silent: [37, 38, 39] };
 
 function ffmpeg(args) {
@@ -59,6 +62,7 @@ http.createServer((req, res) => {
   const m = new URL(req.url, "http://x").pathname.match(/^\/(\w+)\/(.+)$/);
   const scenario = m?.[1];
   const file = m?.[2];
+  const from = scenario === "tenbit" ? TEN_BIT : dir;
   if (!scenario || !(scenario in broken) || !file) { res.writeHead(404); res.end(); return; }
   if (file === "master.m3u8") {
     res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
@@ -67,13 +71,13 @@ http.createServer((req, res) => {
   }
   if (file === "index.m3u8") {
     res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
-    res.end(fs.readFileSync(path.join(dir, "index.m3u8")));
+    res.end(fs.readFileSync(path.join(from, "index.m3u8")));
     return;
   }
   const seg = file.match(/^seg(\d+)\.ts$/);
-  if (!seg || !fs.existsSync(path.join(dir, file))) { res.writeHead(404); res.end(); return; }
+  if (!seg || !fs.existsSync(path.join(from, file))) { res.writeHead(404); res.end(); return; }
   const n = Number(seg[1]);
-  const data = fs.readFileSync(path.join(dir, soundOnly[scenario]?.includes(n) ? `sound${seg[1]}.ts` : file));
+  const data = fs.readFileSync(path.join(from, soundOnly[scenario]?.includes(n) ? `sound${seg[1]}.ts` : file));
   res.writeHead(200, { "Content-Type": "video/mp2t" });
   res.end(broken[scenario].includes(n) ? crypto.randomBytes(data.length) : data);
 }).listen(PORT, "127.0.0.1", () => console.log(`media-errors stream server on http://localhost:${PORT}`));

@@ -15,6 +15,7 @@ import {
 } from "../lib/trackPrefs";
 import { chooseVolume as rememberVolume, loadVolume } from "../lib/volume";
 import { MARKS_CLEARED_EVENT, MARK_NAMES, clearCodecMarks, codecMarks, type CodecMark } from "../lib/codecMarks";
+import { TEN_BIT_EVENT, setTenBitTranscoded, tenBitTranscoded } from "../lib/tenBit";
 import { SUBTITLE_FONT_SCALE, subtitleBottomPercent, subtitleTextStyle } from "./SubtitleLayer";
 import { SubtitleLookControls } from "./SubtitleLook";
 
@@ -287,6 +288,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </p>
         </section>
 
+        <TenBitChoice />
         <DeviceChecks />
 
         <section style={{ ...styles.section, ...styles.lastSection }}>
@@ -316,6 +318,34 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         </section>
       </div>
     </div>
+  );
+}
+
+/** 10-bit video as it is, or made 8-bit for this viewer (lib/tenBit). The room is told at once. */
+function TenBitChoice() {
+  const [on, setOn] = useState(tenBitTranscoded);
+  useEffect(() => {
+    const read = () => setOn(tenBitTranscoded());
+    window.addEventListener(TEN_BIT_EVENT, read);
+    return () => window.removeEventListener(TEN_BIT_EVENT, read);
+  }, []);
+  return (
+    <section style={styles.section}>
+      <h3 style={styles.sectionTitle}>10-bit video</h3>
+      <div style={styles.chips} role="radiogroup" aria-label="10-bit video">
+        {([[false, "Original"], [true, "Transcode to 8-bit"]] as Array<[boolean, string]>).map(([value, label]) => (
+          <button key={label} className="btn" type="button" role="radio" aria-checked={on === value}
+            onClick={() => { if (on !== value) setTenBitTranscoded(value); }}
+            style={{ ...styles.chip, ...(on === value ? styles.chipOn : {}) }}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p style={styles.note}>
+        Original gives the best picture. Choose the transcode if 10-bit titles stutter on this device. You then
+        receive your own stream, HDR titles are shown in SDR, and nobody else is affected.
+      </p>
+    </section>
   );
 }
 

@@ -62,7 +62,7 @@ import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldS
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle, waitingForHostTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
-import { HEAVY_SLOTS, heavyAtOnce, mbpsNeeded, partsShare } from "../lib/heavyStream";
+import { HEAVY_SLOTS, heavyAtOnce, mbpsComing, partsShare } from "../lib/heavyStream";
 import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, takeEdgeBytes, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, partsUnderWay, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress, takePartsInFlight } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
 import { keepWithinBuffer } from "../lib/browserBuffer";
@@ -6337,15 +6337,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         let manyAtOnce: number | null = null;
         heavyFilmRef.current = false;
         const weighStream = () => {
-          if ((hlsRef.current as unknown) !== hls || !inParts || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
-          const listed = sizedSegments(levelFragments(hls));
+          if ((hlsRef.current as unknown) !== hls || !inParts) return;
+          // A gap lists what the stream hasn't got, before where it starts.
+          const listed = sizedSegments(levelFragments(hls)?.filter((f) => !f.gap) ?? null);
           if (!listed) return;
-          const mbps = mbpsNeeded(listed, video.currentTime);
+          const mbps = mbpsComing(listed, video.readyState >= HTMLMediaElement.HAVE_METADATA ? video.currentTime : null);
+          // Past what is listed, on the way into a stream of its own: the same film still.
+          if (mbps === null) return;
           const many = heavyAtOnce(mbps, manyAtOnce !== null);
           if ((many === null) !== (manyAtOnce === null)) {
             logEvent("Load", many === null ? "no longer too heavy for the usual number of downloads"
               : "a film too heavy for the usual number of downloads: more at once", {
-              needsMbps: mbps === null ? "unknown" : Number(mbps.toFixed(1)), ...(many === null ? {} : { atOnce: many }),
+              needsMbps: Number(mbps.toFixed(1)), ...(many === null ? {} : { atOnce: many }),
             });
           }
           manyAtOnce = many;

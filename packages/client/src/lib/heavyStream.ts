@@ -59,6 +59,18 @@ export function mbpsNeeded(segments: ReadonlyArray<ComingSegment>, fromS: number
   return seconds > 0 ? (bytes * 8) / 1e6 / seconds : null;
 }
 
+/**
+ * The same from where the picture is, or, with none yet (null), from the
+ * first segment listed: a start and a skip that needs a stream of its own had
+ * their first segment in before the film was known to be heavy, about six
+ * seconds of each skip in Dune on 22 December. `fromS` past what the playlist
+ * lists is not known here either.
+ */
+export function mbpsComing(segments: ReadonlyArray<ComingSegment>, fromS: number | null): number | null {
+  if (fromS !== null) return mbpsNeeded(segments, fromS);
+  return segments.length ? mbpsNeeded(segments, segments[0].start) : null;
+}
+
 /** How many downloads at once for a stream needing `mbps`: null for one fetched the usual way. */
 export function heavyAtOnce(mbps: number | null, wasHeavy: boolean): number | null {
   if (mbps === null || mbps < (wasHeavy ? HEAVY_UNTIL_MBPS : HEAVY_FROM_MBPS)) return null;

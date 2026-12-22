@@ -1,5 +1,5 @@
 /** A film too heavy for the usual number of downloads (lib/heavyStream). */
-import { MOST_AT_ONCE, heavyAtOnce, mbpsNeeded, partsShare } from "../src/lib/heavyStream";
+import { MOST_AT_ONCE, heavyAtOnce, mbpsComing, mbpsNeeded, partsShare } from "../src/lib/heavyStream";
 import { MAX_PARTS } from "../src/lib/segmentParts";
 
 let pass = 0;
@@ -19,6 +19,9 @@ check("  from anywhere in it", mbpsNeeded(film(12, 1.5), 60.7), 64);
 check("the minute that is coming, not what has been", mbpsNeeded([...film(12, 1.5, 20), ...film(3, 4, 50).map((s) => ({ ...s, start: s.start + 30 }))], 30), 6);
 check("no sizes in the playlist: not known", mbpsNeeded([{ start: 0, duration: 4, bytes: null }], 0), null);
 check("past the end: not known", mbpsNeeded(film(12, 1.5, 4), 60), null);
+check("no picture yet, a stream from where a skip went: its first minute", mbpsComing(film(12, 1.5).map((s) => ({ ...s, start: s.start + 7499 })), null), 64);
+check("  with a picture, from there", mbpsComing([...film(12, 1.5, 20), ...film(3, 4, 50).map((s) => ({ ...s, start: s.start + 30 }))], 30), 6);
+check("  nothing listed: not known", mbpsComing([], null), null);
 
 console.log("\n— how many downloads —");
 check("Dune: as many as may be, over what it plays at", heavyAtOnce(64, false), MOST_AT_ONCE);

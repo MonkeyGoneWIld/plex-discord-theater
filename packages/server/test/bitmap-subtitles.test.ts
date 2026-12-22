@@ -190,7 +190,8 @@ else {
           await sleep(100);
           s = pgsStatus(key, source, 0);
         }
-        for (let i = 0; i < 300 && !s.done && !s.failed; i++) {
+        // Eight seconds on its own; with the other tests beside it, more than thirty.
+        for (let i = 0; i < 1200 && !s.done && !s.failed; i++) {
           s = pgsStatus(key, source, skip ? 500 : 0);
           if (!s.done) await sleep(100);
         }

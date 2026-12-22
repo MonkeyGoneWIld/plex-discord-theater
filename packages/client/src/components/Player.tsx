@@ -6354,7 +6354,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const applyHttpSlots = () => {
           weighStream();
           // Easing off the bot for another player short of picture: one.
-          const slots = easingOffRef.current ? 1 : !inParts ? 3 : !startCovered ? 1 : manyAtOnce !== null ? HEAVY_SLOTS : 2;
+          // A heavy film's from the first moment, a skip's and a start's too:
+          // what it goes on with is eight seconds in hand, five or six pieces,
+          // and one after another each came in 32 downloads. On 22 December
+          // four skips in Dune in 4K held the room for 17 to 25 s so.
+          const slots = easingOffRef.current ? 1 : !inParts ? 3 : manyAtOnce !== null ? HEAVY_SLOTS : !startCovered ? 1 : 2;
           if (!mounted || slots === httpSlots) return;
           httpSlots = slots;
           if (segmentLoaderRef.current) segmentLoaderRef.current.slots = slots;
@@ -6387,7 +6391,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           if (httpSlots === 1 || url === nextNeededUrl()) return MAX_PARTS;
           // One segment's parts alone bring in less than it plays at: every
           // place in use, the soonest needed first (lib/heavyStream).
-          if (startCovered && manyAtOnce !== null) {
+          if (manyAtOnce !== null) {
             return partsShare((segmentLoaderRef.current?.underWay() ?? []).map((s) => ({
               url: s.url, ...(partsUnderWay(s.url) ?? { running: 0, waiting: partsFor(segmentBytesOf(s.url) ?? 0) }),
             })), url, manyAtOnce);
@@ -8437,7 +8441,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           if (mounted) freeRoomFor(video.currentTime);
           if (!mounted || !inParts || !startCovered) return;
           if (pictureHeldAt(video, video.currentTime)) return;
-          logEvent("Load", "a skip to somewhere not held here: its segment downloads alone", {
+          logEvent("Load", manyAtOnce !== null ? "a skip to somewhere not held here: its segments first" : "a skip to somewhere not held here: its segment downloads alone", {
             atS: Number(video.currentTime.toFixed(2)),
           });
           timeSegmentsAfterSkip();

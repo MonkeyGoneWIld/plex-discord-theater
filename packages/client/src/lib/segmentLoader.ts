@@ -200,6 +200,11 @@ export class SegmentLoader {
     return [...this.asked.values()].map((a) => a.segment);
   }
 
+  /** The segments downloading now, in the film's order. */
+  underWay(): LoaderSegment[] {
+    return [...this.downloads.values()].map((d) => d.segment).sort((a, b) => a.startTime - b.startTime);
+  }
+
   /** What is kept in memory, for the health log. */
   storage(): { bytes: number; segments: number; limitBytes: number } {
     return { bytes: this.keptBytes, segments: this.kept.size, limitBytes: this.opts.memoryLimitBytes() };

@@ -519,6 +519,31 @@ console.log("\n— AV1, Opus and FLAC, by what each player decodes —");
   [host, a, b, c, d].forEach((x) => x.close());
 }
 
+console.log("\n— joining a host who has 10 bits made 8 —");
+{
+  newRoom("caps-eight");
+  const host = await join("caps-eight", "u-host", "host", true, { opus: true, tenBit: false });
+  const sid = crypto.randomUUID();
+  recordSessionVideoCodec(sid, "hevc");
+  recordSessionTenBit(sid, false);
+  recordWithheld(sid, ["tenBit"]);
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: sid, position: 0, sessionOffset: 0, audioStreamId: 1, subtitleStreamId: 0,
+  });
+  await sleep(60);
+  const ten = await join("caps-eight", "u-ten", "ten", true, { opus: true, tenBit: true });
+  const eight = await join("caps-eight", "u-eight", "eight", true, { opus: true, tenBit: false });
+  await sleep(60);
+  const landed = (c: typeof ten) => c.seen.find((m) => m.type === "state")?.variant;
+  check("somebody who takes 10 bits gets the film's own stream, to bring up, not the host's 8-bit one",
+    [landed(ten)?.variantKey, landed(ten)?.isOwner, landed(ten)?.hlsSessionId], ["1:0", true, null]);
+  check("  and somebody who chose 8 too shares the host's", [landed(eight)?.variantKey, landed(eight)?.hlsSessionId], ["1:0/8bit", sid]);
+  check("  the host's stream left as it is", host.toldToRebuild(), false);
+  [host, ten, eight].forEach((c) => c.close());
+  await sleep(60);
+}
+
 console.log("\n— AAC above stereo, for a player that can't decode it (the AYN Thor, 14 December) —");
 {
   newRoom("caps-aac");

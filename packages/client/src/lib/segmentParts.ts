@@ -244,6 +244,27 @@ export function edgeColo(): string | null {
 export function resetEdgeTotals(): void {
   Object.assign(edgeSum, { hit: 0, of: 0, hitBytes: 0, bytes: 0 });
 }
+/** Each download in parts under way: how many of its parts are coming in, and how many haven't been asked for — see partsUnderWay. */
+const underWay = new Map<string, { running: number; waiting: number }>();
+export function partsUnderWay(key: string): { running: number; waiting: number } | undefined {
+  return underWay.get(key);
+}
+/** Parts coming in now, of every download, and the same added up over time — see takePartsInFlight. */
+const flight = { now: 0, ms: 0, at: 0, since: 0 };
+function partsInFlightBy(change: number): void {
+  const at = performance.now();
+  flight.ms += flight.now * (at - flight.at);
+  flight.at = at;
+  flight.now += change;
+}
+/** How many parts were coming in at once, on average, since this was last asked: for the health log. */
+export function takePartsInFlight(): number {
+  partsInFlightBy(0);
+  const average = flight.at > flight.since ? flight.ms / (flight.at - flight.since) : 0;
+  flight.ms = 0;
+  flight.since = flight.at;
+  return average;
+}
 /** Every download in parts under way: each one's way of starting more of its parts — see pumpSegmentParts. */
 const pumps = new Set<() => void>();
 
@@ -417,8 +438,14 @@ export async function fetchInParts(
 
   const status: PartsProgress = { received: 0, total: bytes, startedAt: performance.now(), lastByteAt: 0 };
   progress.set(key, status);
+  /** Its parts asked for and not yet in, and those not yet asked for. */
+  const mine = { running: 0, waiting: parts };
+  underWay.set(key, mine);
   let pump = () => {};
   const finish = () => {
+    partsInFlightBy(-mine.running);
+    mine.running = 0;
+    if (underWay.get(key) === mine) underWay.delete(key);
     request.signal.removeEventListener("abort", onAbort);
     pumps.delete(pump);
     if (progress.get(key) === status) progress.delete(key);
@@ -438,14 +465,15 @@ export async function fetchInParts(
     // Nothing from one part's failure is waited on by the others.
     pending.then((r) => noteEdge(key, r), () => {});
     responses.push(pending);
+    mine.running++;
+    mine.waiting--;
+    partsInFlightBy(1);
     return i;
   };
-  /** Parts asked for and not yet in. */
-  let running = 0;
   peaks.delete(key);
   edgeAnswers.delete(key);
-  for (const most = allowed(); responses.length < most; running++) launch();
-  notePeak(key, running);
+  for (const most = allowed(); responses.length < most;) launch();
+  notePeak(key, mine.running);
 
   let first: Response;
   try {
@@ -514,8 +542,14 @@ export async function fetchInParts(
     const want = i === 0 && whole ? bytes : to - from;
     if (got !== want) throw new Error(`part ${i + 1} of ${parts}: ${got} bytes, expected ${want}`);
     done[i] = true;
-    running--;
+    if (mine.running > 0) {
+      mine.running--;
+      partsInFlightBy(-1);
+    }
     pump();
+    // Its place may be another segment's (Player's partsAtOnce): looked at
+    // every half second only, it stood empty meanwhile.
+    pumpSegmentParts();
     drain();
   };
   const follow = (i: number) => {
@@ -527,8 +561,8 @@ export async function fetchInParts(
   };
   pump = () => {
     if (failed || whole) return;
-    for (const most = allowed(); responses.length < parts && running < most; running++) follow(launch());
-    notePeak(key, running);
+    for (const most = allowed(); responses.length < parts && mine.running < most;) follow(launch());
+    notePeak(key, mine.running);
   };
 
   const body = new ReadableStream<Uint8Array>({

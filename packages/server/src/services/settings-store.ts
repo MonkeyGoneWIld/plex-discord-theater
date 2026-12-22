@@ -135,6 +135,8 @@ function load(): void {
   let had = false;
   /** Read from the copy: settings.json is to be written again. */
   let restored = false;
+  /** What couldn't be read is kept nowhere else: nothing is written over it. */
+  let leaveIt = false;
   try {
     const read = readSaved(SETTINGS_FILE);
     saved = read.saved;
@@ -152,8 +154,13 @@ function load(): void {
       try {
         fs.copyFileSync(SETTINGS_FILE, aside);
         fs.chmodSync(aside, 0o600);
-      } catch { /* only where it is, then */ }
-      const why = `settings.json couldn't be read (${err instanceof Error ? err.message : String(err)}), and is kept as ${path.basename(aside)}`;
+      } catch {
+        // One that can't be read can't be copied, a bad sector or its
+        // permissions, but may still be moved.
+        try { fs.rmSync(aside, { force: true }); } catch { /* nothing was written */ }
+        try { fs.renameSync(SETTINGS_FILE, aside); } catch { leaveIt = true; }
+      }
+      const why = `settings.json couldn't be read (${err instanceof Error ? err.message : String(err)}), and is ${leaveIt ? "left as it is" : `kept as ${path.basename(aside)}`}`;
       try {
         saved = readSaved(SETTINGS_COPY).saved;
         had = true;
@@ -191,7 +198,7 @@ function load(): void {
   for (const def of SETTINGS) put(def.name);
 
   const same = had && before.size === values.size && [...values].every(([k, v]) => before.get(k) === v);
-  if (restored || lost || (!same && values.size)) {
+  if (!leaveIt && (restored || lost || (!same && values.size))) {
     if (write() && !same && values.size) {
       const taken = [...values.keys()].filter((n) => before.get(n) !== values.get(n)).length;
       notes.push({ warn: false, text: `${taken} setting${taken === 1 ? "" : "s"} taken from the environment and saved; ${taken === 1 ? "it" : "they"} can be changed in the dashboard, and removed from the compose file` });

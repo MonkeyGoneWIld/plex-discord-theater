@@ -6386,9 +6386,6 @@ router.get(
       // since Plex re-encodes a 10-bit picture to 10 bits in HEVC. Until 22
       // December only the ffmpeg engine went by the choice: here the same
       // 10-bit copy went on, and the player said it was transcoded.
-      const tenBitFile = (version?.bitDepth ?? 8) > 8;
-      const eightBit = tenBitFile && !caps.tenBit;
-      if (eightBit && copy) recordWithheld(sessionId, [...new Set<PlayerCap>([...sessionWithheld(sessionId), "tenBit"])]);
       // Two of Plex's re-encodes to HEVC come out broken, so for these Plex is
       // offered H.264 alone, as for a browser that can't play HEVC, and as
       // Plex's own player in Firefox is:
@@ -6402,6 +6399,18 @@ router.get(
       //   300, HEVC 10-bit too, looked the same. Without the subtitle the same
       //   re-encode was fine.
       const plexBreaksHevc = version?.videoCodec?.toLowerCase() === "av1" || subtitleMode === "burn";
+      // 8 bits, as this viewer chose (the player's lib/tenBit): H.264 alone,
+      // since Plex re-encodes a 10-bit picture to 10 bits in HEVC. Until 22
+      // December only the ffmpeg engine went by the choice: here the same
+      // 10-bit copy went on, and the player said it was transcoded. Only
+      // where it would otherwise have been 10 bits: a player with no HEVC, or
+      // a film Plex re-encodes to H.264 anyway, gets 8 bits as it is, and for
+      // its own reason. HEVC is kept from it with the 10 bits, so whoever
+      // plays both isn't sat on this H.264 (sync.ts seatOf).
+      const tenBitFile = (version?.bitDepth ?? 8) > 8;
+      const eightBit = tenBitFile && !caps.tenBit && roomHevc && !plexBreaksHevc && !hdrForSdr &&
+        (HEVC_TRANSCODE || (copy && version?.videoCodec?.toLowerCase() === "hevc"));
+      if (eightBit) recordWithheld(sessionId, [...new Set<PlayerCap>([...sessionWithheld(sessionId), "hevc", "tenBit"])]);
       const hevc = plexBreaksHevc || hdrForSdr || eightBit ? false : roomHevc && HEVC_TRANSCODE ? "encode" : roomHevc && copy ? "copy" : false;
       // A re-encode at no more than the file's picture needs (plexReencodeKbps):
       // HEVC only when asked to encode to it; one offered for copying that Plex

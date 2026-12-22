@@ -3,6 +3,7 @@ import type { Server } from "http";
 import { countAsSigned, isValidSession, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
 import { ACCESS_SETTINGS, instanceLocation, userAllowed, type Access } from "./guild-access.js";
+import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
 import { endEmptyInstances, instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
 import { instanceHosts, updateInstanceHost, touchInstance } from "../routes/discord.js";
@@ -2752,6 +2753,12 @@ export function attachWebSocketServer(server: Server): void {
       socket.destroy();
       return;
     }
+    // The settings lost and not confirmed yet, who may use this isn't known
+    // (settings-store.ts): closed here as the pages and the API are.
+    if (settingsLost()) {
+      socket.destroy();
+      return;
+    }
     // Validate session token at upgrade time.
     // The join message also validates, but rejecting early avoids allocating
     // a WebSocket for unauthenticated connections.
@@ -3082,8 +3089,11 @@ export function attachWebSocketServer(server: Server): void {
         // jordan moved from Firefox to Discord for Windows on 14 October
         // and came back to the H.264 stream Firefox had needed (seatOf). Said
         // in the state below, the one word they need.
+        // The 8-bit stream is for whoever asked for 8 bits (lib/tenBit in the
+        // client): somebody joining who takes 10 goes by the film's own stream.
         const landedOn = client.variantKey ? room.state.variants.get(client.variantKey) : undefined;
-        if (landedOn && seatOf(room, client, landedOn.key) !== landedOn.key) {
+        const seatFrom = landedOn && client.caps.tenBit && landedOn.key.endsWith(EIGHT_BIT) ? plainKeyOf(landedOn.key) : landedOn?.key;
+        if (landedOn && seatOf(room, client, seatFrom!) !== landedOn.key) {
           // Before the move, as in sortByCaps.
           const why = whyMoved(landedOn);
           const to = assignVariant(room, client, landedOn.audioStreamId, landedOn.subtitleStreamId, landedOn.quality);

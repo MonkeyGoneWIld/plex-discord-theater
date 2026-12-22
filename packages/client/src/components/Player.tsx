@@ -62,8 +62,8 @@ import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldS
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle, waitingForHostTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
-import { HEAVY_SLOTS, heavyPartsBeside, mbpsNeeded } from "../lib/heavyStream";
-import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, takeEdgeBytes, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress } from "../lib/segmentParts";
+import { HEAVY_SLOTS, heavyAtOnce, mbpsNeeded, partsShare } from "../lib/heavyStream";
+import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, takeEdgeBytes, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, partsUnderWay, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress, takePartsInFlight } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
 import { keepWithinBuffer } from "../lib/browserBuffer";
 import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
@@ -2597,6 +2597,19 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   /** When it last told the room to wait, having run dry: until the room says
    *  so back, or HOST_WORD_BACK_MS, what the room says is from before it. */
   const hostRanDryAtRef = useRef(0);
+  /** Whether it stands still for having run dry, the room not yet waiting as
+   *  far as it has heard. For whoever presses pause it is playing, as in
+   *  every other wait for the room: taken for paused, a press in that moment
+   *  was a press on play, and the film went on. */
+  const hostRanDryRef = useRef(false);
+  const [hostRanDry, setHostRanDry] = useState(false);
+  const noteHostRanDry = useCallback((dry: boolean) => {
+    if (hostRanDryRef.current === dry) return;
+    hostRanDryRef.current = dry;
+    setHostRanDry(dry);
+  }, []);
+  /** The film plays at more than the usual downloads bring in (lib/heavyStream). */
+  const heavyFilmRef = useRef(false);
   /** How much of what has been watched the browser's buffer keeps, seconds —
    *  this stream's, from backBufferFor. */
   const backWindowRef = useRef(BACK_BUFFER_S);
@@ -4253,6 +4266,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     datedSkipRef.current?.cancel();
     datedSkipRef.current = null;
   }, []);
+  /**
+   * Whether the picture has stopped at the end of what there is of a film that
+   * plays at more than the usual downloads bring in (lib/heavyStream). It is
+   * then a stop at once, for everybody, until there is enough to go on. The
+   * piece it waits on is a second or two long: on 22 December Dune in 4K
+   * stopped for 0.2 and 0.3 s, played 2.5 s between, and only then waited, for
+   * the 15 s it needed from the first.
+   */
+  const ranOutOfHeavy = useCallback((v: HTMLVideoElement): boolean =>
+    heavyFilmRef.current && streamShownRef.current && !v.seeking && !skipWaitRef.current &&
+    coveredAheadS(v.currentTime, bufferedRanges(v.buffered)) < 0.3, []);
   const steerHostRef = useRef<(starved: boolean, starvedMs: number) => void>(() => {});
   const steerHost = useCallback((starved: boolean, starvedMs: number) => {
     const v = videoRef.current;
@@ -4370,6 +4394,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     }
     if (!sync.playing) {
       // Paused on purpose: the pause itself told the room, waiting included.
+      noteHostRanDry(false);
       hostHeldRef.current = false;
       hostToldWaitingRef.current = false;
       return;
@@ -4379,6 +4404,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         logEvent("Sync", "holding for the room", snapshot(v));
         v.pause();
       }
+      noteHostRanDry(false);
       hostHeldRef.current = true;
       // Not ready while the stream is being rebuilt: what the element holds
       // is the stream being left, at the place being left.
@@ -4421,6 +4447,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         }
         return;
       }
+      noteHostRanDry(false);
       hostHeldRef.current = false;
       rebuildHoldRef.current = null;
       if (v.paused) {
@@ -4430,7 +4457,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       return;
     }
     if (pictureMoving(v)) reportHostPicture(false);
-    else if (starved && starvedMs >= HOST_WAIT_AFTER_MS) {
+    else if (starved && starvedMs >= (ranOutOfHeavy(v) ? 0 : HOST_WAIT_AFTER_MS)) {
       /**
        * Run dry within a minute of catching up with a room it took over — a
        * device switch, a pop-out, a handover: it catches up again, the room
@@ -4467,11 +4494,15 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
        */
       if (sync.connected) {
         hostRanDryAtRef.current = Date.now();
+        // One held at once is still a stop, for how much to have in hand
+        // before going on (readyToGo): paused, the poll doesn't see it.
+        if (Date.now() - (stopsRef.current.at(-1) ?? 0) > 1_000 && ranOutOfHeavy(v)) stopsRef.current.push(Date.now());
+        noteHostRanDry(true);
         hostHeldRef.current = true;
         v.pause();
       }
     }
-  }, [reportHostPicture, enoughHeldAt, downloadedAheadS, readyToGo, noteReadiness, waitForRoom, stopWaitingForRoom, isRestartPending]);
+  }, [reportHostPicture, enoughHeldAt, downloadedAheadS, readyToGo, noteReadiness, waitForRoom, stopWaitingForRoom, isRestartPending, noteHostRanDry, ranOutOfHeavy]);
   steerHostRef.current = steerHost;
   useEffect(() => () => {
     if (hostStartTimerRef.current !== null) clearTimeout(hostStartTimerRef.current);
@@ -6301,27 +6332,29 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         let startCovered = false;
         let httpSlots = 3;
         /** For a film too heavy for the usual number of downloads: how many
-         *  parts of each segment beside the needed one (lib/heavyStream).
-         *  Null for any other. Looked at every half second, as the film goes on. */
-        let heavyBeside: number | null = null;
+         *  at once (lib/heavyStream). Null for any other. Looked at every
+         *  half second, as the film goes on. */
+        let manyAtOnce: number | null = null;
+        heavyFilmRef.current = false;
         const weighStream = () => {
           if ((hlsRef.current as unknown) !== hls || !inParts || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
           const listed = sizedSegments(levelFragments(hls));
           if (!listed) return;
           const mbps = mbpsNeeded(listed, video.currentTime);
-          const beside = heavyPartsBeside(mbps, heavyBeside !== null);
-          if ((beside === null) !== (heavyBeside === null)) {
-            logEvent("Load", beside === null ? "no longer too heavy for the usual number of downloads"
+          const many = heavyAtOnce(mbps, manyAtOnce !== null);
+          if ((many === null) !== (manyAtOnce === null)) {
+            logEvent("Load", many === null ? "no longer too heavy for the usual number of downloads"
               : "a film too heavy for the usual number of downloads: more at once", {
-              needsMbps: mbps === null ? "unknown" : Number(mbps.toFixed(1)), ...(beside === null ? {} : { atOnce: MAX_PARTS + beside * (HEAVY_SLOTS - 1) }),
+              needsMbps: mbps === null ? "unknown" : Number(mbps.toFixed(1)), ...(many === null ? {} : { atOnce: many }),
             });
           }
-          heavyBeside = beside;
+          manyAtOnce = many;
+          heavyFilmRef.current = many !== null;
         };
         const applyHttpSlots = () => {
           weighStream();
           // Easing off the bot for another player short of picture: one.
-          const slots = easingOffRef.current ? 1 : !inParts ? 3 : !startCovered ? 1 : heavyBeside !== null ? HEAVY_SLOTS : 2;
+          const slots = easingOffRef.current ? 1 : !inParts ? 3 : !startCovered ? 1 : manyAtOnce !== null ? HEAVY_SLOTS : 2;
           if (!mounted || slots === httpSlots) return;
           httpSlots = slots;
           if (segmentLoaderRef.current) segmentLoaderRef.current.slots = slots;
@@ -6352,8 +6385,13 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const partsAtOnce = (url: string): number => {
           if (easingOffRef.current) return 1;
           if (httpSlots === 1 || url === nextNeededUrl()) return MAX_PARTS;
-          // One segment's parts alone bring in less than it plays at (lib/heavyStream).
-          if (startCovered && heavyBeside !== null) return heavyBeside;
+          // One segment's parts alone bring in less than it plays at: every
+          // place in use, the soonest needed first (lib/heavyStream).
+          if (startCovered && manyAtOnce !== null) {
+            return partsShare((segmentLoaderRef.current?.underWay() ?? []).map((s) => ({
+              url: s.url, ...(partsUnderWay(s.url) ?? { running: 0, waiting: partsFor(segmentBytesOf(s.url) ?? 0) }),
+            })), url, manyAtOnce);
+          }
           return video.readyState >= HTMLMediaElement.HAVE_METADATA && heldFromS(video.currentTime) >= TWO_AT_FULL_SPEED_FROM_S
             ? PARTS_AT_ONCE_BESIDE
             : 1;
@@ -8063,6 +8101,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             return;
           }
           logWarn("Video", "waiting (buffer starved)", snapshot(video));
+          // Now, not at the next quarter second: the next piece may be in by then.
+          if (isHostRef.current && !video.paused && ranOutOfHeavy(video)) steerHostRef.current(true, 0);
           // A stop while playing, for Stats for nerds — not a seek's wait.
           const stalls = stallStatsRef.current;
           if (stalls.key !== itemRef.current.ratingKey) Object.assign(stalls, { key: itemRef.current.ratingKey, count: 0, totalMs: 0, since: 0 });
@@ -8638,6 +8678,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const paintsNow = { paints: paintsRef.current, at: performance.now() / 1000 };
         const lastPaints = healthPaintsRef.current;
         healthPaintsRef.current = paintsNow;
+        const partsAverage = takePartsInFlight();
         const pageFps = lastPaints && !v.paused ? paintRate(paintsNow.paints - lastPaints.paints, paintsNow.at - lastPaints.at) : null;
         /**
          * Sound decoded since the last sample, against how far the clock moved.
@@ -8709,6 +8750,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           ...routeOf(v),
           // Received on this stream: the dashboard's data received.
           httpMB: receivedRef.current / 1e6,
+          // Downloads coming in at once, on average since the last of these:
+          // each runs at about 1 Mbps through Discord's proxy, however many.
+          ...(partsAverage >= 0.5 ? { inFlight: Math.round(partsAverage) } : {}),
           // What Discord's cache has handed this page, of all it answered
           // (lib/segmentParts edgeTotals): the rest came from the bot.
           ...(edge.of ? {
@@ -10781,6 +10825,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
    */
   const pressPause = useCallback((video: HTMLVideoElement) => {
     if (plannedStopRef.current) return;
+    noteHostRanDry(false);
     hostHeldRef.current = false;
     const sync = syncActionsRef.current;
     const here = hostPositionForRoom();
@@ -10794,7 +10839,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     else video.pause();
     logEvent("Sync", "pause pressed", { hereS: Number(here.toFixed(3)), atS: Number(at.toFixed(3)), leadMs: hostPauseLeadMs() });
     sync?.sendPause(at, true);
-  }, [hostPositionForRoom, pauseHostForRoom]);
+  }, [hostPositionForRoom, pauseHostForRoom, noteHostRanDry]);
 
   // The control bar's play/pause. It reports the element's own currentTime,
   // which reads 0 while the element has no media, and the place being left
@@ -10825,7 +10870,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Held for the room is playing, as far as anybody pressing pause is
     // concerned — see SyncState.hostWaiting.
     const sync = syncStateRef.current;
-    const resuming = video.paused && !(sync?.playing && (sync.hostWaiting || roomWaitRef.current));
+    const resuming = video.paused && !(sync?.playing && (sync.hostWaiting || roomWaitRef.current || (isHostRef.current && hostRanDryRef.current)));
     // The button shows the press until the player has done it (lib/pressIntent).
     controlsRef.current?.noteIntent(resuming);
     if (resuming) {
@@ -10856,7 +10901,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     logEvent("Video", "started with the click the browser asked for", { paused: video.paused });
     if (!video.paused) return;
     const sync = syncStateRef.current;
-    if (canControlRef.current && !(sync?.playing && (sync.hostWaiting || roomWaitRef.current))) sendRoomResume(hostPositionForRoom());
+    const held = sync?.playing && (sync.hostWaiting || roomWaitRef.current || (isHostRef.current && hostRanDryRef.current));
+    if (canControlRef.current && !held) sendRoomResume(hostPositionForRoom());
     else video.play().catch(() => {});
   }, []);
 
@@ -11523,7 +11569,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     return () => clearTimeout(done);
   }, [switchingFor]);
   // Paused only to wait for the room, which is still playing.
-  const heldForRoom = !!syncState?.playing && (syncState.hostWaiting || waitingForRoom);
+  const heldForRoom = !!syncState?.playing && (syncState.hostWaiting || waitingForRoom || (isHost && hostRanDry));
 
   const playerContainerStyle: CSSProperties = isPip
     ? {
@@ -12245,7 +12291,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 // Only if it is not already how they asked for it: the card can
                 // outlive the state it was about by a frame or two, and pausing
                 // an already-paused video would broadcast a spurious command.
-                if (video && wantPause && !video.paused) {
+                // Held for the room is playing, as for the button.
+                if (video && wantPause && (!video.paused || heldForRoom)) {
                   pressPause(video);
                 } else if (video && !wantPause && video.paused) {
                   void video.play();

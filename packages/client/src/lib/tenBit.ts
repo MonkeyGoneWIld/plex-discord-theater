@@ -163,11 +163,14 @@ export function tenBitCause(o: { rate: number; record: DepthRecord; ten: Decodin
   const playedWellAt = (s: Seen | undefined) => Math.max(0, ...(s?.smooth ?? [])
     .filter((m) => now - m.at < RECORD_LASTS_MS && m.rate >= ABOUT_AS_LARGE * o.rate).map((m) => m.at));
   if (playedWellAt(o.record[10])) return { sure: false, why: "10-bit has played well here" };
-  // Dropped since: this device has trouble with any picture.
+  // Dropped, and none played well since, of whatever size: this device has
+  // trouble with any picture. One of this size played well before it did
+  // says nothing any more.
   const eight = o.record[8];
-  const eightDropped = !!eight && eight.droppedAt > playedWellAt(eight) && now - eight.droppedAt < RECORD_LASTS_MS;
+  const lastWellAt = Math.max(0, ...(eight?.smooth ?? []).map((m) => m.at));
+  const eightDropped = !!eight && eight.droppedAt > lastWellAt && now - eight.droppedAt < RECORD_LASTS_MS;
   if (!eightDropped) {
-    if (playedWellAt(eight)) return { sure: true, why: "8-bit plays well here" };
+    if (playedWellAt(eight) > (eight?.droppedAt ?? 0)) return { sure: true, why: "8-bit plays well here" };
     if (o.eight?.supported && o.eight.powerEfficient && o.ten && !o.ten.powerEfficient) return { sure: true, why: "the GPU decodes 8 bits and not 10" };
     if (o.eight?.supported && o.eight.smooth && o.ten && !o.ten.smooth) return { sure: true, why: "the browser's record: 8 bits smooth, 10 not" };
   }

@@ -12,11 +12,17 @@
  * had more than 50.
  *
  * So a film that needs about as much as one segment's parts bring in has as
- * many downloads as its bitrate asks for, in up to three segments, however
- * little is in hand: with less than a film plays at coming in, the next
- * segment on its own only empties the buffer more slowly. The one the picture
- * needs next still has all of its parts first. Anything lighter is fetched as
- * before.
+ * many downloads as its bitrate asks for, however little is in hand: with
+ * less than a film plays at coming in, the next segment on its own only
+ * empties the buffer more slowly. Anything lighter is fetched as before.
+ *
+ * As many, all the time (partsShare). The first way of it gave the needed
+ * segment its thirty-two and the two after it twenty-six each, and as a
+ * segment ran out of parts to ask for, the places its last ones left stood
+ * empty until the whole of it was in: 84 allowed, and 45 to 69 Mbps in Dune
+ * the same evening, where 84 at the 1 Mbps each runs at (0.9 to 1.2 in 166
+ * segments) would be more. Now a place goes to the first segment, in the
+ * order the picture needs them, that has a part left to ask for.
  */
 import { MAX_PARTS, PARTS_AT_ONCE_BESIDE } from "./segmentParts";
 
@@ -29,8 +35,8 @@ export const HEAVY_LOOK_S = 60;
 const DOWNLOADS_PER_MBPS = 1.4;
 /** The most at once. A connection to the proxy carries a hundred requests, and the playlist, the pictures and the subtitles need some. */
 export const MOST_AT_ONCE = 84;
-/** Segments at once. */
-export const HEAVY_SLOTS = 3;
+/** Segments at once: the needed one, those that have the rest of the places, and one to go on with as they run out of parts. */
+export const HEAVY_SLOTS = 5;
 
 export interface ComingSegment {
   start: number;
@@ -53,9 +59,31 @@ export function mbpsNeeded(segments: ReadonlyArray<ComingSegment>, fromS: number
   return seconds > 0 ? (bytes * 8) / 1e6 / seconds : null;
 }
 
-/** How many parts of each segment beside the needed one download at once, for a stream needing `mbps`: null for one fetched the usual way. */
-export function heavyPartsBeside(mbps: number | null, wasHeavy: boolean): number | null {
+/** How many downloads at once for a stream needing `mbps`: null for one fetched the usual way. */
+export function heavyAtOnce(mbps: number | null, wasHeavy: boolean): number | null {
   if (mbps === null || mbps < (wasHeavy ? HEAVY_UNTIL_MBPS : HEAVY_FROM_MBPS)) return null;
-  const all = Math.min(MOST_AT_ONCE, Math.ceil(mbps * DOWNLOADS_PER_MBPS));
-  return Math.ceil(Math.max(PARTS_AT_ONCE_BESIDE, all - MAX_PARTS) / (HEAVY_SLOTS - 1));
+  return Math.max(MAX_PARTS + PARTS_AT_ONCE_BESIDE, Math.min(MOST_AT_ONCE, Math.ceil(mbps * DOWNLOADS_PER_MBPS)));
+}
+
+export interface UnderWay {
+  url: string;
+  /** Its parts coming in, and those not yet asked for. */
+  running: number;
+  waiting: number;
+}
+
+/**
+ * How many of the parts of `url` may come in at once, of `atOnce` for all of
+ * `segments`, those under way in the order the picture needs them: what it
+ * has, and the free places the ones before it have no use for. Never none:
+ * a segment under way is always coming in.
+ */
+export function partsShare(segments: ReadonlyArray<UnderWay>, url: string, atOnce: number): number {
+  let free = atOnce;
+  for (const s of segments) free -= s.running;
+  for (const s of segments) {
+    if (s.url === url) return Math.max(1, s.running + Math.max(0, free));
+    free -= s.waiting;
+  }
+  return 1;
 }

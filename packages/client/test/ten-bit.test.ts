@@ -72,6 +72,22 @@ check("  and lately", cause({ now: now + 15 * DAY }).sure, false);
 watch(8, 6, 4, now + 1000);
 check("8 bits have dropped frames here since: it isn't the bits, whatever the browser says", [cause({}).sure, cause({ ten: cpu }).sure], [false, false]);
 // 29 October: a laptop that dropped frames of everything at times, and played the same 10 bits well at others.
+{
+  // Three days ago 8 bits dropped here, and since then a wide 1080p film played well: no larger than that is known.
+  kept.clear();
+  watch(8, 6, 4, now - 3 * DAY);
+  const w = new DepthWatch(8);
+  for (let i = 0; i < 15; i++) w.tick(tick(i, 0), 1920 * 800, now - DAY);
+  check("8 bits dropped once, and have played well since, if smaller: the GPU's word counts again", cause({ ten: cpu }), { sure: true, why: "the GPU decodes 8 bits and not 10" });
+  check("  and of that size, they play well", cause({ rate: 1920 * 800 * 24 }), { sure: true, why: "8-bit plays well here" });
+  // Played well at full size, then dropped, then well at a smaller size.
+  kept.clear();
+  watch(8, 0, 15, now - 5 * DAY);
+  watch(8, 6, 4, now - 3 * DAY);
+  const s = new DepthWatch(8);
+  for (let i = 0; i < 15; i++) s.tick(tick(i, 0), 1920 * 800, now - DAY);
+  check("  what played well before it dropped says nothing any more", cause({}).sure, false);
+}
 kept.clear();
 watch(10, 0, 15, now - 3 * DAY);
 watch(8, 0, 15);

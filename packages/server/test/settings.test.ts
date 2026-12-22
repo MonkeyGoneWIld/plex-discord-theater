@@ -126,6 +126,14 @@ check("  until they are confirmed, once and for all",
   [start(broken, {}, "return [s.saveSettings({}, true), s.settingsLost()]"), start(broken, {}, tell)],
   [[{ ok: true, changed: [] }, false], [LISTED, "http://plex:32400", false]]);
 check("  confirming what was never lost changes nothing", start(broken, {}, "return s.saveSettings({}, true)"), { ok: true, changed: [] });
+// One the disk gives an error for: it can't be read, nor copied. A folder of its name stands in for it.
+const setAside = () => fs.readdirSync(broken).filter((f) => f.startsWith("settings.json.unreadable-") && fs.statSync(path.join(broken, f)).isDirectory());
+fs.rmSync(settings);
+fs.mkdirSync(settings);
+fs.writeFileSync(path.join(settings, "kept"), "what was in it");
+check("one that can't even be copied is moved aside whole, and the copy used",
+  [start(broken, {}, tell), fs.statSync(settings).isFile(), setAside().map((d) => fs.readFileSync(path.join(broken, d, "kept"), "utf8"))],
+  [[LISTED, "http://plex:32400", false], true, ["what was in it"]]);
 fs.rmSync(settings);
 check("taken away on purpose, to start over: a new server, whatever the copy says", start(broken, {}, tell), [null, null, false]);
 

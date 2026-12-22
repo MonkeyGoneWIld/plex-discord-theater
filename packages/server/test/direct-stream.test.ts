@@ -834,7 +834,21 @@ console.log("\n— through the routes —");
     const as8 = await playedWith(false);
     check("  for whoever chose 8 bits it is re-encoded to H.264, HEVC not offered, and says why",
       [as8.asked.directStream, /hevc/.test(as8.asked.profile), as8.notes.video, as8.notes.videoTo, as8.notes.reason, as8.needs, as8.withheld],
-      ["0", false, "transcode", "H.264", "10-bit picture: transcoded at this viewer's request", [], ["tenBit"]]);
+      ["0", false, "transcode", "H.264", "10-bit picture: transcoded at this viewer's request", [], ["hevc", "tenBit"]]);
+    // 8 bits chosen, and something else that makes it H.264 anyway: that is the reason, and nothing is kept from them for the bits.
+    plexRoutes.capsForTests({ ...NO_CAPS, hevc: false, tenBit: false, av1Encode: false });
+    const sid = crypto.randomUUID();
+    const without = notesOf(await (await fetch(`${origin}/api/plex/hls/${TEN_BIT_TITLE}/${sid}/master.m3u8`)).text());
+    check("  a player with no HEVC is told it is the HEVC, not a choice of its own",
+      [/hevc/.test(decisions.at(-1)!.profile), /request/.test(without.reason ?? ""), plexRoutes.sessionWithheld(sid)], [false, false, ["hevc"]]);
+    plexRoutes.markTranscodeStopped(sid);
+    // Under a quality of their own it isn't copied, and Plex would have made HEVC of it, in 10 bits.
+    plexRoutes.capsForTests({ ...NO_CAPS, hevc: true, tenBit: false, av1Encode: false });
+    const capSid = crypto.randomUUID();
+    const under = notesOf(await (await fetch(`${origin}/api/plex/hls/${TEN_BIT_TITLE}/${capSid}/master.m3u8?quality=4000`)).text());
+    check("  re-encoded for their quality setting, it is H.264 too, and the 10-bit stream held back is remembered",
+      [under.video, under.videoTo, /hevc/.test(decisions.at(-1)!.profile), plexRoutes.sessionWithheld(capSid)], ["transcode", "H.264", false, ["hevc", "tenBit"]]);
+    plexRoutes.markTranscodeStopped(capSid);
     plexRoutes.capsForTests({ ...NO_CAPS, av1Encode: false });
   }
   check("one Plex declined to copy says so, without blaming a bitrate it was asked well over",

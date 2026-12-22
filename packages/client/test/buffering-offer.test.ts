@@ -27,7 +27,7 @@ function stalls(lengths: number[], gapS: number, end: number): number[] {
 }
 const playing: PlayerNow = {
   isHost: false, hostHoldingRoom: false, roomPlaying: true, paused: false, seeking: false,
-  bufferAheadS: 9, readyState: 4, waitingOutStall: false,
+  bufferAheadS: 9, readyState: 4, waitingOutStall: false, loading: false, heldShort: false,
 };
 
 console.log("\n— a stalled second —");
@@ -46,11 +46,23 @@ check("and with its picture in, still waiting for the room",
   starvedNow({ ...waitingPast, waitingOutStall: true, seeking: false, bufferAheadS: 6, readyState: 4 }), true);
 check("not a wait past the room on joining", starvedNow(waitingPast), null);
 check("not with the room paused", starvedNow({ ...waitingPast, waitingOutStall: true, roomPlaying: false }), null);
+// 22 December, 18:57:44, a 64 Mbps film: the room held for its host, and the
+// viewer beside it stopped with 2.4 s in hand.
+const held = { ...playing, paused: true, bufferAheadS: 2.4 };
+check("a viewer stopped for its host, short itself, is", starvedNow({ ...held, heldShort: true }), true);
+check("one with enough in hand only waits for its host", starvedNow({ ...held, bufferAheadS: 9 }), null);
+check("nor with the room paused", starvedNow({ ...held, heldShort: true, roomPlaying: false }), null);
+// Three offers to hosts, 15 to 22 December, were made of nothing but skips.
+check("a host holding the room for its own skip, or a stream's first picture, is loading",
+  starvedNow({ ...playing, isHost: true, hostHoldingRoom: true, loading: true }), null);
+check("and a viewer the same", starvedNow({ ...held, heldShort: true, loading: true }), null);
 
 console.log("\n— when it is offered —");
 const now = 10_000_000;
-check("not for one long stall: a join, a seek, a stream started again",
-  offerLower(stalls([15], 0, now), now, 20000, 8000), false);
+// 22 December, 21:55:53: 24 s in one piece, at 5 Mbps of 24.7.
+check("for one long stall, on a connection plainly short of the stream", offerLower(stalls([13], 0, now), now, 24693, 5000), true);
+check("not for one on a connection that nearly carries it", offerLower(stalls([15], 0, now), now, 20000, 19000), false);
+check("nor for one with nothing measured", offerLower(stalls([15], 0, now), now, 20000, null), false);
 check("not for two short ones", offerLower(stalls([3, 3], 30, now), now, 20000, 8000), false);
 check("not for a few short ones, under 12 s in all", offerLower(stalls([2, 2, 2, 2, 2], 20, now), now, 20000, 8000), false);
 // 5 November, Pirates of the Caribbean: 26 s over two stretches before it
@@ -86,7 +98,30 @@ console.log("\n— 12 Angry Men, 5 November, the laptop —");
     if (offeredAt === null && offerLower(seconds, now, 19953, 12600)) offeredAt = t;
   }
   check("five stalls and their waits, 3 minutes: offered", offeredAt !== null, true);
-  check("at its second stall, a minute in", offeredAt !== null && offeredAt >= 55 && offeredAt <= 65, true);
+  check("in its first, 15 s long at 63% of the stream (a minute in, until 22 December)", offeredAt !== null && offeredAt <= 18, true);
+}
+
+console.log("\n— host and viewer both short of a 64 Mbps film, 22 December —");
+// The viewer's side, in seconds: held with the room for the host, and short
+// itself for the first of it. It was asked nothing in ten minutes.
+{
+  const holds: Array<[number, number, number]> = [[8, 20, 28], [92, 105, 121], [178, 192, 210]]; // from, short until, room goes on
+  const run = (viewer: boolean) => {
+    const seconds: number[] = [];
+    for (let t = 0; t <= 240; t++) {
+      const hold = holds.find(([a, , b]) => t >= a && t < b);
+      const state: PlayerNow = !hold ? { ...playing, isHost: !viewer, bufferAheadS: 3 }
+        : viewer ? { ...held, heldShort: t < hold[1] }
+        : { ...held, isHost: true, hostHoldingRoom: true };
+      if (starvedNow(state) !== true) continue;
+      seconds.push(now + t * S);
+      if (offerLower(seconds, now + t * S, 63800, 33000)) return t;
+    }
+    return null;
+  };
+  check("both are asked, in the first hold", [run(false), run(true)], [19, 19]);
+  const waits = Array.from({ length: 30 }, (_, i) => starvedNow({ ...held, heldShort: i < 2 })).filter(Boolean).length;
+  check("a viewer short for 2 s of a hold isn't near it (17 December)", waits, 2);
 }
 
 console.log("\n— what the connection brings in —");
@@ -108,10 +143,15 @@ console.log("\n— what the connection brings in —");
 }
 
 console.log("\n— when it goes —");
-check("8 s after the last stall, with 6 s in hand", takeOfferDown(now - 8 * S, now, 6), true);
-check("not 3 s after one, with little in hand", takeOfferDown(now - 3 * S, now, 4), false);
-check("at once, with 16 s in hand", takeOfferDown(now - 1 * S, now, 16), true);
-check("not with nothing in hand, however long since", takeOfferDown(now - 60 * S, now, 1), false);
+const seen = 20 * S;
+check("8 s after the last stall, with 6 s in hand", takeOfferDown(now - 8 * S, now, 6, seen), true);
+check("not 3 s after one, with little in hand", takeOfferDown(now - 3 * S, now, 4, seen), false);
+check("at once, with 16 s in hand and the film going", takeOfferDown(now - 2 * S, now, 16, seen), true);
+check("not while the film stands still, however much is in hand", takeOfferDown(now, now, 40, seen), false);
+check("not with nothing in hand, however long since", takeOfferDown(now - 60 * S, now, 1, seen), false);
+// 22 December, 19:49:44: gone 4 s after it came, with 15.7 s in hand.
+check("not before it has been on a screen for 10 s", [takeOfferDown(now - 4 * S, now, 15.7, 4 * S), takeOfferDown(now - 10 * S, now, 15.7, 10 * S)], [false, true]);
+check("unseen for three minutes without a stall, it goes", takeOfferDown(now - 180 * S, now, 30, 0), true);
 
 console.log("\n— chunks recorded by the quarter second (12 December: a 4K page held still for 53 s) —");
 {

@@ -1,10 +1,14 @@
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const MAGIC = Buffer.from([0x89, 0x42, 0x49, 0x46, 13, 10, 26, 10]);
 const MAX_BYTES = 1024 * 1024 * 1024;
 const MAX_FRAME_BYTES = 10 * 1024 * 1024;
+
+/** A spread out pass is held back in steps of at least this, not a millisecond at a time. */
+const PACE_STEP_MS = 20;
 
 /** The preview tiers, coarsest first — the order they are sent in. */
 const PREVIEW_DETAILS = ["coarse", "medium", "fine", "full"] as const;
@@ -47,13 +51,15 @@ export interface PreviewTierProgress {
  * Deferred images go to a temporary file, not a movie-sized heap allocation.
  *
  * With `pass` (0 coarse to 3 full), the head is followed by that pass's records
- * alone, so a client can ask for each pass when it is ready for it.
+ * alone, so a client can ask for each pass when it is ready for it; with
+ * `overMs`, spread over that long.
  */
 export async function* progressivePreview(
   body: ReadableStream<Uint8Array>, signal?: AbortSignal,
   onTierComplete?: (progress: PreviewTierProgress) => void,
   version: 1 | 2 = 2,
   pass?: number,
+  overMs = 0,
 ) {
   const reader = body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -144,9 +150,24 @@ export async function* progressivePreview(
       // One pass on its own: its images as they come up, nothing to hold back,
       // and no reading past the last of them.
       const last = stages.lastIndexOf(pass);
+      // Spread evenly over `overMs`, by the bytes sent: for a player short of
+      // video (the client's lib/previewTurn). The pace has to be kept here;
+      // what a page reads slowly has been sent at full speed all the same.
+      let toSend = 0;
+      for (let i = 0; i <= last; i++) if (stage(i) === pass) toSend += positions[i + 1] - positions[i];
+      let from = performance.now();
+      let sent = 0;
       for (let i = 0; i <= last; i++) {
         const bytes = await image(i);
-        if (stage(i) === pass) yield record(i, bytes);
+        if (stage(i) !== pass) continue;
+        if (overMs > 0 && toSend > 0) {
+          const early = from + (overMs * sent) / toSend - performance.now();
+          if (early > PACE_STEP_MS) await sleep(early, undefined, { signal });
+          // Behind, on a connection slower than that: no burst to make it up.
+          else if (early < -1_000) from -= early;
+        }
+        sent += bytes.length;
+        yield record(i, bytes);
       }
       completeTier(PREVIEW_DETAILS[pass]);
       return;

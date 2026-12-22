@@ -11,6 +11,9 @@ import { previewPassPath, takePreviewStart } from "../lib/previewPrefetch";
 import { intentHolds, intentRecheckMs, shownPlaying, type PressIntent } from "../lib/pressIntent";
 import { dropParkedPreview, parkPreview, takeParkedPreview } from "../lib/previewKeep";
 import type { PreviewPass, PreviewStatus } from "../lib/previewStatus";
+import {
+  PREVIEW_PASS_BUFFER_S, PREVIEW_PASS_OVER_S, PREVIEW_STOPPED_S, PREVIEW_STOPPED_WAIT_S, previewDueS, previewTurn,
+} from "../lib/previewTurn";
 import { getLevel, setLevel, boostAvailable, BOOST_ACCENT, MAX_LEVEL } from "../lib/audioBoost";
 import { useMediaQuery, COMPACT_CONTROLS_QUERY, PHONE_QUERY } from "../lib/useMediaQuery";
 import { QUIET_SURFACE } from "../lib/surface";
@@ -158,27 +161,11 @@ const PREVIEW_THROTTLE_MS = 120;
  */
 const PREVIEW_GAP_MS: Record<SpeedTier, number> = { still: 0, slow: 100, moderate: 140, fast: 170, sweep: 200 };
 
-/**
- * Seconds of video downloaded past the playhead before each preview pass is
- * requested — 5% of the frames at once, 15% at 10s, 40% at 25s, the rest at
- * 45s — and kept while it downloads: a pass stops pulling whenever the buffer
- * drops back under its mark. Later than they were (7, 15, 30), so a stream's
- * early segments have the connection to themselves for longer.
- *
- * One client stalled at start-up once (its buffer ran from 5.97s down to 0.11s
- * while a 28.8MB index downloaded), which is why the passes wait on the video.
- * The first is a few hundred kilobytes and goes regardless: seeking mostly
- * happens right after starting, and a transcode can take a while to build
- * much headroom.
- */
-const PREVIEW_PASS_BUFFER_S = [0, 10, 25, 45];
-
-/** How often to look again while the buffer is under a pass's mark. */
+/** How often to look again while a pass of the thumbnails waits its turn (lib/previewTurn). */
 const PREVIEW_BUFFER_POLL_MS = 500;
-/** How many times a pass that broke off is asked for again, and after how
- *  long — see readOn. */
-const PREVIEW_PASS_RETRIES = 3;
-const PREVIEW_RETRY_MS = 2_000;
+/** A pass that broke off is asked for again after each of these — see readOn.
+ *  The last ones outlast a restart of the bot. */
+const PREVIEW_RETRIES_MS = [2_000, 10_000, 30_000];
 
 /**
  * How many decoded frames to keep. Scrubbing back over ground you've already
@@ -1240,7 +1227,7 @@ export function Controls({
    * to Plex per position, arriving a beat or two after the cursor had already
    * moved on, and nothing at all for a sweep. The frames all live in one file,
    * so this fetches it in four passes, each its own request once the video has
-   * buffered enough (PREVIEW_PASS_BUFFER_S): 5% of the frames, then to 15%, to
+   * buffered enough, or by a set time (lib/previewTurn): 5% of the frames, then to 15%, to
    * 40%, and the rest. Hovering never starts a pass. Until a pass arrives, the
    * nearest frame from an earlier one stands in.
    *
@@ -1298,7 +1285,7 @@ export function Controls({
     // For Stats for nerds: how many have come, and when.
     const status: PreviewStatus = parked?.status ?? {
       partId: previewPartId, state: "downloading", transport: null, frames: 0, ready: 0, bytes: 0,
-      passes: [], waitingForBufferS: null,
+      passes: [], waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null, pictureAt: null,
     };
     if (previewStatusRef) previewStatusRef.current = status;
     const sinceStart = () => (performance.now() - transferStartedAt) / 1000;
@@ -1323,27 +1310,34 @@ export function Controls({
       }
       return 0;
     };
-    const waitForHeadroom = async (seconds: number) => {
-      while (!cancelled && headroom() < seconds) {
-        await new Promise((r) => setTimeout(r, PREVIEW_BUFFER_POLL_MS));
-      }
-    };
     /**
-     * And, after the first pass, for no other player to be short of picture.
-     * Every player's downloads come out of the bot's one upload, and a pass is
-     * one request at full speed beside them: on 17 October a host easing off
-     * for a viewer that had run dry started a 7.5 MB pass the same second, and
-     * the viewer, at 5.5 Mbps meanwhile, jumped 18.6 s past the room.
+     * Waits for a pass's turn (lib/previewTurn): enough of the film in hand
+     * and no other player short of picture, both at once, or its time being
+     * up. The time runs from this film's first picture, kept with the frames
+     * themselves, so neither a skip nor a new stream starts it again.
      */
-    const waitForOthers = async (pass: number) => {
+    const waitForTurn = async (pass: number): Promise<"full" | "paced" | null> => {
       let said = false;
-      while (!cancelled && othersShortRef.current?.()) {
-        if (!said) {
+      while (!cancelled) {
+        const inHandS = headroom();
+        if (inHandS > 0) status.pictureAt ??= performance.now();
+        const othersShort = pass > 0 && !!othersShortRef.current?.();
+        const sincePictureS = status.pictureAt === null ? null : (performance.now() - status.pictureAt) / 1000;
+        const turn = previewTurn({ pass, inHandS, othersShort, sincePictureS });
+        if (turn !== "wait") return turn;
+        const mark = PREVIEW_PASS_BUFFER_S[pass];
+        Object.assign(status, {
+          state: "waiting", waitingForBufferS: mark, waitingForOthers: inHandS >= mark,
+          waitingUntilS: status.pictureAt === null ? null
+            : Math.round((status.pictureAt - transferStartedAt) / 1000 + previewDueS(pass, inHandS)),
+        });
+        if (inHandS >= mark && !said) {
           said = true;
           logEvent("Preview", "pass held while another player is short of picture", { partId: previewPartId, pass });
         }
         await new Promise((r) => setTimeout(r, PREVIEW_BUFFER_POLL_MS));
       }
+      return null;
     };
 
     const read = async (again = false) => {
@@ -1367,17 +1361,17 @@ export function Controls({
         }
       }
       for (let pass = firstPass; pass < PREVIEW_PASS_BUFFER_S.length; pass++) {
-        const mark = PREVIEW_PASS_BUFFER_S[pass];
-        // Before the request, not only between reads: opening the connection
-        // at all is what starts the competition with the video.
-        if (headroom() < mark) Object.assign(status, { state: "waiting", waitingForBufferS: mark });
-        await waitForHeadroom(mark);
-        if (pass > 0) await waitForOthers(pass);
-        if (cancelled) return;
-        Object.assign(status, { state: "downloading", waitingForBufferS: null });
+        // Before the request: opening the connection at all is what starts
+        // the competition with the video. What the page then reads slowly the
+        // bot has sent all the same.
+        const turn = await waitForTurn(pass);
+        if (cancelled || !turn) return;
+        const overS = turn === "paced" ? PREVIEW_PASS_OVER_S[pass] : 0;
+        Object.assign(status, { state: "downloading", waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null });
         if (pass > 0) {
           logEvent("Preview", "pass requested", {
             partId: previewPartId, pass, bufferS: Math.round(Math.min(headroom(), 999)),
+            ...(overS ? { why: "its time was up", overS, othersShort: !!othersShortRef.current?.() } : {}),
           });
         }
         // The first pass, fetched on the title's page before Play was pressed
@@ -1387,7 +1381,7 @@ export function Controls({
         if (cancelled) return;
         const entry: PreviewPass = {
           pass, askedS: ahead ? null : sinceStart(), doneS: null, playheadS: null, bytes: 0, readyAfter: null,
-          fromTitlePage: !!ahead,
+          fromTitlePage: !!ahead, paced: overS > 0,
         };
         // A pass resumed after a break comes again: its line is replaced, not
         // added to (Stats for nerds read "pass 5/4" with one line too many).
@@ -1404,7 +1398,9 @@ export function Controls({
             cancel: async () => { chunks.length = 0; },
           };
         } else {
-          const res = await fetch(authUrl(previewPassPath(previewPartId, pass)), { signal: abort.signal });
+          const res = await fetch(authUrl(previewPassPath(previewPartId, pass, overS)), { signal: abort.signal });
+          // The frames are there, the first pass said so: asked for again.
+          if (res.status >= 500 && pass > 0) throw new Error(`answered ${res.status}`);
           if (!res.ok || !res.body) {
             if (!cancelled) Object.assign(status, { state: "unavailable", httpStatus: res.status });
             return;
@@ -1431,10 +1427,13 @@ export function Controls({
         } else {
           progressive.nextResponse();
         }
-        for (;;) {
-          // Still giving way while it downloads: a seek empties the buffer, and
-          // the video refills it before the pass carries on.
-          await waitForHeadroom(mark);
+        for (let gaveWayMs = 0; ;) {
+          // Still giving way for a moment while it downloads at full speed: a
+          // seek empties the buffer, and the video refills it first.
+          while (!cancelled && !overS && pass > 0 && headroom() < PREVIEW_STOPPED_S && gaveWayMs < PREVIEW_STOPPED_WAIT_S * 1000) {
+            await new Promise((r) => setTimeout(r, PREVIEW_BUFFER_POLL_MS));
+            gaveWayMs += PREVIEW_BUFFER_POLL_MS;
+          }
           const { done, value } = await body.read();
           if (done || cancelled) break;
           if (!value) continue;
@@ -1498,12 +1497,12 @@ export function Controls({
     const readOn = (again: boolean) => read(again).catch((err: unknown) => {
       if (cancelled) return;
       const ready = reader.frames()?.ready ?? 0;
-      if (reader === progressive && progressive.frames() && breaks < PREVIEW_PASS_RETRIES) {
-        breaks++;
+      if (reader === progressive && progressive.frames() && breaks < PREVIEW_RETRIES_MS.length) {
+        const againInMs = PREVIEW_RETRIES_MS[breaks++];
         logEvent("Preview", "a pass broke off, asking for it again", {
           partId: previewPartId, pass: progressive.passesDone(), ready, attempt: breaks, error: String(err),
         });
-        setTimeout(() => { if (!cancelled) void readOn(true); }, PREVIEW_RETRY_MS);
+        setTimeout(() => { if (!cancelled) void readOn(true); }, againInMs);
         return;
       }
       // The per-frame path is still there.

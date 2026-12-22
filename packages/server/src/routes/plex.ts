@@ -3945,12 +3945,15 @@ const MAX_PREVIEW_INDEX_BYTES = 1024 * 1024 * 1024;
  * of those requests, and makes every frame after it free.
  *
  * `progressive=2&pass=<0-3>` sends one pass of the progressive stream: the
- * player asks for each as its video buffer allows.
+ * player asks for each as its video buffer allows. `over=<seconds>` spreads it
+ * over that long, for a player whose buffer never does.
  */
 router.get("/preview/:partId/index", async (req: Request, res: Response) => {
   const partId = req.params.partId as string;
   const pass = req.query.pass === undefined ? undefined : Number(req.query.pass);
-  if (!NUMERIC_RE.test(partId) || (pass !== undefined && !(Number.isInteger(pass) && pass >= 0 && pass <= 3))) {
+  const over = req.query.over === undefined ? 0 : Number(req.query.over);
+  if (!NUMERIC_RE.test(partId) || (pass !== undefined && !(Number.isInteger(pass) && pass >= 0 && pass <= 3)) ||
+      !(Number.isInteger(over) && over >= 0 && over <= 120)) {
     res.status(400).end();
     return;
   }
@@ -3996,13 +3999,13 @@ router.get("/preview/:partId/index", async (req: Request, res: Response) => {
       res.setHeader("X-Accel-Buffering", "no");
       // Passes are a v2 layout; a v1 request always gets the whole stream.
       const onePass = version === 2 ? pass : undefined;
-      logEvent("Preview", "transfer started", { partId, transfer, transport: `progressive-v${version}`, pass: onePass, from });
+      logEvent("Preview", "transfer started", { partId, transfer, transport: `progressive-v${version}`, pass: onePass, from, ...(over ? { overS: over } : {}) });
       try {
         await pipeline(Readable.from(progressivePreview(body, abort.signal, (progress) => {
           logEvent("Preview", "tier sent", {
             partId, transfer, ...progress, elapsedMs: Math.round(performance.now() - startedAt),
           });
-        }, version, onePass)), res);
+        }, version, onePass, over * 1000)), res);
       } finally {
         res.off("close", cancel);
       }

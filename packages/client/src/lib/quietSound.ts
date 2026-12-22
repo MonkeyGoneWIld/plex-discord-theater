@@ -4,7 +4,8 @@
  * its pitch, heard as static, or lets the pitch move with the speed, heard as
  * everything sounding wrong: both were heard on 7 November. In a quiet
  * stretch there is nothing to hear either way. The nudge waits for one, plays
- * at its speed while it lasts, and goes back to 1 the moment sound comes.
+ * at its speed while it lasts, and goes back to 1 the moment sound comes, or
+ * once it has got to the room.
  *
  * The sound is heard as audioBoost hears it: from a capture of the element
  * (captureStream), which leaves the element's own output and its timing
@@ -14,6 +15,7 @@
  * takes over past softSync's band.
  */
 import { logEvent } from "./log";
+import { nudgeDone } from "./softSync";
 
 /** Below this level (RMS of full scale, -40 dBFS), the sound is quiet. */
 export const QUIET_RMS = 0.01;
@@ -90,6 +92,10 @@ function earOf(video: HTMLMediaElement): Ear | null {
       samples: new Float32Array(analyser.fftSize), clock: new QuietClock(),
     };
     ears.set(video, ear);
+    // The capture's picture is stopped as it comes, whether or not a nudge is
+    // wanted then: one left running copies every frame (audioBoost does the same).
+    ear.stream.addEventListener("addtrack", () => follow(ear));
+    video.addEventListener("loadedmetadata", () => follow(ear));
     return ear;
   } catch (e) {
     return cantHear(String(e));
@@ -123,13 +129,13 @@ function quietNow(video: HTMLMediaElement): boolean {
   if ((globalThis as { __pdtQuiet?: boolean }).__pdtQuiet) return true;
   const ear = earOf(video);
   if (!ear || !ctx) return false;
+  follow(ear);
   if (ctx.state !== "running") {
     if (!toldStopped) logEvent("Sync", "the audio context that hears the sound isn't running: nudges wait for it", { state: ctx.state });
     toldStopped = true;
     void ctx.resume().catch(() => {});
     return false;
   }
-  follow(ear);
   if (!ear.source) return false;
   ear.analyser.getFloatTimeDomainData(ear.samples);
   return ear.clock.hear(levelOf(ear.samples), performance.now());
@@ -140,6 +146,8 @@ interface Nudge {
   timer: ReturnType<typeof setInterval>;
   wantedAt: number;
   playedMs: number;
+  /** How far ahead of the room the player is now, or null while that can't be told. */
+  aheadNow: () => number | null;
 }
 const nudges = new Map<HTMLMediaElement, Nudge>();
 
@@ -148,17 +156,30 @@ export function wantedRate(video: HTMLMediaElement): number {
   return nudges.get(video)?.rate ?? 1;
 }
 
-/** Play `video` at `rate` whenever its sound is quiet, until dropNudge. */
-export function wantNudge(video: HTMLMediaElement, rate: number): void {
+const rounded = (aheadS: number | null) => (aheadS === null ? "unknown" : Number(aheadS.toFixed(3)));
+
+/**
+ * Play `video` at `rate` whenever its sound is quiet, until it has got to the
+ * room, by `aheadNow`, or dropNudge.
+ */
+export function wantNudge(video: HTMLMediaElement, rate: number, aheadNow: () => number | null): void {
   const had = nudges.get(video);
   if (had) {
     had.rate = rate;
+    had.aheadNow = aheadNow;
     return;
   }
-  logEvent("Sync", "a speed nudge wanted, played only while the sound is quiet", { rate });
-  const nudge: Nudge = { rate, wantedAt: performance.now(), playedMs: 0, timer: setInterval(() => {
+  logEvent("Sync", "a speed nudge wanted, played only while the sound is quiet", { rate, aheadS: rounded(aheadNow()) });
+  const nudge: Nudge = { rate, wantedAt: performance.now(), playedMs: 0, aheadNow, timer: setInterval(() => {
     const quiet = quietNow(video);
-    if (quiet) nudge.playedMs += LOOK_MS;
+    if (quiet) {
+      nudge.playedMs += LOOK_MS;
+      const aheadS = nudge.aheadNow();
+      if (aheadS !== null && nudgeDone(aheadS, nudge.rate)) {
+        dropNudge(video);
+        return;
+      }
+    }
     const now = quiet ? nudge.rate : 1;
     // Played as it is, not stretched: what is left of a sound starting is
     // the least changed by it.
@@ -176,7 +197,7 @@ export function dropNudge(video: HTMLMediaElement): void {
     nudges.delete(video);
     logEvent("Sync", "a speed nudge ended, played only while the sound was quiet", {
       rate: nudge.rate, wantedS: Number(((performance.now() - nudge.wantedAt) / 1000).toFixed(1)),
-      playedS: Number((nudge.playedMs / 1000).toFixed(1)),
+      playedS: Number((nudge.playedMs / 1000).toFixed(1)), aheadS: rounded(nudge.aheadNow()),
     });
   }
   if (video.playbackRate !== 1) video.playbackRate = 1;

@@ -23,6 +23,8 @@ export interface PreviewPass {
   /** Frames ready once it had come. */
   readyAfter: number | null;
   fromTitlePage: boolean;
+  /** Asked for because its time was up, and spread out by the bot (lib/previewTurn). */
+  paced?: boolean;
 }
 
 export interface PreviewStatus {
@@ -37,6 +39,13 @@ export interface PreviewStatus {
   passes: PreviewPass[];
   /** Seconds of buffer the next pass waits for, while it waits. */
   waitingForBufferS: number | null;
+  /** That much is there, and another player is short of picture. */
+  waitingForOthers: boolean;
+  /** Seconds after the film started by which it is asked for anyway; null
+   *  until the picture is in. */
+  waitingUntilS: number | null;
+  /** When the film's picture first came in, by performance.now(). */
+  pictureAt: number | null;
   /** The answer's status when the server had no frames to send. */
   httpStatus?: number;
 }
@@ -85,7 +94,7 @@ export function previewDetails(status: PreviewStatus | null): Array<[string, str
   for (const p of status.passes) {
     const name = progressive ? `Pass ${p.pass + 1} · ${PASS_NAMES[p.pass] ?? "?"}` : "Index";
     const value = p.doneS === null
-      ? `asked ${p.askedS?.toFixed(1) ?? "0.0"} s · ${size(p.bytes)}…`
+      ? `asked ${p.askedS?.toFixed(1) ?? "0.0"} s · ${p.paced ? "paced · " : ""}${size(p.bytes)}…`
       : p.fromTitlePage
         ? `${p.readyAfter ?? 0} · title page · ${size(p.bytes)}`
         : `${p.readyAfter ?? 0} · ${(p.askedS ?? 0).toFixed(1)}→${p.doneS.toFixed(1)} s @${clock(p.playheadS ?? 0)} · ${size(p.bytes)}`;
@@ -94,7 +103,9 @@ export function previewDetails(status: PreviewStatus | null): Array<[string, str
   if (status.state === "waiting" && progressive) {
     const next = passesAsked(status);
     if (next < PASS_NAMES.length) {
-      rows.push([`Pass ${next + 1} · ${PASS_NAMES[next]}`, `queued until ${status.waitingForBufferS ?? 0} s buffered`]);
+      const by = status.waitingUntilS === null ? "" : `, or by ${status.waitingUntilS} s`;
+      rows.push([`Pass ${next + 1} · ${PASS_NAMES[next]}`,
+        status.waitingForOthers ? `queued for another player${by}` : `queued until ${status.waitingForBufferS ?? 0} s buffered${by}`]);
     }
   }
   return rows;

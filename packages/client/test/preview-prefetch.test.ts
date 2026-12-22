@@ -120,5 +120,8 @@ console.log("a few parts kept, the last ones fetched");
   check("each one its own", joined((await takePreviewStart(4))?.chunks ?? []), joined(chunksOf(4)));
 }
 
+check("a pass spread out by the bot asks for it", [previewPassPath(7, 2), previewPassPath(7, 2, 25)],
+  ["/api/plex/preview/7/index?progressive=2&pass=2", "/api/plex/preview/7/index?progressive=2&pass=2&over=25"]);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

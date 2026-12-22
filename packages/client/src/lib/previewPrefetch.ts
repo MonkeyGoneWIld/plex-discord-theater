@@ -27,9 +27,9 @@ export interface PrefetchedPreview {
 
 const fetched = new Map<number, Promise<PrefetchedPreview | null>>();
 
-/** Where one pass of a part's preview frames is fetched from. */
-export function previewPassPath(partId: number, pass: number): string {
-  return `/api/plex/preview/${partId}/index?progressive=2&pass=${pass}`;
+/** Where one pass of a part's preview frames is fetched from, spread by the bot over `overS` seconds when given. */
+export function previewPassPath(partId: number, pass: number, overS = 0): string {
+  return `/api/plex/preview/${partId}/index?progressive=2&pass=${pass}${overS > 0 ? `&over=${overS}` : ""}`;
 }
 
 /** Fetch the first pass of this part's preview frames, once. */

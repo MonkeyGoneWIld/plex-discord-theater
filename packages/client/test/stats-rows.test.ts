@@ -31,7 +31,7 @@ check("a file Plex has none for", [previewSummary(null, false), previewDetails(n
 check("before the film starts", previewSummary(null, true), "Waiting for playback");
 const status: PreviewStatus = {
   partId: 42, state: "waiting", transport: "progressive-v2", frames: 3759, ready: 564, bytes: 4_900_000,
-  waitingForBufferS: 25,
+  waitingForBufferS: 25, waitingForOthers: false, waitingUntilS: 32, pictureAt: 0,
   passes: [
     { pass: 0, askedS: null, doneS: 0, playheadS: 0, bytes: 1_677_722, readyAfter: 188, fromTitlePage: true },
     { pass: 1, askedS: 1.5, doneS: 3.6, playheadS: 3.2, bytes: 3_460_300, readyAfter: 564, fromTitlePage: false },
@@ -42,10 +42,15 @@ check("each pass on a line of its own, the waiting one too", previewDetails(stat
   ["Transport", "Progressive · 4 passes"],
   ["Pass 1 · coarse", "188 · title page · 1.6 MB"],
   ["Pass 2 · medium", "564 · 1.5→3.6 s @0:03 · 3.3 MB"],
-  ["Pass 3 · fine", "queued until 25 s buffered"],
+  ["Pass 3 · fine", "queued until 25 s buffered, or by 32 s"],
 ]);
+const others = { ...status, waitingForOthers: true, waitingUntilS: 145 };
+check("held for another player", previewDetails(others)[3], ["Pass 3 · fine", "queued for another player, or by 145 s"]);
+check("no time to give before the picture is in", previewDetails({ ...status, waitingUntilS: null })[3], ["Pass 3 · fine", "queued until 25 s buffered"]);
 const coming = { ...status, state: "downloading" as const, passes: [...status.passes, { pass: 2, askedS: 25.4, doneS: null, playheadS: null, bytes: 2_202_009, readyAfter: null, fromTitlePage: false }] };
 check("one coming in", [previewSummary(coming, true), previewDetails(coming)[3]], ["564/3759 · pass 3/4", ["Pass 3 · fine", "asked 25.4 s · 2.1 MB…"]]);
+const pacedOne = { ...coming, passes: [...status.passes, { ...coming.passes[2], paced: true }] };
+check("one sent at a slower pace", previewDetails(pacedOne)[3], ["Pass 3 · fine", "asked 25.4 s · paced · 2.1 MB…"]);
 const done = { ...status, state: "complete" as const, ready: 3759, bytes: 34_393_293 };
 check("all in", previewSummary(done, true), "3759/3759 · 32.8 MB");
 // Pass 3 resumed after a break is asked for again: still pass 3 of 4, one line.
@@ -55,7 +60,7 @@ check("and a waiting one past the last pass names none", previewDetails({ ...don
 check("none on the server", previewSummary({ ...status, state: "unavailable", httpStatus: 404, passes: [] }, true), "Unavailable (404) · per frame");
 check("an old server's whole index is one",
   previewDetails({ ...done, transport: "legacy-bif", passes: [status.passes[1]] }), [["Transport", "Single index"], ["Index", "564 · 1.5→3.6 s @0:03 · 3.3 MB"]]);
-check("every line fits on one", fits([["", previewSummary(status, true)], ...previewDetails(coming)]), []);
+check("every line fits on one", fits([["", previewSummary(status, true)], ...previewDetails(coming), ...previewDetails(status), ...previewDetails(others), ...previewDetails(pacedOne)]), []);
 
 console.log("\n— subtitles —");
 const track = (t: Partial<StreamTrack>): StreamTrack => ({

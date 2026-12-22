@@ -183,6 +183,44 @@ for (const count of [1, 7, 385, 3214]) {
   reader.dispose();
 }
 
+// Spread over a time given, for a player short of video: the same bytes, no
+// faster than asked, and no burst after a slow reader.
+{
+  const plain: Buffer[] = [];
+  for await (const chunk of progressivePreview(stream(bif(3214)), undefined, undefined, 2, 1)) plain.push(chunk);
+  const paced: Buffer[] = [];
+  const from = performance.now();
+  let halfAt = 0;
+  for await (const chunk of progressivePreview(stream(bif(3214)), undefined, undefined, 2, 1, 1_500)) {
+    paced.push(chunk);
+    if (!halfAt && paced.length > plain.length / 2) halfAt = performance.now() - from;
+  }
+  const took = performance.now() - from;
+  assert.deepEqual(Buffer.concat(paced), Buffer.concat(plain), "the same bytes, spread out");
+  assert.ok(took >= 1_350 && took < 3_000, `about as long as asked (${took.toFixed(0)} ms)`);
+  assert.ok(halfAt >= 550 && halfAt < 1_600, `evenly, half of it half way (${halfAt.toFixed(0)} ms)`);
+
+  const abort = new AbortController();
+  setTimeout(() => abort.abort(), 300);
+  const stopping = performance.now();
+  await assert.rejects(async () => {
+    for await (const chunk of progressivePreview(stream(bif(3214)), abort.signal, undefined, 2, 1, 60_000)) void chunk;
+  });
+  assert.ok(performance.now() - stopping < 2_000, "given up the moment the player goes");
+
+  // A reader that stops for 1.4 s half way: what is left still takes its time.
+  let n = 0;
+  let resumedAt = 0;
+  for await (const chunk of progressivePreview(stream(bif(3214)), undefined, undefined, 2, 1, 1_500)) {
+    void chunk;
+    if (++n === Math.floor(plain.length / 2)) {
+      await new Promise((r) => setTimeout(r, 1_400));
+      resumedAt = performance.now();
+    }
+  }
+  assert.ok(performance.now() - resumedAt > 500, `no burst to catch up (${(performance.now() - resumedAt).toFixed(0)} ms)`);
+}
+
 // A pass cut off inside a record cannot be followed by the next one; what
 // arrived before the cut is kept.
 {

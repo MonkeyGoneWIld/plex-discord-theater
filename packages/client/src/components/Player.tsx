@@ -49,7 +49,7 @@ import type { PlexItem, PlexMeta, SkipMarker } from "../lib/api";
 import { DEFAULT_PLAYED_THRESHOLD, isWatchedThrough } from "../lib/watchedThrough";
 import { hostPauseLeadMs, roomPositionNow, roomStartsInS, skipStartAllowanceMs } from "../hooks/useSync";
 import { DEFAULT_FRAME_S, ON_FRAME_S, frameLength, hostPauseAtS, runOnToS, stopsOnThisFrame } from "../lib/roomFrame";
-import { NUDGE_START_S, nudgedRate } from "../lib/softSync";
+import { IN_STEP_S, apartBeats, nudgedRate } from "../lib/softSync";
 import { dropNudge, wantNudge, wantedRate } from "../lib/quietSound";
 import { evenShare } from "../lib/evenShare";
 import { START_AHEAD_MAX_MS, shortestRoundTripMs } from "../lib/serverClock";
@@ -221,12 +221,13 @@ const DATED_SKIP_FIND_MAX_MS = 1_000;
  */
 const DATED_SKIP_MIN_MS = 200;
 /**
- * Within this of the room a viewer is in step: 0.15 s, where the nudge starts
- * too (lib/softSync). A wait ahead of the room ends inside it, and a catch-up
- * landing past the room by more waits there. It was 0.35 s, which left a
- * viewer that far ahead every time a wait ended.
+ * Within this of the room a viewer has landed in step: a wait ahead of the
+ * room ends inside it, and a catch-up landing past the room by more waits
+ * there. It was 0.35 s, which left a viewer that far ahead every time a wait
+ * ended. What is left of it the speed nudge closes, from 0.05 s on
+ * (lib/softSync).
  */
-const SYNC_TOLERANCE_S = NUDGE_START_S;
+const SYNC_TOLERANCE_S = IN_STEP_S;
 /** A wait ahead of the room shorter than this says nothing of catching up — see the loading text. */
 const CATCH_UP_COUNT_MIN_S = 1;
 /**
@@ -522,6 +523,10 @@ const HOLE_JUMP_AFTER_MS = 3_000;
  */
 /** Not counted: the first seconds of a stream, which are loading, not stalling. */
 const REBUFFER_STARTUP_MS = 10_000;
+/** A check this long after the last one, made every second: the page slept, and wakes with nothing in hand. */
+const REBUFFER_SLEPT_MS = 3_000;
+/** Under this in hand, a viewer stopped for its host with no picture to go on from is short itself. */
+const HELD_SHORT_S = 3;
 /** How long "not now" holds. */
 const REBUFFER_SNOOZE_MS = 10 * 60_000;
 /** How long the word on where to undo a transcode of 10-bit video stays up. */
@@ -816,8 +821,8 @@ function resetPlaybackRate(video: HTMLVideoElement | null): void {
 }
 
 /** A nudge's speed, played only while the sound is quiet (lib/quietSound). */
-function nudgePlaybackRate(video: HTMLVideoElement, rate: number): void {
-  wantNudge(video, rate);
+function nudgePlaybackRate(video: HTMLVideoElement, rate: number, aheadNow: () => number | null): void {
+  wantNudge(video, rate, aheadNow);
 }
 
 /** Whether the video has enough buffered data at `t` to play from there. */
@@ -4862,10 +4867,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const caughtUpAtRef = useRef(0);
   /** The skip (seekSeq) a picture that came in behind the room was last moved for, and when — once a skip (onPlaying). */
   const landingMovedRef = useRef<{ seq: number; at: number } | null>(null);
-  /** Heartbeats running on which this viewer was behind the room, and its last step there on one (the heartbeat effect). */
-  const behindBeatsRef = useRef(0);
-  const aheadBeatsRef = useRef(0);
-  const behindStepAtRef = useRef(0);
+  /** Heartbeats in a row that found this viewer a little apart from the room, and on which side (lib/softSync apartBeats). */
+  const apartBeatsRef = useRef(0);
   /** The skip (seekSeq) that step was for: a new place gets its own (the heartbeat effect). */
   const behindStepSeqRef = useRef(-1);
   /** A picture in behind the room after a skip, held unseen till it can step there (onPlaying, holdForStep). */
@@ -5195,6 +5198,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const [noPicture, setNoPicture] = useState(true);
   /** Whether a viewer's own cushion was last judged while the room waited for the host — see forHost below. */
   const ownCushionSaidRef = useRef(false);
+  /** Stopped with the room for its host, and short of data itself — see the loading text. */
+  const heldShortRef = useRef(false);
   const [loadingText, setLoadingText] = useState(() => loadingTitle(false));
   /** Whether loadingText is a wait for the room, which a switch's words don't hide (loadingScreenSays). */
   const [loadingForRoom, setLoadingForRoom] = useState(false);
@@ -5274,6 +5279,12 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         !!v && !v.seeking && v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
       const ownReady = hostsWait ? readyToGo(v) : null;
       const forHost = hostsWait && !!ownReady?.ready;
+      // Stopped for the host, and short itself: its own connection's doing as
+      // much, which "Buffering a lot?" counts (lib/bufferingOffer). With no
+      // picture to go on from, only with little in hand: a decoder that has
+      // lost its place has the buffer in front of it.
+      heldShortRef.current = !isHostRef.current && !!sync?.playing && !!sync.ratingKey && !!sync.hostWaiting && !!v && !v.seeking &&
+        (hostsWait ? !!ownReady && !ownReady.ready : bufferAheadSeconds(v) < HELD_SHORT_S);
       if (hostsWait) noteReadiness(ownReady);
       else if (ownCushionSaidRef.current) noteReadiness(null);
       ownCushionSaidRef.current = hostsWait;
@@ -5584,20 +5595,35 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     );
   }, [variant?.seq, quality, item.ratingKey, qualityCheckedFor, streamNotes]);
 
+  /** When the offer of a lower quality went up, and how long it has been on a screen since. */
+  const offerUpRef = useRef({ at: 0, seenMs: 0 });
+  /** What the seconds counted were stalled on: a title, its tracks and a quality. */
+  const starvedOnRef = useRef("");
+  const starvedOnNow = useCallback(() =>
+    `${itemRef.current.ratingKey}|${variantRef.current?.variantKey ?? ""}|${preferredQuality()}`, []);
   /**
    * Notice a connection that can't keep up, and offer a lower quality.
    *
    * Polled once a second while the room plays: a second spent with the
    * picture stopped for want of data counts, unless the stream has only just
    * started or the player is seeking — but a wait past the room for the data
-   * a stall wanted counts, seeking or not. When the stalls say the connection can't
+   * a stall wanted counts, seeking or not, and so does a viewer's stop for its
+   * host while it is short itself. When the stalls say the connection can't
    * carry the stream is lib/bufferingOffer's to say.
    */
   useEffect(() => {
+    let lookedAt = Date.now();
+    let stillAt = 0;
     const timer = setInterval(() => {
       const video = videoRef.current;
       const sync = syncStateRef.current;
       const now = Date.now();
+      const sinceLookMs = now - lookedAt;
+      lookedAt = now;
+      // A page put to sleep looks again with nothing in hand, and no fault of its connection's.
+      if (sinceLookMs > REBUFFER_SLEPT_MS) {
+        rebufferQuietUntilRef.current = Math.max(rebufferQuietUntilRef.current, now + REBUFFER_STARTUP_MS);
+      }
       if (!video) return;
       const ahead = bufferAheadSeconds(video);
       // What is really arriving, over the last three minutes of this stream
@@ -5608,10 +5634,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const measuredKbps = connectionKbps(downloadSamplesRef.current, now, downloadSinceRef.current) ?? 0;
       // Up, and no longer needed: the buffer has caught up. Checked whatever the
       // room is doing — a pause is exactly when a slow connection fills it.
-      if (offerLowerQualityRef.current !== null && takeOfferDown(lastStarvedAtRef.current, now, ahead)) {
+      // But not while the film stands still with the room meant to play it.
+      if (sync?.playing && (sync.hostWaiting || roomWaitRef.current)) stillAt = now;
+      const offer = offerUpRef.current;
+      if (offerLowerQualityRef.current !== null && !document.hidden && !isPipRef.current) offer.seenMs += Math.min(sinceLookMs, REBUFFER_SLEPT_MS);
+      if (offerLowerQualityRef.current !== null &&
+          takeOfferDown(Math.max(stillAt, lastStarvedAtRef.current), now, ahead, offer.seenMs)) {
         logEvent("Player", "buffering has stopped, taking the lower quality offer down", {
           bufferAheadS: Number(ahead.toFixed(1)),
           sinceStallS: Math.round((now - lastStarvedAtRef.current) / 1000),
+          upS: Math.round((now - offer.at) / 1000),
+          seenS: Math.round(offer.seenMs / 1000),
         });
         starvedSecondsRef.current = [];
         setOfferLowerQuality(null);
@@ -5625,6 +5658,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         bufferAheadS: ahead,
         readyState: video.readyState,
         waitingOutStall: !!roomWaitRef.current?.forData,
+        loading: !streamShownRef.current || skipWaitRef.current,
+        heldShort: heldShortRef.current,
       });
       if (starved === null) return;
       const recent = starvedSecondsRef.current.filter((t) => now - t < OFFER_WINDOW_MS);
@@ -5633,8 +5668,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       if (!starved) return;
       lastStarvedAtRef.current = now;
       recent.push(now);
-      // Up already: it stays until answered or the buffering is over.
-      if (offerLowerQualityRef.current !== null) return;
+      starvedOnRef.current = starvedOnNow();
+      // Up already: it stays until answered or the buffering is over. Not
+      // raised in the small picture, which doesn't show it: the seconds stay.
+      if (offerLowerQualityRef.current !== null || isPipRef.current) return;
       const notes = streamNotesRef.current;
       const ceiling = preferredQuality();
       const nowKbps = Math.min(notes?.kbps ?? Infinity, ceiling || Infinity);
@@ -5642,16 +5679,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const suggest = lowerQualityFor(nowKbps, measuredKbps * 1000);
       if (suggest === null) return;
       logEvent("Player", "buffering a lot, offering a lower quality", {
+        role: isHostRef.current ? "host" : "viewer",
         starvedS: recent.length,
         streamKbps: notes?.kbps ?? "unknown",
         measuredKbps,
         suggestKbps: suggest,
       });
       starvedSecondsRef.current = [];
+      offerUpRef.current = { at: now, seenMs: 0 };
       setOfferLowerQuality(suggest);
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [starvedOnNow]);
 
   /**
    * Subtitles read ahead, once this player's buffer is in good shape (see
@@ -6795,12 +6834,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         streamBuiltAtRef.current = Date.now();
         startRef.current = { builtAt: streamBuiltAtRef.current, tookMs: null, playingAt: 0, stops: 0, stoppedMs: 0, stopSince: 0, told: false };
         // What the server says about this stream — copied or re-encoded, and
-        // why — for Stats for nerds and the buffering hint. A new stream also
-        // starts the buffering count over: its first seconds are loading.
+        // why — for Stats for nerds and the buffering hint. Its first seconds
+        // are loading, and don't count. Another title, track or quality also
+        // starts the count over; the same one made again, for a skip of the
+        // host's, says nothing new about this connection: on 22 December a
+        // viewer had five streams in 7.5 minutes, and 34 s forgotten.
         streamNotesRef.current = null;
         setStreamNotes(null);
-        setOfferLowerQuality(null);
-        starvedSecondsRef.current = [];
+        if (starvedOnRef.current !== starvedOnNow()) {
+          if (offerLowerQualityRef.current !== null) logEvent("Player", "another stream, taking the lower quality offer down");
+          setOfferLowerQuality(null);
+          starvedSecondsRef.current = [];
+        }
         rebufferQuietUntilRef.current = Math.max(rebufferQuietUntilRef.current, Date.now() + REBUFFER_STARTUP_MS);
         hls.on(Hls.Events.MANIFEST_LOADED, (_e, data) => {
           const notes = readStreamNotes(data.sessionData);
@@ -8336,6 +8381,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 // go (lib/roomWait secondGoLanding), as catchUpAfterStop's does.
                 movedOn = catchUpWithRoom(why, !!caughtUpAtRef.current, true, behindS < LATE_START_S);
                 if (movedOn && sync) landingMovedRef.current = { seq: sync.seekSeq, at: Date.now() };
+                // A picture that stopped, and came back after the room had gone
+                // on: the wait past the room is still its stall's (forData).
+                if (movedOn && late && !unseen && roomWaitRef.current) roomWaitRef.current.forData = true;
                 else if (unseen && sync && behindS < LATE_START_S) {
                   // Too little held where the room is to step there yet: held
                   // on this frame, unseen, till it is (holdForStep).
@@ -9738,8 +9786,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Holding with the host — see the play-state effect above.
     if (!syncState.playing || syncState.hostWaiting || video.paused || syncState.position <= 0) {
       resetPlaybackRate(video);
-      behindBeatsRef.current = 0;
-      aheadBeatsRef.current = 0;
+      apartBeatsRef.current = 0;
       return;
     }
 
@@ -9760,8 +9807,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
      * larger offset, closed by the nudge, than a freeze or a skip. Ahead of
      * it, as far as AHEAD_NUDGE_MAX_S.
      */
-    behindBeatsRef.current = 0;
-    aheadBeatsRef.current = 0;
     if (drift <= HARD_SYNC_DRIFT_S || (signedDrift > 0 && signedDrift <= AHEAD_NUDGE_MAX_S && syncState.ratingKey === itemRef.current.ratingKey)) {
       // Close enough to close the gap by playing at a slightly different speed,
       // which nobody can see, instead of seeking, which everybody can. A seek
@@ -9772,9 +9817,17 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       // One steady speed until the gap has closed, since every change of speed
       // is heard — see nudgedRate. Speeding up spends forward buffer; without
       // it, staying behind is better than starving.
-      const rate = nudgedRate(signedDrift, wantedRate(video), bufferAheadSeconds(video));
+      apartBeatsRef.current = apartBeats(signedDrift, apartBeatsRef.current);
+      const rate = nudgedRate(signedDrift, wantedRate(video), bufferAheadSeconds(video), apartBeatsRef.current);
       if (rate === 1) resetPlaybackRate(video);
-      else nudgePlaybackRate(video, rate);
+      else {
+        // The same reading as here, as it plays: it ends itself at the room.
+        nudgePlaybackRate(video, rate, () => {
+          const s = syncStateRef.current;
+          return s?.playing && !s.hostWaiting && !video.paused && !video.seeking && s.ratingKey === itemRef.current.ratingKey
+            ? video.currentTime - roomPositionNow(s) : null;
+        });
+      }
       return;
     }
 
@@ -9784,6 +9837,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Past the soft band: a real correction is coming, so stop nudging first —
     // otherwise the rate survives the seek and keeps pulling afterwards.
     resetPlaybackRate(video);
+    apartBeatsRef.current = 0;
 
     // A seek already in flight is heading to the right place. Re-issuing it only
     // throws away the fragment that would have satisfied it.
@@ -12194,6 +12248,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             style={styles.qualityHintClose}
             aria-label="Not now"
             onClick={() => {
+              logEvent("Player", "turned down the lower quality offered", { kbps: offerLowerQuality });
               setOfferLowerQuality(null);
               starvedSecondsRef.current = [];
               rebufferQuietUntilRef.current = Date.now() + REBUFFER_SNOOZE_MS;

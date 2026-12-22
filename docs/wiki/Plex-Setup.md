@@ -151,7 +151,10 @@ works but shows no pictures. The [FFmpeg engine](FFmpeg-Engine#seek-bar-previews
 makes previews itself for files that have none.
 
 For a long film, the player loads preview pictures in stages, so seeking shows
-pictures almost at once without interrupting playback.
+pictures almost at once without interrupting playback. Later stages wait until
+enough video is loaded, but not indefinitely: on a slow connection they are
+sent at a reduced speed instead, and all of them are requested within the first
+minute or so.
 
 ### With the FFmpeg engine
 

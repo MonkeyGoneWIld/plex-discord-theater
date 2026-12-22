@@ -21,7 +21,7 @@ import { coveredAheadS, forgetEvicted, heldRanges, type HeldSegment } from "../s
 import { arrivingKbps, loadingScreenSays, loadingTitle } from "../src/lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../src/lib/bufferTrim";
 import { roomPositionNow, roomStartsInS } from "../src/hooks/useSync";
-import { nudgedRate } from "../src/lib/softSync";
+import { apartBeats, nudgeDone, nudgedRate } from "../src/lib/softSync";
 import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, resetServerClock, serverClockByRoundTrip, serverNow } from "../src/lib/serverClock";
 import { QUIET_FOR_MS, QUIET_RMS, QuietClock, levelOf } from "../src/lib/quietSound";
 import { enoughToStart, landingShortOfEnd, nextSegmentInS, pictureAfterSeek, pictureStartFor } from "../src/lib/copyStart";
@@ -535,19 +535,50 @@ console.log("\n— a viewer a little out of step changes speed once, and seldom 
 /** The speeds a viewer goes through over heartbeats that find it `aheads` ahead. */
 function speeds(aheads: number[], bufferS = 60): number[] {
   let rate = 1;
+  let beats = 0;
   const went: number[] = [];
   for (const ahead of aheads) {
-    const next = nudgedRate(ahead, rate, bufferS);
+    beats = apartBeats(ahead, beats);
+    const next = nudgedRate(ahead, rate, bufferS, beats);
     if (next !== rate) went.push(next);
     rate = next;
   }
   return went;
 }
 // Read with the heartbeat's way counted (3 December), a viewer in step is
-// within a few hundredths, and kept within 0.15 s.
-check("in step with the host, within 0.15 s, the speed stays 1",
+// within a few hundredths, and kept within 0.05 s (22 December).
+check("in step with the host, one reading or two past 0.05 s now and then, the speed stays 1",
   speeds([0.04, -0.03, 0.08, 0.02, -0.1, 0.12, 0.05, -0.14]), []);
-check("past 0.15 s a nudge starts, at 3%", [nudgedRate(0.2, 1, 60), nudgedRate(-0.2, 1, 60), nudgedRate(0.14, 1, 60)], [0.97, 1.03, 1]);
+check("  nor for one that comes and goes, or changes side", [speeds([0.07, 0.07, 0.04, 0.07, 0.07]), speeds([0.07, 0.07, -0.07, -0.07])], [[], []]);
+check("past 0.05 s at three heartbeats in a row a nudge starts, at 3%", [speeds([0.07, 0.07, 0.07]), speeds([-0.06, -0.06, -0.06])], [[0.97], [1.03]]);
+check("past 0.15 s, at the first", [nudgedRate(0.2, 1, 60), nudgedRate(-0.2, 1, 60), nudgedRate(0.14, 1, 60)], [0.97, 1.03, 1]);
+check("a nudge is over at the room, or past it, and not before",
+  [nudgeDone(0.02, 0.97), nudgeDone(0.008, 0.97), nudgeDone(-0.03, 0.97), nudgeDone(-0.02, 1.03), nudgeDone(0.001, 1.03)], [false, true, true, false, true]);
+{
+  // Twenty minutes quiet throughout: a heartbeat every five seconds, the nudge
+  // looked at every 50 ms as quietSound does. Left to the heartbeat, 3% runs
+  // 0.15 s between two of them, past the room and back again.
+  const run = (startS: number, endsItself: boolean) => {
+    let ahead = startS;
+    let rate = 1;
+    let beats = 0;
+    let nudges = 0;
+    for (let ms = 0; ms < 20 * 60_000; ms += 50) {
+      if (ms % 5_000 === 0) {
+        beats = apartBeats(ahead, beats);
+        const next = nudgedRate(ahead, rate, 60, beats);
+        if (next !== 1 && (rate === 1 || (next < 1) !== (rate < 1))) nudges++;
+        rate = next;
+      }
+      ahead += (rate - 1) * 0.05;
+      if (endsItself && rate !== 1 && nudgeDone(ahead, rate)) rate = 1;
+    }
+    return [nudges, Math.abs(ahead) <= 0.012];
+  };
+  check("from 0.06, 0.1, 0.4 and 2 s ahead and 0.12 behind: one nudge each, level after",
+    [0.06, 0.1, 0.4, 2, -0.12].map((s) => run(s, true)), Array.from({ length: 5 }, () => [1, true]));
+  check("  which it wouldn't be if it went on to the next heartbeat", (run(0.06, false)[0] as number) > 20, true);
+}
 // Two seconds ahead, closing at 4% over 5 s heartbeats, then 3% under half a second.
 const closing: number[] = [];
 for (let ahead = 2; ahead > -0.1; ahead -= 0.2) closing.push(Number(ahead.toFixed(2)));
@@ -568,7 +599,7 @@ check("held at its speed while the gap closes", nudgedRate(1.2, 0.96, 60), 0.96)
   check("  a capture bringing only zeros is never quiet", [c.hear(null, 2000), c.hear(null, 9000)], [false, false]);
 }
 check("…eased to 3% under half a second", nudgedRate(0.14, 0.96, 60), 0.97);
-check("…until it has closed, within 0.05 s", nudgedRate(0.04, 0.97, 60), 1);
+check("…until it has closed, within 0.01 s", [nudgedRate(0.04, 0.97, 60), nudgedRate(0.008, 0.97, 60)], [0.97, 1]);
 check("a catch-up under way keeps going down to 3 s of buffer", [nudgedRate(-1, 1.03, 4), nudgedRate(-1, 1.03, 2)], [1.03, 1]);
 check("stronger only when the gap grows", nudgedRate(3, 0.96, 60), 0.94);
 check("behind with little loaded, it doesn't speed up", nudgedRate(-2, 1, 3), 1);

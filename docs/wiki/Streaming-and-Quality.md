@@ -106,15 +106,19 @@ default, which they set in **Settings** on the home page.
 
 ### Buffering a lot?
 
-When a viewer's connection can't keep up, the player suggests a lower quality
-with a **Try** button.
+When someone's connection can't keep up, their player suggests a lower quality
+with a **Try** button. The host and every viewer are asked separately, each for
+their own connection, and a lower quality changes only their own stream.
 
-- It appears after at least two separate stalls, adding up to 12 seconds
-  within three minutes, while the connection brings in less than the stream
-  needs. A single long wait, such as joining or seeking, doesn't count.
+- It appears after stalls that add up to 12 seconds within three minutes,
+  while the connection brings in less than the stream needs. One long stall is
+  enough if it brings in less than four fifths of that. The time spent stopped
+  with the room counts too, for everyone who is short of video themselves.
+  Joining, starting a title and skipping don't count.
 - It suggests the highest quality that fits in four fifths of what the
   connection managed over those three minutes.
-- It goes away by itself once playback runs smoothly again. **Not now** hides
+- It stays for at least 10 seconds, and goes away by itself once playback runs
+  smoothly again. **Not now** hides
   it for 10 minutes.
 
 ## 10-bit video

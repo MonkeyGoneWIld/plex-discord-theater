@@ -83,9 +83,10 @@ export function mayAskTenBit(now = Date.now()): boolean {
 
 type Depth = 8 | 10;
 interface Seen {
-  /** The last half minute without a dropped frame to speak of, and how many pixels a second it was. */
-  smoothAt: number;
-  rate: number;
+  /** Half minutes without a dropped frame to speak of: when, and how many
+   *  pixels a second. The latest of each size or larger: a film in a wide
+   *  frame played after a full one says nothing against it (note). */
+  smooth: Array<{ at: number; rate: number }>;
   /** The last run of dropped frames. */
   droppedAt: number;
 }
@@ -93,16 +94,31 @@ export type DepthRecord = Partial<Record<Depth, Seen>>;
 
 export function depthRecord(): DepthRecord {
   try {
-    const r = JSON.parse(read(RECORD_KEY) ?? "{}") as DepthRecord | null;
-    return r && typeof r === "object" ? r : {};
+    const r = JSON.parse(read(RECORD_KEY) ?? "{}") as Record<string, Partial<Seen> & { smoothAt?: number; rate?: number }> | null;
+    const known: DepthRecord = {};
+    for (const depth of [8, 10] as const) {
+      const s = r?.[depth];
+      if (!s || typeof s !== "object") continue;
+      known[depth] = {
+        // As it was kept until 22 December: the last one alone.
+        smooth: Array.isArray(s.smooth) ? s.smooth : s.smoothAt ? [{ at: s.smoothAt, rate: s.rate ?? 0 }] : [],
+        droppedAt: s.droppedAt ?? 0,
+      };
+    }
+    return known;
   } catch {
     return {};
   }
 }
-function note(depth: Depth, change: Partial<Seen>): void {
+function note(depth: Depth, seen: { smooth: { at: number; rate: number } } | { droppedAt: number }): void {
   const r = depthRecord();
-  const was = r[depth] ?? { smoothAt: 0, rate: 0, droppedAt: 0 };
-  write(RECORD_KEY, JSON.stringify({ ...r, [depth]: { ...was, ...change } }));
+  const was = r[depth] ?? { smooth: [], droppedAt: 0 };
+  const now: Seen = "droppedAt" in seen ? { ...was, droppedAt: seen.droppedAt } : {
+    ...was,
+    // The one before says more only of a larger picture.
+    smooth: [...was.smooth.filter((s) => s.rate > seen.smooth.rate && seen.smooth.at - s.at < RECORD_LASTS_MS), seen.smooth],
+  };
+  write(RECORD_KEY, JSON.stringify({ ...r, [depth]: now }));
 }
 
 /** Follows a stream's ticks, and keeps what they come to (note). One for each stream. */
@@ -123,7 +139,7 @@ export class DepthWatch {
     this.dropping = 0;
     if (++this.smooth < TEN_BIT_TICKS) return;
     this.smooth = 0;
-    note(this.depth, { smoothAt: now, rate: Math.round((pixels * (tick.shown + tick.dropped)) / tick.seconds) });
+    note(this.depth, { smooth: { at: now, rate: Math.round((pixels * (tick.shown + tick.dropped)) / tick.seconds) } });
   }
 }
 
@@ -143,13 +159,15 @@ export type TenBitVerdict =
 /** After TEN_BIT_TICKS of dropped frames at `rate` pixels a second: whether the 10 bits are why. */
 export function tenBitCause(o: { rate: number; record: DepthRecord; ten: Decoding | null; eight: Decoding | null; now?: number }): TenBitVerdict {
   const now = o.now ?? Date.now();
-  const playedWell = (s: Seen | undefined) => !!s && s.smoothAt > 0 && now - s.smoothAt < RECORD_LASTS_MS && s.rate >= ABOUT_AS_LARGE * o.rate;
-  if (playedWell(o.record[10])) return { sure: false, why: "10-bit has played well here" };
+  /** When a picture about this large, or larger, last played well at a depth; 0 for not lately. */
+  const playedWellAt = (s: Seen | undefined) => Math.max(0, ...(s?.smooth ?? [])
+    .filter((m) => now - m.at < RECORD_LASTS_MS && m.rate >= ABOUT_AS_LARGE * o.rate).map((m) => m.at));
+  if (playedWellAt(o.record[10])) return { sure: false, why: "10-bit has played well here" };
   // Dropped since: this device has trouble with any picture.
   const eight = o.record[8];
-  const eightDropped = !!eight && eight.droppedAt > eight.smoothAt && now - eight.droppedAt < RECORD_LASTS_MS;
+  const eightDropped = !!eight && eight.droppedAt > playedWellAt(eight) && now - eight.droppedAt < RECORD_LASTS_MS;
   if (!eightDropped) {
-    if (playedWell(eight)) return { sure: true, why: "8-bit plays well here" };
+    if (playedWellAt(eight)) return { sure: true, why: "8-bit plays well here" };
     if (o.eight?.supported && o.eight.powerEfficient && o.ten && !o.ten.powerEfficient) return { sure: true, why: "the GPU decodes 8 bits and not 10" };
     if (o.eight?.supported && o.eight.smooth && o.ten && !o.ten.smooth) return { sure: true, why: "the browser's record: 8 bits smooth, 10 not" };
   }

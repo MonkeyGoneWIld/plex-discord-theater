@@ -61,6 +61,13 @@ check("the browser has seen 8 bits run smoothly here, and 10 not: certain", caus
 watch(8, 0, 15);
 check("half a minute of 8 bits played well here: certain", cause({}), { sure: true, why: "8-bit plays well here" });
 check("  of a picture this large, not of a smaller one", cause({ rate: 3840 * 2160 * 24 }).sure, false);
+watch(8, 0, 15, now + 500);
+{
+  // The same film again in a wide frame, 1920x800: it says less, and takes back nothing.
+  const w = new DepthWatch(8);
+  for (let i = 0; i < 15; i++) w.tick(tick(i, 0), 1920 * 800, now + 600);
+}
+check("  a smaller picture played well since takes nothing back", [cause({}).sure, cause({ rate: 1920 * 800 * 24 }).sure, depthRecord()[8]?.smooth.length], [true, true, 2]);
 check("  and lately", cause({ now: now + 15 * DAY }).sure, false);
 watch(8, 6, 4, now + 1000);
 check("8 bits have dropped frames here since: it isn't the bits, whatever the browser says", [cause({}).sure, cause({ ten: cpu }).sure], [false, false]);
@@ -69,6 +76,9 @@ kept.clear();
 watch(10, 0, 15, now - 3 * DAY);
 watch(8, 0, 15);
 check("10 bits have played well here lately: something else is wrong today", cause({ ten: cpu }), { sure: false, why: "10-bit has played well here" });
+kept.clear();
+kept.set("pdt:bit-depth-record", JSON.stringify({ 10: { smoothAt: now - DAY, rate: HD * 24, droppedAt: 0 } }));
+check("  as it was written down before 22 December, too", cause({ ten: cpu }).sure, false);
 kept.clear();
 watch(8, 0, 14);
 check("less than half a minute says nothing", depthRecord(), {});

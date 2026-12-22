@@ -53,7 +53,7 @@ import { clearDetailCache,
 } from "../services/detail-cache.js";
 import { titleRules, type TitleRules } from "../services/title-rules.js";
 import { onOtherPlexServer } from "../services/plex-server.js";
-import { findIndexedLibraryItem } from "../services/library-index.js";
+import { clearLibraryIndex, findIndexedLibraryItem } from "../services/library-index.js";
 import { playedThreshold } from "../services/played-state.js";
 import { episodesInSameFile, sameFileRun } from "../services/episode-files.js";
 import { markOriginalAudio } from "../services/original-language.js";
@@ -1252,6 +1252,7 @@ onOtherPlexServer(() => {
   mediaDurations.clear();
   ffmpegSources.clear();
   sectionListCache = null;
+  clearLibraryIndex();
   clearDetailCache();
 });
 
@@ -5924,7 +5925,7 @@ router.get(
     // Core manifest fetch logic — wrapped in a promise for in-flight deduplication
     const fetchManifest = async (
       subtitleMode: "burn" | "none",
-      { videoResolution, hevc, copy, copyKbps, transcodeKbps, peakKbps, notCopied, refused, quality, fileKbps, audioTracks, picture, fallback, allowedKbps }: {
+      { videoResolution, hevc, copy, copyKbps, transcodeKbps, peakKbps, notCopied, refused, quality, fileKbps, audioTracks, picture, fallback, allowedKbps, tenBitFile }: {
         videoResolution: string;
         /** Which way HEVC is offered: as what Plex encodes to, as something it
          *  may copy, or not at all. */
@@ -5938,6 +5939,8 @@ router.get(
         peakKbps: number;
         /** Why it isn't even asked for as a copy, when it isn't. */
         notCopied: string | null;
+        /** The file's picture is above 8 bits. */
+        tenBitFile: boolean;
         /** Why Plex declined, if it does — see refusedCopyReason. */
         refused: (askedKbps: number) => string;
         /** The viewer's ceiling, kbps, or 0. */
@@ -6139,6 +6142,9 @@ router.get(
       }
       // Plex's copy of an HDR picture is HDR; its re-encodes are tone-mapped.
       recordSessionHdr(sessionId, videoCopied && hdrShown(picture));
+      // Its copy of a 10-bit picture is 10 bits, and so is its re-encode to
+      // HEVC; to H.264 it is 8. Whoever chose 8 bits is moved off it.
+      recordSessionTenBit(sessionId, tenBitFile && (videoCopied || isHevcSession(sessionId)));
 
       // Pass session as both a query param and header (matching plex-mpv-shim behavior)
       const startParams = { ...params, transcodeSessionId: sessionId };
@@ -6376,6 +6382,13 @@ router.get(
       // of their own (sync.ts seatOf).
       const hdrForSdr = hdrShown(version?.picture) && !caps.hdr;
       if (hdrForSdr && copy) recordWithheld(sessionId, [...new Set<PlayerCap>([...sessionWithheld(sessionId), "hdr"])]);
+      // 8 bits, as this viewer chose (the player's lib/tenBit): H.264 alone,
+      // since Plex re-encodes a 10-bit picture to 10 bits in HEVC. Until 22
+      // December only the ffmpeg engine went by the choice: here the same
+      // 10-bit copy went on, and the player said it was transcoded.
+      const tenBitFile = (version?.bitDepth ?? 8) > 8;
+      const eightBit = tenBitFile && !caps.tenBit;
+      if (eightBit && copy) recordWithheld(sessionId, [...new Set<PlayerCap>([...sessionWithheld(sessionId), "tenBit"])]);
       // Two of Plex's re-encodes to HEVC come out broken, so for these Plex is
       // offered H.264 alone, as for a browser that can't play HEVC, and as
       // Plex's own player in Firefox is:
@@ -6389,7 +6402,7 @@ router.get(
       //   300, HEVC 10-bit too, looked the same. Without the subtitle the same
       //   re-encode was fine.
       const plexBreaksHevc = version?.videoCodec?.toLowerCase() === "av1" || subtitleMode === "burn";
-      const hevc = plexBreaksHevc || hdrForSdr ? false : roomHevc && HEVC_TRANSCODE ? "encode" : roomHevc && copy ? "copy" : false;
+      const hevc = plexBreaksHevc || hdrForSdr || eightBit ? false : roomHevc && HEVC_TRANSCODE ? "encode" : roomHevc && copy ? "copy" : false;
       // A re-encode at no more than the file's picture needs (plexReencodeKbps):
       // HEVC only when asked to encode to it; one offered for copying that Plex
       // re-encodes is asked again for H.264.
@@ -6397,12 +6410,14 @@ router.get(
       return fetchManifest(subtitleMode, {
         videoResolution: frame,
         hevc,
-        copy: copy && !hdrForSdr,
+        copy: copy && !hdrForSdr && !eightBit,
         copyKbps,
         transcodeKbps: reencodeKbps,
         allowedKbps: transcodeKbps,
         peakKbps: Math.max(reencodeKbps, Math.round(reencodeKbps * VIDEO_PEAK_BITRATE_KBPS / VIDEO_BITRATE_KBPS)),
-        notCopied: copy && hdrForSdr ? `${version?.picture?.hdr} for a screen in SDR` : notCopied,
+        notCopied: copy && hdrForSdr ? `${version?.picture?.hdr} for a screen in SDR`
+          : copy && eightBit ? "10-bit picture: transcoded at this viewer's request" : notCopied,
+        tenBitFile,
         refused: (asked) => refusedCopyReason(version, asked, roomHevc),
         quality,
         fileKbps: kbps,

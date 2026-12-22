@@ -194,6 +194,8 @@ const fileKbps = (ratingKey: string) =>
   ratingKey === "950" ? 31000 : ratingKey === "960" || ratingKey === "970" || ratingKey === UHD_TITLE ? 15000 : 8000;
 /** 945 is 4K, under the cap. */
 const UHD_TITLE = "945";
+/** 946 is 10-bit HEVC in SDR. */
+const TEN_BIT_TITLE = "946";
 /** 940's audio is EAC3 5.1, which Plex converts to AAC; everyone else's is AAC Stereo, copied. */
 const EAC3_TITLE = "940";
 /** The subtitle the item has selected, as Plex keeps it — per item, not per request. */
@@ -258,10 +260,13 @@ const plex = http.createServer((req, res) => {
     return send({ Metadata: [{
       ratingKey: meta[1], title: "Film", type: "movie", duration: FILM_END * 1000,
       Media: [{
-        id: 1, width: meta[1] === UHD_TITLE ? 3840 : 1920, height: meta[1] === UHD_TITLE ? 2160 : 1080, videoCodec: "h264",
+        id: 1, width: meta[1] === UHD_TITLE ? 3840 : 1920, height: meta[1] === UHD_TITLE ? 2160 : 1080,
+        videoCodec: meta[1] === TEN_BIT_TITLE ? "hevc" : "h264",
         bitrate: fileKbps(meta[1]), Part: [{ id: 1, file: "/movies/Film.mkv",
         ...(PART_FILES[meta[1]] ? { key: `/library/parts/${meta[1]}/1/file.mkv` } : {}), Stream: [
-        { id: 11, streamType: 1, codec: "h264" },
+        meta[1] === TEN_BIT_TITLE
+          ? { id: 11, streamType: 1, codec: "hevc", bitDepth: 10, profile: "main 10", colorTrc: "bt709" }
+          : { id: 11, streamType: 1, codec: "h264" },
         meta[1] === EAC3_TITLE
           ? { id: 12, streamType: 2, codec: "eac3", channels: 6, selected: true }
           : { id: 12, streamType: 2, codec: "aac", channels: 2, selected: true },
@@ -357,9 +362,11 @@ const plex = http.createServer((req, res) => {
       subtitles: url.searchParams.get("subtitles"),
       videoBitrate: url.searchParams.get("videoBitrate"),
     });
-    return send({ generalDecisionCode: 1001, Metadata: [{ Media: [{ selected: true, protocol: "hls", videoCodec: "h264", audioCodec: "aac",
+    // HEVC only where the profile offers it, as the real one.
+    const video = ratingKey === TEN_BIT_TITLE && /hevc/.test(decisions.at(-1)!.profile) ? "hevc" : "h264";
+    return send({ generalDecisionCode: 1001, Metadata: [{ Media: [{ selected: true, protocol: "hls", videoCodec: video, audioCodec: "aac",
       Part: [{ Stream: [
-        { streamType: 1, codec: "h264", decision: copy ? "copy" : "transcode" },
+        { streamType: 1, codec: video, decision: copy ? "copy" : "transcode" },
         // As the real one has it: the id a string, the codec what comes out.
         { id: "12", streamType: 2, codec: "aac", channels: ratingKey === EAC3_TITLE ? 6 : 2, bitrate: ratingKey === EAC3_TITLE ? 384 : 160,
           decision: ratingKey === EAC3_TITLE ? "transcode" : "copy" },
@@ -807,6 +814,28 @@ console.log("\n— through the routes —");
     check("  for a player that decodes 4K it is asked for as a copy, at its own size",
       [uhdOk.asked.directStream, uhdOk.notes.video], ["1", "copy"]);
     routes.capsForTests({ ...NO_CAPS, av1Encode: false });
+  }
+  {
+    // Until 22 December only the ffmpeg engine went by the viewer's choice:
+    // here the 10-bit copy went on, with the player saying it was transcoded.
+    const { NO_CAPS } = await import("../src/services/ffmpeg/plan.js");
+    const playedWith = async (tenBit: boolean) => {
+      plexRoutes.capsForTests({ ...NO_CAPS, hevc: true, tenBit, av1Encode: false });
+      const sid = crypto.randomUUID();
+      const notes = notesOf(await (await fetch(`${origin}/api/plex/hls/${TEN_BIT_TITLE}/${sid}/master.m3u8`)).text());
+      const needs = plexRoutes.sessionNeeds(sid);
+      const withheld = plexRoutes.sessionWithheld(sid);
+      plexRoutes.markTranscodeStopped(sid);
+      return { notes, asked: decisions.at(-1)!, needs, withheld };
+    };
+    const as10 = await playedWith(true);
+    check("a 10-bit HEVC film is copied, and the stream needs 10 bits of its players",
+      [as10.asked.directStream, as10.notes.video, as10.needs], ["1", "copy", ["hevc", "tenBit"]]);
+    const as8 = await playedWith(false);
+    check("  for whoever chose 8 bits it is re-encoded to H.264, HEVC not offered, and says why",
+      [as8.asked.directStream, /hevc/.test(as8.asked.profile), as8.notes.video, as8.notes.videoTo, as8.notes.reason, as8.needs, as8.withheld],
+      ["0", false, "transcode", "H.264", "10-bit picture: transcoded at this viewer's request", [], ["tenBit"]]);
+    plexRoutes.capsForTests({ ...NO_CAPS, av1Encode: false });
   }
   check("one Plex declined to copy says so, without blaming a bitrate it was asked well over",
     (await startNotes("970")).notes.reason,

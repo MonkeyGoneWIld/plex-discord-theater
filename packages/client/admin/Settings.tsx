@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, NotSaved, SignedOut } from "./api";
+import { api, NeedsConfirming, NotSaved, SignedOut } from "./api";
 import type { ConfigView, HistorySummary, SettingField, TrimCounts } from "./types";
 import { bytes, dateTime } from "./format";
 import { usePlaceNames } from "./names";
@@ -35,10 +35,13 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const [find, setFind] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  /** What saving it would do to people, until that is answered. */
+  const [effects, setEffects] = useState<string[] | null>(null);
 
   const setDraft = useCallback((next: Record<string, string>) => {
     unsaved = next;
     setDraftState(next);
+    setEffects(null);
   }, []);
   useEffect(() => { api.config().then(setConfig).catch(onError); }, [onError]);
   const changes = Object.keys(draft).length;
@@ -83,10 +86,10 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
         setTried((t) => ({ ...t, [check]: { busy: false, ok: false, text: e instanceof Error ? e.message : String(e) } }));
       });
   };
-  const save = () => {
+  const save = (confirmed = false) => {
     setBusy(true);
     setDone(null);
-    api.saveConfig(draft).then((r) => {
+    api.saveConfig(draft, confirmed).then((r) => {
       setConfig(r.config);
       setDraft({});
       setErrors({});
@@ -95,7 +98,8 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
       const now = r.config.groups.flatMap((g) => g.settings);
       for (const check of new Set(now.filter((s) => r.changed.includes(s.name) && s.check && s.set).map((s) => s.check!))) tryOut(check);
     }).catch((e: unknown) => {
-      if (e instanceof NotSaved) {
+      if (e instanceof NeedsConfirming) setEffects(e.effects);
+      else if (e instanceof NotSaved) {
         setErrors(e.errors);
         // To the first field that needs a look.
         const at = config.groups.find((g) => g.settings.some((s) => e.errors[s.name]));
@@ -173,13 +177,24 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
         </div>
       </div>
 
-      {(changes > 0 || done) && (
+      {changes > 0 && effects ? (
+        <div className="set-save asks" role="alertdialog" aria-labelledby="set-asks">
+          <div>
+            <strong id="set-asks">Before you save</strong>
+            {effects.map((e) => <p key={e}>{e}</p>)}
+          </div>
+          <div className="set-asks-buttons">
+            <button className="ghost" type="button" disabled={busy} onClick={() => setEffects(null)}>Cancel</button>
+            <button type="button" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : "Save anyway"}</button>
+          </div>
+        </div>
+      ) : (changes > 0 || done) && (
         <div className="set-save" role="status">
           {changes > 0 ? (
             <>
               <span>{Object.keys(errors).length ? <span className="error">Some settings need attention</span> : `${changes} unsaved ${changes === 1 ? "change" : "changes"}`}</span>
               <button className="ghost" type="button" disabled={busy} onClick={() => { setDraft({}); setErrors({}); }}>Discard</button>
-              <button type="button" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
+              <button type="button" disabled={busy} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
             </>
           ) : <span className="set-ok"><Icon name="check" size={16} /> {done}</span>}
         </div>

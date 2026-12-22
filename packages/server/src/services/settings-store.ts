@@ -176,11 +176,8 @@ export type SaveResult =
   | { ok: true; changed: string[] }
   | { ok: false; errors: Record<string, string> };
 
-/**
- * Save what the page sent, `{ NAME: value }` in its own terms: all of it, or
- * nothing if any of it is wrong. In force once this returns.
- */
-export function saveSettings(given: Record<string, unknown>): SaveResult {
+/** What the page sent, `{ NAME: value }` in its own terms, as the environment would have it; or what is wrong with it. */
+export function readGiven(given: Record<string, unknown>): { ok: true; next: Map<string, string> } | { ok: false; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   const next = new Map<string, string>();
   for (const [name, value] of Object.entries(given)) {
@@ -193,8 +190,14 @@ export function saveSettings(given: Record<string, unknown>): SaveResult {
     if ("error" in read) errors[name] = read.error;
     else next.set(name, read.value);
   }
-  if (Object.keys(errors).length) return { ok: false, errors };
+  return Object.keys(errors).length ? { ok: false, errors } : { ok: true, next };
+}
 
+/** Save what the page sent: all of it, or nothing if any of it is wrong. In force once this returns. */
+export function saveSettings(given: Record<string, unknown>): SaveResult {
+  const read = readGiven(given);
+  if (!read.ok) return read;
+  const { next } = read;
   const before = new Map(values);
   const wasEdited = new Set(edited);
   for (const [name, value] of next) {

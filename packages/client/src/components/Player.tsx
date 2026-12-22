@@ -7766,7 +7766,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 type: data.type,
                 details: data.details,
               });
-              if (mounted) setError(`Playback error: ${data.type}`);
+              if (mounted) setError("This stream could not be loaded. Please go back and open the title again.");
               hlsDeadRef.current = true;
             }
             return;

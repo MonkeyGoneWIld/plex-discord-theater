@@ -18,9 +18,10 @@ import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
 import { personalChatsOn } from "../services/guild-access.js";
-import { saveSettings, settingsMissing, settingsPage } from "../services/settings-store.js";
+import { readGiven, saveSettings, settingsMissing, settingsPage } from "../services/settings-store.js";
 import { CONTAINER_SETTINGS } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
+import { settingsEffects } from "../services/settings-effects.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -245,11 +246,23 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   app.get("/api/config", admin, (_req, res) => {
     res.json(config());
   });
-  app.post("/api/config", admin, (req: Request, res: Response) => {
+  app.post("/api/config", admin, async (req: Request, res: Response) => {
     const given = (req.body as { settings?: unknown } | undefined)?.settings;
     if (!given || typeof given !== "object" || Array.isArray(given)) {
       res.status(400).json({ error: "No settings were given" });
       return;
+    }
+    const read = readGiven(given as Record<string, unknown>);
+    // What it would do to people is asked about first, once.
+    if (read.ok && (req.body as { confirmed?: unknown }).confirmed !== true) {
+      const effects = await settingsEffects(read.next, (id) => recorder?.guildName(id) ?? null).catch((err: unknown) => {
+        console.warn("[Settings] couldn't tell what a change would do:", err);
+        return [];
+      });
+      if (effects.length) {
+        res.status(409).json({ error: "This change needs to be confirmed", confirm: effects });
+        return;
+      }
     }
     const result = saveSettings(given as Record<string, unknown>);
     if (!result.ok) {

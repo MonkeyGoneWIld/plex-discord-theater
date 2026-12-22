@@ -74,9 +74,11 @@ export function HostRequestOverlay({ view, selfUserId, isHost, hostName, onAnswe
   useEffect(() => {
     if (wasMine.current && !mine && !isHost && view?.blocked?.why === "you-declined") {
       setNote(`${hostName || "The host"} declined your host request`);
+    } else if (wasMine.current && !mine && !isHost && view && !view.on) {
+      setNote("Host requests have been turned off");
     }
     wasMine.current = mine;
-  }, [mine, isHost, view?.blocked?.why, hostName]);
+  }, [mine, isHost, view?.on, view?.blocked?.why, hostName]);
   useEffect(() => {
     if (!note) return;
     const t = setTimeout(() => setNote(null), NOTE_MS);

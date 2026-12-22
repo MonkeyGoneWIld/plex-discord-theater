@@ -1,6 +1,8 @@
 /**
  * Plex API client. All requests are authenticated server-side.
  */
+import { logEvent } from "./logger.js";
+import { LruMap } from "./lru.js";
 
 const PLEX_HEADERS = {
   Accept: "application/json",
@@ -8,6 +10,50 @@ const PLEX_HEADERS = {
   "X-Plex-Product": "Plex Discord Theater",
   "X-Plex-Version": "1.0.0",
 };
+
+/** A Plex server, and the token it takes. */
+interface Connection {
+  base: string;
+  token: string;
+}
+/** The one in the settings. */
+const connection = (): Connection => ({ base: (process.env.PLEX_URL ?? "").replace(/\/$/, ""), token: process.env.PLEX_TOKEN ?? "" });
+
+/**
+ * The Plex each of its streams was started on. The address or the token can
+ * be changed while people watch, and a stream is only known where it began:
+ * its segments, its pings and its stop go there until it ends. Once that one
+ * is gone, or takes the token no more, the stream is asked for at the new
+ * one, which is the same server under another address more often than not.
+ */
+const startedOn = new LruMap<string, Connection & { slow: number }>(1_000);
+
+/** Which of Plex's streams a request is about, if it is about one. */
+function streamOf(path: string, params?: Record<string, string>): string | null {
+  if (!path.includes("/transcode/universal/")) return null;
+  return /\/session\/([^/?]+)\//.exec(path)?.[1] ?? params?.session ?? /[?&]session=([^&]+)/.exec(path)?.[1] ?? null;
+}
+
+function connectionFor(stream: string | null): Connection {
+  const now = connection();
+  if (!stream) return now;
+  const begun = startedOn.get(stream);
+  if (begun) return begun;
+  startedOn.set(stream, { ...now, slow: 0 });
+  return now;
+}
+
+function urlOn(on: Connection, path: string, params?: Record<string, string>, token?: string): string {
+  // Use string concatenation to avoid URL constructor mishandling colon-containing Plex paths
+  const url = new URL(`${on.base}${path.startsWith("/") ? "" : "/"}${path}`);
+  url.searchParams.set("X-Plex-Token", token || on.token);
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      url.searchParams.set(key, value);
+    }
+  }
+  return url.toString();
+}
 
 /**
  * @param token Overrides the server token. A few endpoints — notably
@@ -19,16 +65,36 @@ export function plexUrl(
   params?: Record<string, string>,
   token?: string,
 ): string {
-  const base = process.env.PLEX_URL!.replace(/\/$/, "");
-  // Use string concatenation to avoid URL constructor mishandling colon-containing Plex paths
-  const url = new URL(`${base}${path.startsWith("/") ? "" : "/"}${path}`);
-  url.searchParams.set("X-Plex-Token", token || process.env.PLEX_TOKEN!);
-  if (params) {
-    for (const [key, value] of Object.entries(params)) {
-      url.searchParams.set(key, value);
+  return urlOn(connectionFor(streamOf(path, params)), path, params, token);
+}
+
+/** fetch, from the Plex a stream began on, or from the one set now when that one no longer answers for it. */
+async function fetchPlex(path: string, params: Record<string, string> | undefined, token: string | undefined, init: RequestInit): Promise<Response> {
+  const stream = streamOf(path, params);
+  const on = connectionFor(stream);
+  const now = connection();
+  const url = urlOn(on, path, params, token);
+  if (!stream || (on.base === now.base && on.token === now.token)) return fetch(url, init);
+  const begun = startedOn.get(stream);
+  const move = (why: string) => {
+    startedOn.set(stream, { ...now, slow: 0 });
+    logEvent("Plex", "a stream goes on at the Plex address set now", { stream: stream.slice(0, 8), why });
+  };
+  try {
+    const res = await fetch(url, init);
+    if (begun) begun.slow = 0;
+    if (res.status !== 401 && res.status !== 403) return res;
+    res.body?.cancel().catch(() => {});
+    move(`the one it began on answered ${res.status}`);
+  } catch (err) {
+    // No answer in time once is a busy Plex; twice in a row, one that has gone.
+    if (init.signal?.aborted) {
+      if (begun && ++begun.slow >= 2) move("the one it began on doesn't answer");
+      throw err;
     }
+    move("the one it began on can't be reached");
   }
-  return url.toString();
+  return fetch(urlOn(now, path, params, token), init);
 }
 
 const PLEX_TIMEOUT_MS = 15_000;
@@ -44,7 +110,7 @@ export async function plexFetch(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PLEX_TIMEOUT_MS);
   try {
-    return await fetch(plexUrl(path, params, token), {
+    return await fetchPlex(path, params, token, {
       method,
       headers: extraHeaders ? { ...PLEX_HEADERS, ...extraHeaders } : PLEX_HEADERS,
       signal: controller.signal,
@@ -80,7 +146,7 @@ export async function plexFetchSegment(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PLEX_SEGMENT_TIMEOUT_MS);
   try {
-    return await fetch(plexUrl(path, params), {
+    return await fetchPlex(path, params, undefined, {
       headers: PLEX_HEADERS,
       signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     });

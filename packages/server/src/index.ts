@@ -39,6 +39,7 @@ import { transcodeCacheBytes } from "./services/segment-prefetch.js";
 import { checkFfmpeg, detectHardware, ffmpegPreviewsOn, mediaPathMap, segmentMemoryBytes } from "./services/ffmpeg/config.js";
 import { checkLibraryPaths, libraryReadabilityText } from "./services/ffmpeg/library-check.js";
 import { plexJSON } from "./services/plex.js";
+import { lookAtPlexServer } from "./services/plex-server.js";
 import { ACCESS_SETTINGS, accessRestricted, allowedCounts, personalChatsOn } from "./services/guild-access.js";
 import { closeOpenInstancesDb } from "./services/open-instances.js";
 import { liveSettings, onSettings } from "./services/live-settings.js";
@@ -432,6 +433,7 @@ const server = app.listen(PORT, () => {
   // restart out on what it holds, so this is what it has to cover.
   console.log(`[Startup] taking requests ${process.uptime().toFixed(1)} s after the process started`);
   reportIntegrations();
+  void lookAtPlexServer();
   engineReport = reportEngine();
   startDataCleanup(directStreamCacheDir());
   // Pre-fill the detail-page caches (metadata, cast, collections, related) in

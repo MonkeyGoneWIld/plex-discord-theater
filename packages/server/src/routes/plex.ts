@@ -43,7 +43,7 @@ import {
 } from "../services/embedded-subtitles.js";
 import { fileRanges, indexesLines, mkvSubtitleIndex, mkvSubtitleText, subtitleTrackFor } from "../services/mkv-subtitles.js";
 import { mapPlexRatings } from "../services/ratings.js";
-import {
+import { clearDetailCache,
   DETAIL_MAX_AGE_MS,
   invalidateDetailCache,
   readDetailCache,
@@ -51,13 +51,15 @@ import {
   writeDetailCache,
   writeSeasonEpisodes,
 } from "../services/detail-cache.js";
+import { titleRules, type TitleRules } from "../services/title-rules.js";
+import { onOtherPlexServer } from "../services/plex-server.js";
 import { findIndexedLibraryItem } from "../services/library-index.js";
 import { playedThreshold } from "../services/played-state.js";
 import { episodesInSameFile, sameFileRun } from "../services/episode-files.js";
 import { markOriginalAudio } from "../services/original-language.js";
 import { audioNotes, type AudioDecision, type SourceAudio } from "../services/stream-audio.js";
 import {
-  audioChannels, encodePreset, fallbackToPlex, ffmpegEngineOn, ffmpegHardware, ffmpegPgsOn, ffmpegPreviewsOn, ffmpegSubtitlesOn, gpuDecodeOn, gpuEncodesAv1, gpuEncodesHevc, hdrOnSdrNits, hwDevice,
+  audioChannels, encodePreset, fallbackToPlex, ffmpegEngineOn, ffmpegHardware, ffmpegPreviewsOn, gpuDecodeOn, gpuEncodesAv1, gpuEncodesHevc, hdrOnSdrNits, hwDevice,
   keepHdrOnReencode, localPath, lowPowerVaapi, lowPowerVaapiAv1, maxEncodes, readable, recheckHardware, sizeOnDisk, styledSubtitlesOn, tonemapAlgo, tonemapper,
 } from "../services/ffmpeg/config.js";
 import {
@@ -350,7 +352,7 @@ interface MediaVersion {
   subtitleTracks: ReturnType<typeof mapSubtitleTracks>;
 }
 
-function mapVersions(media: PlexMedia[] | undefined): MediaVersion[] {
+function mapVersions(media: PlexMedia[] | undefined, rules: TitleRules): MediaVersion[] {
   if (!media || media.length === 0) return [];
   return playableVersionOrder(media).map((mediaIndex) => {
     const m = media[mediaIndex];
@@ -383,7 +385,7 @@ function mapVersions(media: PlexMedia[] | undefined): MediaVersion[] {
       partKey: part?.key ?? null,
       previewThumbs: part?.indexes === "sd",
       audioTracks: mapAudioTracks(streams),
-      subtitleTracks: mapSubtitleTracks(streams),
+      subtitleTracks: mapSubtitleTracks(streams, rules),
     };
   });
 }
@@ -1222,7 +1224,7 @@ async function checkFiles(ratingKey: string): Promise<void> {
     .then((data) => {
       const m = data.MediaContainer.Metadata?.[0];
       if (!m) return;
-      const now = mapVersions(m.Media);
+      const now = mapVersions(m.Media, titleRules(ratingKey));
       if (filesOf(now) === filesOf(saved.versions)) return;
       logEvent("Streams", "a title's files changed in Plex since its page was saved; building it again", {
         ratingKey, versionsWere: Array.isArray(saved.versions) ? saved.versions.length : 0, versionsNow: now.length,
@@ -1236,8 +1238,25 @@ async function checkFiles(ratingKey: string): Promise<void> {
   clearTimeout(timer);
 }
 
+// Another Plex server has other titles under the same numbers: nothing kept of
+// the last one's is any of this one's (services/plex-server.ts).
+onOtherPlexServer(() => {
+  metaCache.clear();
+  relatedCache.clear();
+  ownedGuidCache.clear();
+  tmdbIdCache.clear();
+  filesCheckedAt.clear();
+  showOriginalLanguageCache.clear();
+  libraryMatchCache.clear();
+  personTagIdCache.clear();
+  mediaDurations.clear();
+  ffmpegSources.clear();
+  sectionListCache = null;
+  clearDetailCache();
+});
+
 export async function buildMeta(ratingKey: string): Promise<Record<string, unknown> | null> {
-  const rules = subtitleRules();
+  const rules = subtitleRules(ratingKey);
   const hit = metaCache.get(ratingKey);
   if (hit && Date.now() - hit.at < META_CACHE_TTL_MS && hit.payload.subtitleRules === rules) {
     return rememberDuration(ratingKey, hit.payload);
@@ -1320,8 +1339,9 @@ export const META_PAYLOAD_VERSION = 15;
  * the Plex engine, still had its PGS tracks for Plex to burn in once bot 2 was
  * back on ffmpeg, and the player asked for one burned in.
  */
-export function subtitleRules(): string {
-  return ["text", ffmpegPgsOn() && "pgs", ffmpegSubtitlesOn() && "captions"].filter(Boolean).join("+");
+export function subtitleRules(ratingKey?: string): string {
+  const { pictures, fromFile } = titleRules(ratingKey);
+  return ["text", pictures && "pgs", fromFile && "captions"].filter(Boolean).join("+");
 }
 
 const metaCache = new LruMap<string, { payload: Record<string, unknown>; at: number }>(2_000);
@@ -1396,10 +1416,10 @@ function isSidecarText(s: PlexStream): boolean {
  * commonest reason a copyable file wasn't copied. Plex will read one out as SRT
  * (readEmbeddedSubtitle), so it can be drawn like a sidecar instead.
  */
-function isEmbeddedText(s: PlexStream): boolean {
+function isEmbeddedText(s: PlexStream, rules: TitleRules): boolean {
   if (s.key) return false;
   // Closed captions: only ffmpeg reads them out as text, from the picture.
-  return TEXT_SUBTITLE_FORMATS.has((s.codec || "").toLowerCase()) || (isCaptions(s.codec) && ffmpegSubtitlesOn());
+  return TEXT_SUBTITLE_FORMATS.has((s.codec || "").toLowerCase()) || (isCaptions(s.codec) && rules.fromFile);
 }
 
 /**
@@ -1431,7 +1451,7 @@ function isUnreadableSubtitle(s: PlexStream): boolean {
   return !codec || codec === "none" || codec === "unknown";
 }
 
-function mapSubtitleTracks(streams: PlexStream[]) {
+function mapSubtitleTracks(streams: PlexStream[], rules: TitleRules) {
   return streams
     .filter((s) => s.streamType === 3 && !isUnreadableSubtitle(s))
     .map((s) => ({
@@ -1453,9 +1473,9 @@ function mapSubtitleTracks(streams: PlexStream[]) {
        * burned in instead, so it is never shown twice or not at all. So does
        * PGS with the ffmpeg engine (`picture`), from the /pgs route.
        */
-      external: isSidecarText(s) || isEmbeddedText(s) || (isDrawnPicture(s) && ffmpegPgsOn()),
+      external: isSidecarText(s) || isEmbeddedText(s, rules) || (isDrawnPicture(s) && rules.pictures),
       /** Pictures rather than text: drawn from the /pgs route's .sup. */
-      picture: isDrawnPicture(s) && ffmpegPgsOn() ? true : undefined,
+      picture: isDrawnPicture(s) && rules.pictures ? true : undefined,
       /**
        * A file of its own, as opposed to a track inside the media file —
        * fetched from somewhere else, most often, and so not necessarily timed
@@ -1481,7 +1501,7 @@ async function buildMetaUncached(ratingKey: string): Promise<Record<string, unkn
     // player needs (part id, tracks, preview frames) is per-version, because a
     // second file of the same film is a different set of audio and subtitle
     // streams, not the same ones again.
-    const versions = mapVersions(m.Media);
+    const versions = mapVersions(m.Media, titleRules(ratingKey));
     const defaultVersion = versions[0] ?? null;
     const audioTracks = defaultVersion?.audioTracks ?? [];
     const subtitleTracks = defaultVersion?.subtitleTracks ?? [];
@@ -1495,7 +1515,7 @@ async function buildMetaUncached(ratingKey: string): Promise<Record<string, unkn
 
     return {
       payloadVersion: META_PAYLOAD_VERSION,
-      subtitleRules: subtitleRules(),
+      subtitleRules: subtitleRules(ratingKey),
       ratingKey: m.ratingKey,
       title: m.title,
       year: m.year,
@@ -3134,7 +3154,7 @@ async function embeddedSubtitle(
  * leaves it to Plex.
  */
 async function subtitleFile(ratingKey: string, mediaIndex: number, streamId: number): Promise<FileSubtitle | null> {
-  if (!ffmpegSubtitlesOn()) return null;
+  if (!titleRules(ratingKey).fromFile) return null;
   try {
     const source = await ffmpegSource(ratingKey, mediaIndex);
     const sub = source?.streams.find((s) => s.streamType === 3 && s.id === streamId);
@@ -3167,7 +3187,7 @@ async function fileLines(
   // Closed captions are in the picture's frames, never the index.
   if (isCaptions(part.Stream?.find((s) => s.id === streamId)?.codec)) return null;
   // Out of the file itself when it is mounted here (PLAYBACK_ENGINE=ffmpeg).
-  const local = ffmpegSubtitlesOn() && part.file ? localPath(part.file) : null;
+  const local = titleRules(ratingKey).fromFile && part.file ? localPath(part.file) : null;
   const range = local && readable(local) ? fileRanges(local) : undefined;
   const index = await mkvSubtitleIndex(part.key, part.size ?? null, range);
   if (!index) return null;
@@ -3254,7 +3274,7 @@ async function sidecarBytes(
 
 /** A version's file on the mount, with the ffmpeg engine, when it can be read there. */
 async function mountedFile(ratingKey: string, mediaIndex: number): Promise<string | null> {
-  if (!ffmpegEngineOn()) return null;
+  if (!titleRules(ratingKey).engine) return null;
   try {
     const source = await ffmpegSource(ratingKey, mediaIndex);
     const film = source?.file ? localPath(source.file) : null;
@@ -3268,7 +3288,7 @@ async function mountedFile(ratingKey: string, mediaIndex: number): Promise<strin
 async function sidecarFromMount(
   ratingKey: string, mediaIndex: number, streamId: number,
 ): Promise<{ file: string; bytes: Buffer } | null> {
-  if (!ffmpegSubtitlesOn()) return null;
+  if (!titleRules(ratingKey).fromFile) return null;
   try {
     const source = await ffmpegSource(ratingKey, mediaIndex);
     const sub = source?.streams.find((s) => s.streamType === 3 && s.id === streamId && s.key);
@@ -3375,7 +3395,7 @@ async function prefetchSubtitles(
     ?? (scope === "all" ? version.subtitleTracks.find((t) => t.selected) : undefined);
   if (starting?.picture) {
     const fingerprint = subtitleFingerprint(version);
-    if (!fingerprint || !ffmpegPgsOn() || (stillWanted && !stillWanted())) return;
+    if (!fingerprint || !titleRules(ratingKey).pictures || (stillWanted && !stillWanted())) return;
     pgsTitle(pgsKey(fingerprint, starting.id), ratingKey);
     pgsAhead(pgsKey(fingerprint, starting.id), () => pgsSource(ratingKey, mediaIndex, starting.id), from ?? `title:${ratingKey}`);
     return;
@@ -3654,7 +3674,7 @@ async function assScript(
 /** The fonts the film carries, for its ASS subtitles: none without the engine
  *  to take them out with, or when it has none. */
 async function assFonts(ratingKey: string, mediaIndex: number, fingerprint: string | null): Promise<SubtitleFont[]> {
-  if (!ffmpegSubtitlesOn() || !fingerprint) return [];
+  if (!titleRules(ratingKey).fromFile || !fingerprint) return [];
   const source = await ffmpegSource(ratingKey, mediaIndex).catch(() => null);
   if (!source) return [];
   const local = source.file ? localPath(source.file) : null;
@@ -3828,7 +3848,7 @@ async function pgsSource(ratingKey: string, mediaIndex: number, streamId: number
 async function pgsTrack(req: Request): Promise<{ key: string; ratingKey: string; mediaIndex: number; streamId: number } | null> {
   const streamId = req.params.streamId as string;
   const ratingKey = typeof req.query.ratingKey === "string" ? req.query.ratingKey : "";
-  if (!ffmpegPgsOn() || !NUMERIC_RE.test(streamId) || !NUMERIC_RE.test(ratingKey)) return null;
+  if (!titleRules(ratingKey).pictures || !NUMERIC_RE.test(streamId) || !NUMERIC_RE.test(ratingKey)) return null;
   const requested = Number(req.query.mediaIndex);
   const mediaIndex = Number.isInteger(requested) && requested >= 0 ? requested : await defaultMediaIndex(ratingKey);
   const track = await subtitleTrackOf(ratingKey, mediaIndex, Number(streamId));

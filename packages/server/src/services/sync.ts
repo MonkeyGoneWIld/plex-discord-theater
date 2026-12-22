@@ -1,13 +1,13 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
-import { isValidSession, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
-import { proxyAuthRefusal } from "../middleware/proxy-auth.js";
-import { ACCESS_SETTINGS, instanceLocation } from "./guild-access.js";
+import { countAsSigned, isValidSession, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
+import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
+import { ACCESS_SETTINGS, instanceLocation, userAllowed, type Access } from "./guild-access.js";
 import { onSettings } from "./live-settings.js";
-import { instancePermitted, refusalFor, seenInstance } from "./open-instances.js";
+import { instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
 import { instanceHosts, updateInstanceHost, touchInstance } from "../routes/discord.js";
 import {
-  declineRequest, dropRequest, handedOver, hostWentAway, mayReclaim, newHostRequests, startRequest, viewFor, whyNot,
+  declineRequest, dropRequest, handedOver, hostRequestsOn, hostWentAway, mayReclaim, newHostRequests, startRequest, viewFor, whyNot,
   type HostRequests,
 } from "./hostRequests.js";
 import { plexFetch } from "./plex.js";
@@ -24,6 +24,8 @@ import { qualityKbps } from "./media-versions.js";
 import { adminHooks, type TransportType } from "./admin-hooks.js";
 import { noteSegmentFetch, sharesCache } from "./cache-links.js";
 import { codecMarksResetAt } from "./codec-marks.js";
+import { titlesPlayingFrom } from "./title-rules.js";
+import { onOtherPlexServer } from "./plex-server.js";
 import { randomUUID } from "node:crypto";
 
 /** This start of the server, for its players to tell a restart: see the room's "state". */
@@ -1736,15 +1738,15 @@ function sendHostRequests(room: Room): void {
   const hr = room.hostRequests;
   const host = [...room.clients].find((c) => c.isHost) ?? null;
   const a = hr.active;
-  if (a && (!host || host.userId !== a.hostId || ![...room.clients].some((c) => c.userId === a.requesterId))) {
+  if (a && (!hostRequestsOn() || !host || host.userId !== a.hostId || ![...room.clients].some((c) => c.userId === a.requesterId))) {
     dropRequest(hr);
     clearTimeout(room.hostRequestTimer);
-    logEvent("Sync", "a request for the host role ended: who asked left, or the role moved", { requester: a.requesterName ?? a.requesterId });
+    logEvent("Sync", hostRequestsOn() ? "a request for the host role ended: who asked left, or the role moved" : "a request for the host role ended: they were turned off", { requester: a.requesterName ?? a.requesterId });
     const roomId = [...rooms].find(([, r]) => r === room)?.[0];
     if (roomId) {
       adminHooks.hostRequest({ at: Date.now(), roomId, outcome: "ended", userId: a.requesterId, username: a.requesterName ?? null,
         hostId: a.hostId, hostName: [...room.clients].find((c) => c.userId === a.hostId)?.username ?? null,
-        why: [...room.clients].some((c) => c.userId === a.requesterId) ? "host changed" : "asker left" });
+        why: !hostRequestsOn() ? "turned off" : [...room.clients].some((c) => c.userId === a.requesterId) ? "host changed" : "asker left" });
     }
   }
   const now = Date.now();
@@ -2580,6 +2582,25 @@ function holdEmptyRoom(room: Room, roomId: string, leftName: string): void {
   room.emptyHold.unref?.();
 }
 
+/** Nothing playing in the room any more, and every stream of it ended. */
+function stopPlayback(room: Room, roomId: string): void {
+  const stoppingSessionId = room.state.hlsSessionId;
+  for (const c of room.clients) c.variantKey = null;
+  destroyAllVariants(room);
+  room.state.ratingKey = null;
+  room.state.streamContinues = false;
+  room.state.title = null;
+  room.state.hlsSessionId = null;
+  room.state.sessionOffset = 0;
+  setTransport(room, false);
+  room.state.position = 0;
+  room.state.seekHold = null;
+  room.state.hostWaiting = false;
+  updateWaiting(room, roomId, "stopped");
+  room.state.updatedAt = Date.now();
+  if (stoppingSessionId) killPlexTranscode(stoppingSessionId).catch(() => {});
+}
+
 /** The room's streams, stopped: every one, not only the host's — anyone
  *  watching in another language had a transcode of their own, and it
  *  outlives them otherwise. */
@@ -2640,7 +2661,77 @@ export function checkRoomsAccess(): void {
 /** The socket's close code for it, so a page doesn't dial again. */
 const ACCESS_ENDED_CLOSE = 4403;
 let accessTimer: ReturnType<typeof setInterval> | null = null;
-onSettings(ACCESS_SETTINGS, () => { if (accessTimer) checkRoomsAccess(); });
+onSettings(ACCESS_SETTINGS, () => {
+  if (!accessTimer) return;
+  adoptRooms();
+  checkRoomsAccess();
+});
+
+/**
+ * The lists changed while people watch: a room somebody on the users' list is
+ * in counts as opened by them. With neither list anyone may, anywhere, and
+ * nobody is said to have opened anything; the owner adding themselves as the
+ * first allowed user would have ended every room there was, their own first.
+ */
+function adoptRooms(): void {
+  for (const [roomId, room] of rooms) {
+    const where = instanceHosts.get(roomId);
+    const guildId = where?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
+    if (instancePermitted(roomId, guildId) || instanceState(roomId) === "timeout") continue;
+    const by = [...room.clients].sort((a, b) => Number(b.isHost) - Number(a.isHost)).find((c) => userAllowed(c.userId));
+    if (by) openInstance({ instanceId: roomId, guildId, channelId: where?.channelId ?? null, openedBy: by.userId });
+  }
+}
+
+/** The rooms with people in them, by where they are, that the lists as `next` has them would end. */
+export function roomsEndedBy(next: Access): Array<{ guildId: string | null; people: number }> {
+  return [...rooms].flatMap(([roomId, room]) => {
+    if (!room.clients.size) return [];
+    const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
+    const people = [...new Set([...room.clients].map((c) => c.userId))];
+    return !instancePermitted(roomId, guildId) || wouldBePermitted(roomId, guildId, people, next) ? [] : [{ guildId, people: people.length }];
+  });
+}
+
+/** Who is connected, and in how many rooms something is playing. */
+export function peopleNow(): { people: number; playing: number } {
+  const all = [...rooms.values()];
+  return {
+    people: new Set(all.flatMap((r) => [...r.clients].map((c) => c.userId))).size,
+    playing: all.filter((r) => r.clients.size > 0 && r.state.ratingKey).length,
+  };
+}
+titlesPlayingFrom(() => [...rooms.values()].flatMap((r) => (r.state.ratingKey ? [r.state.ratingKey] : [])));
+
+/** The sessions behind the open sockets. */
+const socketTokens = new Map<WebSocket, string>();
+onSettings(["DISCORD_PROXY_AUTH"], () => {
+  if (!proxyAuthRequired()) return;
+  const n = countAsSigned(socketTokens.values());
+  if (n) console.log(`[ProxyAuth] requests through Discord are required from now on; ${n} people already inside go on as they are`);
+});
+
+// Host requests turned on or off: everybody's People tab, and a request under way ends.
+onSettings(["HOST_REQUESTS"], () => {
+  for (const room of rooms.values()) sendHostRequests(room);
+});
+
+// Another Plex server (plex-server.ts): what a room has on isn't in this
+// library, and its number is some other title's there. Everyone is told, and
+// back in the library; what was queued and suggested goes with it.
+onOtherPlexServer(() => {
+  for (const [roomId, room] of rooms) {
+    room.state.queue = [];
+    if (room.state.ratingKey) {
+      // Its last minute isn't kept: history asks Plex what a number is, and this Plex would answer with another title.
+      stopPlayback(room, roomId);
+      sendToAll(room, { type: "stop" });
+      sendToAll(room, { type: "notice", text: LIBRARY_CHANGED });
+    }
+    sendToAll(room, { type: "queue-updated", queue: [] });
+  }
+});
+const LIBRARY_CHANGED = "The media library has changed. Please choose a title to continue watching.";
 
 export function attachWebSocketServer(server: Server): void {
   accessTimer = setInterval(checkRoomsAccess, ACCESS_CHECK_MS);
@@ -2669,6 +2760,8 @@ export function attachWebSocketServer(server: Server): void {
       return;
     }
     wss!.handleUpgrade(req, socket, head, (ws) => {
+      socketTokens.set(ws, wsToken);
+      ws.once("close", () => socketTokens.delete(ws));
       wss!.emit("connection", ws, req);
     });
   });
@@ -3961,25 +4054,11 @@ export function attachWebSocketServer(server: Server): void {
           // teardown and the final position must not lose to the forced-write
           // floor after a pause a moment earlier.
           persistProgress(room, undefined, "always");
-          // Capture before clearing so we can kill the exact Plex transcode.
-          // Every other stream the room was running goes with it — see
-          // destroyAllVariants below.
-          const stoppingSessionId = room.state.hlsSessionId;
           const stoppedKey = room.state.ratingKey;
           const stoppedTitle = room.state.title;
-          for (const c of room.clients) c.variantKey = null;
-          destroyAllVariants(room);
-          room.state.ratingKey = null;
-          room.state.streamContinues = false;
-          room.state.title = null;
-          room.state.hlsSessionId = null;
-          room.state.sessionOffset = 0;
-          setTransport(room, false);
-          room.state.position = 0;
-          room.state.seekHold = null;
-          room.state.hostWaiting = false;
-          updateWaiting(room, roomId, "stopped");
-          room.state.updatedAt = Date.now();
+          // Its transcode dies server-side, even if viewers are still
+          // fetching segments (their hls.js takes a moment to tear down).
+          stopPlayback(room, roomId);
           // The queue deliberately survives.
           //
           // It used to be cleared here, which discarded everything the room had
@@ -3989,11 +4068,6 @@ export function attachWebSocketServer(server: Server): void {
           // thrown away. A queue is what to watch *next*; finishing the current
           // thing is the moment it matters most.
           broadcast(room, ws, { type: "stop" });
-          // Kill the Plex transcode server-side so it dies even if viewers
-          // are still fetching segments (their hls.js takes a moment to tear down)
-          if (stoppingSessionId) {
-            killPlexTranscode(stoppingSessionId).catch(() => {});
-          }
           heard("stop", stoppedKey, stoppedTitle, { cause: causeOf("stop", msg.cause) });
           break;
         }

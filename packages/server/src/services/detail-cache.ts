@@ -138,6 +138,11 @@ export function invalidateDetailCache(ratingKey: string): void {
   deleteStmt.run(ratingKey);
 }
 
+/** Another Plex server: its titles are others, whatever their numbers. */
+export function clearDetailCache(): void {
+  db.exec("DELETE FROM detail_cache; DELETE FROM season_episodes;");
+}
+
 const readSeasonStmt = db.prepare<[string], { payload_json: string; cached_at: number }>(
   "SELECT payload_json, cached_at FROM season_episodes WHERE season_key = ?",
 );

@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspen
 import { useDiscord } from "./hooks/useDiscord";
 import { useFittedTrail } from "./lib/useFittedTrail";
 import { usePromotedToast } from "./lib/usePromotedToast";
+import { ServerNotice } from "./components/ServerNotice";
 import { useSync, roomPositionNow } from "./hooks/useSync";
 import { Library } from "./components/Library";
 import { MovieDetail } from "./components/MovieDetail";
@@ -1077,6 +1078,7 @@ export function App() {
       {promotedToast && (
         <div style={styles.promotedToast}>You are now the host</div>
       )}
+      <ServerNotice notice={syncState.notice} />
 
       {/* Sync is down while browsing.
           The player has always said so; out here there was nothing at all, so a

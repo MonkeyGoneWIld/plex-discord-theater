@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
-import { getSessionUserId, isInternalSession, sessionOpenIn, sessionRefusal, sessionSignedByDiscord } from "./auth.js";
+import { getSessionUserId, isInternalSession, isValidSession, sessionOpenIn, sessionRefusal, sessionSignedByDiscord } from "./auth.js";
 import { accessRestricted, guildAllowed, guildRefusal, openElsewhere } from "../services/guild-access.js";
 import { liveSettings, onSettings } from "../services/live-settings.js";
 
@@ -60,11 +60,22 @@ const EXPIRY_SKEW_S = 30;
 const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 let publicKey: crypto.KeyObject | null = null;
+/** The application `publicKey` is of. */
+let keyApp = "";
+/**
+ * The keys before it, when the application or its key was changed while people
+ * watched. Their requests are signed for the application they opened the
+ * activity in until they leave it, so a session that was already signed in
+ * goes on by the key it came in on. Nobody new comes in by one.
+ */
+const formerKeys: Array<{ key: crypto.KeyObject; app: string }> = [];
 let keyLoading: Promise<void> | null = null;
 let keyFailedAt = 0;
 
 // Another application, or another key for it: looked up again.
 onSettings(["DISCORD_CLIENT_ID", "DISCORD_PUBLIC_KEY"], () => {
+  if (publicKey) formerKeys.unshift({ key: publicKey, app: keyApp });
+  formerKeys.splice(3);
   publicKey = null;
   keyFailedAt = 0;
   void (keyLoading ?? Promise.resolve()).then(() => { publicKey = null; return loadProxyAuthKey(); });
@@ -80,7 +91,8 @@ function keyFromHex(hex: string): crypto.KeyObject {
 export function loadProxyAuthKey(): Promise<void> {
   if (publicKey) return Promise.resolve();
   if (keyLoading) return keyLoading;
-  keyLoading = (async () => {
+  const loading = (async () => {
+    keyApp = process.env.DISCORD_CLIENT_ID ?? "";
     try {
       const fromEnv = process.env.DISCORD_PUBLIC_KEY;
       if (fromEnv) {
@@ -99,11 +111,12 @@ export function loadProxyAuthKey(): Promise<void> {
     } catch (err) {
       keyFailedAt = Date.now();
       console.warn("[ProxyAuth] couldn't load the application's public key:", err instanceof Error ? err.message : String(err));
-    } finally {
-      keyLoading = null;
     }
   })();
-  return keyLoading;
+  keyLoading = loading;
+  // Not in the function itself: with DISCORD_PUBLIC_KEY it is done before it
+  // returns, so it stayed "loading" for good and no other key was ever read.
+  return loading.finally(() => { if (keyLoading === loading) keyLoading = null; });
 }
 
 function header(headers: IncomingHttpHeaders, name: string): string | undefined {
@@ -130,6 +143,10 @@ export function payloadUserId(payload: ProxyPayload): string | null {
 }
 
 let shapeLogged = false;
+/** Whether a request signed by Discord has come in since the server started: whether Proxy Authentication is on over there. */
+export function signedByDiscordSeen(): boolean {
+  return shapeLogged;
+}
 const loggedRefusals = new Map<string, number>();
 
 /**
@@ -170,10 +187,12 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
     return required ? { ok: false, status: 401, reason: "not through Discord" } : { ok: true, payload: null };
   }
   if (!signature || !timestamp || !payloadB64) return { ok: false, status: 401, reason: "incomplete proxy headers" };
-  if (!publicKey) {
-    if (Date.now() - keyFailedAt > 30_000) void loadProxyAuthKey();
-    return { ok: false, status: 503, reason: "public key not loaded yet" };
-  }
+  if (!publicKey && Date.now() - keyFailedAt > 30_000) void loadProxyAuthKey();
+  const keys = [
+    ...(publicKey ? [{ key: publicKey, app: process.env.DISCORD_CLIENT_ID ?? "" }] : []),
+    ...(formerKeys.length && token && isValidSession(token) ? formerKeys : []),
+  ];
+  if (!keys.length) return { ok: false, status: 503, reason: "public key not loaded yet" };
   const payloadBytes = Buffer.from(payloadB64, "base64");
   let payload: ProxyPayload;
   try {
@@ -187,17 +206,20 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
   if (typeof payload.expires_at !== "number" || payload.expires_at + EXPIRY_SKEW_S < Math.floor(now / 1000)) {
     return { ok: false, status: 401, reason: "expired proxy token" };
   }
-  let verified = false;
+  let by: (typeof keys)[number] | undefined;
   try {
     const sig = signatureBytes(signature);
-    verified = crypto.verify(null, payloadBytes, publicKey, sig)
-      // Discord's examples sign the payload alone; a signature over the
-      // timestamp and payload together is Discord's too, so it's taken as well.
-      || crypto.verify(null, Buffer.concat([Buffer.from(timestamp), payloadBytes]), publicKey, sig);
+    // Discord's examples sign the payload alone; a signature over the
+    // timestamp and payload together is Discord's too, so it's taken as well.
+    by = keys.find(({ key }) => crypto.verify(null, payloadBytes, key, sig)
+      || crypto.verify(null, Buffer.concat([Buffer.from(timestamp), payloadBytes]), key, sig));
   } catch {
-    verified = false;
+    by = undefined;
   }
-  if (!verified) return { ok: false, status: 401, reason: "invalid signature" };
+  if (!by) {
+    return publicKey ? { ok: false, status: 401, reason: "invalid signature" }
+      : { ok: false, status: 503, reason: "public key not loaded yet" };
+  }
 
   if (!shapeLogged) {
     shapeLogged = true;
@@ -210,7 +232,7 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
   // channel_id, surface…) holds every request to that, not only the launch. In
   // a server that isn't on the list, that is an activity an allowed user
   // opened there, and signing in, on the way to joining one.
-  const appId = process.env.DISCORD_CLIENT_ID;
+  const appId = by.app;
   if (appId && typeof payload.application_id === "string" && payload.application_id !== appId) {
     return { ok: false, status: 401, reason: "signed for another application" };
   }

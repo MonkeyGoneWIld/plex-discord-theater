@@ -127,7 +127,7 @@ router.get("/status", async (req: Request, res: Response) => {
     res.json({ configured: true, status: data.mediaInfo?.status ?? null });
   } catch (err) {
     console.error("[Seerr] status error:", err);
-    res.status(502).json({ error: "Failed to reach Seerr" });
+    res.status(502).json({ error: "The request service could not be reached. Please try again later." });
   }
 });
 
@@ -223,7 +223,7 @@ router.get("/tv/:tmdbId", async (req: Request, res: Response) => {
     res.json({ configured: true, status: data.mediaInfo?.status ?? null, seasons });
   } catch (err) {
     console.error("[Seerr] tv error:", err);
-    res.status(502).json({ error: "Failed to reach Seerr" });
+    res.status(502).json({ error: "The request service could not be reached. Please try again later." });
   }
 });
 
@@ -235,7 +235,7 @@ router.get("/tv/:tmdbId", async (req: Request, res: Response) => {
 router.post("/request", async (req: Request, res: Response) => {
   const cfg = seerrConfig();
   if (!cfg) {
-    res.status(503).json({ error: "Requests are not configured" });
+    res.status(503).json({ error: "Requests are not available on this server" });
     return;
   }
   const { tmdbId, mediaType, seasons } = (req.body ?? {}) as {
@@ -291,8 +291,8 @@ router.post("/request", async (req: Request, res: Response) => {
     res.json({ ok: true, status: data.media?.status ?? 2 });
   } catch (err) {
     console.error("[Seerr] request error:", err);
-    heard("failed", null, err instanceof Error ? err.message.slice(0, 200) : "Failed to reach Seerr");
-    res.status(502).json({ error: "Failed to reach Seerr" });
+    heard("failed", null, err instanceof Error ? err.message.slice(0, 200) : "The request service could not be reached. Please try again later.");
+    res.status(502).json({ error: "The request service could not be reached. Please try again later." });
   }
 });
 

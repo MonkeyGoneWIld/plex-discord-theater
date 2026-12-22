@@ -1207,6 +1207,9 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   background: var(--surface-3); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .35);
 }
 .set-save > span { margin-right: 8px; font-weight: 500; }
+.set-save.asks { align-items: flex-end; gap: 20px; max-width: min(720px, 100%); padding: 16px 18px; }
+.set-save.asks p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+.set-asks-buttons { display: flex; gap: 10px; flex: none; }
 @media (max-width: 1000px) {
   .set-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .set-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; padding: 0 4px; }
@@ -1214,6 +1217,8 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 @media (max-width: 640px) {
   .set-find, .set-find input { width: 100%; }
   .set-setup { flex-wrap: wrap; }
+  .set-save.asks { flex-direction: column; align-items: stretch; gap: 14px; }
+  .set-asks-buttons { justify-content: flex-end; }
   .set-row { grid-template-columns: minmax(0, 1fr); }
   .set-control { justify-content: flex-start; }
   .set-below { text-align: left; }

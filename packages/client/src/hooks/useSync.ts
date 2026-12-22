@@ -288,6 +288,8 @@ export interface SyncState {
   /** The activity may no longer be used here, with the server's words for why (lib/refusals): it is over for
    *  everyone in it, and has to be started again. */
   accessEnded: Refused | null;
+  /** Something the server has to tell everybody here, and when it did. */
+  notice: { text: string; at: number } | null;
   /** True if max reconnect attempts exhausted. `retryConnection` clears it. */
   reconnectFailed: boolean;
   /** What the host is currently browsing, or null if playing/idle */
@@ -617,6 +619,7 @@ const INITIAL_STATE: SyncState = {
   continues: false,
   authFailed: false,
   accessEnded: null,
+  notice: null,
   reconnectFailed: false,
   browseContext: null,
   queue: [],
@@ -1592,6 +1595,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             break;
           case "access-ended":
             accessEnded({ code: String(msg.code ?? ""), message: String(msg.message ?? "") });
+            break;
+          case "notice":
+            if (typeof msg.text === "string" && msg.text) setState((prev) => ({ ...prev, notice: { text: String(msg.text), at: Date.now() } }));
             break;
           case "host-reconnected":
             setState((prev) => ({ ...prev, hostDisconnected: false }));

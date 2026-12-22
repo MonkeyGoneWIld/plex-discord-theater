@@ -17,60 +17,74 @@
  * servers on the first. With neither list, anyone may, anywhere.
  */
 import { liveSettings } from "./live-settings.js";
-import { numberSetting } from "./env-settings.js";
 import { idList } from "./settings-schema.js";
 
-let guilds: ReadonlySet<string> = new Set();
-let users: ReadonlySet<string> = new Set();
-/** ALLOW_PERSONAL_CHATS; null when it hasn't been said. */
-let personalChats: boolean | null = null;
-let limitMs = 0;
+/** Who may use the activity and where, as the settings have it. */
+export interface Access {
+  guilds: ReadonlySet<string>;
+  users: ReadonlySet<string>;
+  /** Kept out at all: with neither list, nobody is. */
+  restricted: boolean;
+  /** ALLOW_PERSONAL_CHATS. Unsaid, it is as it always was: on where anyone may use the activity, off where they may not. */
+  personalChats: boolean;
+  limitMs: number;
+}
+export function readAccess(setting: (name: string) => string | undefined): Access {
+  const guilds = new Set(idList(setting("ALLOWED_GUILD_IDS") ?? ""));
+  const users = new Set(idList(setting("ALLOWED_USER_IDS") ?? ""));
+  const restricted = guilds.size > 0 || users.size > 0;
+  const said = (setting("ALLOW_PERSONAL_CHATS") ?? "").trim().toLowerCase();
+  const hours = Number(setting("ALLOWED_USER_SESSION_HOURS")?.trim() || 72);
+  return {
+    guilds, users, restricted, personalChats: said ? ["1", "on", "true", "yes"].includes(said) : !restricted,
+    limitMs: (Number.isFinite(hours) ? Math.max(1, hours) : 72) * 3_600_000,
+  };
+}
+let access: Access;
 
 /** What decides who may use the activity: whoever keeps count of that goes by these too. */
 export const ACCESS_SETTINGS = ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS", "ALLOW_PERSONAL_CHATS", "ALLOWED_USER_SESSION_HOURS"] as const;
 liveSettings(ACCESS_SETTINGS, () => {
-  guilds = new Set(idList(process.env.ALLOWED_GUILD_IDS ?? ""));
-  users = new Set(idList(process.env.ALLOWED_USER_IDS ?? ""));
-  const said = (process.env.ALLOW_PERSONAL_CHATS ?? "").trim().toLowerCase();
-  personalChats = said ? ["1", "on", "true", "yes"].includes(said) : null;
-  limitMs = numberSetting("ALLOWED_USER_SESSION_HOURS", 72, 1) * 3_600_000;
+  access = readAccess((name) => process.env[name]);
 });
 
 /** Whether anyone is kept out: with neither list, nobody is. */
 export function accessRestricted(): boolean {
-  return guilds.size > 0 || users.size > 0;
+  return access.restricted;
+}
+
+/** In force now. */
+export function accessNow(): Access {
+  return access;
 }
 
 export function allowedCounts(): { servers: number; users: number } {
-  return { servers: guilds.size, users: users.size };
+  return { servers: access.guilds.size, users: access.users.size };
 }
 
 export function guildAllowed(guildId: string | null | undefined): boolean {
   if (!accessRestricted()) return true;
-  return !!guildId && guilds.has(guildId);
+  return !!guildId && access.guilds.has(guildId);
 }
 
 /** On the list of people who may start the activity anywhere. */
 export function userAllowed(userId: string | null | undefined): boolean {
-  return !!userId && users.has(userId);
+  return !!userId && access.users.has(userId);
 }
 
-/**
- * ALLOW_PERSONAL_CHATS: direct messages and group calls. Unsaid, it is as it
- * always was: yes where anyone may use the activity, no where they may not.
- */
+/** Direct messages and group calls (Access.personalChats). */
 export function personalChatsOn(): boolean {
-  return personalChats ?? !accessRestricted();
+  return access.personalChats;
 }
 
 /** Whether an activity could be open anywhere that isn't an allowed server. */
 export function openElsewhere(): boolean {
-  return users.size > 0 || personalChatsOn();
+  return access.users.size > 0 || personalChatsOn();
 }
 
 /** How long one an allowed user started may run in a server that isn't on the list. */
 export function otherServerLimitMs(): number {
-  return limitMs;
+  return access.limitMs;
 }
 
 /** What the player shows: the error's `code`, and words for a person. */
@@ -82,7 +96,7 @@ export interface Refusal {
 export function guildRefusal(): Refusal {
   return {
     code: "guild-not-permitted",
-    error: users.size > 0
+    error: access.users.size > 0
       ? "This activity is not available in this Discord server. It can be used here once someone with access has started it. Please contact the owner to request access, or launch the activity from an approved server."
       : "This activity is not available in this Discord server. Access is limited to servers approved by the activity's owner. Please contact the owner to request access, or launch the activity from an approved server.",
   };
@@ -98,7 +112,7 @@ export function personalChatRefusal(): Refusal {
 }
 
 export function timedOutRefusal(): Refusal {
-  const hours = Math.round(limitMs / 3_600_000);
+  const hours = Math.round(access.limitMs / 3_600_000);
   return {
     code: "session-timed-out",
     error: `This session has timed out after ${hours} hour${hours === 1 ? "" : "s"}. Please close the activity and restart it to continue. In this server, it must be restarted by someone with access.`,

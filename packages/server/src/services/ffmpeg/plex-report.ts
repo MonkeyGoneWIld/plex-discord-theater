@@ -24,7 +24,6 @@
  */
 import { plexFetch } from "../plex.js";
 import { logEvent } from "../logger.js";
-import { ffmpegEngineOn } from "./config.js";
 
 export type ReportState = "playing" | "paused" | "buffering";
 
@@ -78,9 +77,8 @@ let timer: ReturnType<typeof setInterval> | null = null;
 /** What has gone wrong already, said once each. */
 const said = new Set<string>();
 
-/** FFMPEG_REPORT_TO_PLEX: on unless 0, false, off or no. */
+/** FFMPEG_REPORT_TO_PLEX: on unless 0, false, off or no. Whether the engine is on doesn't come into it: one of its streams plays on after it is turned off. */
 export function reportsToPlex(): boolean {
-  if (!ffmpegEngineOn()) return false;
   const v = process.env.FFMPEG_REPORT_TO_PLEX?.trim().toLowerCase();
   return !(v === "0" || v === "false" || v === "off" || v === "no");
 }
@@ -97,13 +95,13 @@ export function reportFrom(
   durationOf = duration;
 }
 
-/** reportFrom, looked at every LOOK_MS while the engine is on. */
+/** reportFrom, looked at every LOOK_MS: the engine can be turned on, and off, while the server runs. */
 export function startPlexReports(
   streams: () => StreamNow[],
   duration: (ratingKey: string) => Promise<number | undefined>,
 ): void {
   reportFrom(streams, duration);
-  if (timer || !ffmpegEngineOn()) return;
+  if (timer) return;
   timer = setInterval(() => void plexReportTick(), LOOK_MS);
   timer.unref();
 }
@@ -159,11 +157,12 @@ async function post(r: Reported, state: ReportState | "stopped", positionS: numb
 
 /** Look at what is playing and tell Plex what has changed — every LOOK_MS; exported for the tests. */
 export async function plexReportTick(now = Date.now()): Promise<void> {
-  if (!source || !reportsToPlex()) return;
+  // Turned off with streams showing: each is told to have stopped, below.
+  if (!source || (!reportsToPlex() && !reported.size)) return;
   const posts: Promise<void>[] = [];
   let streams: StreamNow[];
   try {
-    streams = source();
+    streams = reportsToPlex() ? source() : [];
   } catch {
     return;
   }

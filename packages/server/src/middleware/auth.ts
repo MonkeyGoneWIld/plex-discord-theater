@@ -96,6 +96,7 @@ const selectStmt = db.prepare(
 );
 const grantsStmt = db.prepare("UPDATE sessions SET grants = ? WHERE token = ?");
 const touchStmt = db.prepare("UPDATE sessions SET created_at = ? WHERE token = ?");
+const signedStmt = db.prepare("UPDATE sessions SET signed = 1 WHERE token = ?");
 const deleteStmt = db.prepare("DELETE FROM sessions WHERE token = ?");
 const deleteExpiredStmt = db.prepare("DELETE FROM sessions WHERE created_at < ?");
 const countStmt = db.prepare("SELECT COUNT(*) as count FROM sessions");
@@ -276,6 +277,24 @@ export function isValidSession(token: string): boolean {
 /** Whether this session was made on a sign-in Discord's proxy signed — see SessionEntry.signed. */
 export function sessionSignedByDiscord(token: string): boolean {
   return getSession(token)?.signed === true;
+}
+
+/**
+ * These people were already inside when requests through Discord were asked
+ * for (DISCORD_PROXY_AUTH turned on while they watched). Their sign-in was
+ * never asked to be signed, and a browser that keeps no cookie in Discord's
+ * frame sends nothing signed after it, so they count as signed from here on.
+ */
+export function countAsSigned(tokens: Iterable<string>): number {
+  let n = 0;
+  for (const token of tokens) {
+    const session = getSession(token);
+    if (!session || session.signed) continue;
+    session.signed = true;
+    n++;
+    try { signedStmt.run(token); } catch { /* kept in memory */ }
+  }
+  return n;
 }
 
 /** /register let this session into `instanceId`, in `guildId` (null in a DM). */

@@ -105,7 +105,7 @@ export interface HostRequestEvent {
   away?: boolean;
   waitS?: number;
   /** Ended: who asked left, or the host role moved first. */
-  why?: "asker left" | "host changed";
+  why?: "asker left" | "host changed" | "turned off";
 }
 
 /**

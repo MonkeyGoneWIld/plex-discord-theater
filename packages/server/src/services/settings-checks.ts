@@ -6,7 +6,6 @@
  * What comes back is a sentence for the page. Nothing of a key or token is in
  * it, nor in the log.
  */
-import { plexFetch } from "./plex.js";
 import type { SettingDef } from "./settings-schema.js";
 
 export type CheckName = NonNullable<SettingDef["check"]>;
@@ -18,7 +17,9 @@ export interface CheckResult {
 const TIMEOUT_MS = 10_000;
 const good = (text: string): CheckResult => ({ ok: true, text });
 const bad = (text: string): CheckResult => ({ ok: false, text });
-const env = (name: string): string => process.env[name]?.trim() ?? "";
+/** A setting to try with: the one in force, or one about to be saved. */
+type Setting = (name: string) => string;
+export const inForce: Setting = (name) => process.env[name]?.trim() ?? "";
 
 /** Why a request got no answer, in words. */
 function unreachable(who: string, err: unknown): CheckResult {
@@ -34,11 +35,16 @@ async function get(url: string, headers: Record<string, string> = {}): Promise<R
   return fetch(url, { headers: { Accept: "application/json", ...headers }, signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
-const checks: Record<CheckName, () => Promise<CheckResult>> = {
-  async plex() {
+/** Plex, at the address and with the token given. */
+export function askPlex(env: Setting, path: string): Promise<Response> {
+  return get(`${env("PLEX_URL").replace(/\/$/, "")}${path}`, { "X-Plex-Token": env("PLEX_TOKEN"), "X-Plex-Client-Identifier": "plex-discord-theater" });
+}
+
+const checks: Record<CheckName, (env: Setting) => Promise<CheckResult>> = {
+  async plex(env) {
     if (!env("PLEX_URL") || !env("PLEX_TOKEN")) return bad("Enter both the Plex address and the server token");
     try {
-      const res = await plexFetch("/");
+      const res = await askPlex(env, "/");
       if (res.status === 401 || res.status === 403) return bad("Plex answered, but rejected the server token");
       if (!res.ok) return bad(`Plex answered with an error (${res.status})`);
       const body = (await res.json()) as { MediaContainer?: { friendlyName?: string; version?: string } };
@@ -48,7 +54,7 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
       return unreachable("Plex", err);
     }
   },
-  async plexAccount() {
+  async plexAccount(env) {
     const token = env("PLEX_ACCOUNT_TOKEN");
     if (!token) return bad("No account token is set");
     try {
@@ -61,7 +67,7 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
       return unreachable("Plex", err);
     }
   },
-  async discord() {
+  async discord(env) {
     const id = env("DISCORD_CLIENT_ID");
     const secret = env("DISCORD_CLIENT_SECRET");
     if (!id || !secret) return bad("Enter both the application ID and the client secret");
@@ -84,7 +90,7 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
       return unreachable("Discord", err);
     }
   },
-  async bot() {
+  async bot(env) {
     const token = env("DISCORD_BOT_TOKEN");
     if (!token) return bad("No bot token is set");
     try {
@@ -99,7 +105,7 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
       return unreachable("Discord", err);
     }
   },
-  async tmdb() {
+  async tmdb(env) {
     const key = env("TMDB_API_KEY");
     if (!key) return bad("No TMDB key is set");
     try {
@@ -112,7 +118,7 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
       return unreachable("TMDB", err);
     }
   },
-  async tvdb() {
+  async tvdb(env) {
     const key = env("TVDB_API_KEY");
     if (!key) return bad("No TheTVDB key is set");
     try {
@@ -131,7 +137,7 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
       return unreachable("TheTVDB", err);
     }
   },
-  async seerr() {
+  async seerr(env) {
     const url = env("SEERR_URL").replace(/\/$/, "");
     if (!url) return bad("No Seerr address is set");
     try {
@@ -153,7 +159,8 @@ const checks: Record<CheckName, () => Promise<CheckResult>> = {
   },
 };
 
-export async function checkSetting(name: unknown): Promise<CheckResult | null> {
+/** By the settings in force, or by ones about to be saved. */
+export async function checkSetting(name: unknown, by: Setting = inForce): Promise<CheckResult | null> {
   if (typeof name !== "string" || !Object.hasOwn(checks, name)) return null;
-  return checks[name as CheckName]();
+  return checks[name as CheckName](by);
 }

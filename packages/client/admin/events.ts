@@ -226,7 +226,8 @@ export function eventText(e: PlayEvent, ctx?: EventContext): string {
     case "asked for host": return `${who} requested host${d.host ? ` from ${String(d.host)}` : ""}`
       + `${d.away ? ` (away from Discord)` : ""}`;
     case "request declined": return `${d.host ? String(d.host) : "The host"} declined ${who}'s request for host`;
-    case "request ended": return d.why === "asker left"
+    case "request ended": return d.why === "turned off" ? `${who}'s host request was withdrawn: host requests were turned off`
+      : d.why === "asker left"
       ? `${who}'s host request was withdrawn: ${who} left before ${d.host ? String(d.host) : "the host"} responded`
       : `${who}'s host request was withdrawn: host changed before ${d.host ? String(d.host) : "the host"} responded`;
     case "short sound": return `The audio ends at ${clock(Number(d.soundEndsS))}, before the video ends at ${clock(Number(d.pictureEndsS))}; `
@@ -283,7 +284,7 @@ const DETAIL_LABELS: Record<string, string> = {
   waitS: "Time to respond", soundEndsS: "Audio ends at", pictureEndsS: "Video ends at", ratingKey: "Plex item",
 };
 /** Why a request for host ended with no answer. */
-const REQUEST_ENDED: Record<string, string> = { "asker left": "Requester left before a response", "host changed": "Host changed before a response" };
+const REQUEST_ENDED: Record<string, string> = { "asker left": "Requester left before a response", "host changed": "Host changed before a response", "turned off": "Host requests were turned off" };
 
 /** For a change of host or co-host, its details' labels where they differ. */
 const ROLE_LABELS: Record<string, string> = { why: "How" };

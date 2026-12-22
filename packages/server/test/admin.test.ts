@@ -384,7 +384,10 @@ check("  in force at once, in the units the code reads; an address sent back as 
   [200, ["VIDEO_BITRATE_KBPS", "LOG_RETENTION_DAYS"], "9", "12500", true]);
 check("  what it answers with shows them", named(saved.body.config as Config, "VIDEO_BITRATE_KBPS")?.value, "12.5");
 const many = Array.from({ length: 400 }, (_, i) => String(900000000000000000n + BigInt(i))).join(",");
-check("  a list of 400 users is taken", (await send("/api/config", { settings: { ALLOWED_USER_IDS: many } })).status, 200);
+const asks = await send("/api/config", { settings: { ALLOWED_USER_IDS: many } });
+check("  one that keeps people out says so first, and nothing is saved until that is answered",
+  [asks.status, (asks.body.confirm as string[]).length, process.env.ALLOWED_USER_IDS ?? null], [409, 2, null]);
+check("  a list of 400 users is taken", (await send("/api/config", { settings: { ALLOWED_USER_IDS: many }, confirmed: true })).status, 200);
 await send("/api/config", { settings: { ALLOWED_USER_IDS: "" } });
 check("trying a service: one that isn't there is said, one that isn't known is refused",
   [(await send("/api/config/check", { check: "plex" })).body.ok, (await send("/api/config/check", { check: "constructor" })).status], [false, 404]);

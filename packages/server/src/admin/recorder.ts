@@ -1537,6 +1537,11 @@ export class Recorder {
     this.traffic(e.at, { sent: e.bytes });
   }
 
+  /** A Discord server's name, if it has been heard. */
+  guildName(id: string): string | null {
+    return (this.st("SELECT name FROM places WHERE kind = 'guild' AND id = ?").get(id) as { name: string } | undefined)?.name ?? null;
+  }
+
   /** The names of Discord servers and channels, by id. */
   placeNames(): { guilds: Record<string, string>; channels: Record<string, string>; channelTypes: Record<string, number> } {
     const out = { guilds: {} as Record<string, string>, channels: {} as Record<string, string>, channelTypes: {} as Record<string, number> };

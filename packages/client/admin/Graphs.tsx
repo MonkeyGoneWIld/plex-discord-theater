@@ -457,8 +457,8 @@ function GraphsBody({ g }: { g: GraphData }) {
           </ChartCard>
           <ChartCard title={`Discord cache effectiveness ${per}`} wide
             sub={cacheShare(t) === null
-              ? "Of what viewers on the same stream at the same Cloudflare location could have had from Discord's cache, the share it served. No viewers shared a location in this period."
-              : `Of what viewers on the same stream at the same Cloudflare location could have had from Discord's cache, the share it served: ${cachePct(cacheShare(t)!)} over the period, ${bytes(t.cachedBytes)} of ${bytes(t.cacheableBytes)}.`}
+              ? "How much of the traffic repeated for viewers who share a cache was served by it. No viewers shared one in this period."
+              : `How much of the traffic repeated for viewers who share a cache was served by it: ${cachePct(cacheShare(t)!)} over the period, ${bytes(t.cachedBytes)} of ${bytes(t.cacheableBytes)}.`}
             series={effect} table={table(effect, (n) => `${Math.round(n)}%`)}>
             <Columns rows={chartRows} x="label" series={effect} fmt={(n) => `${Math.round(n)}%`} axisFmt={(n) => `${Math.round(n)}%`} tipTitle={tipTitle} />
           </ChartCard>

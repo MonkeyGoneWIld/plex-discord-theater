@@ -243,22 +243,26 @@ export interface PlaySummary extends Play {
   /** What Discord's cache could have answered, and did (CacheUse); null for a session from before they were counted. */
   cacheableBytes?: number | null;
   cachedBytes?: number | null;
+  /** Everything received as that was counted, and what of it came from the cache. */
+  receivedBytes?: number | null;
+  fromCacheBytes?: number | null;
 }
 
 /**
- * What Discord's cache could have answered of a session, and did. At each
- * Cloudflare location, on each stream, everything its viewers received could
- * have come from the cache but one copy, the most any one of them received;
- * what the cache answered there counts up to that.
+ * What Discord's cache could have answered of a session, and did. Of each
+ * segment viewers who share a cache received, everything but one copy could
+ * have come from it; what did, counts up to that
+ * (packages/server/src/admin/recorder.ts CacheUse).
  */
 export interface CacheUse {
+  gotBytes: number;
+  hitBytes: number;
   cacheableBytes: number;
   cachedBytes: number;
-  /** By location and stream, those with the most received first. */
-  places: Array<{
-    colo: string;
+  /** Those who share, by stream; then viewers who share with nobody, a group each. */
+  groups: Array<{
     variantKey: string;
-    viewers: Array<{ userId: string; gotBytes: number; hitBytes: number }>;
+    viewers: Array<{ userId: string; colos: string[]; gotBytes: number; hitBytes: number }>;
     gotBytes: number;
     hitBytes: number;
     cacheableBytes: number;

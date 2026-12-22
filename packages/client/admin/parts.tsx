@@ -280,29 +280,36 @@ export function cacheShare(u: { cacheableBytes?: number | null; cachedBytes?: nu
 
 /** What Discord's cache did of what it could have, as a percentage: "82%". */
 export const cachePct = (share: number) => `${Math.round(share * 100)}%`;
+/** The two figures an effectiveness comes from, as shares of everything received: "46% of 50% possible". */
+export function cacheOfPossible(u: { gotBytes?: number | null; cacheableBytes?: number | null; cachedBytes?: number | null }): string | null {
+  return u.gotBytes && u.cacheableBytes ? `${cachePct((u.cachedBytes ?? 0) / u.gotBytes)} from the cache, ${cachePct(u.cacheableBytes / u.gotBytes)} possible` : null;
+}
 
 /**
  * How well Discord's cache served a session: of what it could have answered
- * (viewers on one stream at one Cloudflare location), the share it did.
+ * viewers who share it, the share it did. Two who share everything have half
+ * of what they receive from it, and that is 100%.
  */
 export function CacheKpi({ use }: { use: CacheUse | null | undefined }) {
   const share = cacheShare(use);
+  const viewers = new Set(use?.groups.flatMap((g) => g.viewers.map((v) => v.userId))).size;
   return (
-    <div className="kpi" title="Viewers on the same stream at the same Cloudflare location can have from Discord's cache what one of them had from the server. Of what it could have served that way, the share it did.">
+    <div className="kpi" title="Viewers who share Discord's cache need each segment from the server only once. This is how much of the repeated traffic the cache served.">
       <span className="kpi-label">Cache effectiveness</span>
       <span className="kpi-value">{share === null ? "—" : cachePct(share)}</span>
       <span className="kpi-sub">
-        {!use ? "Not recorded" : share === null ? "No viewers shared a location" : `${bytes(use.cachedBytes)} of ${bytes(use.cacheableBytes)} possible`}
+        {!use ? "Not recorded" : share !== null ? cacheOfPossible(use) : viewers < 2 ? "Only one viewer" : "No viewers share a cache"}
       </span>
     </div>
   );
 }
 
 /**
- * Discord's cache at each Cloudflare location and stream: who was there, what
- * they received, what the cache could have answered and what it did.
+ * Who shared Discord's cache on each stream, through which Cloudflare
+ * locations, what they received, what the cache could have answered and what
+ * it did.
  */
-export function CachePlaces({ use, streamOf, nameOf }: {
+export function CacheGroups({ use, streamOf, nameOf }: {
   use: CacheUse;
   streamOf: (variantKey: string) => string;
   nameOf: (userId: string) => string;
@@ -313,22 +320,26 @@ export function CachePlaces({ use, streamOf, nameOf }: {
       <table className="table viewers even" ref={even}>
         <thead>
           <tr>
-            <th>Location</th><th>Stream</th><th>Viewers</th><th className="num">Received</th>
-            <th className="num">Possible from cache</th><th className="num">From cache</th><th className="num">Effectiveness</th>
+            <th>Viewers sharing a cache</th><th>Stream</th><th className="num">Received</th>
+            <th className="num">From cache</th><th className="num">Possible</th><th className="num">Effectiveness</th>
           </tr>
         </thead>
         <tbody>
-          {use.places.map((p) => {
-            const share = cacheShare(p);
+          {use.groups.map((g) => {
+            const share = cacheShare(g);
+            const of = (n: number) => <>{bytes(n)} <span className="muted">({cachePct(g.gotBytes > 0 ? n / g.gotBytes : 0)})</span></>;
             return (
-              <tr key={`${p.colo} ${p.variantKey}`}>
-                <td className="mono">{p.colo}</td>
-                <td className="nowrap">{streamOf(p.variantKey)}</td>
-                <td>{p.viewers.map((v) => nameOf(v.userId)).join(", ")}</td>
-                <td className="num">{bytes(p.gotBytes)}</td>
-                <td className="num">{p.cacheableBytes > 0 ? bytes(p.cacheableBytes) : <span className="muted">None</span>}</td>
-                <td className="num">{bytes(p.cachedBytes)}</td>
-                <td className="num">{share === null ? <span className="muted">Alone here</span> : cachePct(share)}</td>
+              <tr key={`${g.variantKey} ${g.viewers.map((v) => v.userId).join()}`}>
+                <td>
+                  {g.viewers.map((v, i) => (
+                    <span key={v.userId}>{i > 0 && ", "}{nameOf(v.userId)} <span className="mono muted">{v.colos.join(" ")}</span></span>
+                  ))}
+                </td>
+                <td className="nowrap">{streamOf(g.variantKey)}</td>
+                <td className="num">{bytes(g.gotBytes)}</td>
+                <td className="num">{of(g.hitBytes)}</td>
+                <td className="num">{g.cacheableBytes > 0 ? of(g.cacheableBytes) : <span className="muted">None</span>}</td>
+                <td className="num">{share === null ? <span className="muted">Not shared</span> : cachePct(share)}</td>
               </tr>
             );
           })}

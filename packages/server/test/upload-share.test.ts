@@ -1,8 +1,8 @@
 /**
  * Sharing the bot's one upload (sync.ts tellLoading, trailFor): what each
  * player is told of the others — whether anybody else is short of picture,
- * whether that is the host, and, beside another player on its stream behind
- * the same Cloudflare location, how far that one has it. On 12 December a
+ * whether that is the host, and, beside another player on its stream who
+ * shares Discord's cache with it, how far that one has it. On 12 December a
  * viewer behind a VPN near the bot filled 150 s while the host, on the same
  * Wi-Fi, sat at 0 to 35 s.
  */
@@ -17,6 +17,16 @@ process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "upload-shar
 const { attachWebSocketServer, closeWebSocketServer } = await import("../src/services/sync.js");
 const { createSession } = await import("../src/middleware/auth.js");
 const { instanceHosts } = await import("../src/routes/discord.js");
+const { noteSegmentFetch, sharesCache } = await import("../src/services/cache-links.js");
+/** Four segments one location had first, and what came of asking for them at another: from the cache, or from the bot. */
+const found = (first: string, then: string, share: boolean) => {
+  for (let sn = 0; sn < 4; sn++) {
+    const t = Date.now() - 10_000 + sn * 1000;
+    noteSegmentFetch(`${first}${then}`, sn, { userId: "a", colo: first, from: t, till: t + 200, bytes: 1e6, hitBytes: 0 });
+    noteSegmentFetch(`${first}${then}`, sn, { userId: "b", colo: then, from: t + 500, till: t + 600, bytes: 1e6, hitBytes: share ? 1e6 : 0 });
+  }
+};
+found("DXB", "FRA", false);
 
 let pass = 0;
 let fail = 0;
@@ -124,6 +134,26 @@ check("level with the host too: both viewers trail the host", [far.told()?.trail
 host.send({ type: "hand", colo: "DXB", session: "s-2", sn: 3 });
 await sleep(60);
 check("two viewers level, the host elsewhere: the lower id leads", [far.told()?.trail ?? null, near.told()?.trail ?? null], [null, { session: "s-1", upTo: 3 }]);
+
+console.log("\n— at locations that share a cache, and at ones nobody knows of —");
+found("YUL", "YYZ", true);
+host.send({ type: "hand", colo: "YUL", session: "s-1", sn: 12 });
+near.send({ type: "hand", colo: "YYZ", session: "s-1", sn: 9 });
+far.send({ type: "hand", colo: "FRA", session: "s-1", sn: 2 });
+await sleep(60);
+check("Toronto trails Montreal, found to share with it", near.told()?.trail, { session: "s-1", upTo: 12 });
+check("  a viewer at a location nobody knows of yet tries it", far.told()?.trail, { session: "s-1", upTo: 12 });
+// What it had by trying, said with the message its place comes in.
+const got = (hit: number) => [3, 4, 5].map((sn) => [sn, "FRA", 900, 100, 1e6, hit]);
+host.send({ type: "hand", colo: "YUL", session: "s-1", sn: 14, got: [3, 4, 5].map((sn) => [sn, "YUL", 5000, 4000, 1e6, 0]) });
+await sleep(60);
+far.send({ type: "hand", colo: "FRA", session: "s-1", sn: 5, got: [...got(0), ["x"], [9, "??", 1, 1, 1, 1], [9, "FRA", 1, 1, 5, 9]] });
+await sleep(60);
+check("  had none of them from the cache: found not to share, and fetches for itself", [sharesCache("YUL", "FRA"), far.told()?.trail ?? null], ["no", null]);
+host.send({ type: "hand", colo: "SIN", session: "s-1", sn: 2 });
+near.send({ type: "hand", colo: "LHR", session: "s-1", sn: 30 });
+await sleep(60);
+check("the host never tries one: its stops are everybody's", host.told()?.trail ?? null, null);
 
 // Each fetches only so far past the least the others have (the client's
 // lib/evenShare): on 17 December a far host held 2 to 11 s beside a viewer

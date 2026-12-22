@@ -4,7 +4,7 @@ import { usePlaceNames } from "./names";
 import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep, SubtitleUse } from "./types";
 import { bytes, clock, dateTime, dayDate, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
 import {
-  BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, CacheKpi, CachePlaces, cachePct, cacheShare, groupOf, PlaceName, SectionNav, useEvenColumns, useLoad, Where, Who,
+  BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, CacheGroups, CacheKpi, cacheOfPossible, cachePct, cacheShare, groupOf, PlaceName, SectionNav, useEvenColumns, useLoad, Where, Who,
   type EventGroup,
 } from "./parts";
 import { StreamCard } from "./streams";
@@ -366,7 +366,9 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         <span className="play-col data-col">
           <strong>{bytes(p.bytes)}</strong>
           <SplitBar server={p.botBytes} cache={p.cacheBytes} peers={p.p2pBytes} legend={false} />
-          {cacheShare(p) !== null && <span className="play-label">Cache {cachePct(cacheShare(p)!)} effective</span>}
+          {cacheShare(p) !== null && (
+            <span className="play-label" title={cacheOfPossible({ ...p, gotBytes: p.receivedBytes }) ?? undefined}>Cache {cachePct(cacheShare(p)!)} effective</span>
+          )}
         </span>
         <span className="play-col health-col">
           <span className={`health ${stallTone}`}><span className={`dot ${stallTone}`} />{buffering}</span>
@@ -482,12 +484,12 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
 
       {data.cache && (
         <section className="card" id="sec-cache">
-          <BlockHead title="Discord cache, by Cloudflare location" />
+          <BlockHead title="Discord cache, by viewers who share it" />
           <p className="muted">
-            Viewers on the same stream at the same Cloudflare location can have from Discord&apos;s cache what one of them had from the server:
-            all they received but the most any one of them did. Of that, what the cache served.
+            Viewers who share a cache need each part of a stream from the server only once, and the cache can serve the rest. With two
+            viewers that is half of what they receive, with three it is two thirds. Who shares is measured from what the cache answers.
           </p>
-          <CachePlaces use={data.cache} streamOf={(key) => streamLabel(ctx, key)} nameOf={(id) => nameOf(id) ?? id} />
+          <CacheGroups use={data.cache} streamOf={(key) => streamLabel(ctx, key)} nameOf={(id) => nameOf(id) ?? id} />
         </section>
       )}
 

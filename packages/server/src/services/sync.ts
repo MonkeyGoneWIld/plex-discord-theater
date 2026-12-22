@@ -22,6 +22,7 @@ import { ffmpegBandwidth, ffmpegSessionKnown, isFfmpegSession, updateFfmpegPosit
 import { plexClientIdOf, startPlexReports, type ReportState, type StreamNow } from "./ffmpeg/plex-report.js";
 import { qualityKbps } from "./media-versions.js";
 import { adminHooks, type TransportType } from "./admin-hooks.js";
+import { noteSegmentFetch, sharesCache } from "./cache-links.js";
 import { codecMarksResetAt } from "./codec-marks.js";
 import { randomUUID } from "node:crypto";
 
@@ -362,9 +363,9 @@ interface RoomClient {
   /**
    * Where this client's segments come from and how far it has them — its
    * "hand" message: the Cloudflare location in front of it (the code in its
-   * answers' CF-Ray: Discord's cache is per location), the stream, and the
-   * last segment it has whole. Players on one stream behind one location
-   * share what the first of them fetches (trailFor).
+   * answers' CF-Ray), the stream, and the last segment it has whole. Players
+   * on one stream whose locations share Discord's cache share what the first
+   * of them fetches (trailFor).
    */
   hand?: { colo: string | null; session: string | null; sn: number | null; at: number; inHandS?: number };
 }
@@ -631,6 +632,8 @@ interface Room {
   away: Map<string, AwayViewer>;
   /** Asking an away host for the role: services/hostRequests. */
   hostRequests: HostRequests;
+  /** Pairs of Cloudflare locations tried together in this room, and since when (mayTry). */
+  cacheTrials: Map<string, number>;
   hostRequestTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -1585,6 +1588,7 @@ function getOrCreateRoom(instanceId: string): Room {
       members: new Set(),
       away: new Map(),
       hostRequests: newHostRequests(),
+      cacheTrials: new Map(),
     };
     rooms.set(instanceId, room);
   }
@@ -1785,15 +1789,32 @@ function sendTo(ws: WebSocket, msg: object): void {
  */
 /** How long a player's word on how far it has a stream counts for trailing it (trailFor). */
 const TRAIL_FRESH_MS = 6_000;
+/** How long two locations are tried together to find out whether they share, before they are left alone (cache-links.ts). */
+const TRIAL_MS = 60_000;
 
 /**
- * For a player on a stream behind a Cloudflare location where another player
- * on that stream has segments further on: the last of them that one has whole.
- * Discord's cache is kept per location, so whatever the first of them fetches
- * from the bot the others behind it get from the cache — a HIT, at the
- * location's speed, nothing out of the bot's upload. On 12 December the host
- * and a viewer on one PC, behind one location, had 74% of their parts from
- * the cache; on two locations, none. Level, the host leads, or else the one
+ * Whether a player may leave a segment to another to fetch first, at a
+ * location nobody knows yet to share Discord's cache with its own or not. It
+ * is tried, for a minute at most and never by the host, whose stops are
+ * everybody's: the one behind waits only with plenty in hand, and what the
+ * cache answers it says which it is.
+ */
+function mayTry(room: Room, c: RoomClient, from: string, to: string, now: number): boolean {
+  if (c.isHost) return false;
+  const key = [from, to].sort().join(" ");
+  const since = room.cacheTrials.get(key) ?? now;
+  room.cacheTrials.set(key, since);
+  return now - since < TRIAL_MS;
+}
+
+/**
+ * For a player on a stream another player who shares Discord's cache with it
+ * (cache-links.ts) has further on: the last segment that one has whole. Whatever
+ * the first of them fetches from the bot the others get from the cache — a
+ * HIT, at the location's speed, nothing out of the bot's upload. On 12
+ * December the host and a viewer behind one location had 74% of their parts
+ * from the cache; on 21 December two viewers in Montreal and Toronto, not
+ * then known to share, still had 46% each. Level, the host leads, or else the one
  * with the lower id: two fetching side by side would each have every part
  * from the bot. A
  * faster one behind a slower one isn't held to its pace — the player waits
@@ -1805,12 +1826,20 @@ function trailFor(room: Room, c: RoomClient, now: number): { session: string; up
   const h = c.hand;
   if (!h?.colo || !h.session || h.sn === null || now - h.at > TRAIL_FRESH_MS) return null;
   let upTo: number | null = null;
+  // Beside somebody known to share, one only tried says nothing: what that one
+  // has may not be in this one's cache.
+  let tried: number | null = null;
   for (const o of room.clients) {
     const oh = o.hand;
-    if (o === c || !oh || oh.session !== h.session || oh.colo !== h.colo || oh.sn === null || now - oh.at > TRAIL_FRESH_MS) continue;
+    if (o === c || !oh || oh.session !== h.session || !oh.colo || oh.sn === null || now - oh.at > TRAIL_FRESH_MS) continue;
+    const shares = sharesCache(oh.colo, h.colo, now);
+    if (shares === "no" || (shares === "unknown" && !mayTry(room, c, oh.colo, h.colo, now))) continue;
     const level = oh.sn === h.sn && !c.isHost && (o.isHost || o.userId < c.userId);
-    if (oh.sn > h.sn || level) upTo = Math.max(upTo ?? oh.sn, oh.sn);
+    if (oh.sn <= h.sn && !level) continue;
+    if (shares === "yes") upTo = Math.max(upTo ?? oh.sn, oh.sn);
+    else tried = Math.max(tried ?? oh.sn, oh.sn);
   }
+  upTo ??= tried;
   return upTo === null ? null : { session: h.session, upTo };
 }
 
@@ -1819,7 +1848,7 @@ function trailFor(room: Room, c: RoomClient, now: number): { session: string; up
  * (the client's Player, easingOffRef): whether anybody else is short of
  * picture, whether that is the host — whose stops are everybody's, so the
  * others give way to it sooner — and, beside another player on its stream
- * behind the same location, how far that one has it (trailFor). Each told
+ * who shares Discord's cache with it, how far that one has it (trailFor). Each told
  * only when that changes. `value` is what older players read.
  */
 function tellLoading(room: Room): void {
@@ -1834,12 +1863,34 @@ function tellLoading(room: Room): void {
     if (told === was) continue;
     const trailedBefore = (JSON.parse(was) as unknown[])[2] !== null;
     if (trailedBefore !== (trail !== null)) {
-      logEvent("Sync", trail ? "fetching after a player behind the same Cloudflare location, from its cache" : "fetching for itself again", {
+      logEvent("Sync", trail ? "fetching after a player who shares Discord's cache with it" : "fetching for itself again", {
         user: c.userId, colo: c.hand?.colo, ...(trail ? { upTo: trail.upTo } : {}),
       });
     }
     c.toldOthersLoading = told;
     sendTo(c.ws, { type: "others-loading", value: others, host, trail, least });
+  }
+}
+
+/**
+ * The segments a player has had since it last said: [number, location, how
+ * long ago it asked and it was in, ms, bytes, those from Discord's cache].
+ * Which locations share is learnt from them (cache-links.ts), and what the
+ * cache did for the room counted (admin/recorder.ts CacheUse).
+ */
+function heardFetches(room: Room, roomId: string, client: RoomClient, session: string, got: unknown[]): void {
+  const now = Date.now();
+  for (const g of got.slice(0, 60)) {
+    if (!Array.isArray(g) || g.length !== 6) continue;
+    const [sn, colo, askedAgo, inAgo, bytes, hit] = g as unknown[];
+    if (typeof colo !== "string" || !/^[A-Z]{3}$/.test(colo)) continue;
+    if (![sn, askedAgo, inAgo, bytes, hit].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) continue;
+    const [n, from, till, all, hitBytes] = [sn, askedAgo, inAgo, bytes, hit] as number[];
+    if (!Number.isInteger(n) || from! < till! || all! > 1e9 || hitBytes! > all!) continue;
+    noteSegmentFetch(session, n!, { userId: client.userId, colo, from: now - from!, till: now - till!, bytes: all!, hitBytes: hitBytes! }, now);
+    if (adminHooks.on) {
+      adminHooks.fetched({ roomId, userId: client.userId, variantKey: client.variantKey ?? "", session, sn: n!, colo, bytes: all!, hitBytes: hitBytes! });
+    }
   }
 }
 
@@ -3122,6 +3173,7 @@ export function attachWebSocketServer(server: Server): void {
         // And how much it has in hand, s: for the others' share (leastInHandBesides).
         const inHandS = typeof msg.inHandS === "number" && Number.isFinite(msg.inHandS) && msg.inHandS >= 0 ? Math.min(msg.inHandS, 999) : undefined;
         client.hand = { colo, session, sn, at: Date.now(), ...(inHandS !== undefined ? { inHandS } : {}) };
+        if (Array.isArray(msg.got) && session) heardFetches(room, roomId, client, session, msg.got);
         tellLoading(room);
         return;
       }

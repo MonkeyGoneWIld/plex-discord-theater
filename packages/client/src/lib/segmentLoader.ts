@@ -83,7 +83,7 @@ export interface SegmentLoaderOptions {
   /**
    * Whether this segment may be fetched now; true unless it says. The player
    * holds off one far enough ahead while another player needs the bot's
-   * upload more, or one another player behind the same Cloudflare location
+   * upload more, or one another player sharing Discord's cache
    * will have fetched first (Player's mayFetch). Asked again every second.
    */
   mayFetch?: (segment: LoaderSegment) => boolean;
@@ -194,7 +194,7 @@ export class SegmentLoader {
   /**
    * The segments hls.js has asked for and waits on, under way or not: where
    * its loading is. One asked for can wait to start (opts.mayFetch: behind
-   * another player at the same location, say) — see Player's skip back.
+   * another player sharing its cache, say) — see Player's skip back.
    */
   waitedOn(): LoaderSegment[] {
     return [...this.asked.values()].map((a) => a.segment);

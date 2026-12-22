@@ -62,7 +62,7 @@ import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldS
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle, waitingForHostTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
-import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress } from "../lib/segmentParts";
+import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, takeEdgeBytes, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
 import { keepWithinBuffer } from "../lib/browserBuffer";
 import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
@@ -408,7 +408,7 @@ const EASE_OFF_FOR_HOST_UNTIL_S = 17;
 const HOST_EASE_OFF_FROM_S = 30;
 const HOST_EASE_OFF_UNTIL_S = 25;
 /**
- * Behind the same Cloudflare location as another player on its stream, a
+ * Sharing Discord's cache with another player on its stream, a
  * player leaves the segments past what that one has whole for it to fetch
  * first (SyncState.trail) — they come from Discord's cache there then, out of
  * nothing of the bot's upload — while it has at least this much in hand (the
@@ -1883,8 +1883,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const easingOffRef = useRef(false);
   /** While somebody else is short, how far ahead it fetches at most — see CAP_WHILE_OTHERS_SHORT_S. Null: as far as ever. */
   const fetchCapRef = useRef<number | null>(null);
-  /** Leaving segments past another player's at the same location for it to fetch first — see TRAIL_WHILE_IN_HAND_S. */
+  /** Leaving segments past those of another player it shares Discord's cache with for that one to fetch first — see TRAIL_WHILE_IN_HAND_S. */
   const trailingRef = useRef(false);
+  /** The segments had through Discord's proxy since the room was last told: what of each its cache answered (sendHand). */
+  const gotSegmentsRef = useRef<Array<{ session: string; sn: number; colo: string; askedAt: number; inAt: number; bytes: number; hitBytes: number }>>([]);
   /** This stream's segments the loader has had whole (hls.js's sequence numbers), for the room — see handUpTo. */
   const loadedSnsRef = useRef(new Set<number>());
   /** Whether this player has told the room it is short of picture — see SHORT_OF_PICTURE_S. */
@@ -4996,7 +4998,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     let handSaid = "";
     /**
      * The last segment of the unbroken run this player has whole from its
-     * picture on: what another player behind the same Cloudflare location can
+     * picture on: what another player sharing Discord's cache can
      * have from the cache there. Not the furthest it has — downloads run side
      * by side, the third of three in before the second, and one trailing up to
      * the third asked for the second as the bot was still sending it: a miss.
@@ -5082,26 +5084,31 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           ...(leastS !== undefined ? { leastS: leastS ?? "nobody else" } : forHost ? { for: "the host" } : {}),
         });
       }
-      // Where its segments come from, and how far it has them: for those
-      // beside it at the same location to trail it, or it them.
+      // Where its segments come from, how far it has them, and what Discord's
+      // cache answered: for those who share it to trail it, or it them.
       const trail = sync?.trail && sync.trail.session === sessionIdRef.current ? sync.trail : null;
       const trailing = !!trail && inHandS >= (host ? HOST_TRAIL_WHILE_IN_HAND_S : TRAIL_WHILE_IN_HAND_S);
       if (trailing !== trailingRef.current) {
         trailingRef.current = trailing;
         segmentLoaderRef.current?.schedule();
         logEvent("Load", trailing
-          ? "fetching after another player behind the same Cloudflare location, from its cache"
+          ? "fetching after another player who shares Discord's cache"
           : "fetching for itself again", { inHandS: Number(inHandS.toFixed(1)), colo: edgeColo(), ...(trail ? { upTo: trail.upTo } : {}) });
       }
       const upTo = streaming ? handUpTo() : null;
       const said = JSON.stringify([edgeColo(), streaming ? sessionIdRef.current : null, upTo]);
-      if (streaming && (said !== handSaid || Date.now() - handAt >= HAND_EVERY_MS)) {
+      // Only of the stream it is on: the room counts them to it.
+      const got = gotSegmentsRef.current.filter((g) => g.session === sessionIdRef.current);
+      if (streaming && (said !== handSaid || got.length > 0 || Date.now() - handAt >= HAND_EVERY_MS)) {
         handSaid = said;
         handAt = Date.now();
         // With how much it has in hand, for the others' share (lib/evenShare):
         // everything to the end of the film, as much as anybody could want.
         const handS = inHandS >= leftS - 1 ? 999 : Number(inHandS.toFixed(1));
-        syncActionsRef.current?.sendHand(edgeColo(), sessionIdRef.current, upTo, handS);
+        const now = performance.now();
+        gotSegmentsRef.current = [];
+        syncActionsRef.current?.sendHand(edgeColo(), sessionIdRef.current, upTo, handS,
+          got.map((g) => [g.sn, g.colo, Math.round(now - g.askedAt), Math.round(now - g.inAt), g.bytes, g.hitBytes]));
       }
       pumpSegmentParts();
     }, 500);
@@ -6365,7 +6372,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           memoryLimitBytes: () => engineMemoryMiB() * 1024 * 1024,
           // Sharing the bot's upload: nothing past CAP_WHILE_OTHERS_SHORT_S
           // ahead while somebody else is short, and nothing past what another
-          // player at the same Cloudflare location has whole while there is
+          // player sharing Discord's cache with it has whole while there is
           // picture enough in hand to wait for it (trailingRef).
           // A segment in parts: its bytes as its parts have them.
           bytesAt: (url) => partBytesAt(url),
@@ -6503,8 +6510,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           const askedAt = new Map<string, number>();
           let segmentKeptAt = 0;
           lastSegmentRef.current = null;
+          const snOf = new Map<string, number>();
           loader.addEventListener("onSegmentStart", ({ segment }) => {
             if (!askedAt.has(segment.url)) askedAt.set(segment.url, performance.now());
+            if (typeof segment.externalId === "number") snOf.set(segment.url, segment.externalId);
           });
           loader.addEventListener("onSegmentAbort", ({ segment }) => {
             askedAt.delete(segment.url);
@@ -6520,6 +6529,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           loader.addEventListener("onSegmentLoaded", ({ segmentUrl, bytesLength }) => {
             const asked = askedAt.get(segmentUrl);
             askedAt.delete(segmentUrl);
+            const edge = takeEdgeBytes(segmentUrl);
+            const sn = snOf.get(segmentUrl);
+            snOf.delete(segmentUrl);
             if (asked === undefined || (hlsRef.current as unknown) !== hls) return;
             const ms = performance.now() - asked;
             lastSegmentRef.current = { bytes: bytesLength, ms, fromCache: cameFromCache(bytesLength, ms) };
@@ -6529,6 +6541,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             if (cameFromCache(bytesLength, ms)) {
               downloadMeterRef.current.bytes = Math.max(0, downloadMeterRef.current.bytes - bytesLength);
               return;
+            }
+            const colo = edgeColo();
+            if (edge && colo && sn !== undefined && sessionId) {
+              gotSegmentsRef.current.push({ session: sessionId, sn, colo, askedAt: asked, inAt: performance.now(), bytes: edge.bytes, hitBytes: edge.hitBytes });
+              if (gotSegmentsRef.current.length > 50) gotSegmentsRef.current.shift();
             }
             // Nor while easing off for another player: slow on purpose.
             if (easingOffRef.current) return;

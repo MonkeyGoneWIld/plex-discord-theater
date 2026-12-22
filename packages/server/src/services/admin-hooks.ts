@@ -148,7 +148,23 @@ export interface ProcessingEvent {
   detail?: Record<string, unknown>;
 }
 
+/** A player has had a segment: when it asked is counted by services/cache-links.ts; here, what it cost the bot. */
+export interface FetchedEvent {
+  roomId: string;
+  userId: string;
+  /** The stream it is on, as the room knows it, and its session. */
+  variantKey: string;
+  session: string;
+  sn: number;
+  /** The Cloudflare location it came through. */
+  colo: string;
+  bytes: number;
+  /** Of them, from Discord's cache. */
+  hitBytes: number;
+}
+
 export interface AdminHooks {
+  fetched(e: FetchedEvent): void;
   transport(e: TransportEvent): void;
   hostRequest(e: HostRequestEvent): void;
   streamIssue(e: StreamIssueEvent): void;
@@ -181,6 +197,7 @@ export const adminHooks = {
   get on(): boolean {
     return current !== null;
   },
+  fetched: (e: FetchedEvent) => call("fetched", e),
   transport: (e: TransportEvent) => call("transport", e),
   hostRequest: (e: HostRequestEvent) => call("hostRequest", e),
   streamIssue: (e: StreamIssueEvent) => call("streamIssue", e),

@@ -169,6 +169,8 @@ function noteFirstByte(key: string, ms: number): void {
  * edgeCacheOf. Counts of its answers (CF-Cache-Status), a part each.
  */
 const edgeAnswers = new Map<string, { hit: number; of: number; said: string }>();
+/** What each recent segment had from Discord's cache, in bytes, until it is asked for — see takeEdgeBytes. */
+const edgeBytes = new Map<string, { bytes: number; hitBytes: number }>();
 /** Every answer of Discord's cache since this stream started, and their bytes — see edgeTotals. */
 const edgeSum = { hit: 0, of: 0, hitBytes: 0, bytes: 0 };
 /** The Cloudflare location the last answer came through — see edgeColo. */
@@ -186,6 +188,10 @@ function noteEdge(key: string, response: Response): void {
     edgeSum.hit++;
     edgeSum.hitBytes += bytes;
   }
+  const sofar = edgeBytes.get(key) ?? { bytes: 0, hitBytes: 0 };
+  edgeBytes.delete(key);
+  edgeBytes.set(key, { bytes: sofar.bytes + bytes, hitBytes: sofar.hitBytes + (said === "HIT" ? bytes : 0) });
+  if (edgeBytes.size > PEAKS_KEPT) edgeBytes.delete(edgeBytes.keys().next().value!);
   const was = edgeAnswers.get(key) ?? { hit: 0, of: 0, said };
   edgeAnswers.delete(key);
   edgeAnswers.set(key, { hit: was.hit + (said === "HIT" ? 1 : 0), of: was.of + 1, said });
@@ -205,6 +211,17 @@ export function edgeCacheOf(key: string): string | undefined {
   return a.hit === a.of ? "HIT" : a.hit === 0 ? a.said : `${a.hit}/${a.of} HIT`;
 }
 /**
+ * What this download of a segment came to in bytes, and what of them Discord's
+ * cache answered; null where nothing came through it. Told once: the room
+ * learns from it who shares a cache (the server's cache-links.ts), and a
+ * segment out of this browser's own cache later isn't another.
+ */
+export function takeEdgeBytes(key: string): { bytes: number; hitBytes: number } | null {
+  const had = edgeBytes.get(key) ?? null;
+  edgeBytes.delete(key);
+  return had && had.bytes > 0 ? had : null;
+}
+/**
  * What Discord's cache has said since this stream started, for the health log:
  * its answers (a part or a whole segment each), how many were HITs, and
  * their bytes as their Content-Length gave them. The "segment in" log covers
@@ -215,8 +232,9 @@ export function edgeTotals(): { hit: number; of: number; hitBytes: number; bytes
 }
 /**
  * The Cloudflare location this player's segments come through (its airport
- * code, from CF-Ray), or null where they don't (no Discord proxy). Discord's
- * cache is per location: players behind one share it (the server's trailFor).
+ * code, from CF-Ray), or null where they don't (no Discord proxy). Players
+ * behind one share Discord's cache, and so do some locations (the server's
+ * cache-links.ts, trailFor).
  */
 export function edgeColo(): string | null {
   return colo;

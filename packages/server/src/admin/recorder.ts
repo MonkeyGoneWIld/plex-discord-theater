@@ -5,8 +5,9 @@ import Database from "better-sqlite3";
 import { overview, type ClientView, type Overview, type RoomView, type StreamView, type ViewerData } from "./data.js";
 import { instanceHosts } from "../routes/discord.js";
 import type {
-  ClientLogEntry, ClientLogEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
+  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
 } from "../services/admin-hooks.js";
+import { sharesCache } from "../services/cache-links.js";
 import { zoneClock } from "./zone.js";
 import { systemSampler, type SystemSample } from "./system.js";
 
@@ -23,6 +24,8 @@ import { systemSampler, type SystemSample } from "./system.js";
  */
 
 export const RECORD_EVERY_MS = 2_000;
+/** How often what Discord's cache did of a play is written down; read, it is worked out from what is in hand. */
+const CACHE_WRITE_EVERY_MS = 30_000;
 /** A longer gap between looks (the process paused) isn't counted as watched. */
 const MAX_TICK_GAP_MS = 10_000;
 const DAY_MS = 86_400_000;
@@ -145,34 +148,100 @@ interface OpenPlay {
   issues: Set<string>;
   /** Where each viewer's segments come from now: the Cloudflare location, as last said, and the stream they are on. */
   where: Map<string, { colo: string; variantKey: string }>;
+  /** What each segment of each of its streams cost, by the players' own reports (CacheUse), and when that was last written down. */
+  fetches: Map<string, StreamFetches>;
+  fetchesDirty: boolean;
+  fetchesAt: number;
 }
 
 /**
  * What Discord's cache could have answered of a play, and what it did.
  *
- * Its cache keeps what it answers at each Cloudflare location: a segment one
- * viewer there has had from the server, another on the same stream there can
- * have from the cache. So at each location and stream, everything its viewers
- * received could have come from the cache but one copy, the most any one of
- * them received: that is what it could have answered (cacheableBytes). What it
- * did answer there counts up to that (cachedBytes): a viewer alone at a
- * location, or one fetching again what it had, adds nothing. Counted from
- * each player's own word on where its segments come from (RoomClient.hand)
- * and on what the cache answered it (its Health samples).
+ * Viewers on one stream who share a cache need each segment from the bot
+ * once: the first has it from there, and the cache can answer the rest. Who
+ * shares is found out from what it answers (services/cache-links.ts): viewers
+ * at the same Cloudflare location, and at locations with a cache in common.
+ * Two who shared at any time in the play count as sharing throughout it, so a
+ * viewer moved to a location of its own half way is a loss, not left out.
+ *
+ * Of each segment such a group received, everything but one copy could have
+ * come from the cache (cacheableBytes); what did, counts up to that
+ * (cachedBytes). So two viewers with everything shared have half of what they
+ * received from the cache, and that is all it could do. A viewer who shares
+ * with nobody is a group of one, and could have had nothing from it.
  */
 export interface CacheUse {
+  /** Everything received, on every stream, and what of it the cache answered. */
+  gotBytes: number;
+  hitBytes: number;
   cacheableBytes: number;
   cachedBytes: number;
-  /** By location and stream, those with the most received first. */
-  places: Array<{
-    colo: string;
-    variantKey: string;
-    viewers: Array<{ userId: string; gotBytes: number; hitBytes: number }>;
-    gotBytes: number;
-    hitBytes: number;
-    cacheableBytes: number;
-    cachedBytes: number;
-  }>;
+  /** Those who share, by stream; the largest groups first, then those on their own. */
+  groups: CacheGroup[];
+}
+export interface CacheGroup {
+  variantKey: string;
+  viewers: Array<{ userId: string; colos: string[]; gotBytes: number; hitBytes: number }>;
+  gotBytes: number;
+  hitBytes: number;
+  cacheableBytes: number;
+  cachedBytes: number;
+}
+
+/** What each segment of a stream cost: every fetch of it, [viewer, received, from the cache]. */
+interface StreamFetches {
+  segments: Map<string, Array<[userId: string, got: number, hit: number]>>;
+  colos: Map<string, Set<string>>;
+}
+
+/** `users` in groups, any two that `linked` says share being in one, whoever is between them. */
+function grouped(users: readonly string[], linked: (a: string, b: string) => boolean): string[][] {
+  const left = new Set(users);
+  const out: string[][] = [];
+  for (const u of users) {
+    if (!left.delete(u)) continue;
+    const group = [u];
+    for (const x of group) for (const y of [...left]) if (linked(x, y)) { left.delete(y); group.push(y); }
+    out.push(group);
+  }
+  return out;
+}
+const anyShare = (a: Iterable<string>, b: Iterable<string>, now: number) => [...a].some((x) => [...b].some((y) => sharesCache(x, y, now) === "yes"));
+
+function groupsOf(variantKey: string, s: StreamFetches, now: number): CacheGroup[] {
+  const users = [...s.colos.keys()];
+  return grouped(users, (a, b) => anyShare(s.colos.get(a)!, s.colos.get(b)!, now)).map((ids) => {
+    const g: CacheGroup = { variantKey, viewers: ids.map((userId) => ({ userId, colos: [...s.colos.get(userId)!], gotBytes: 0, hitBytes: 0 })),
+      gotBytes: 0, hitBytes: 0, cacheableBytes: 0, cachedBytes: 0 };
+    const of = new Map(g.viewers.map((v) => [v.userId, v]));
+    for (const fetches of s.segments.values()) {
+      let got = 0;
+      let hit = 0;
+      let most = 0;
+      for (const [u, b, h] of fetches) {
+        const v = of.get(u);
+        if (!v) continue;
+        v.gotBytes += b;
+        v.hitBytes += h;
+        got += b;
+        hit += h;
+        most = Math.max(most, b);
+      }
+      g.gotBytes += got;
+      g.hitBytes += hit;
+      if (ids.length < 2) continue;
+      g.cacheableBytes += got - most;
+      g.cachedBytes += Math.min(hit, got - most);
+    }
+    g.viewers.sort((x, y) => y.gotBytes - x.gotBytes);
+    return g;
+  });
+}
+
+function useOf(groups: CacheGroup[]): CacheUse {
+  const sum = (k: "gotBytes" | "hitBytes" | "cacheableBytes" | "cachedBytes") => groups.reduce((n, g) => n + g[k], 0);
+  groups.sort((a, b) => Number(b.viewers.length > 1) - Number(a.viewers.length > 1) || b.gotBytes - a.gotBytes);
+  return { gotBytes: sum("gotBytes"), hitBytes: sum("hitBytes"), cacheableBytes: sum("cacheableBytes"), cachedBytes: sum("cachedBytes"), groups };
 }
 
 /** Everything a play's players have had by one moment, by where it came from. */
@@ -462,7 +531,7 @@ CREATE TABLE IF NOT EXISTS play_flow (
 );
 -- What each viewer of a play received at a Cloudflare location (colo) on a
 -- stream (variant_key), and what of it Discord's cache answered: what the
--- cache could have answered, and did — see CACHE_BY_PLAY.
+-- cache could have answered, and did — see olderCacheUse.
 CREATE TABLE IF NOT EXISTS play_cache (
   play_id INTEGER NOT NULL,
   colo TEXT NOT NULL,
@@ -471,6 +540,20 @@ CREATE TABLE IF NOT EXISTS play_cache (
   got_bytes INTEGER NOT NULL DEFAULT 0,
   hit_bytes INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (play_id, colo, variant_key, user_id)
+);
+-- Who shared Discord's cache in a play, by stream, and what it could have
+-- answered them and did (CacheGroup). Plays from before 21 December 2026 have
+-- only play_cache.
+CREATE TABLE IF NOT EXISTS play_cache_groups (
+  play_id INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  variant_key TEXT NOT NULL,
+  viewers TEXT NOT NULL,
+  got_bytes INTEGER NOT NULL,
+  hit_bytes INTEGER NOT NULL,
+  cacheable_bytes INTEGER NOT NULL,
+  cached_bytes INTEGER NOT NULL,
+  PRIMARY KEY (play_id, n)
 );
 -- What one viewer's player sent another's in a play.
 CREATE TABLE IF NOT EXISTS play_shares (
@@ -1068,7 +1151,7 @@ export class Recorder {
     const play: OpenPlay = {
       id, ratingKey, events: 0, errorEvents: 0, playedS: 0, peak: 0, lastTick: at, startedAt: at, playAt: 0, seekAt: 0,
       posAt: 0, posPlaying: null, streams: new Map(), viewers: new Map(), flow: [], reachedEnd: false,
-      issues: new Set(), where: new Map(),
+      issues: new Set(), where: new Map(), fetches: new Map(), fetchesDirty: false, fetchesAt: at,
     };
     this.open.set(roomId, play);
     const waiting = this.pendingIssues.filter((x) => x.ratingKey === ratingKey && at - x.at < ISSUE_WAIT_MS);
@@ -1087,6 +1170,7 @@ export class Recorder {
     const play = this.open.get(roomId);
     if (!play) return;
     this.flushViewers(play);
+    if (play.fetchesDirty) this.flushCache(play);
     this.st("UPDATE play_streams SET ended_at = ? WHERE play_id = ? AND ended_at IS NULL").run(at, play.id);
     // A stop of a title that reached its end is its finishing, whatever the host pressed after.
     const cause = more.cause ?? (reason === "stopped" && play.reachedEnd ? "finished" : null);
@@ -1115,7 +1199,39 @@ export class Recorder {
     return v;
   }
 
+  /** A player has had a segment: what the bot sent of it, and what Discord's cache did. */
+  fetched(e: FetchedEvent): void {
+    const play = this.closed ? null : this.open.get(e.roomId);
+    if (!play) return;
+    let s = play.fetches.get(e.variantKey);
+    if (!s) play.fetches.set(e.variantKey, s = { segments: new Map(), colos: new Map() });
+    const key = `${e.session} ${e.sn}`;
+    const had = s.segments.get(key);
+    const one: [string, number, number] = [e.userId, Math.round(e.bytes), Math.round(Math.min(e.bytes, e.hitBytes))];
+    if (had) had.push(one); else s.segments.set(key, [one]);
+    const colos = s.colos.get(e.userId);
+    if (colos) colos.add(e.colo); else s.colos.set(e.userId, new Set([e.colo]));
+    play.fetchesDirty = true;
+  }
+
+  private openCacheUse(play: OpenPlay): CacheUse {
+    const now = this.now();
+    return useOf([...play.fetches].flatMap(([variantKey, s]) => groupsOf(variantKey, s, now)));
+  }
+
+  private flushCache(play: OpenPlay): void {
+    play.fetchesDirty = false;
+    play.fetchesAt = this.now();
+    this.st("DELETE FROM play_cache_groups WHERE play_id = ?").run(play.id);
+    this.openCacheUse(play).groups.forEach((g, n) => {
+      this.st(`INSERT INTO play_cache_groups (play_id, n, variant_key, viewers, got_bytes, hit_bytes, cacheable_bytes, cached_bytes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(play.id, n, g.variantKey, JSON.stringify(g.viewers), g.gotBytes, g.hitBytes, g.cacheableBytes, g.cachedBytes);
+    });
+  }
+
   private flushViewers(play: OpenPlay): void {
+    if (play.fetchesDirty && this.now() - play.fetchesAt >= CACHE_WRITE_EVERY_MS) this.flushCache(play);
     for (const [userId, v] of play.viewers) {
       if (!v.dirty) continue;
       v.dirty = false;
@@ -1651,7 +1767,7 @@ export class Recorder {
       cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls) }))
       .map((p) => {
         const c = this.cacheUse([p.id]).get(p.id);
-        return { ...p, cacheableBytes: c?.cacheableBytes ?? null, cachedBytes: c?.cachedBytes ?? null };
+        return { ...p, cacheableBytes: c?.cacheableBytes ?? null, cachedBytes: c?.cachedBytes ?? null, receivedBytes: c?.gotBytes ?? null, fromCacheBytes: c?.hitBytes ?? null };
       });
   }
 
@@ -1662,29 +1778,65 @@ export class Recorder {
   cacheUse(ids: number[]): Map<number, CacheUse> {
     const out = new Map<number, CacheUse>();
     if (ids.length === 0) return out;
-    const rows = this.st(`SELECT play_id, colo, variant_key, user_id, got_bytes, hit_bytes FROM play_cache
-        WHERE play_id IN (SELECT value FROM json_each(?)) ORDER BY play_id, colo, variant_key, got_bytes DESC`)
-      .all(JSON.stringify(ids)) as Array<{ play_id: number; colo: string; variant_key: string; user_id: string; got_bytes: number; hit_bytes: number }>;
-    for (const r of rows) {
+    for (const play of this.open.values()) if (ids.includes(play.id) && play.fetches.size) out.set(play.id, this.openCacheUse(play));
+    const byPlay = new Map<number, CacheGroup[]>();
+    for (const r of this.st(`SELECT * FROM play_cache_groups WHERE play_id IN (SELECT value FROM json_each(?)) ORDER BY play_id, n`)
+      .all(JSON.stringify(ids)) as Array<Record<string, unknown>>) {
       const id = Number(r.play_id);
-      let use = out.get(id);
-      if (!use) out.set(id, use = { cacheableBytes: 0, cachedBytes: 0, places: [] });
-      let at = use.places.find((g) => g.colo === r.colo && g.variantKey === r.variant_key);
-      if (!at) use.places.push(at = { colo: r.colo, variantKey: r.variant_key, viewers: [], gotBytes: 0, cacheableBytes: 0, cachedBytes: 0, hitBytes: 0 });
-      at.viewers.push({ userId: r.user_id, gotBytes: Number(r.got_bytes), hitBytes: Number(r.hit_bytes) });
+      if (out.has(id)) continue;
+      const groups = byPlay.get(id) ?? [];
+      byPlay.set(id, groups);
+      groups.push({ variantKey: String(r.variant_key), viewers: (parse(r.viewers) as CacheGroup["viewers"] | null) ?? [], gotBytes: Number(r.got_bytes),
+        hitBytes: Number(r.hit_bytes), cacheableBytes: Number(r.cacheable_bytes), cachedBytes: Number(r.cached_bytes) });
     }
-    for (const use of out.values()) {
-      for (const at of use.places) {
-        at.gotBytes = at.viewers.reduce((sum, v) => sum + v.gotBytes, 0);
-        at.hitBytes = at.viewers.reduce((sum, v) => sum + v.hitBytes, 0);
-        at.cacheableBytes = at.gotBytes - Math.max(...at.viewers.map((v) => v.gotBytes));
-        at.cachedBytes = Math.min(at.hitBytes, at.cacheableBytes);
-        use.cacheableBytes += at.cacheableBytes;
-        use.cachedBytes += at.cachedBytes;
-      }
-      use.places.sort((a, b) => b.gotBytes - a.gotBytes);
-    }
+    for (const [id, groups] of byPlay) out.set(id, useOf(groups));
+    const older = ids.filter((id) => !out.has(id));
+    if (older.length) this.olderCacheUse(older, out);
     return out;
+  }
+
+  /**
+   * The same of plays from before each segment was counted (21 December):
+   * from what each viewer received at each location in all. Two whose
+   * locations have been found to share, or who each had segments from the
+   * cache that nobody at their own location had fetched, shared.
+   */
+  private olderCacheUse(ids: number[], out: Map<number, CacheUse>): void {
+    const now = this.now();
+    const rows = this.st(`SELECT play_id, colo, variant_key, user_id, got_bytes, hit_bytes FROM play_cache
+        WHERE play_id IN (SELECT value FROM json_each(?)) ORDER BY play_id, variant_key, got_bytes DESC`)
+      .all(JSON.stringify(ids)) as Array<{ play_id: number; colo: string; variant_key: string; user_id: string; got_bytes: number; hit_bytes: number }>;
+    const streams = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const key = `${r.play_id} ${r.variant_key}`;
+      const of = streams.get(key);
+      if (of) of.push(r); else streams.set(key, [r]);
+    }
+    const byPlay = new Map<number, CacheGroup[]>();
+    for (const of of streams.values()) {
+      const viewers = new Map<string, CacheGroup["viewers"][number]>();
+      const fromElsewhere = new Set<string>();
+      for (const r of of) {
+        const v = viewers.get(r.user_id) ?? { userId: r.user_id, colos: [], gotBytes: 0, hitBytes: 0 };
+        viewers.set(r.user_id, v);
+        v.colos.push(r.colo);
+        v.gotBytes += Number(r.got_bytes);
+        v.hitBytes += Number(r.hit_bytes);
+        if (Number(r.hit_bytes) >= 0.1 * Number(r.got_bytes) && !of.some((o) => o.colo === r.colo && o.user_id !== r.user_id)) fromElsewhere.add(r.user_id);
+      }
+      const linked = (a: string, b: string) => anyShare(viewers.get(a)!.colos, viewers.get(b)!.colos, now)
+        || (fromElsewhere.has(a) && fromElsewhere.has(b)) || (viewers.size === 2 && fromElsewhere.size > 0);
+      const groups = byPlay.get(Number(of[0]!.play_id)) ?? [];
+      byPlay.set(Number(of[0]!.play_id), groups);
+      for (const users of grouped([...viewers.keys()], linked)) {
+        const vs = users.map((u) => viewers.get(u)!).sort((x, y) => y.gotBytes - x.gotBytes);
+        const got = vs.reduce((n, v) => n + v.gotBytes, 0);
+        const hit = vs.reduce((n, v) => n + v.hitBytes, 0);
+        const cacheable = vs.length > 1 ? got - vs[0]!.gotBytes : 0;
+        groups.push({ variantKey: of[0]!.variant_key, viewers: vs, gotBytes: got, hitBytes: hit, cacheableBytes: cacheable, cachedBytes: Math.min(hit, cacheable) });
+      }
+    }
+    for (const [id, groups] of byPlay) out.set(id, useOf(groups));
   }
 
   /** The servers sessions were watched in, most sessions first: the history's server filter. */
@@ -2096,13 +2248,12 @@ export class Recorder {
       g.errors = int(r.errors);
     });
     // What Discord's cache could have answered, and did (CacheUse), by when the play started.
-    each(`SELECT ${bucketOf("p.started_at")} AS d, SUM(g.cacheable) AS cacheable, SUM(MIN(g.hit, g.cacheable)) AS cached
-      FROM (SELECT play_id, SUM(got_bytes) - MAX(got_bytes) AS cacheable, SUM(hit_bytes) AS hit FROM play_cache
-          WHERE play_id IN (SELECT id FROM plays WHERE started_at >= @from AND started_at < @to)
-          GROUP BY play_id, colo, variant_key) g
-        JOIN plays p ON p.id = g.play_id GROUP BY d`, (g, r) => {
-      g.cacheableBytes = int(r.cacheable);
-      g.cachedBytes = int(r.cached);
+    each(`SELECT ${bucketOf("p.started_at")} AS d, json_group_array(p.id) AS ids FROM plays p WHERE p.started_at >= @from AND p.started_at < @to GROUP BY d`, (g, r) => {
+      const ids = (parse(r.ids) as number[] | null) ?? [];
+      for (const use of this.cacheUse(ids).values()) {
+        g.cacheableBytes += use.cacheableBytes;
+        g.cachedBytes += use.cachedBytes;
+      }
     });
     each(`SELECT ${DAY} AS d, COUNT(*) AS streams, SUM(decision = 'copy') AS copies, SUM(decision = 'transcode') AS reencodes
       FROM play_streams WHERE started_at >= @from AND started_at < @to GROUP BY d`, (g, r) => {
@@ -2376,6 +2527,7 @@ export class Recorder {
       this.st(`DELETE FROM play_viewers WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM positions WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_flow WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
+      this.st(`DELETE FROM play_cache_groups WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_cache WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_health WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st("DELETE FROM processing WHERE at < @before").run({ before });

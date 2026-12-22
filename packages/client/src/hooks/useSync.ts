@@ -256,7 +256,7 @@ export interface SyncState {
    *  way to it sooner (Player's easingOffRef). */
   hostLoading: boolean;
   /**
-   * Another player on this stream behind the same Cloudflare location has its
+   * Another player on this stream, sharing Discord's cache with this one, has its
    * segments whole up to `upTo` (the server's trailFor): fetched after it, the
    * ones up to there come from Discord's cache at that location, not out of
    * the bot's upload. Null with nobody to trail.
@@ -421,6 +421,8 @@ export interface Participant {
   isCoHost: boolean;
 }
 
+export type GotSegment = [sn: number, colo: string, askedAgoMs: number, inAgoMs: number, bytes: number, hitBytes: number];
+
 export interface SyncActions {
   /**
    * `position` is where the room should be — normally the offset the transcode
@@ -483,7 +485,8 @@ export interface SyncActions {
   sendLoading: (short: boolean) => void;
   /** Where this player's segments come from (the Cloudflare location in their
    *  answers) and the last of the stream's it has whole — see SyncState.trail. */
-  sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number) => void;
+  /** `got`: the segments had since the last one: [number, location, ms since asked for, ms since in, bytes, of them from Discord's cache]. */
+  sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number, got?: GotSegment[]) => void;
   /** `cause`: closing the player, or the title finishing — for the Theater Dashboard's events. */
   sendStop: (cause?: "closed" | "finished") => void;
   /** `waiting`: the host's picture isn't ready — SyncState.hostWaiting.
@@ -925,8 +928,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         loadingRef.current = short;
         send({ type: "loading", value: short });
       },
-      sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number) =>
-        send({ type: "hand", colo, session, sn, ...(inHandS !== undefined ? { inHandS } : {}) }),
+      sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number, got?: GotSegment[]) =>
+        send({ type: "hand", colo, session, sn, ...(inHandS !== undefined ? { inHandS } : {}), ...(got?.length ? { got } : {}) }),
       sendBrowse: (context: string) => send({ type: "browse", context }),
       sendQueueAdd: (item: QueueItem) => send({ type: "queue-add", item }),
       sendQueueRemove: (ratingKey: string) => send({ type: "queue-remove", ratingKey }),

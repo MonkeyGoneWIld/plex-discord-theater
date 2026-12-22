@@ -139,7 +139,7 @@ const robin = await join(ghosts, "402115789012345680", "robin", AGENTS.chrome);
 robin({ type: "set-tracks", audioStreamId: 1, subtitleStreamId: 0 });
 const encode = crypto.randomUUID();
 rememberStreamNotes(encode, {
-  engine: "ffmpeg", encoder: "qsv", video: "transcode", reason: "10-bit picture: frames dropped on this player",
+  engine: "ffmpeg", encoder: "qsv", video: "transcode", reason: "10-bit picture: transcoded at this viewer's request",
   kbps: 4000, allowed: 20000, videoFrom: "HEVC Main 10 · 10-bit · SDR · 1440×1080 · 23.976 fps", videoTo: "HEVC Main · 1440×1080", range: "SDR",
   audio: "copy", audioFrom: "AAC 2.0",
 });
@@ -151,11 +151,21 @@ robin({ type: "variant-session", hlsSessionId: encode, sessionOffset: 0 });
 kit({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 3, drawn: true });
 jo({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 4, drawn: true });
 setTimeout(() => kit({ type: "set-tracks", audioStreamId: 0, subtitleStreamId: 0, drawn: true }), 25_000);
-// Where each player's segments come through Cloudflare (Discord's cache): alex,
-// kit and jo at Toronto on the host's stream, robin there too on its own.
-for (const [say, session] of [[host, copy], [kit, copy], [jo, copy], [robin, encode]] as const) {
-  say({ type: "hand", colo: "YYZ", session, sn: 1 });
-}
+// Each player's segments, as it says it had them: alex's from the server
+// through Montreal, kit's nine in ten out of the cache Toronto shares with it,
+// jo's all from the server through Tokyo, robin's on its own stream.
+let segment = 0;
+const fetched = () => {
+  const first = segment === 0;
+  const sns = Array.from({ length: first ? 40 : 2 }, () => ++segment);
+  for (const [say, session, colo, late, hit] of [[host, copy, "YUL", 0, () => 0], [kit, copy, "YYZ", 1, (sn: number) => (sn % 10 ? 1 : 0)],
+    [jo, copy, "NRT", 2, () => 0], [robin, encode, "YYZ", 0, () => 0]] as const) {
+    const got = sns.map((sn) => [sn, colo, 3_000 - late * 900, 2_600 - late * 900, 1_900_000, 1_900_000 * hit(sn)]);
+    setTimeout(() => say({ type: "hand", colo, session, sn: segment, inHandS: 28, got }), late * 60);
+  }
+};
+fetched();
+setInterval(fetched, 8_000);
 
 // A film, everyone on one copy.
 const film = "i-204417-fixture";

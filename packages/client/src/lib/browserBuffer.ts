@@ -35,6 +35,13 @@ const REFUSED_SHARE = 0.92;
  *  the back window asks: what is ahead matters more. */
 export const BEHIND_SHARE = 0.4;
 
+/** How far short of the segment that doesn't fit hls.js is stopped, seconds,
+ *  or half the segment before it if that is less, so that one is still asked
+ *  for. The limit is looked at once a second and counted from the playhead: a
+ *  moment after, five hundredths short of it, hls.js had come within it and
+ *  asked for the segment anyway, was refused, and asked again. */
+const SHORT_OF_IT_S = 1.25;
+
 /** Refused with this much ahead or more, seconds, a stream whose segments'
  *  sizes aren't known fills the buffer at about that much. */
 const FILLED_AHEAD_S = 30;
@@ -61,8 +68,8 @@ export function bytesBetween(segments: ReadonlyArray<SizedSegment>, fromS: numbe
 
 /**
  * How far ahead of `nowS` the buffer is filled, seconds: hls.js is asked for
- * no segment that starts further ahead (its maxBufferLength), so this is where
- * the first one that wouldn't fit starts. `heldFromS` is where the buffer
+ * no segment that starts further ahead (its maxBufferLength), so this is a
+ * little short of where the first one that wouldn't fit starts. `heldFromS` is where the buffer
  * starts, whose bytes up to the playhead take room too. The one after the
  * playhead's own is always asked for, or the picture would run out waiting for
  * room. Null when the sizes aren't known: by seconds then, as before.
@@ -77,15 +84,18 @@ export function fitsAheadS(
   let sum = 0;
   let after = 0;
   let any = false;
+  let before = 0;
   for (const s of segments) {
     const end = s.start + s.duration;
     if (end <= heldFromS + 0.01) continue;
     any = true;
     if (s.bytes === null) return null;
     sum += s.bytes;
-    if (s.start <= nowS) continue;
-    after++;
-    if (sum > roomBytes && after > 1) return Math.max(0.5, s.start - nowS - 0.05);
+    if (s.start > nowS) {
+      after++;
+      if (sum > roomBytes && after > 1) return Math.max(0.5, s.start - nowS - Math.min(SHORT_OF_IT_S, before / 2));
+    }
+    before = s.duration;
   }
   return any ? Infinity : null;
 }

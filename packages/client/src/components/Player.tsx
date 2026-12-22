@@ -62,6 +62,7 @@ import { bufferedRanges, coveredAheadS, heldRanges, JOIN_TOLERANCE_S, type HeldS
 import { backfillShare, backfillTitle, catchingUpTitle, loadingScreenSays, loadingTitle, waitingForHostTitle } from "../lib/loadingMessage";
 import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
+import { HEAVY_SLOTS, heavyPartsBeside, mbpsNeeded } from "../lib/heavyStream";
 import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, takeEdgeBytes, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
 import { keepWithinBuffer } from "../lib/browserBuffer";
@@ -235,6 +236,9 @@ const CATCH_UP_COUNT_MIN_S = 1;
  * moment ahead of the host.
  */
 const HOST_WAIT_AFTER_MS = 300;
+/** The longest the host stands still on its own word that the room waits for
+ *  it, before the room has said so back. Past it, it goes on as it hears. */
+const HOST_WORD_BACK_MS = 3_000;
 /**
  * How long a viewer's picture is stopped, with the room playing on, before it
  * catches up with the room — see catchUpAfterStop. Stuck with the picture in
@@ -2590,6 +2594,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   /** Host: what the room was last told about this player's picture — see
    *  SyncState.hostWaiting and reportHostPicture. */
   const hostToldWaitingRef = useRef(false);
+  /** When it last told the room to wait, having run dry: until the room says
+   *  so back, or HOST_WORD_BACK_MS, what the room says is from before it. */
+  const hostRanDryAtRef = useRef(0);
   /** How much of what has been watched the browser's buffer keeps, seconds —
    *  this stream's, from backBufferFor. */
   const backWindowRef = useRef(BACK_BUFFER_S);
@@ -4388,6 +4395,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       return;
     }
     if (hostHeldRef.current) {
+      // Run dry, and the word that the room waits not back yet: it runs only
+      // as last heard.
+      if (hostToldWaitingRef.current && Date.now() - hostRanDryAtRef.current < HOST_WORD_BACK_MS) return;
       // Not the stream a skip is about to replace: what it would play is from
       // before the skip, and its `playing` let go of the bar's hold on where
       // the skip goes. On 28 October, Deadpool on the Plex engine played on
@@ -4444,7 +4454,22 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         });
         return;
       }
+      if (hostToldWaitingRef.current) return;
       reportHostPicture(true);
+      /**
+       * Still from this moment, not from when the room says it back. On 22
+       * December, Dune in 4K, the next piece came in between in three stops
+       * of eight: the browser went on by itself with 1.2 to 1.7 s in hand,
+       * this said the picture was ready, the hold said it was not, and the
+       * answers crossed: it played for under a tenth of a second, twice,
+       * before it stood still. Nothing is lost by it, since nothing was
+       * playing, and it goes on once there is enough to (readyToGo).
+       */
+      if (sync.connected) {
+        hostRanDryAtRef.current = Date.now();
+        hostHeldRef.current = true;
+        v.pause();
+      }
     }
   }, [reportHostPicture, enoughHeldAt, downloadedAheadS, readyToGo, noteReadiness, waitForRoom, stopWaitingForRoom, isRestartPending]);
   steerHostRef.current = steerHost;
@@ -5110,6 +5135,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         syncActionsRef.current?.sendHand(edgeColo(), sessionIdRef.current, upTo, handS,
           got.map((g) => [g.sn, g.colo, Math.round(now - g.askedAt), Math.round(now - g.inAt), g.bytes, g.hitBytes]));
       }
+      applyDownloadsRef.current?.();
       pumpSegmentParts();
     }, 500);
     return () => {
@@ -6274,9 +6300,28 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         /** There is picture enough at the playhead to start on. */
         let startCovered = false;
         let httpSlots = 3;
+        /** For a film too heavy for the usual number of downloads: how many
+         *  parts of each segment beside the needed one (lib/heavyStream).
+         *  Null for any other. Looked at every half second, as the film goes on. */
+        let heavyBeside: number | null = null;
+        const weighStream = () => {
+          if ((hlsRef.current as unknown) !== hls || !inParts || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+          const listed = sizedSegments(levelFragments(hls));
+          if (!listed) return;
+          const mbps = mbpsNeeded(listed, video.currentTime);
+          const beside = heavyPartsBeside(mbps, heavyBeside !== null);
+          if ((beside === null) !== (heavyBeside === null)) {
+            logEvent("Load", beside === null ? "no longer too heavy for the usual number of downloads"
+              : "a film too heavy for the usual number of downloads: more at once", {
+              needsMbps: mbps === null ? "unknown" : Number(mbps.toFixed(1)), ...(beside === null ? {} : { atOnce: MAX_PARTS + beside * (HEAVY_SLOTS - 1) }),
+            });
+          }
+          heavyBeside = beside;
+        };
         const applyHttpSlots = () => {
+          weighStream();
           // Easing off the bot for another player short of picture: one.
-          const slots = easingOffRef.current ? 1 : !inParts ? 3 : startCovered ? 2 : 1;
+          const slots = easingOffRef.current ? 1 : !inParts ? 3 : !startCovered ? 1 : heavyBeside !== null ? HEAVY_SLOTS : 2;
           if (!mounted || slots === httpSlots) return;
           httpSlots = slots;
           if (segmentLoaderRef.current) segmentLoaderRef.current.slots = slots;
@@ -6307,6 +6352,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         const partsAtOnce = (url: string): number => {
           if (easingOffRef.current) return 1;
           if (httpSlots === 1 || url === nextNeededUrl()) return MAX_PARTS;
+          // One segment's parts alone bring in less than it plays at (lib/heavyStream).
+          if (startCovered && heavyBeside !== null) return heavyBeside;
           return video.readyState >= HTMLMediaElement.HAVE_METADATA && heldFromS(video.currentTime) >= TWO_AT_FULL_SPEED_FROM_S
             ? PARTS_AT_ONCE_BESIDE
             : 1;

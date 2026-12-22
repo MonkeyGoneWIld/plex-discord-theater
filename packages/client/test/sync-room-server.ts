@@ -674,7 +674,8 @@ const server = http.createServer(async (req, res) => {
       },
     });
     let bytes = 0;
-    for await (const piece of progressivePreview(body, undefined, undefined, 2, pass ?? undefined)) {
+    const overMs = Number(url.searchParams.get("over") ?? 0) * 1000;
+    for await (const piece of progressivePreview(body, undefined, undefined, 2, pass ?? undefined, overMs)) {
       if (res.destroyed) return;
       bytes += piece.length;
       if (!res.write(piece)) await new Promise((r) => res.once("drain", r));

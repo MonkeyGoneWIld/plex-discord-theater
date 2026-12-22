@@ -3507,6 +3507,41 @@ function Runner() {
     }
   }
 
+  /**
+   * The seek bar's thumbnails with both players short of the film all along:
+   * on 22 December, on Dune in 4K, each held the other's back and six of 13
+   * never had them all. All of them now, by 105 s after the picture, or 120
+   * with it stopped as a pass comes due (lib/previewTurn).
+   */
+  async function runThumbnailsBothShort() {
+    setRunning(true);
+    const out: string[] = ["— thumbnails with both players short of the film —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const of = (user: string, msg: RegExp) => (events.get(user) ?? []).filter((e) => e.tag === "Preview" && msg.test(e.msg));
+    try {
+      await startOnce("stream=copy4long&event=1&eventS=300&fresh=1&notes=1&previews=1", {}, 8_000);
+      const at = Date.now();
+      const users = ["u-host", "u-viewer"];
+      for (const end = at + 150_000; Date.now() < end && !users.every((u) => of(u, /^frames complete/).length); await pause(250));
+      for (const user of users) {
+        const done = of(user, /^frames complete/)[0];
+        const began = firstPlay(user) ?? at;
+        const asked = of(user, /^pass requested/).map((e) => `${((e.t - began) / 1000).toFixed(0)} s${e.data.overS ? ` over ${e.data.overS} s` : ""}, ${e.data.bufferS} s in hand`);
+        const took = done ? (done.t - began) / 1000 : Infinity;
+        say(`${took <= 125 ? "PASS" : "FAIL"} the ${user.slice(2)} has them all (${done ? `${took.toFixed(0)} s after its picture` : "not in 150 s"}; passes asked at ${asked.join("; ") || "none"})`);
+        say(`${of(user, /^pass requested/).some((e) => e.data.overS) ? "PASS" : "FAIL"} some of them by their time being up`);
+      }
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      await api("/api/test/upload?kbps=0").catch(() => {});
+      (window as unknown as { results?: string[] }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
   async function runHostStopsWhileViewerAhead() {
     setRunning(true);
     const out: string[] = ["— the host's picture stops while a viewer waits ahead of the room —"];
@@ -3893,6 +3928,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runAheadOrBehind()}>Viewer ahead or behind plays on</button>
         <button disabled={running} onClick={() => void runSmallOffset()}>Viewer a tenth of a second off</button>
         <button disabled={running} onClick={() => void runBothShort()}>Asked about quality</button>
+        <button disabled={running} onClick={() => void runThumbnailsBothShort()}>Thumbnails, both short</button>
         <button disabled={running} onClick={() => void runHostStopsWhileViewerAhead()}>Host stops while a viewer waits ahead</button>
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>

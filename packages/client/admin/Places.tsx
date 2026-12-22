@@ -5,6 +5,8 @@ import { dayTime, hoursMinutes } from "./format";
 import { Downloads, PlaceName, useLoad, Who } from "./parts";
 import { MiniChart } from "./lazy";
 import { Avatar } from "./viz";
+import { AccessControl, AccessNote, TurnedAway, useAccess, type AccessState } from "./access";
+import { usePlaceNames } from "./names";
 
 const PAGE = 50;
 
@@ -12,21 +14,26 @@ const PAGE = 50;
 export function Places({ onError }: { onError: (e: unknown) => void }) {
   const { data, busy } = useLoad(() => api.places(), [], onError);
   const guilds = data?.guilds ?? [];
+  const access = useAccess(onError);
   return (
     <>
       <div className="page-head">
         <h1>Discord Servers</h1>
+        <AccessNote access={access} kind="server" />
       </div>
+      <TurnedAway access={access} kind="server" />
+      {access.dialog}
       <MiniChart kind="servers" onError={onError} />
       {busy && !data ? <p className="empty">Loading…</p> : guilds.length === 0
         ? <section className="card"><p className="empty">No launches have been recorded yet.</p></section>
-        : guilds.map((g) => <GuildCard key={g.guildId ?? "none"} g={g} />)}
+        : guilds.map((g) => <GuildCard key={g.guildId ?? "none"} g={g} access={access} />)}
       <Launches onError={onError} />
     </>
   );
 }
 
-function GuildCard({ g }: { g: PlaceGuild }) {
+function GuildCard({ g, access }: { g: PlaceGuild; access: AccessState }) {
+  const names = usePlaceNames();
   return (
     <section className="card">
       <header className="room-head">
@@ -39,6 +46,7 @@ function GuildCard({ g }: { g: PlaceGuild }) {
             <span>{g.people} {g.people === 1 ? "user" : "users"}</span>
             <span>{g.plays} {g.plays === 1 ? "session" : "sessions"} · {hoursMinutes(g.playedS)} played</span>
           </div>
+          {g.guildId && <AccessControl access={access} kind="server" id={g.guildId} name={names.guild(g.guildId) ?? g.guildId} />}
         </div>
         <dl className="room-ids">
           <dt>First active</dt><dd>{dayTime(g.first)}</dd>

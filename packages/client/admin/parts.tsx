@@ -198,15 +198,20 @@ export function BlockHead({ title, children }: { title: React.ReactNode; childre
   );
 }
 
-/** Links to a page's sections, in a bar that stays at the top while the page scrolls. */
+/**
+ * Links to a page's sections, in a bar that stays at the top while the page
+ * scrolls. On a phone they are a menu: a row of them that scrolled sideways
+ * went blank as the page moved (see styles.css, the bar at the top).
+ */
 export function SectionNav({ sections }: { sections: Array<[string, string]> }) {
+  const go = (id: string) => document.getElementById(`sec-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   return (
     <nav className="section-nav" aria-label="Sections">
-      {sections.map(([id, label]) => (
-        <button key={id} type="button" className="link" onClick={() => document.getElementById(`sec-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-          {label}
-        </button>
-      ))}
+      {sections.map(([id, label]) => <button key={id} type="button" className="link" onClick={() => go(id)}>{label}</button>)}
+      <select aria-label="Go to a section" value="" onChange={(e) => go(e.target.value)}>
+        <option value="" disabled>Go to a section</option>
+        {sections.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
     </nav>
   );
 }

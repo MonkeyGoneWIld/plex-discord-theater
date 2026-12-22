@@ -6,6 +6,7 @@ import { BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Whe
 import { MiniChart, PersonTrends } from "./lazy";
 import { RequestRows } from "./Requests";
 import { clientName, formatsText } from "./clients";
+import { AccessControl, AccessNote, TurnedAway, useAccess, type AccessState } from "./access";
 
 const PAGE = 50;
 
@@ -37,11 +38,15 @@ function PeopleList({ onError }: { onError: (e: unknown) => void }) {
   const [offset, setOffset] = useState(0);
   const { data, busy } = useLoad(() => api.people({ q: query, offset, limit: PAGE }), [query, offset], onError);
   const people = data?.people ?? [];
+  const access = useAccess(onError);
   return (
     <>
       <div className="page-head">
         <h1>Users</h1>
+        <AccessNote access={access} kind="user" />
       </div>
+      <TurnedAway access={access} kind="user" />
+      {access.dialog}
     <MiniChart kind="people" onError={onError} />
     <section className="card">
       <form className="toolbar" onSubmit={(e) => { e.preventDefault(); setQuery(q); setOffset(0); }}>
@@ -60,11 +65,11 @@ function PeopleList({ onError }: { onError: (e: unknown) => void }) {
           <table className="table rows wrap-heads">
             <thead>
               <tr>
-                <th>User</th><th>Last seen</th><th>Sessions</th><th>Hosted</th><th>Launches</th>
+                <th>User</th>{access.lists?.on && <th>Access</th>}<th>Last seen</th><th>Sessions</th><th>Hosted</th><th>Launches</th>
                 <th>Watch time</th><th>Data received</th><th>Buffering</th><th>Requests</th><th>Last watched</th>
               </tr>
             </thead>
-            <tbody>{people.map((p) => <PersonRow key={p.userId} p={p} />)}</tbody>
+            <tbody>{people.map((p) => <PersonRow key={p.userId} p={p} access={access} />)}</tbody>
           </table>
         </div>
       )}
@@ -77,7 +82,7 @@ function PeopleList({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
-function PersonRow({ p }: { p: PersonSummary }) {
+function PersonRow({ p, access }: { p: PersonSummary; access: AccessState }) {
   const open = () => { location.hash = `people/${p.userId}`; };
   return (
     <tr className="link-row" onClick={open} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") open(); }}>
@@ -85,6 +90,7 @@ function PersonRow({ p }: { p: PersonSummary }) {
         <a href={`#people/${p.userId}`} onClick={(e) => e.stopPropagation()}><strong>{p.username ?? p.userId}</strong></a>
         {p.username && <div className="mono muted small nowrap" title="Discord user ID">{p.userId}</div>}
       </td>
+      {access.lists?.on && <td className="nowrap"><AccessControl access={access} kind="user" id={p.userId} name={p.username ?? p.userId} /></td>}
       <td className="nowrap">{dayTime(p.lastSeen)}</td>
       <td>{p.plays}</td>
       <td>{p.hosted || "—"}</td>
@@ -100,6 +106,7 @@ function PersonRow({ p }: { p: PersonSummary }) {
 
 function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void }) {
   const { data, busy } = useLoad(() => api.person(id), [id], onError);
+  const access = useAccess(onError);
   if (!data) return <p className="empty">{busy ? "Loading…" : "This user was not found."}</p>;
   const { person: p, plays, requests, places } = data;
   return (
@@ -115,6 +122,8 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
               {p.hosted > 0 && <span>Hosted: {p.hosted}</span>}
               {p.launches > 0 && <span>Activity launches: {p.launches}</span>}
             </div>
+            <AccessControl access={access} kind="user" id={p.userId} name={p.username ?? p.userId} />
+            {access.dialog}
           </div>
           <dl className="room-ids">
             <dt>Discord user ID</dt><dd className="mono">{p.userId}</dd>

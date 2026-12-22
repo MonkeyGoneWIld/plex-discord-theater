@@ -96,6 +96,16 @@ const elsewhere = folder();
 start(elsewhere, { DISCORD_CLIENT_SECRET: "the old secret" }, "");
 check("  and so does one changed in compose", start(elsewhere, { DISCORD_CLIENT_SECRET: "another" }, "return process.env.PLEX_LINK_SECRET"), "the old secret");
 
+console.log("\n— a list of who is allowed, from before it had a switch —");
+const listed = folder();
+const LIST = "100000000000000001";
+const access = "return [process.env.ACCESS_LISTS ?? null, process.env.ALLOWED_GUILD_IDS ?? null]";
+check("given by compose: it stays in force, and says so from then on", start(listed, { ALLOWED_GUILD_IDS: LIST }, access), ["1", LIST]);
+check("  the last one taken off it: still limited, not open to everybody", start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "" }); ${access}`), ["1", null]);
+check("  turned off in the dashboard: the list is kept, and stays off through a restart with compose giving it",
+  [start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}", ACCESS_LISTS: "off" }); ${access}`), start(listed, { ALLOWED_GUILD_IDS: LIST }, access)], [["0", LIST], ["0", LIST]]);
+check("a new server has neither: open to everyone", start(folder(), {}, access), [null, null]);
+
 console.log("\n— a file that can't be read —");
 const broken = folder();
 const LISTED = "100000000000000001";
@@ -121,7 +131,7 @@ check("neither can be read: what compose gives, and the activity waits for the o
   ["http://plex:32400", null, true, true]);
 check("  through another restart, and a change to one of them",
   [start(broken, {}, "return s.settingsLost()"), start(broken, {}, `return [s.saveSettings({ ALLOWED_GUILD_IDS: "${LISTED}" }), s.settingsLost()]`), start(broken, {}, "return s.settingsLost()")],
-  [true, [{ ok: true, changed: ["ALLOWED_GUILD_IDS"] }, true], true]);
+  [true, [{ ok: true, changed: ["ACCESS_LISTS", "ALLOWED_GUILD_IDS"] }, true], true]);
 check("  until they are confirmed, once and for all",
   [start(broken, {}, "return [s.saveSettings({}, true), s.settingsLost()]"), start(broken, {}, tell)],
   [[{ ok: true, changed: [] }, false], [LISTED, "http://plex:32400", false]]);

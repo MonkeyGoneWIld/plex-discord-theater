@@ -16,7 +16,15 @@ const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, 
  */
 let unsaved: Record<string, string> = {};
 
-type Tried = { busy: true } | { busy: false; ok: boolean; text: string };
+/** A user or server allowed, or not any more, from another page: so in a list being changed here and not yet saved. */
+export function listChanged(kind: "user" | "server", id: string, allow: boolean): void {
+  const name = kind === "user" ? "ALLOWED_USER_IDS" : "ALLOWED_GUILD_IDS";
+  if (unsaved[name] === undefined) return;
+  const others = unsaved[name].split(",").filter((x) => x && x !== id);
+  unsaved = { ...unsaved, [name]: (allow ? [...others, id] : others).join(",") };
+}
+
+export type Tried = { busy: true } | { busy: false; ok: boolean; text: string };
 
 /** What a field left empty comes to, in words. */
 function standardOf(s: SettingField): string | null {
@@ -154,7 +162,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
             <strong>Setup is not complete</strong>
             <p>The activity opens once these settings are filled in: {config.missing.map((n) => all.find((s) => s.name === n)?.label ?? n).join(", ")}.</p>
           </div>
-          {group !== "connection" && <a className="button ghost" href="#settings/connection">Open Connection</a>}
+          <a className="button" href="#setup">Continue setup</a>
         </div>
       )}
 
@@ -187,6 +195,9 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
               <h3>{g.title}</h3>
               <p className="muted small set-about">{g.about}</p>
               {g.settings.map(row)}
+              {g.id === "access" && !words && valueOf("ACCESS_LISTS") === "on" && !valueOf("ALLOWED_GUILD_IDS") && !valueOf("ALLOWED_USER_IDS") && (
+                <p className="note">Nobody can start the activity until a server or user is allowed.</p>
+              )}
             </section>
           ))}
           {!words && group === "streaming" && <CodecMarks onError={onError} />}
@@ -225,14 +236,15 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   );
 }
 
-function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
+export function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
   s: SettingField;
   draft: string | undefined;
   error: string | undefined;
   onChange: (value: string) => void;
   onUndo: () => void;
   onEnter: () => void;
-  test?: { result: Tried | undefined; waiting: boolean; run: () => void };
+  /** `run`: a button that tries it; without one, only how it went. */
+  test?: { result: Tried | undefined; waiting: boolean; run?: () => void };
 }) {
   const [info, setInfo] = useState(false);
   const id = `set-${s.name}`;
@@ -249,7 +261,7 @@ function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
       </div>
       <div className="set-control">
         <Control id={id} s={s} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
-        {test && (
+        {test?.run && (
           <button type="button" className="ghost small-button" disabled={test.waiting || (result?.busy ?? false)} onClick={test.run}
             title={test.waiting ? "Save the changes first" : undefined}>{result?.busy ? "Testing…" : "Test"}</button>
         )}

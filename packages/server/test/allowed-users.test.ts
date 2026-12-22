@@ -201,7 +201,9 @@ await sleep(100);
 check("it and the user are taken off: what they had open ends", [w4.ended()?.code, w4.closed()], ["guild-not-permitted", 4403]);
 check("  and nobody else's", (await ask(m.token, "/api/plex/library")).status, 200);
 saveSettings({ ALLOWED_GUILD_IDS: "", ALLOW_PERSONAL_CHATS: "" });
-check("both lists empty: anyone, anywhere", [(await arrive(GUEST, [OTHER], inServer(20, OTHER))).status, (await arrive(GUEST, null as never, inChat(21))).status], [200, 200]);
+check("both lists empty while access is limited: nobody, rather than everybody", [(await arrive(MEMBER, [LISTED], inServer(18, LISTED))).status, (await arrive(VIP, [LISTED], inChat(19))).status], [403, 403]);
+saveSettings({ ACCESS_LISTS: "off", ALLOWED_GUILD_IDS: LISTED });
+check("the limit turned off, a list kept: anyone, anywhere", [(await arrive(GUEST, [OTHER], inServer(20, OTHER))).status, (await arrive(GUEST, null as never, inChat(21))).status], [200, 200]);
 saveSettings({ ALLOW_PERSONAL_CHATS: "off" });
 check("  but for personal chats, when they are turned off", (await arrive(GUEST, [OTHER], inChat(22))).status, 403);
 // Registrations are dropped after a day unused; a party going on longer lost

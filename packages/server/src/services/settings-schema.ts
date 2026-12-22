@@ -59,6 +59,7 @@ export type SettingDef = Common & (
 const DAY_MS = 86_400_000;
 const PORTAL = { text: "Discord Developer Portal", url: "https://discord.com/developers/applications" };
 const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
+const lists = { name: "ACCESS_LISTS", is: "on" };
 
 export const SETTINGS: readonly SettingDef[] = [
   // ── Connection ────────────────────────────────────────────────
@@ -103,23 +104,27 @@ export const SETTINGS: readonly SettingDef[] = [
 
   // ── Access ────────────────────────────────────────────────────
   {
-    name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server",
-    whenEmpty: "Any server, unless users are listed below",
+    name: "ACCESS_LISTS", group: "access", label: "Limit access to allowed servers and users", type: "switch", on: "1", off: "0", standard: false,
+    help: "When off, anyone can use the activity in any Discord server. When on, only the servers and users you allow can start it, and anyone there can then join. You can add them here, or from the Users and Discord Servers pages.",
+  },
+  {
+    name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server", only: lists,
+    whenEmpty: "No servers are allowed yet",
     help: "Every member of these Discord servers can start and join the activity there. To copy a server's ID, turn on Developer Mode in Discord under Settings, Advanced, then right click the server and select Copy Server ID.",
   },
   {
-    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user",
-    whenEmpty: "Nobody beyond the allowed servers",
+    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user", only: lists,
+    whenEmpty: "No users are allowed yet",
     help: "These people can start the activity in any server or personal chat. Everyone there can then join, and the activity continues after the person who started it leaves, until the last person has left. To copy a user's ID, turn on Developer Mode in Discord, then right click the user and select Copy User ID.",
   },
   {
     name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Time limit in other servers", type: "number", unit: "hours",
-    min: 1, max: 720, whole: true, standard: 72,
+    min: 1, max: 720, whole: true, standard: 72, only: lists,
     help: "How long an activity started by an allowed user can run in a server that is not on the list. When the time is up, everyone is told that the session has timed out and that the activity must be restarted. Allowed servers and personal chats have no limit.",
   },
   {
     name: "ALLOW_PERSONAL_CHATS", group: "access", label: "Personal chats", type: "switch", on: "1", off: "0", standard: false,
-    help: "Allows the activity in direct messages and group calls. When servers or users are listed above, it must be started by a member of an allowed server or by an allowed user. Anyone in the chat can then join. Allowed users can start it in personal chats even when this is off.",
+    help: "Allows the activity in direct messages and group calls. When access is limited, it must be started by a member of an allowed server or by an allowed user. Anyone in the chat can then join. Allowed users can start it in personal chats even when this is off.",
   },
   {
     name: "HOST_REQUESTS", group: "access", label: "Host requests", type: "switch", on: "on", off: "off", standard: true,

@@ -82,6 +82,16 @@ export interface PlaceEvent {
   channelType?: number | null;
 }
 
+/** Somebody turned away: not on the lists of who may use the activity (guild-access.ts). */
+export interface RefusedEvent {
+  at: number;
+  userId: string;
+  username: string | null;
+  /** The server it was in, as Discord confirmed it; null in a personal chat. */
+  guildId: string | null;
+  guildName?: string | null;
+}
+
 /** What the bot's port sent since the last one (services/upload-meter.ts). */
 export interface SentEvent {
   at: number;
@@ -171,6 +181,7 @@ export interface AdminHooks {
   clientLog(e: ClientLogEvent): void;
   request(e: RequestEvent): void;
   place(e: PlaceEvent): void;
+  refused(e: RefusedEvent): void;
   sent(e: SentEvent): void;
   processing(e: ProcessingEvent): void;
 }
@@ -204,6 +215,7 @@ export const adminHooks = {
   clientLog: (e: ClientLogEvent) => call("clientLog", e),
   request: (e: RequestEvent) => call("request", e),
   place: (e: PlaceEvent) => call("place", e),
+  refused: (e: RefusedEvent) => call("refused", e),
   sent: (e: SentEvent) => call("sent", e),
   processing: (e: ProcessingEvent) => call("processing", e),
 };

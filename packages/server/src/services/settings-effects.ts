@@ -32,7 +32,11 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
       const names = where.length > 3 ? `${where.slice(0, 3).join(", ")} and ${where.length - 3} more` : where.join(", ");
       said.push(`${count(ended.length, "session")} in use by ${count(inThem, "person", "people")} will end: ${names}. Everyone there will be told that access has ended.`);
     }
-    if (access.restricted && !accessNow().restricted) {
+    const had = accessNow();
+    const listed = access.guilds.size + access.users.size;
+    if (access.restricted && !listed && (!had.restricted || had.guilds.size + had.users.size > 0)) {
+      said.push("No servers or users are allowed. Nobody will be able to start the activity until you add one.");
+    } else if (access.restricted && !had.restricted) {
       said.push("The activity is open to everyone now. After this change, only the servers and users on your lists can start it.");
     }
   }

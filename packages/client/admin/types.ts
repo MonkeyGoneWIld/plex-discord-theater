@@ -189,6 +189,13 @@ export interface SettingField {
   /** Given in the compose file too, and whether that is the value used. */
   compose: null | "used" | "overridden";
 }
+/** Who may use the activity (Settings, Access), and who tried and may not; nobody is kept out while it is off. */
+export interface AccessLists {
+  on: boolean;
+  users: string[];
+  servers: string[];
+  turnedAway: Array<{ userId: string; username: string | null; guildId: string | null; guildName: string | null; times: number; lastAt: number }>;
+}
 export interface ConfigView {
   groups: Array<{ id: string; title: string; about: string; settings: SettingField[] }>;
   /** Required and still empty: the Activity waits for them. */

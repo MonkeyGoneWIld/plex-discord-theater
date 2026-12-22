@@ -14,7 +14,13 @@
  * personal chat, and with them whoever joins what they started, for as long
  * as anyone is in it (open-instances.ts). The bot is private, so without the
  * second list only somebody on its Discord team could open it outside the
- * servers on the first. With neither list, anyone may, anywhere.
+ * servers on the first.
+ *
+ * Whether the lists are gone by at all is a setting of its own (22 December),
+ * ACCESS_LISTS, off unless turned on: anyone may use the activity, in any
+ * server. Until then having a list was what turned it on, so taking the last
+ * name off one opened the activity to everybody. A server set up before then
+ * with a list has it on (settings-store.ts).
  */
 import { liveSettings } from "./live-settings.js";
 import { idList } from "./settings-schema.js";
@@ -23,32 +29,35 @@ import { idList } from "./settings-schema.js";
 export interface Access {
   guilds: ReadonlySet<string>;
   users: ReadonlySet<string>;
-  /** Kept out at all: with neither list, nobody is. */
+  /** ACCESS_LISTS: only who is on the lists may start it. Off, both are empty here. Unsaid, it is on where there is a list. */
   restricted: boolean;
   /** ALLOW_PERSONAL_CHATS. Unsaid, it is as it always was: on where anyone may use the activity, off where they may not. */
   personalChats: boolean;
   limitMs: number;
 }
 export function readAccess(setting: (name: string) => string | undefined): Access {
-  const guilds = new Set(idList(setting("ALLOWED_GUILD_IDS") ?? ""));
-  const users = new Set(idList(setting("ALLOWED_USER_IDS") ?? ""));
-  const restricted = guilds.size > 0 || users.size > 0;
+  const yes = (word: string) => ["1", "on", "true", "yes"].includes(word);
+  const listed = [idList(setting("ALLOWED_GUILD_IDS") ?? ""), idList(setting("ALLOWED_USER_IDS") ?? "")] as const;
+  const lists = (setting("ACCESS_LISTS") ?? "").trim().toLowerCase();
+  const restricted = lists ? yes(lists) : listed.some((l) => l.length > 0);
+  // Kept while it is off, for turning it on again, and gone by nowhere.
+  const [guilds, users] = listed.map((l) => new Set(restricted ? l : [])) as [Set<string>, Set<string>];
   const said = (setting("ALLOW_PERSONAL_CHATS") ?? "").trim().toLowerCase();
   const hours = Number(setting("ALLOWED_USER_SESSION_HOURS")?.trim() || 72);
   return {
-    guilds, users, restricted, personalChats: said ? ["1", "on", "true", "yes"].includes(said) : !restricted,
+    guilds, users, restricted, personalChats: said ? yes(said) : !restricted,
     limitMs: (Number.isFinite(hours) ? Math.max(1, hours) : 72) * 3_600_000,
   };
 }
 let access: Access;
 
 /** What decides who may use the activity: whoever keeps count of that goes by these too. */
-export const ACCESS_SETTINGS = ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS", "ALLOW_PERSONAL_CHATS", "ALLOWED_USER_SESSION_HOURS"] as const;
+export const ACCESS_SETTINGS = ["ACCESS_LISTS", "ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS", "ALLOW_PERSONAL_CHATS", "ALLOWED_USER_SESSION_HOURS"] as const;
 liveSettings(ACCESS_SETTINGS, () => {
   access = readAccess((name) => process.env[name]);
 });
 
-/** Whether anyone is kept out: with neither list, nobody is. */
+/** Whether anyone is kept out (Access.restricted). */
 export function accessRestricted(): boolean {
   return access.restricted;
 }

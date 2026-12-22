@@ -124,6 +124,15 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .nav-item:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
 .nav-item.active { background: var(--accent-soft); color: var(--text); }
 .nav-item.active .icon { color: var(--accent); }
+/* The page's name, opening the menu of them, where the bar is at the top. */
+.nav-toggle {
+  display: none; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px;
+  background: var(--accent-soft); color: var(--text); white-space: nowrap;
+}
+.nav-toggle > .icon:first-child { color: var(--accent); }
+.nav-toggle > .icon:last-child { transform: rotate(90deg); color: var(--muted); }
+.nav-toggle[aria-expanded="true"] > .icon:last-child { transform: rotate(-90deg); }
+.nav-toggle .nav-count { margin-left: 0; }
 .nav-count {
   margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--good); color: #06240f;
   font-size: 11.5px; font-weight: 700; text-align: center;
@@ -682,13 +691,21 @@ a.fact, .fact a { color: var(--accent); }
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; }
   .sidebar {
     z-index: 5; height: auto; flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px;
-    border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none;
+    border-right: 0; border-bottom: 1px solid var(--border);
+    /* Nothing in a bar that stays at the top scrolls sideways: phones let what is in such a row go blank while the
+       page moves (WebKit bug 230438, Firefox bug 1635155), as this one's pages did. They are a menu under it. */
+    overflow: visible;
   }
+  .sidebar.open { z-index: 8; }
   .brand { padding: 0 4px 0 0; }
-  .brand span, .nav-label, .sidebar-foot .live .muted, .nav-item span:not(.nav-count) { display: none; }
-  .sidebar nav { display: flex; gap: 2px; }
-  .nav-group { flex-direction: row; margin: 0; }
-  .nav-item.active span:not(.nav-count) { display: inline; white-space: nowrap; }
+  .brand span, .sidebar-foot .live .muted { display: none; }
+  .nav-toggle { display: inline-flex; min-width: 0; }
+  .sidebar nav {
+    display: none; position: absolute; top: 100%; left: 0; right: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+    padding: 14px 12px; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 14px 28px rgb(0 0 0 / .35);
+  }
+  .sidebar.open nav { display: grid; }
+  .nav-group { margin: 0; }
   .sidebar-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; padding: 0 0 0 8px; border: 0; }
   .signout { padding: 6px 10px; white-space: nowrap; }
   .content { padding: 16px; }
@@ -699,6 +716,8 @@ a.fact, .fact a { color: var(--accent); }
   .poster.lg { width: 96px; height: 144px; }
   .session-block { padding: 12px 16px 14px; }
   .stream-head { flex-direction: column; align-items: flex-start; }
+  .sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: calc(100vh - 60px); overflow-y: auto; }
+  .signout span { display: none; }
   /* On a phone the filters fold away behind a button, two to a line when open. */
   .filters-toggle { display: inline-flex; }
   .history-filters { display: none; }
@@ -1041,18 +1060,20 @@ a.fact, .fact a { color: var(--accent); }
 /* History: the session page's sections, and its media processing. */
 .section-nav {
   position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 16px; padding: 9px 16px;
-  background: color-mix(in oklab, var(--surface) 94%, transparent); border: 1px solid var(--border); border-radius: 12px; backdrop-filter: blur(6px);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
 }
 .section-nav .link { font-size: 13px; }
+.section-nav select { display: none; }
 /* Statistics: the figures above the bar have no margin of their own; it sat flush against them. */
 .tiles + .section-nav { margin-top: 16px; }
 [id^="sec-"] { scroll-margin-top: 64px; }
 .processing-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .tl.narrow .tl-position > .tl-label, .tl.narrow .tl-scaled > .tl-label { justify-content: flex-start; }
 @media (max-width: 640px) {
-  /* One line that scrolls sideways, so the bar stays short at the top of a phone's screen. */
-  .section-nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 12px; gap: 16px; border-radius: 10px; }
-  .section-nav .link { white-space: nowrap; }
+  /* A menu of them, so the bar stays short at the top of a phone's screen without scrolling sideways (see .sidebar). */
+  .section-nav { padding: 6px 8px; border-radius: 10px; }
+  .section-nav .link { display: none; }
+  .section-nav select { display: block; width: 100%; }
 }
 /* Statistics: the page's groups of charts, each under a heading. */
 .stats-group { margin-top: 14px; }
@@ -1132,6 +1153,41 @@ a.fact, .fact a { color: var(--accent); }
 .new-password input.code { font-size: 15px; letter-spacing: .06em; text-transform: uppercase; }
 .new-password button.link { align-self: center; }
 .form-actions { display: flex; gap: 8px; }
+
+/* ── Who may use the activity, beside a user or a server ── */
+.access-control { display: inline-flex; align-items: center; gap: 8px; }
+.room-meta + .access-control { margin-top: 10px; }
+.access-control .badge { gap: 4px; }
+button.access-remove { color: var(--muted); font-size: 12.5px; }
+button.access-remove:hover { color: var(--bad); }
+.page-note { margin: 2px 0 0; }
+.waiting-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.waiting-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.waiting-list li:last-child { padding-bottom: 0; }
+.waiting-list li > div { min-width: 0; overflow-wrap: anywhere; }
+dialog.ask { max-width: min(460px, calc(100vw - 32px)); padding: 18px 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+dialog.ask::backdrop { background: rgb(0 0 0 / .5); }
+dialog.ask p { margin: 8px 0 0; color: var(--muted); }
+dialog.ask .set-asks-buttons { margin-top: 16px; }
+
+/* ── The introduction for a new server ── */
+.setup { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
+.setup-card { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; }
+.setup-card > p { margin: 0; }
+.setup-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; }
+.setup-list li { display: flex; gap: 10px; }
+.setup-list .icon { color: var(--accent); margin-top: 2px; }
+.setup-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+.setup-steps li { display: inline-flex; align-items: center; gap: 8px; }
+.setup-steps .on { color: var(--text); }
+.setup-dot { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; }
+.setup-steps .on .setup-dot { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.setup-steps .done .setup-dot { color: var(--good); }
+.setup-portal { margin: 0; }
+.setup-portal ul { margin: 6px 0 0; padding-left: 18px; }
+.setup-actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.setup-space { flex: 1; }
+@media (max-width: 640px) { .setup { place-items: start center; } .setup-card { padding: 18px 16px; } }
 
 /* ── Settings ── */
 .set-find { position: relative; display: flex; align-items: center; }

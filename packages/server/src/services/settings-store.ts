@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { settingsChanged } from "./live-settings.js";
 import {
-  SETTINGS, SETTING_GROUPS, readSetting, settingDef, shownSetting, type SettingDef, type SettingGroup,
+  SETTINGS, SETTING_GROUPS, idList, readSetting, settingDef, shownSetting, type SettingDef, type SettingGroup,
 } from "./settings-schema.js";
 
 const dataDir = process.env.THUMB_CACHE_DIR
@@ -130,6 +130,17 @@ function keepLinkKey(before: ReadonlyMap<string, string>): string | null {
   return "PLEX_LINK_SECRET";
 }
 
+/**
+ * Until 22 December a list of who is allowed was in force by being there.
+ * ACCESS_LISTS says so from now on, for a server that had one too, so that
+ * taking the last name off it doesn't let everybody in.
+ */
+function sayLists(): void {
+  if (!values.get("ACCESS_LISTS") && ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS"].some((n) => idList(values.get(n) ?? "").length > 0)) {
+    values.set("ACCESS_LISTS", "1");
+  }
+}
+
 function load(): void {
   let saved: Partial<Saved> = {};
   let had = false;
@@ -194,6 +205,7 @@ function load(): void {
     if (!edited.has(def.name) && given) values.set(def.name, given);
   }
   delete process.env.THUMB_CACHE_MAX_MB;
+  sayLists();
   if (had) keepLinkKey(before);
   for (const def of SETTINGS) put(def.name);
 
@@ -291,6 +303,7 @@ export function saveSettings(given: Record<string, unknown>, checked = false): S
     values.set(name, value);
   }
   keepLinkKey(before);
+  sayLists();
   const changed = SETTINGS.map((s) => s.name).filter((n) => (before.get(n) ?? "") !== inForce(n));
   const found = lost && checked;
   if (!changed.length && !found) return { ok: true, changed };

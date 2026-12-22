@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, SignedOut } from "./api";
 import type { Overview } from "./types";
 import { NowPlaying } from "./NowPlaying";
 import { Logs } from "./Logs";
 import { Settings } from "./Settings";
 import { System } from "./System";
+import { Setup, setupPutOff } from "./Setup";
 import { SignIn } from "./SignIn";
-import { intoStrip } from "./strip";
 import { History } from "./History";
 import { People } from "./People";
 import { Places } from "./Places";
@@ -32,14 +32,14 @@ const TABS: Array<{ id: Tab; label: string; group: "Monitor" | "Library" | "Syst
 ];
 const GROUPS = ["Monitor", "Library", "System"] as const;
 
-/** `#history/12`: the History page, session 12. */
-interface Route { tab: Tab; id: string | null }
+/** `#history/12`: the History page, session 12. `#setup`: the introduction for a new server, over everything else. */
+interface Route { tab: Tab; id: string | null; setup: boolean }
 
 function routeFromHash(): Route {
   const [h, id] = location.hash.replace("#", "").split("/");
   // "#now" is the page's address from before it was called Activity: bookmarks to it still open it.
   const tab = TABS.find((t) => t.id === (h === "now" ? "activity" : h))?.id ?? "activity";
-  return { tab, id: id ? decodeURIComponent(id) : null };
+  return { tab, id: id ? decodeURIComponent(id) : null, setup: h === "setup" };
 }
 
 export function App() {
@@ -56,10 +56,15 @@ export function App() {
     else setProblem(e instanceof Error ? e.message : String(e));
   }, []);
 
-  /** Signed in or not, and where to start: the settings, while the activity still waits for some. */
-  const openWith = useCallback(() => api.session().then((s) => {
+  /**
+   * Signed in or not, and where to start: the introduction on a server just
+   * set up (`first`: its password has only now been chosen), or whose
+   * activity still waits for a setting; the settings, once that was put off.
+   */
+  const openWith = useCallback((first = false) => api.session().then((s) => {
     setPassword({ setup: s.setup, min: s.minPassword });
-    if (s.unfinished && !location.hash.startsWith("#settings")) location.hash = "#settings/connection";
+    if (s.signedIn && (first || (s.missing && !setupPutOff()))) location.hash = "#setup";
+    else if (s.unfinished && !/^#(settings|setup)/.test(location.hash)) location.hash = "#settings/connection";
     setSignedIn(s.signedIn);
   }).catch(() => setSignedIn(false)), []);
 
@@ -74,6 +79,18 @@ export function App() {
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
   }, [openWith]);
+
+  /** On a phone or tablet the pages are a menu under the bar at the top: closed by choosing one, Escape, or a tap elsewhere. */
+  const [menu, setMenu] = useState(false);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: PointerEvent) => { if (!bar.current?.contains(e.target as Node)) setMenu(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    addEventListener("pointerdown", away);
+    addEventListener("keydown", key);
+    return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", key); };
+  }, [menu]);
 
   // The live feed, while signed in: opened again after a restart of the bot or a quiet spell
   // (live.ts); a session that ended says so, and the page goes back to its sign-in.
@@ -95,19 +112,26 @@ export function App() {
   }, [sessions]);
 
   if (signedIn === null) return <p className="empty">Loading…</p>;
-  if (!signedIn) return <SignIn setup={password.setup} minPassword={password.min} onDone={() => void openWith()} />;
+  if (!signedIn) return <SignIn setup={password.setup} minPassword={password.min} onDone={() => void openWith(password.setup)} />;
+  if (route.setup) return <Setup onSignedOut={() => setSignedIn(false)} />;
 
+  const here = TABS.find((t) => t.id === tab)!;
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <a className="brand" href="#activity"><Logo /><span>Theater<br /><small>Dashboard</small></span></a>
-        <nav aria-label="Pages">
+      <aside ref={bar} className={`sidebar${menu ? " open" : ""}`}>
+        <a className="brand" href="#activity" aria-label="Theater Dashboard"><Logo /><span>Theater<br /><small>Dashboard</small></span></a>
+        <button type="button" className="nav-toggle" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>
+          <Icon name={here.id} /><span>{here.label}</span>
+          {here.id !== "activity" && sessions > 0 && <span className="nav-count" title="Sessions now">{sessions}</span>}
+          <Icon name="chevron" size={15} />
+        </button>
+        <nav id="pages" aria-label="Pages">
           {GROUPS.map((g) => (
             <div key={g} className="nav-group">
               <div className="nav-label">{g}</div>
               {TABS.filter((t) => t.group === g).map((t) => (
-                <a key={t.id} ref={tab === t.id ? intoStrip : undefined} href={`#${t.id}`} title={t.label} aria-label={t.label} aria-current={tab === t.id ? "page" : undefined}
-                  className={tab === t.id ? "nav-item active" : "nav-item"}>
+                <a key={t.id} href={`#${t.id}`} title={t.label} aria-label={t.label} aria-current={tab === t.id ? "page" : undefined}
+                  className={tab === t.id ? "nav-item active" : "nav-item"} onClick={() => setMenu(false)}>
                   <Icon name={t.id} />
                   <span>{t.label}</span>
                   {t.id === "activity" && sessions > 0 && <span className="nav-count">{sessions}</span>}
@@ -121,11 +145,11 @@ export function App() {
             <span className="dot" />{live === "live" ? "Live" : live === "lost" ? "Reconnecting…" : "Connecting…"}
             {data && <span className="muted"> · {timeOfDay(data.at)}</span>}
           </span>
-          <button className="ghost signout" onClick={async () => {
+          <button className="ghost signout" title="Sign out" onClick={async () => {
             await api.logout().catch(() => {});
             setSignedIn(false);
             setData(null);
-          }}><Icon name="signout" size={16} />Sign out</button>
+          }}><Icon name="signout" size={16} /><span>Sign out</span></button>
         </div>
       </aside>
       <div className="main">

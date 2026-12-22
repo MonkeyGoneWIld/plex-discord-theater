@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { overview, type ClientView, type Overview, type RoomView, type StreamView, type ViewerData } from "./data.js";
 import { instanceHosts } from "../routes/discord.js";
 import type {
-  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
+  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
 } from "../services/admin-hooks.js";
 import { sharesCache } from "../services/cache-links.js";
 import { zoneClock } from "./zone.js";
@@ -495,6 +495,17 @@ CREATE TABLE IF NOT EXISTS people (
   username TEXT,
   first_seen INTEGER NOT NULL,
   last_seen INTEGER NOT NULL
+);
+-- Who was turned away for not being on the lists of who may use the activity,
+-- and where: guild_id is '' in a personal chat.
+CREATE TABLE IF NOT EXISTS turned_away (
+  user_id TEXT NOT NULL,
+  guild_id TEXT NOT NULL,
+  username TEXT,
+  times INTEGER NOT NULL,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, guild_id)
 );
 -- Where in the title the room (user_id NULL) and each viewer's player were.
 CREATE TABLE IF NOT EXISTS positions (
@@ -1521,6 +1532,27 @@ export class Recorder {
       .run(e.id, e.kind, name, e.guildId ?? null, type, e.at);
   }
 
+  /** Somebody turned away. A page asks several times over as it opens: one try a minute is one. */
+  refused(e: RefusedEvent): void {
+    if (this.closed || !/^\d{1,20}$/.test(e.userId) || (e.guildId !== null && !/^\d{1,20}$/.test(e.guildId))) return;
+    const name = e.username ? cleanName(e.username) || null : null;
+    if (e.guildId && e.guildName) this.place({ at: e.at, kind: "guild", id: e.guildId, name: e.guildName });
+    this.st(`INSERT INTO turned_away (user_id, guild_id, username, times, first_at, last_at) VALUES (@userId, @guildId, @name, 1, @at, @at)
+             ON CONFLICT (user_id, guild_id) DO UPDATE SET username = COALESCE(excluded.username, username),
+               times = times + (excluded.last_at - last_at >= 60000), last_at = MAX(last_at, excluded.last_at)`)
+      .run({ userId: e.userId, guildId: e.guildId ?? "", name, at: e.at });
+  }
+
+  /** Those turned away since `since`, most recently first. */
+  turnedAway(since: number): TurnedAway[] {
+    return (this.st(`SELECT t.*, COALESCE(pe.username, t.username) AS name FROM turned_away t LEFT JOIN people pe ON pe.user_id = t.user_id
+        WHERE t.last_at >= ? ORDER BY t.last_at DESC LIMIT 500`).all(since) as Array<Record<string, unknown>>)
+      .map((r) => ({
+        userId: String(r.user_id), username: (r.name as string | null) ?? null, guildId: String(r.guild_id) || null,
+        guildName: r.guild_id ? this.guildName(String(r.guild_id)) : null, times: Number(r.times), lastAt: Number(r.last_at),
+      }));
+  }
+
   /** A voice channel's name, as the Activity in it read it: kept for a channel an Activity runs in. */
   private channelName(entry: ClientLogEntry): void {
     const id = String(entry.data.channelId ?? "");
@@ -2536,6 +2568,7 @@ export class Recorder {
       this.st(`DELETE FROM play_cache WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_health WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st("DELETE FROM processing WHERE at < @before").run({ before });
+      this.st("DELETE FROM turned_away WHERE last_at < @before").run({ before });
       this.st("DELETE FROM traffic WHERE minute < @minute").run({ minute: Math.floor(before / 60_000) });
       this.st("DELETE FROM system_load WHERE minute < @minute").run({ minute: Math.floor(before / 60_000) });
       this.st(`DELETE FROM play_streams WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
@@ -2748,6 +2781,16 @@ function personOf(r: Record<string, unknown>): PersonSummary {
       dirty: false,
     }),
   };
+}
+
+/** Somebody who tried to use the activity and wasn't on the lists, and where: null in a personal chat. */
+export interface TurnedAway {
+  userId: string;
+  username: string | null;
+  guildId: string | null;
+  guildName: string | null;
+  times: number;
+  lastAt: number;
 }
 
 export interface PlaceChannel {

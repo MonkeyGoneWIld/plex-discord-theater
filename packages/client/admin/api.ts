@@ -1,5 +1,5 @@
 import type {
-  CachesResult, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlayDetail, PlaySummary,
+  AccessLists, CachesResult, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlayDetail, PlaySummary,
   ConfigView, SettingsView, TitleInfo, TitleRequest, UsageRow, Graphs, HistorySummary, TrimCounts, PlaceNames, SystemLoad
 } from "./types";
 import { timeZone } from "./format";
@@ -48,8 +48,8 @@ const post = <T,>(url: string, body: unknown) => call<T>(url, {
 });
 
 export const api = {
-  /** `setup`: no password has been set yet. `unfinished`: settings the activity needs are still empty. */
-  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean }>("/api/session"),
+  /** `setup`: no password has been set yet. `unfinished`: the settings need a look before the activity opens; `missing`: because some it needs are empty. */
+  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean; missing: boolean }>("/api/session"),
   login: (password: string) => post<{ ok: true }>("/api/login", { password }),
   /** A code to replace a forgotten password, written to the server's log. */
   recoverPassword: () => post<{ ok: true; minutes: number }>("/api/password/recover", {}),
@@ -60,6 +60,8 @@ export const api = {
   /** `checked`: the owner has looked at them all since the saved ones were lost. */
   saveConfig: (settings: Record<string, string>, confirmed = false, checked = false) =>
     post<{ changed: string[]; config: ConfigView }>("/api/config", { settings, confirmed, checked }),
+  access: () => call<AccessLists>("/api/access"),
+  setAccess: (kind: "user" | "server", id: string, allow: boolean, confirmed = false) => post<AccessLists>("/api/access", { kind, id, allow, confirmed }),
   checkConfig: (check: string) => post<{ ok: boolean; text: string }>("/api/config/check", { check }),
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST" }),
   overview: () => call<Overview>("/api/overview"),

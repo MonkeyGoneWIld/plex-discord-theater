@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
 import { getSessionUserId, isInternalSession, isValidSession, sessionOpenIn, sessionRefusal, sessionSignedByDiscord } from "./auth.js";
+import { adminHooks } from "../services/admin-hooks.js";
 import { accessRestricted, guildAllowed, guildRefusal, openElsewhere } from "../services/guild-access.js";
 import { liveSettings, onSettings } from "../services/live-settings.js";
 
@@ -239,6 +240,9 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
   if (accessRestricted() && typeof payload.guild_id === "string" && payload.guild_id && !guildAllowed(payload.guild_id)) {
     const joining = SIGN_IN.test(path) && openElsewhere();
     if (!joining && !(token && sessionOpenIn(token, payload.guild_id))) {
+      const who = payloadUserId(payload);
+      // The dashboard shows who was turned away, and where, to be let in from there.
+      if (who) adminHooks.refused({ at: now, userId: who, username: null, guildId: payload.guild_id });
       return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token) : guildRefusal()) };
     }
   }

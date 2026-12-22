@@ -18,9 +18,9 @@ import { logEvent } from "../services/logger.js";
 import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
-import { personalChatsOn } from "../services/guild-access.js";
+import { accessRestricted, personalChatsOn } from "../services/guild-access.js";
 import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
-import { CONTAINER_SETTINGS } from "../services/settings-schema.js";
+import { CONTAINER_SETTINGS, idList } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
 import { settingsEffects } from "../services/settings-effects.js";
 
@@ -139,7 +139,8 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const token = cookieToken(req);
     const signedIn = sessions.valid(token);
     if (signedIn) res.setHeader("Set-Cookie", sessionCookie(req, token));
-    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: signedIn && (settingsMissing().length > 0 || settingsLost()) });
+    const missing = signedIn && settingsMissing().length > 0;
+    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: missing || (signedIn && settingsLost()), missing });
   });
 
   const admin = requireAdmin(sessions);
@@ -272,6 +273,48 @@ export function createAdminApp(opts: AdminOptions): express.Express {
       return;
     }
     res.json({ changed: result.changed, config: config() });
+  });
+  // The lists of who may use the activity, one name at a time: the Users and
+  // Discord Servers pages, beside each. `turnedAway` is who tried and wasn't on
+  // them, for as long as they aren't.
+  const TURNED_AWAY_DAYS = 30;
+  const ACCESS_LIST = { user: "ALLOWED_USER_IDS", server: "ALLOWED_GUILD_IDS" } as const;
+  const listed = (kind: keyof typeof ACCESS_LIST) => idList(process.env[ACCESS_LIST[kind]] ?? "");
+  const accessLists = () => {
+    const [users, servers] = [listed("user"), listed("server")];
+    const tried = (accessRestricted() ? recorder?.turnedAway(now() - TURNED_AWAY_DAYS * 86_400_000) ?? [] : [])
+      .filter((t) => !users.includes(t.userId) && !(t.guildId && servers.includes(t.guildId)));
+    return { on: accessRestricted(), users, servers, turnedAway: tried };
+  };
+  app.get("/api/access", admin, (_req, res) => {
+    res.json(accessLists());
+  });
+  app.post("/api/access", admin, async (req: Request, res: Response) => {
+    const { kind, id, allow, confirmed } = (req.body ?? {}) as { kind?: unknown; id?: unknown; allow?: unknown; confirmed?: unknown };
+    if ((kind !== "user" && kind !== "server") || typeof id !== "string" || !/^\d{17,20}$/.test(id) || typeof allow !== "boolean") {
+      res.status(400).json({ error: "This is not a Discord user or server" });
+      return;
+    }
+    if (!accessRestricted()) {
+      res.status(400).json({ error: "Access is not limited, so everyone can use the activity. It can be limited under Settings, Access" });
+      return;
+    }
+    const others = listed(kind).filter((x) => x !== id);
+    const given = { [ACCESS_LIST[kind]]: (allow ? [...others, id] : others).join(",") };
+    const read = readGiven(given);
+    if (read.ok && confirmed !== true) {
+      const effects = await settingsEffects(read.next, (g) => recorder?.guildName(g) ?? null).catch(() => []);
+      if (effects.length) {
+        res.status(409).json({ error: "This change needs to be confirmed", confirm: effects });
+        return;
+      }
+    }
+    const result = saveSettings(given);
+    if (!result.ok) {
+      res.status(400).json({ error: Object.values(result.errors)[0] ?? "The change could not be saved" });
+      return;
+    }
+    res.json(accessLists());
   });
   app.post("/api/config/check", admin, async (req: Request, res: Response) => {
     const result = await checkSetting((req.body as { check?: unknown } | undefined)?.check);

@@ -212,8 +212,9 @@ router.post("/token", async (req: Request, res: Response) => {
         headers: { Authorization: `Bearer ${data.access_token}` },
       });
       if (meRes.ok) {
-        const me = (await meRes.json()) as { id?: string };
+        const me = (await meRes.json()) as { id?: string; username?: unknown };
         discordUserId = me.id;
+        if (me.id && typeof me.username === "string" && me.username) keepName(userNames, me.id, me.username);
       }
     } catch {
       // Non-fatal — session will work but userId won't be verified
@@ -238,6 +239,8 @@ router.post("/token", async (req: Request, res: Response) => {
     // allowed user may have opened the activity: /register knows whether one is.)
     if (accessRestricted() && !openElsewhere() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => guildAllowed(g))) {
       console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId ?? "unknown" });
+      const from = (res.locals.discordProxy as ProxyPayload | null | undefined)?.guild_id;
+      if (discordUserId) noteTurnedAway(discordUserId, typeof from === "string" && from ? from : null);
       res.status(403).json(guildRefusal());
       return;
     }
@@ -270,16 +273,33 @@ router.post("/token", async (req: Request, res: Response) => {
  * Activity in, at /register. Kept in memory only, and only so many.
  */
 const guildNames = new Map<string, string>();
-const MAX_GUILD_NAMES = 2_000;
+/** And of the people signing in, for the ones who are turned away before any room has their name. */
+const userNames = new Map<string, string>();
+const MAX_NAMES = 2_000;
+
+function keepName(names: Map<string, string>, id: string, name: string): void {
+  names.delete(id);
+  names.set(id, name);
+  if (names.size > MAX_NAMES) names.delete(names.keys().next().value!);
+}
 
 function noteGuildNames(guilds: unknown[]): void {
   for (const g of guilds) {
     const { id, name } = (g && typeof g === "object" ? g : {}) as { id?: unknown; name?: unknown };
-    if (typeof id !== "string" || typeof name !== "string" || !name) continue;
-    guildNames.delete(id);
-    guildNames.set(id, name);
-    if (guildNames.size > MAX_GUILD_NAMES) guildNames.delete(guildNames.keys().next().value!);
+    if (typeof id === "string" && typeof name === "string" && name) keepName(guildNames, id, name);
   }
+}
+
+/**
+ * Somebody turned away for not being on the lists, told to the dashboard: its
+ * Users and Discord Servers pages show them with a button that lets them in.
+ * Only with a server Discord confirmed them to be in, so nobody can put
+ * another one's there.
+ */
+function noteTurnedAway(userId: string, guildId: string | null): void {
+  if (!adminHooks.on) return;
+  adminHooks.refused({ at: Date.now(), userId, username: userNames.get(userId) ?? null, guildId,
+    guildName: guildId ? guildNames.get(guildId) ?? null : null });
 }
 
 async function fetchUserGuildIds(accessToken: string): Promise<string[] | null> {
@@ -462,6 +482,7 @@ router.post("/register", async (req: Request, res: Response) => {
       else if (viaGuild) openInstance({ ...place, viaGuild });
       else if (!openElsewhere() || !(await waitUntilOpen(instanceId, OPENING_WAIT_MS))) {
         refuse("not open here, and not theirs to open", refusalFor(instanceId, where));
+        noteTurnedAway(userId, where);
         return;
       }
     }

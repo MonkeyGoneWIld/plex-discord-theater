@@ -892,9 +892,8 @@ a.fact, .fact a { color: var(--accent); }
 /* Away is hatched over the viewer's bar, which shows through in its own colour: who was host, and
    when that changed, reads on while they are away. Dimming it instead made a host's white a viewer's grey. */
 .tl-seg.status.away {
-  --hatch: color-mix(in oklab, var(--surface) 70%, transparent);
-  background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, color-mix(in oklab, var(--surface) 16%, transparent) 2px 7px);
-  box-shadow: none; padding: 0 5px;
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--surface) 62%, transparent) 0 1.5px, transparent 1.5px 6px);
+  box-shadow: none; border-radius: 0; padding: 0 5px;
 }
 .tl-seg.status.away.thin { padding: 0; }
 .tl-seg.away .tl-seg-text { background: var(--surface); color: var(--text); border-radius: 999px; padding: 0 7px; font-size: 10.5px; line-height: 14px; }
@@ -1011,7 +1010,7 @@ a.fact, .fact a { color: var(--accent); }
 .tl-key.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, color-mix(in oklab, var(--muted) 30%, var(--surface-2)) 2px 4px); }
 .tl-key.restart { width: 8px; height: 8px; border-radius: 50%; background: var(--info); }
 .tl-key.away {
-  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--surface) 70%, transparent) 0 1.5px, transparent 1.5px 4px), var(--role-viewer);
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--surface) 62%, transparent) 0 1.5px, transparent 1.5px 4px), var(--role-viewer);
 }
 .tl-key.seek, .tl-key.event, .tl-key.stall { width: 8px; height: 8px; border-radius: 50%; }
 .tl-key.seek { background: var(--info); }

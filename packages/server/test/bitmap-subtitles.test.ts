@@ -186,12 +186,15 @@ else {
         forgetPgs();
         type Seen = { reachedS?: number | null };
         let s = pgsStatus(key, source, 0);
-        for (let i = 0; skip && i < 40 && !((s.pieces[0] as Seen | undefined)?.reachedS); i++) {
+        // Past 45 s, so that what is left to cut starts after the first line:
+        // ffmpeg's -readrate waits in real time over the gap between two
+        // packets of a track, and from that line to the next is 300 s. It took
+        // two minutes instead of fifteen seconds whenever the skip came sooner.
+        for (let i = 0; skip && i < 100 && !(((s.pieces[0] as Seen | undefined)?.reachedS ?? 0) > 45); i++) {
           await sleep(100);
           s = pgsStatus(key, source, 0);
         }
-        // Eight seconds on its own; with the other tests beside it, more than thirty.
-        for (let i = 0; i < 1200 && !s.done && !s.failed; i++) {
+        for (let i = 0; i < 300 && !s.done && !s.failed; i++) {
           s = pgsStatus(key, source, skip ? 500 : 0);
           if (!s.done) await sleep(100);
         }

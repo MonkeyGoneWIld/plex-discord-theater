@@ -6341,7 +6341,11 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // A gap lists what the stream hasn't got, before where it starts.
           const listed = sizedSegments(levelFragments(hls)?.filter((f) => !f.gap) ?? null);
           if (!listed) return;
-          const mbps = mbpsComing(listed, video.readyState >= HTMLMediaElement.HAVE_METADATA ? video.currentTime : null);
+          // With no picture yet, from the segment hls.js asked for, or where it
+          // is to start: a stream can list the film from its beginning, and on
+          // 22 December two skips in Dune went by its opening, half as heavy.
+          const mbps = mbpsComing(listed, video.readyState >= HTMLMediaElement.HAVE_METADATA ? video.currentTime
+            : segmentLoaderRef.current?.waitedOn()[0]?.startTime ?? (video.currentTime > 0 ? video.currentTime : null));
           // Past what is listed, on the way into a stream of its own: the same film still.
           if (mbps === null) return;
           const many = heavyAtOnce(mbps, manyAtOnce !== null);

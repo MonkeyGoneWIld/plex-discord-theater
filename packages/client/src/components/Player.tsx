@@ -12085,32 +12085,34 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
       {/* 10-bit video this device can't keep up with: asked, never decided for them (lib/tenBit). */}
       {!isPip && offerLowerQuality === null && tenBitAsk !== null && (
-        <div style={styles.qualityHint} role="status">
+        <div style={{ ...styles.qualityHint, ...(tenBitAsk === "ask" ? styles.hintAsk : styles.hintNote) }} role="status">
           {tenBitAsk === "ask" ? (
             <>
-              <span>This device is having difficulty with 10-bit video. Would you like to switch to a transcoded stream?</span>
-              <button className="btn" style={styles.qualityHintBtn}
-                onClick={() => {
-                  logEvent("Player", "took the transcode offered for 10-bit video");
-                  setTenBitTranscoded(true);
-                  setTenBitAsk("done");
-                }}
-              >
-                Switch
-              </button>
-              <button className="btn" style={styles.qualityHintQuiet}
-                onClick={() => {
-                  logEvent("Player", "declined the transcode offered for 10-bit video: not asked again for a week");
-                  declineTenBit();
-                  setTenBitAsk(null);
-                }}
-              >
-                Not now
-              </button>
+              <span style={styles.hintText}>10-bit video is not playing smoothly on this device. Switch to a transcoded stream?</span>
+              <span style={styles.hintButtons}>
+                <button className="btn" style={styles.qualityHintBtn}
+                  onClick={() => {
+                    logEvent("Player", "took the transcode offered for 10-bit video");
+                    setTenBitTranscoded(true);
+                    setTenBitAsk("done");
+                  }}
+                >
+                  Switch
+                </button>
+                <button className="btn" style={styles.qualityHintQuiet}
+                  onClick={() => {
+                    logEvent("Player", "declined the transcode offered for 10-bit video: not asked again for a week");
+                    declineTenBit();
+                    setTenBitAsk(null);
+                  }}
+                >
+                  Not now
+                </button>
+              </span>
             </>
           ) : (
             <>
-              <span>10-bit video is now transcoded for you. You can turn this off at any time in Settings on the home page.</span>
+              <span style={styles.hintText}>10-bit video is now transcoded. You can turn this off in Settings on the home page.</span>
               <button className="btn" style={styles.qualityHintClose} aria-label="Close" title="Close" onClick={() => setTenBitAsk(null)}>
                 {"\u2715"}
               </button>
@@ -12480,6 +12482,12 @@ const styles: Record<string, React.CSSProperties> = {
     background: "#e5a00d", color: "#000", fontSize: "12px", fontWeight: 700,
     cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
   },
+  // A question longer than "Buffering a lot?": on one line where that fits; where
+  // it doesn't, the words have the whole width and the buttons a row of their own.
+  hintAsk: { flexWrap: "wrap", justifyContent: "center", gap: "8px 12px", padding: "8px 8px 8px 16px", borderRadius: "22px" },
+  hintNote: { borderRadius: "22px" },
+  hintText: { flex: "0 1 auto", textAlign: "center", textWrap: "balance", lineHeight: 1.4 },
+  hintButtons: { display: "inline-flex", gap: "8px", flexShrink: 0 },
   qualityHintQuiet: {
     padding: "6px 12px", borderRadius: "999px", border: "none",
     background: "rgba(255,255,255,0.08)", color: "#ddd", fontSize: "12px", fontWeight: 600,

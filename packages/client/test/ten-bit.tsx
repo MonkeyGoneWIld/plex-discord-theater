@@ -67,6 +67,6 @@ let askedAfter = "";
 setInterval(() => {
   const v = document.querySelector("video");
   const s = ((performance.now() - startedAt) / 1000).toFixed(0);
-  if (!askedAfter && document.body.innerText.includes("having difficulty with 10-bit video")) askedAfter = s;
+  if (!askedAfter && document.body.innerText.includes("not playing smoothly on this device")) askedAfter = s;
   results.textContent = askedAfter ? `asked after ${askedAfter} s` : `not asked in ${s} s (at ${v?.currentTime.toFixed(1) ?? "?"} s of the film)`;
 }, 500);

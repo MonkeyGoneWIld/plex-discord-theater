@@ -4,6 +4,7 @@ import type { ConfigView, HistorySummary, SettingField, TrimCounts } from "./typ
 import { bytes, dateTime } from "./format";
 import { usePlaceNames } from "./names";
 import { Icon } from "./icons";
+import { intoStrip } from "./strip";
 import { NewPassword } from "./SignIn";
 
 /** The page's own group, beside the server's: what concerns the dashboard itself. */
@@ -151,7 +152,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
       <div className="set-layout">
         <nav className="set-nav" aria-label="Setting groups">
           {groups.map((g) => (
-            <a key={g.id} href={`#settings/${g.id}`} aria-current={!words && g.id === group ? "page" : undefined}
+            <a key={g.id} ref={!words && g.id === group ? intoStrip : undefined} href={`#settings/${g.id}`} aria-current={!words && g.id === group ? "page" : undefined}
               className={!words && g.id === group ? "on" : undefined} onClick={() => setFind("")}>
               {g.title}
               {wrong(g.id) ? <span className="set-mark bad" title="Needs attention" /> : pending(g.id) > 0 ? <span className="set-mark" title="Unsaved changes" /> : null}
@@ -382,10 +383,13 @@ function Paths({ id, value, empty, onChange }: { id: string; value: string; empt
   return (
     <div className="set-paths">
       {pairs.length === 0 && <p className="muted small">{empty}</p>}
+      {pairs.length > 0 && <div className="set-pair-heads" aria-hidden="true"><span>Path in Plex</span><span>Path in this container</span></div>}
       {pairs.map((p, i) => (
         <div key={i} className="set-pair">
+          <span className="set-pair-name" aria-hidden="true">Path in Plex</span>
           <input id={i === 0 ? id : undefined} value={p.from} spellCheck={false} placeholder="Path in Plex" aria-label="Path in Plex" onChange={(e) => edit(i, { from: e.target.value.replace(/,/g, "") })} />
           <Icon name="chevron" size={14} />
+          <span className="set-pair-name" aria-hidden="true">Path in this container</span>
           <input value={p.to} spellCheck={false} placeholder="Path in this container" aria-label="Path in this container" onChange={(e) => edit(i, { to: e.target.value.replace(/,/g, "") })} />
           <button type="button" className="ghost small-button" onClick={() => put(pairs.filter((_, at) => at !== i))}>Remove</button>
         </div>

@@ -24,5 +24,5 @@ const style: CSSProperties = {
   position: "fixed", top: "16px", left: "50%", transform: "translateX(-50%)", padding: "10px 24px",
   borderRadius: "8px", background: "rgba(60,60,60,0.95)", color: "#fff", fontSize: "14px", fontWeight: 600, lineHeight: 1.4,
   zIndex: 1000, pointerEvents: "none", width: "max-content", maxWidth: "min(620px, calc(100vw - 32px))", boxSizing: "border-box",
-  textAlign: "center", textWrap: "balance", overflowWrap: "anywhere",
+  textAlign: "center", textWrap: "pretty", overflowWrap: "anywhere",
 };

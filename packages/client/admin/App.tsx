@@ -6,6 +6,7 @@ import { Logs } from "./Logs";
 import { Settings } from "./Settings";
 import { System } from "./System";
 import { SignIn } from "./SignIn";
+import { intoStrip } from "./strip";
 import { History } from "./History";
 import { People } from "./People";
 import { Places } from "./Places";
@@ -105,7 +106,7 @@ export function App() {
             <div key={g} className="nav-group">
               <div className="nav-label">{g}</div>
               {TABS.filter((t) => t.group === g).map((t) => (
-                <a key={t.id} href={`#${t.id}`} title={t.label} aria-label={t.label} aria-current={tab === t.id ? "page" : undefined}
+                <a key={t.id} ref={tab === t.id ? intoStrip : undefined} href={`#${t.id}`} title={t.label} aria-label={t.label} aria-current={tab === t.id ? "page" : undefined}
                   className={tab === t.id ? "nav-item active" : "nav-item"}>
                   <Icon name={t.id} />
                   <span>{t.label}</span>

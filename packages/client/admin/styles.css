@@ -1169,7 +1169,7 @@ button.set-info:hover { color: var(--text); }
 .set-below .icon { vertical-align: -3px; }
 .set-ok { color: var(--good); }
 .set-help { grid-column: 1 / -1; margin-top: 6px; padding: 10px 14px; border-radius: 8px; background: var(--surface-2); }
-.set-help p { margin: 0; max-width: 76ch; }
+.set-help p { margin: 0; text-wrap: pretty; }
 .set-help p + p { margin-top: 6px; }
 button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap; }
 .set-number { display: flex; align-items: center; gap: 8px; }
@@ -1207,6 +1207,12 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .set-pair { display: flex; align-items: center; gap: 8px; width: 100%; }
 .set-pair input { flex: 1; font-family: var(--mono); font-size: 12.5px; }
 .set-pair .icon { color: var(--muted); }
+.set-pair button { width: 78px; }
+/* What the two are, over the first: over each of them on a phone, where they stand one above the other. */
+.set-pair-heads { display: flex; gap: 30px; width: 100%; padding-right: 86px; margin-bottom: -4px; }
+.set-pair-heads span { flex: 1; }
+.set-pair-heads span, .set-pair-name { color: var(--muted); font-size: 12.5px; }
+.set-pair-name { display: none; }
 .set-save {
   position: sticky; bottom: 16px; z-index: 6; align-self: center; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px;
   background: var(--surface-3); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .35);
@@ -1228,5 +1234,7 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   .switch-word { order: 0; text-align: left; }
   .set-pair { flex-wrap: wrap; }
   .set-pair input { flex-basis: 100%; }
-  .set-pair .icon { display: none; }
+  .set-pair .icon, .set-pair-heads { display: none; }
+  .set-pair-name { display: block; margin-bottom: -4px; }
+  .set-pair + .set-pair { padding-top: 10px; border-top: 1px solid var(--border); }
 }

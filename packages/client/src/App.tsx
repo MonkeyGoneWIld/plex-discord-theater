@@ -1548,6 +1548,8 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#b5b5b5",
     maxWidth: "440px",
     margin: 0,
+    // Lines of about one length: no single word left over on the last.
+    textWrap: "balance",
   },
   spinner: {
     width: "32px",

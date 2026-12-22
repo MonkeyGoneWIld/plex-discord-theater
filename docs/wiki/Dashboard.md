@@ -423,16 +423,7 @@ whole file** clears that.
   average (the latest, for the bot's memory) and its peak, with when it
   occurred.
 - **History database.** Where `admin.sqlite` is, its size, what it holds and
-  the period it covers. **Download database** saves a copy. **Delete old
-  history** deletes everything older than the number of days you enter:
-  **Preview deletion** shows what would be deleted, and nothing is deleted
-  until you confirm. Sessions in progress are never deleted.
-- **Playback checks on devices.** A device that fails to decode a stream,
-  drops frames on it or whose picture sticks remembers that and gets a lighter
-  stream of its own, and tries again by itself after two weeks. **Reset for
-  every device** has every device try everything again: those in a watch
-  party at once, the rest when they next join. Each viewer can do the same
-  for their own device under Settings in the Activity.
+  the period it covers. **Download database** saves a copy.
 - **Container.** The ports and folders set in the compose file, for reference.
 
 ## Settings
@@ -446,6 +437,18 @@ it is saved, without a restart.
   valid, nothing is saved and the setting says why.
 - Before a change that would end a session or keep people out, the dashboard
   says what will happen and asks whether to save it.
+
+Under **Streaming**, **Playback checks on devices** clears what devices remember
+about streams they couldn't play. A device that fails to decode a stream, drops
+frames on it or whose picture sticks gets a lighter stream of its own, and tries
+again by itself after two weeks. **Reset for every device** has every device try
+everything again: those in a watch party at once, the rest when they next join.
+Each viewer can do the same for their own device under Settings in the Activity.
+
+Under **Dashboard**, besides the password, **Delete old history** deletes
+everything older than the number of days you enter. **Preview deletion** shows
+what would be deleted, and nothing is deleted until you confirm. Sessions in
+progress are never deleted.
 
 Every setting is described in the
 [Configuration Reference](Configuration-Reference), with what people who are
@@ -485,7 +488,7 @@ folder:
 - **Names:** the names of Discord servers and channels.
 - **Requests:** each title requested through Seerr.
 
-Nothing is deleted unless you delete it on the System page. With
+Nothing is deleted unless you delete it under **Settings → Dashboard**. With
 `ADMIN_PORT=off`, nothing is recorded. Back up `admin.sqlite` with the rest of
 the data folder. See [Updating and Backups](Updating-and-Backups).
 

@@ -28,7 +28,10 @@ export class NeedsConfirming extends Error {
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: "same-origin", ...init });
+  const res = await fetch(url, { credentials: "same-origin", ...init }).catch((e: unknown) => {
+    // The browser's own words for it are "Failed to fetch".
+    throw e instanceof TypeError ? new Error("The server is not responding. It may be restarting.") : e;
+  });
   if (res.status === 401 && !url.endsWith("/login")) throw new SignedOut("Sign in first");
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {

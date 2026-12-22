@@ -22,7 +22,8 @@ export function NewPassword({ label, first, min = 12, onSubmit, onCancel }: {
   const [busy, setBusy] = useState(false);
   const wrong = password && password.length < min ? `Use at least ${min} characters` : again && again !== password ? "The passwords do not match" : null;
   return (
-    <form className="new-password" onSubmit={async (e) => {
+    // What the server said is about what was sent: gone with the first change to it.
+    <form className="new-password" onChange={() => setError(null)} onSubmit={async (e) => {
       e.preventDefault();
       setBusy(true);
       setError(null);

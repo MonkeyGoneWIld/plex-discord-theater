@@ -130,5 +130,6 @@ try {
   await new Promise<void>((resolve) => plex.close(() => resolve()));
   closeSessionDb();
   thumbs.close();
+  (await import("../src/services/open-instances.js")).closeOpenInstancesDb();
   rmSync(directory, { recursive: true, force: true });
 }

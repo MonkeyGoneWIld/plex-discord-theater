@@ -65,6 +65,7 @@ check("every line starts with a whole timestamp (the browser's id can't start on
 check("what was sent is still there, on its own line", clientLines.some((l) => l.includes("by value")), true);
 
 closeSessionDb();
+(await import("../src/services/open-instances.js")).closeOpenInstancesDb();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

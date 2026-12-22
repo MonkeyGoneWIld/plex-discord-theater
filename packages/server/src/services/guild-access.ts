@@ -1,38 +1,109 @@
 /**
- * Which Discord servers may use the activity (ALLOWED_GUILD_IDS), in one place.
+ * Who may use the activity, and where, in one place.
  *
  * Until 11 December the allowlist was checked only at /register, and nothing
  * else asked whether a session had passed it: /api/token gave a working session
  * to any Discord account, so the library, streams, history and the sync socket
  * were all open to a server that wasn't on the list, or to someone who never
  * opened the activity at all. Now a session is usable only once /register has
- * tied it to an allowed server (see grantSession in middleware/auth.ts), and
- * every route and socket asks sessionPermitted.
+ * let it into an activity somewhere allowed (see grantSession in
+ * middleware/auth.ts), and every route and socket asks sessionPermitted.
+ *
+ * There are two lists (21 December). ALLOWED_GUILD_IDS: every member of these
+ * servers, there. ALLOWED_USER_IDS: these people anywhere, in any server or
+ * personal chat, and with them whoever joins what they started, for as long
+ * as anyone is in it (open-instances.ts). The bot is private, so without the
+ * second list only somebody on its Discord team could open it outside the
+ * servers on the first. With neither list, anyone may, anywhere.
  */
+import { liveSettings } from "./live-settings.js";
+import { numberSetting } from "./env-settings.js";
+import { idList } from "./settings-schema.js";
 
-export const ALLOWED_GUILD_IDS: ReadonlySet<string> = new Set(
-  (process.env.ALLOWED_GUILD_IDS || "").split(",").map((s) => s.trim()).filter(Boolean),
-);
+let guilds: ReadonlySet<string> = new Set();
+let users: ReadonlySet<string> = new Set();
+/** ALLOW_PERSONAL_CHATS; null when it hasn't been said. */
+let personalChats: boolean | null = null;
+let limitMs = 0;
 
-export function guildAllowlistOn(): boolean {
-  return ALLOWED_GUILD_IDS.size > 0;
+/** What decides who may use the activity: whoever keeps count of that goes by these too. */
+export const ACCESS_SETTINGS = ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS", "ALLOW_PERSONAL_CHATS", "ALLOWED_USER_SESSION_HOURS"] as const;
+liveSettings(ACCESS_SETTINGS, () => {
+  guilds = new Set(idList(process.env.ALLOWED_GUILD_IDS ?? ""));
+  users = new Set(idList(process.env.ALLOWED_USER_IDS ?? ""));
+  const said = (process.env.ALLOW_PERSONAL_CHATS ?? "").trim().toLowerCase();
+  personalChats = said ? ["1", "on", "true", "yes"].includes(said) : null;
+  limitMs = numberSetting("ALLOWED_USER_SESSION_HOURS", 72, 1) * 3_600_000;
+});
+
+/** Whether anyone is kept out: with neither list, nobody is. */
+export function accessRestricted(): boolean {
+  return guilds.size > 0 || users.size > 0;
+}
+
+export function allowedCounts(): { servers: number; users: number } {
+  return { servers: guilds.size, users: users.size };
 }
 
 export function guildAllowed(guildId: string | null | undefined): boolean {
-  if (!guildAllowlistOn()) return true;
-  return !!guildId && ALLOWED_GUILD_IDS.has(guildId);
+  if (!accessRestricted()) return true;
+  return !!guildId && guilds.has(guildId);
+}
+
+/** On the list of people who may start the activity anywhere. */
+export function userAllowed(userId: string | null | undefined): boolean {
+  return !!userId && users.has(userId);
+}
+
+/**
+ * ALLOW_PERSONAL_CHATS: direct messages and group calls. Unsaid, it is as it
+ * always was: yes where anyone may use the activity, no where they may not.
+ */
+export function personalChatsOn(): boolean {
+  return personalChats ?? !accessRestricted();
+}
+
+/** Whether an activity could be open anywhere that isn't an allowed server. */
+export function openElsewhere(): boolean {
+  return users.size > 0 || personalChatsOn();
+}
+
+/** How long one an allowed user started may run in a server that isn't on the list. */
+export function otherServerLimitMs(): number {
+  return limitMs;
 }
 
 /** What the player shows: the error's `code`, and words for a person. */
-export const GUILD_NOT_PERMITTED = {
-  code: "guild-not-permitted",
-  error: "This activity is not available in this Discord server. Access is limited to servers approved by the activity's owner. Please contact the owner to request access, or launch the activity from an approved server.",
-} as const;
+export interface Refusal {
+  code: "guild-not-permitted" | "dm-not-permitted" | "session-timed-out";
+  error: string;
+}
 
-export const DM_NOT_PERMITTED = {
-  code: "dm-not-permitted",
-  error: "This activity cannot be used in direct messages or group calls. Please launch it from a channel in an approved Discord server.",
-} as const;
+export function guildRefusal(): Refusal {
+  return {
+    code: "guild-not-permitted",
+    error: users.size > 0
+      ? "This activity is not available in this Discord server. It can be used here once someone with access has started it. Please contact the owner to request access, or launch the activity from an approved server."
+      : "This activity is not available in this Discord server. Access is limited to servers approved by the activity's owner. Please contact the owner to request access, or launch the activity from an approved server.",
+  };
+}
+
+export function personalChatRefusal(): Refusal {
+  return {
+    code: "dm-not-permitted",
+    error: openElsewhere()
+      ? "This activity can be used in this chat once someone with access has started it. Please contact the owner to request access, or launch the activity from an approved server."
+      : "This activity cannot be used in direct messages or group calls. Please launch it from a channel in a Discord server that has access.",
+  };
+}
+
+export function timedOutRefusal(): Refusal {
+  const hours = Math.round(limitMs / 3_600_000);
+  return {
+    code: "session-timed-out",
+    error: `This session has timed out after ${hours} hour${hours === 1 ? "" : "s"}. Please close the activity and restart it to continue. In this server, it must be restarted by someone with access.`,
+  };
+}
 
 /**
  * Where Discord says an instance is, read from its id:

@@ -4,7 +4,8 @@ import path from "node:path";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
-import { AdminSessions, cookieToken, passwordMatches, requireAdmin, sessionCookie } from "./auth.js";
+import { AdminSessions, cookieToken, requireAdmin, sessionCookie } from "./auth.js";
+import { AdminPassword, MIN_PASSWORD, RECOVERY_CODE_MS } from "./password.js";
 import { logFiles, overview, readLog, settingsView } from "./data.js";
 import { MAX_GRAPH_DAYS, Recorder } from "./recorder.js";
 import { EXPORTS, exportFile, exportName, type ExportKind } from "./export.js";
@@ -16,6 +17,10 @@ import { logEvent } from "../services/logger.js";
 import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
+import { personalChatsOn } from "../services/guild-access.js";
+import { saveSettings, settingsMissing, settingsPage } from "../services/settings-store.js";
+import { CONTAINER_SETTINGS } from "../services/settings-schema.js";
+import { checkSetting } from "../services/settings-checks.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -26,7 +31,7 @@ export const ADMIN_DIST = path.resolve(here, "../../../client/dist-admin");
 export const LIVE_EVERY_MS = 2_000;
 
 export interface AdminOptions {
-  password: string;
+  password: AdminPassword;
   distDir?: string;
   now?: () => number;
   /** Login attempts allowed per address in 15 minutes. */
@@ -44,11 +49,12 @@ export interface AdminOptions {
  * The admin page and its API: its own Express app, on its own port
  * (ADMIN_PORT), so nothing of it is ever reachable through the Activity's
  * port or Discord's proxy. Everything but signing in needs the session
- * cookie a right ADMIN_PASSWORD gets.
+ * cookie the right password gets.
  */
 export function createAdminApp(opts: AdminOptions): express.Express {
   const now = opts.now ?? Date.now;
-  const sessions = new AdminSessions(opts.password);
+  const password = opts.password;
+  const sessions = new AdminSessions(() => password.sessionKey());
   const distDir = opts.distDir ?? ADMIN_DIST;
   const app = express();
   app.disable("x-powered-by");
@@ -76,6 +82,8 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     res.setHeader("Cache-Control", "no-store");
     next();
   });
+  // A list of a few hundred servers is more than anything else the page sends.
+  app.use("/api/config", express.json({ limit: "64kb" }));
   app.use(express.json({ limit: "4kb" }));
 
   const loginLimiter = rateLimit({
@@ -86,17 +94,35 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     legacyHeaders: false,
   });
 
+  const signIn = (req: Request, res: Response) => {
+    res.setHeader("Set-Cookie", sessionCookie(req, sessions.create()));
+    res.json({ ok: true });
+  };
   app.post("/api/login", loginLimiter, (req: Request, res: Response) => {
-    const given = (req.body as { password?: unknown } | undefined)?.password;
-    if (!passwordMatches(given, opts.password)) {
+    if (!password.right((req.body as { password?: unknown } | undefined)?.password)) {
       logEvent("Admin", "dashboard sign-in failed: wrong password", { from: req.ip ?? "unknown" });
       res.status(401).json({ error: "Incorrect password" });
       return;
     }
-    const token = sessions.create();
-    res.setHeader("Set-Cookie", sessionCookie(req, token));
     logEvent("Admin", "dashboard sign-in", { from: req.ip ?? "unknown" });
-    res.json({ ok: true });
+    signIn(req, res);
+  });
+  // The first password, and one in place of a forgotten one: each with a code
+  // from the server's log (password.ts). Asking for a recovery code says only
+  // where it went.
+  app.post("/api/password/recover", loginLimiter, (req: Request, res: Response) => {
+    logEvent("Admin", "dashboard password recovery asked for", { from: req.ip ?? "unknown" });
+    password.offerRecovery();
+    res.json({ ok: true, minutes: RECOVERY_CODE_MS / 60_000 });
+  });
+  app.post("/api/password/set", loginLimiter, (req: Request, res: Response) => {
+    const result = password.setWithCode((req.body ?? {}) as { code?: unknown; password?: unknown });
+    if (!result.ok) {
+      logEvent("Admin", "dashboard password not set", { from: req.ip ?? "unknown", why: result.error });
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    signIn(req, res);
   });
 
   app.post("/api/logout", (req: Request, res: Response) => {
@@ -111,7 +137,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const token = cookieToken(req);
     const signedIn = sessions.valid(token);
     if (signedIn) res.setHeader("Set-Cookie", sessionCookie(req, token));
-    res.json({ signedIn });
+    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: signedIn && settingsMissing().length > 0 });
   });
 
   const admin = requireAdmin(sessions);
@@ -208,6 +234,42 @@ export function createAdminApp(opts: AdminOptions): express.Express {
 
   app.get("/api/settings", admin, (_req, res) => {
     res.json(settingsView(now()));
+  });
+  // The settings themselves, changed while the server runs (services/settings-store.ts).
+  const config = () => ({
+    ...settingsPage({ ALLOW_PERSONAL_CHATS: personalChatsOn() ? "on" : "off" }),
+    passwordSetAt: password.setAt(),
+    // How the container is put together: shown, and changed in the compose file.
+    container: CONTAINER_SETTINGS.map((c) => ({ ...c, value: process.env[c.name]?.trim() || null })),
+  });
+  app.get("/api/config", admin, (_req, res) => {
+    res.json(config());
+  });
+  app.post("/api/config", admin, (req: Request, res: Response) => {
+    const given = (req.body as { settings?: unknown } | undefined)?.settings;
+    if (!given || typeof given !== "object" || Array.isArray(given)) {
+      res.status(400).json({ error: "No settings were given" });
+      return;
+    }
+    const result = saveSettings(given as Record<string, unknown>);
+    if (!result.ok) {
+      res.status(400).json({ error: "Some settings could not be saved", errors: result.errors });
+      return;
+    }
+    res.json({ changed: result.changed, config: config() });
+  });
+  app.post("/api/config/check", admin, async (req: Request, res: Response) => {
+    const result = await checkSetting((req.body as { check?: unknown } | undefined)?.check);
+    if (result) res.json(result);
+    else res.status(404).json({ error: "This check is not known" });
+  });
+  app.post("/api/password/change", admin, loginLimiter, (req: Request, res: Response) => {
+    const result = password.change((req.body ?? {}) as { current?: unknown; password?: unknown });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    signIn(req, res);
   });
   // What each device found it couldn't play, and was kept off (the client's
   // lib/codecMarks): when every device's marks were last cleared, and
@@ -413,34 +475,40 @@ export interface AdminHandle {
   close(): void;
 }
 
-/** admin.sqlite, beside the bot's other databases. */
-export function adminDbPath(): string {
-  const dir = process.env.THUMB_CACHE_DIR
+/** The data folder, where the bot's other databases are. */
+function dataDir(): string {
+  return process.env.THUMB_CACHE_DIR
     ? path.resolve(process.env.THUMB_CACHE_DIR)
     : path.resolve(here, "../../data");
-  return path.join(dir, "admin.sqlite");
+}
+/** admin.sqlite, beside the bot's other databases. */
+export function adminDbPath(): string {
+  return path.join(dataDir(), "admin.sqlite");
 }
 
+/** The port the dashboard listens on unless ADMIN_PORT says another. */
+export const ADMIN_PORT_DEFAULT = 3730;
+
 /**
- * Start the admin page on ADMIN_PORT (3050), if ADMIN_PASSWORD is set, and
- * its recorder. Off otherwise, and nothing is recorded. A port that can't be
- * had is said in the log, and the bot goes on without it.
+ * Start the dashboard on ADMIN_PORT (3730) and its recorder; ADMIN_PORT=off
+ * is without either. Its password is set the first time it is opened
+ * (password.ts). A port that can't be had is said in the log, and the bot
+ * goes on without it.
  */
 export function startAdminServer(mainPort: number): AdminHandle | null {
-  const password = process.env.ADMIN_PASSWORD ?? "";
-  if (!password.trim()) {
-    logEvent("Admin", "dashboard off: set ADMIN_PASSWORD to turn it on");
+  if (/^(off|no|false|0)$/i.test(process.env.ADMIN_PORT?.trim() ?? "")) {
+    logEvent("Admin", "dashboard off (ADMIN_PORT=off)");
     return null;
   }
-  const port = numberSetting("ADMIN_PORT", 3050, 1);
+  const port = numberSetting("ADMIN_PORT", ADMIN_PORT_DEFAULT, 1);
   const host = process.env.ADMIN_HOST?.trim() || "0.0.0.0";
   if (port === mainPort) {
     logEvent("Admin", "dashboard off: ADMIN_PORT is the Activity's own port; give it one of its own", { port });
     return null;
   }
-  if (password.length < 12) {
-    logEvent("Admin", "ADMIN_PASSWORD is short; one of 12 characters or more is far harder to guess", { length: password.length });
-  }
+  const password = new AdminPassword(dataDir(), (text) => console.log(`[Admin] ${text}`), process.env.ADMIN_PASSWORD);
+  // Taken in, or not wanted: nothing else reads it from here on.
+  delete process.env.ADMIN_PASSWORD;
   let recorder: Recorder | null = null;
   try {
     recorder = new Recorder({ dbPath: adminDbPath() });
@@ -464,6 +532,7 @@ export function startAdminServer(mainPort: number): AdminHandle | null {
   });
   server.listen(port, host, () => {
     logEvent("Admin", "dashboard listening", { url: `http://${host === "0.0.0.0" ? "localhost" : host}:${port}` });
+    password.offerSetup(`http://<this server's address>:${port}`);
   });
   return {
     server,

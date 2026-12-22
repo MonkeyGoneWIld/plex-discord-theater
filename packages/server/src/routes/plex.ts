@@ -89,6 +89,7 @@ import {
   updateFfmpegPosition,
 } from "../services/ffmpeg/engine.js";
 import { reportAllStopped } from "../services/ffmpeg/plex-report.js";
+import { liveSettings } from "../services/live-settings.js";
 
 const router = Router();
 
@@ -106,7 +107,8 @@ function sessionUserId(req: Request): string | null {
 // Verbose HLS logging. On outside production, or force it in a production
 // container by setting DEBUG=1 (e.g. in docker-compose) without flipping
 // NODE_ENV and its other production behaviour.
-const DEBUG = process.env.DEBUG === "1" || process.env.NODE_ENV !== "production";
+let DEBUG!: boolean;
+liveSettings(["DEBUG"], () => { DEBUG = process.env.DEBUG === "1" || process.env.NODE_ENV !== "production"; });
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -130,9 +132,13 @@ const ALLOWED_MEDIA_TYPES = new Set([
   "application/vnd.apple.mpegurl",
 ]);
 
-// Pre-compile the Plex URL regex at module level (plexBase never changes at runtime)
-const plexBase = process.env.PLEX_URL?.replace(/\/$/, "") ?? "";
-const PLEX_URL_REGEX = new RegExp(escapeRegExp(plexBase) + "(/[^\\s]{1,500})", "g");
+// The Plex URL regex, compiled once for each address Plex has been given.
+let PLEX_URL_REGEX!: RegExp;
+liveSettings(["PLEX_URL"], () => {
+  const plexBase = process.env.PLEX_URL?.replace(/\/$/, "") ?? "";
+  // Without an address there is nothing to match, where "" would match every path.
+  PLEX_URL_REGEX = plexBase ? new RegExp(escapeRegExp(plexBase) + "(/[^\\s]{1,500})", "g") : /(?!)/g;
+});
 const RELATIVE_URL_REGEX = /^(?!#)(?!https?:\/\/)(?!\/api\/plex\/)(.{1,500}\.(?:m3u8|ts).{0,200})$/gm;
 const PLEX_TOKEN_REGEX = /[?&]X-Plex-Token=[^&\s]*/g;
 
@@ -147,11 +153,8 @@ function envInt(name: string, fallback: number): number {
 // Re-encode bitrate (kbps). The target is what a re-encode aims for on
 // average; the peak bounds spikes. Per-viewer bandwidth scales linearly with
 // this, so it's the single biggest bandwidth lever. 20000/200000 by default.
-const VIDEO_BITRATE_KBPS = envInt("VIDEO_BITRATE_KBPS", 20000);
-const VIDEO_PEAK_BITRATE_KBPS = envInt(
-  "VIDEO_PEAK_BITRATE_KBPS",
-  Math.max(200000, VIDEO_BITRATE_KBPS),
-);
+let VIDEO_BITRATE_KBPS!: number;
+let VIDEO_PEAK_BITRATE_KBPS!: number;
 
 /**
  * Offer Plex HEVC as well as H.264 when everyone in the room can decode it.
@@ -163,10 +166,10 @@ const VIDEO_PEAK_BITRATE_KBPS = envInt(
  * decode happens in each viewer's Discord, and a viewer who can't is kept on
  * H.264 — see mayStartHevc.
  */
-const HEVC_TRANSCODE = process.env.HEVC_TRANSCODE !== "0";
+let HEVC_TRANSCODE!: boolean;
 /** AV1_TRANSCODE=0: the ffmpeg engine's re-encodes are never AV1, even for a
  *  player that decodes it on its GPU and a GPU that encodes it. */
-const AV1_TRANSCODE = process.env.AV1_TRANSCODE !== "0";
+let AV1_TRANSCODE!: boolean;
 
 /**
  * Let Plex copy the video instead of re-encoding it, whenever everyone in the
@@ -178,7 +181,7 @@ const AV1_TRANSCODE = process.env.AV1_TRANSCODE !== "0";
  * services/direct-stream.ts for why Plex's own can't be used. On unless set
  * to 0.
  */
-const DIRECT_STREAM = process.env.DIRECT_STREAM !== "0";
+let DIRECT_STREAM!: boolean;
 
 /**
  * The highest *average* bitrate a file may have and still be copied, in kbps.
@@ -196,11 +199,23 @@ const DIRECT_STREAM = process.env.DIRECT_STREAM !== "0";
  * few seconds at a time, and judging it on those would rule out nearly every
  * Blu-ray. See COPY_ASK_KBPS for how Plex is kept from judging it on them.
  */
-const DIRECT_STREAM_MAX_KBPS = envInt("DIRECT_STREAM_MAX_KBPS", Math.max(100000, VIDEO_BITRATE_KBPS));
-/** The average-bitrate limit on copying in force — see DIRECT_STREAM_MAX_KBPS. */
-export const COPY_LIMIT_KBPS = DIRECT_STREAM_MAX_KBPS;
-/** A re-encode's peak in force — see VIDEO_PEAK_BITRATE_KBPS. */
-export const TRANSCODE_PEAK_KBPS = VIDEO_PEAK_BITRATE_KBPS;
+export let COPY_LIMIT_KBPS!: number;
+/** A re-encode's peak in force — see VIDEO_BITRATE_KBPS. */
+export let TRANSCODE_PEAK_KBPS!: number;
+
+// All of them from the settings, and again when one is changed: streams
+// started from then on go by it.
+liveSettings([
+  "VIDEO_BITRATE_KBPS", "VIDEO_PEAK_BITRATE_KBPS", "HEVC_TRANSCODE", "AV1_TRANSCODE", "DIRECT_STREAM", "DIRECT_STREAM_MAX_KBPS",
+], () => {
+  VIDEO_BITRATE_KBPS = envInt("VIDEO_BITRATE_KBPS", 20000);
+  VIDEO_PEAK_BITRATE_KBPS = envInt("VIDEO_PEAK_BITRATE_KBPS", Math.max(200000, VIDEO_BITRATE_KBPS));
+  TRANSCODE_PEAK_KBPS = VIDEO_PEAK_BITRATE_KBPS;
+  HEVC_TRANSCODE = process.env.HEVC_TRANSCODE !== "0";
+  AV1_TRANSCODE = process.env.AV1_TRANSCODE !== "0";
+  DIRECT_STREAM = process.env.DIRECT_STREAM !== "0";
+  COPY_LIMIT_KBPS = envInt("DIRECT_STREAM_MAX_KBPS", Math.max(100000, VIDEO_BITRATE_KBPS));
+});
 /**
  * What a copy is asked of Plex at, once this server has decided by the file's
  * average that it may be copied.
@@ -1585,7 +1600,8 @@ function collectionMaxItems(type: string): number {
 // TMDB_API_KEY is configured we fetch the movie's TMDB collection and render the
 // whole franchise — owned films playable, the rest as "Not in library" cards
 // that open the existing request flow. Movies only; TMDB has no TV equivalent.
-const TMDB_API_KEY = process.env.TMDB_API_KEY;
+let TMDB_API_KEY: string | undefined;
+liveSettings(["TMDB_API_KEY"], () => { TMDB_API_KEY = process.env.TMDB_API_KEY?.trim() || undefined; });
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
 
 interface TmdbPart {

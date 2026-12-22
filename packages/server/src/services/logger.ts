@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { format } from "node:util";
+import { liveSettings } from "./live-settings.js";
 
 /**
  * File-backed logging.
@@ -29,9 +30,14 @@ export const LOG_DIR = process.env.LOG_DIR
   ? path.resolve(process.env.LOG_DIR)
   : path.join(dataDir, "logs");
 
-const ENABLED = process.env.LOG_TO_FILE !== "0";
-const MAX_FILE_BYTES = Math.max(1, Number(process.env.LOG_MAX_FILE_MB) || 64) * 1024 * 1024;
-const RETENTION_DAYS = Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 7);
+let ENABLED!: boolean;
+let MAX_FILE_BYTES!: number;
+let RETENTION_DAYS!: number;
+liveSettings(["LOG_TO_FILE", "LOG_MAX_FILE_MB", "LOG_RETENTION_DAYS"], () => {
+  ENABLED = process.env.LOG_TO_FILE !== "0";
+  MAX_FILE_BYTES = Math.max(1, Number(process.env.LOG_MAX_FILE_MB) || 64) * 1024 * 1024;
+  RETENTION_DAYS = Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 7);
+});
 // Flush cadence. Lines are batched so the HLS segment firehose doesn't turn
 // into one syscall per fetch, but the window stays short enough that a crash
 // loses at most a quarter second of context.

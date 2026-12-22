@@ -2,14 +2,14 @@ import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 
 /**
- * Signing in to the dashboard: one password (ADMIN_PASSWORD), and a session
+ * Signing in to the dashboard: one password (password.ts), and a session
  * cookie for whoever gives it.
  *
- * A session is a token the server signed with a key made from the password,
+ * A session is a token the server signed with a key kept beside the password,
  * so it holds across restarts and never runs out: the dashboard is on the
  * owner's own network, and asking for the password again is all a time
- * limit ever did. Signing out ends it here; changing ADMIN_PASSWORD ends
- * every session there is.
+ * limit ever did. Signing out ends it here; a new password comes with a new
+ * key, which ends every session there is.
  *
  * Until 17 November sessions were kept in memory for 12 hours, so every
  * restart, and every evening, asked for the password again. And the cookie
@@ -23,25 +23,15 @@ const COOKIE = "pdt_admin";
 export const COOKIE_MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
 const MAX_REVOKED = 10_000;
 
-/** Whether `given` is the password, in time that doesn't depend on either. */
-export function passwordMatches(given: unknown, expected: string): boolean {
-  if (typeof given !== "string" || !expected) return false;
-  const a = crypto.createHash("sha256").update(given).digest();
-  const b = crypto.createHash("sha256").update(expected).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
 export class AdminSessions {
-  private readonly key: Buffer;
   /** Signed out, this run. */
   private readonly revoked = new Set<string>();
 
-  constructor(password: string) {
-    this.key = crypto.createHash("sha256").update(`pdt-admin-session\0${password}`).digest();
-  }
+  /** @param key what to sign with now: another password brings another. */
+  constructor(private readonly key: () => string) {}
 
   private sign(nonce: string): string {
-    return crypto.createHmac("sha256", this.key).update(nonce).digest("hex").slice(0, 32);
+    return crypto.createHmac("sha256", this.key()).update(nonce).digest("hex").slice(0, 32);
   }
 
   /** 64 hex digits: 32 at random and 32 that say this server gave them. */

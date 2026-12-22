@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { adminHooks, type RequestEvent } from "../services/admin-hooks.js";
 import { requestUserId } from "../middleware/auth.js";
+import { onSettings } from "../services/live-settings.js";
 
 /**
  * Requesting non-library titles via a Seerr instance (Overseerr / Jellyseerr).
@@ -28,6 +29,8 @@ function seerrConfig(): SeerrConfig | null {
 // Seerr turns it away — see seerrFetch.
 let sessionCookie: string | null = null;
 let sessionAt = 0;
+// Another Seerr, or another account: the old sign-in isn't it.
+onSettings(["SEERR_URL", "PLEX_ACCOUNT_TOKEN", "PLEX_TOKEN"], () => { sessionCookie = null; });
 
 async function login(cfg: SeerrConfig): Promise<string | null> {
   try {

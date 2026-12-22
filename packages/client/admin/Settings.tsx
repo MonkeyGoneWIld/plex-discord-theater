@@ -1,127 +1,449 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, SignedOut } from "./api";
-import type { HistorySummary, SettingsView, TrimCounts } from "./types";
-import { ago, bytes, dateTime, dayTime } from "./format";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, NotSaved, SignedOut } from "./api";
+import type { ConfigView, HistorySummary, SettingField, TrimCounts } from "./types";
+import { bytes, dateTime } from "./format";
+import { usePlaceNames } from "./names";
 import { Icon } from "./icons";
-import { SystemLoadPanel } from "./lazy";
+import { NewPassword } from "./SignIn";
 
-/** Each setting's group, by its name: the first that matches. */
-const GROUPS: Array<[string, RegExp, string]> = [
-  ["Plex", /^PLEX_/, "The Plex server and account the Activity plays from."],
-  ["Discord", /^(DISCORD_|REDIRECT_URI|ALLOWED_ORIGINS|HOST_REQUESTS|PRESENCE)/, "The Discord application, its sign-in, and room behaviour."],
-  ["FFmpeg engine", /^(FFMPEG_|PLAYBACK_ENGINE)/, "FFmpeg on this server: hardware acceleration, presets, subtitles and seek previews."],
-  ["Playback and quality", /^(DIRECT_STREAM|VIDEO_|AUDIO_|QUALITY|.*BITRATE)/, "Direct play and direct stream rules, and transcoding bitrates."],
-  ["Caches and storage", /^(THUMB_|WARM_|.*CACHE|DATA_|PREVIEW)/, "Storage locations, size limits and retention."],
-  ["Integrations", /^(SEERR_|TMDB_|TVDB_|QBT_|TRAKT_)/, "Seerr requests, TMDB and TVDB metadata, and the qBittorrent manager."],
-  ["Dashboard", /^ADMIN_/, "The Theater Dashboard, its port and password."],
-  ["Logging", /^(LOG_|DEBUG)/, "Log files and their detail."],
-  ["Server", /^(PORT|NODE_ENV|SESSION_|HOST|TRUST_|TZ)/, "The web server that hosts the Activity."],
-];
-const groupOf = (name: string) => GROUPS.find(([, re]) => re.test(name))?.[0] ?? "Other";
+/** The page's own group, beside the server's: what concerns the dashboard itself. */
+const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, and the history this dashboard keeps." };
 
-function Fact({ icon, label, value, sub }: { icon: string; label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat">
-      <div className="stat-head"><span className="stat-icon"><Icon name={icon} /></span><span className="stat-label">{label}</span></div>
-      <div className="stat-value small-value">{value}</div>
-      {sub && <div className="stat-sub">{sub}</div>}
-    </div>
-  );
+/**
+ * What has been changed and not yet saved, by setting. Kept outside the page,
+ * so looking something up on another one doesn't lose it.
+ */
+let unsaved: Record<string, string> = {};
+
+type Tried = { busy: true } | { busy: false; ok: boolean; text: string };
+
+/** What a field left empty comes to, in words. */
+function standardOf(s: SettingField): string | null {
+  if (s.whenEmpty) return s.whenEmpty;
+  if (s.standard === undefined || s.standard === "") return null;
+  if (s.type === "switch") return s.standard ? "On" : "Off";
+  if (s.type === "choice") return s.choices?.find((c) => c.value === s.standard)?.label ?? null;
+  return `${s.standard}${s.type === "size" ? " GB" : s.unit ? ` ${s.unit}` : ""}`;
 }
 
-/** The server's status, its history database, and its configuration, read-only. */
-export function Settings({ onError }: { onError: (e: unknown) => void }) {
-  const [data, setData] = useState<SettingsView | null>(null);
-  const [filter, setFilter] = useState("");
-  const [unset, setUnset] = useState(false);
+/** Every setting of the bot, by group, changed while it runs. */
+export function Settings({ onError, route }: { onError: (e: unknown) => void; route: string | null }) {
+  const [config, setConfig] = useState<ConfigView | null>(null);
+  const [draft, setDraftState] = useState<Record<string, string>>(unsaved);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState<Record<string, Tried>>({});
+  const [find, setFind] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
 
-  useEffect(() => { api.settings().then(setData).catch(onError); }, [onError]);
-  if (!data) return <p className="empty">Loading…</p>;
+  const setDraft = useCallback((next: Record<string, string>) => {
+    unsaved = next;
+    setDraftState(next);
+  }, []);
+  useEffect(() => { api.config().then(setConfig).catch(onError); }, [onError]);
+  const changes = Object.keys(draft).length;
+  useEffect(() => {
+    if (!changes) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", ask);
+    return () => removeEventListener("beforeunload", ask);
+  }, [changes]);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(null), 6000);
+    return () => clearTimeout(t);
+  }, [done]);
 
-  const sys = data.system;
-  const f = filter.trim().toUpperCase();
-  const rows = data.settings.filter((s) => (unset || s.set) && (!f || s.name.includes(f)));
-  const names = [...GROUPS.map(([g]) => g), "Other"];
-  const total = data.settings.filter((s) => s.set).length;
+  const all = useMemo(() => config?.groups.flatMap((g) => g.settings) ?? [], [config]);
+  /** The last field of each check: where its button and its answer go. */
+  const checkAt = useMemo(() => new Map(all.filter((s) => s.check).map((s) => [s.check!, s.name])), [all]);
+  if (!config) return <p className="empty">Loading…</p>;
+
+  const valueOf = (name: string) => draft[name] ?? all.find((s) => s.name === name)?.value ?? "";
+  const change = (s: SettingField, value: string) => {
+    // From what is kept rather than what was drawn: two changes can come before the page is drawn again.
+    const next = { ...unsaved };
+    // Back to what is saved: nothing to save. A secret's value isn't known here, so any typed one counts.
+    if (value === s.value && s.type !== "secret") delete next[s.name];
+    else next[s.name] = value;
+    setDraft(next);
+    if (errors[s.name]) setErrors(({ [s.name]: _gone, ...rest }) => rest);
+  };
+  const undo = (name: string) => {
+    const { [name]: _gone, ...rest } = unsaved;
+    setDraft(rest);
+    setErrors(({ [name]: _wrong, ...others }) => others);
+  };
+  const tryOut = (check: string) => {
+    setTried((t) => ({ ...t, [check]: { busy: true } }));
+    api.checkConfig(check)
+      .then((r) => setTried((t) => ({ ...t, [check]: { busy: false, ...r } })))
+      .catch((e: unknown) => {
+        if (e instanceof SignedOut) onError(e);
+        setTried((t) => ({ ...t, [check]: { busy: false, ok: false, text: e instanceof Error ? e.message : String(e) } }));
+      });
+  };
+  const save = () => {
+    setBusy(true);
+    setDone(null);
+    api.saveConfig(draft).then((r) => {
+      setConfig(r.config);
+      setDraft({});
+      setErrors({});
+      setDone("Saved. The changes are in effect.");
+      // Whatever can be tried is, with its new value.
+      const now = r.config.groups.flatMap((g) => g.settings);
+      for (const check of new Set(now.filter((s) => r.changed.includes(s.name) && s.check && s.set).map((s) => s.check!))) tryOut(check);
+    }).catch((e: unknown) => {
+      if (e instanceof NotSaved) {
+        setErrors(e.errors);
+        // To the first field that needs a look.
+        const at = config.groups.find((g) => g.settings.some((s) => e.errors[s.name]));
+        if (at && !find && at.id !== group) location.hash = `#settings/${at.id}`;
+      } else onError(e);
+    }).finally(() => setBusy(false));
+  };
+
+  const groups = [...config.groups.map(({ id, title, about }) => ({ id, title, about })), DASHBOARD];
+  const group = groups.find((g) => g.id === route)?.id ?? groups[0].id;
+  const words = find.trim().toLowerCase();
+  const matches = (s: SettingField) => `${s.label} ${s.name} ${s.help}`.toLowerCase().includes(words);
+  const applies = (s: SettingField) => !s.only || valueOf(s.only.name) === s.only.is;
+  const row = (s: SettingField) => (
+    <Row key={s.name} s={s} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
+      onEnter={() => { if (changes && !busy) save(); }}
+      test={s.check && checkAt.get(s.check) === s.name && all.some((o) => o.check === s.check && o.set)
+        ? { result: tried[s.check], waiting: all.some((o) => o.check === s.check && draft[o.name] !== undefined), run: () => tryOut(s.check!) } : undefined} />
+  );
+  const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => applies(s) && matches(s)) })).filter((g) => g.settings.length)
+    : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(applies) }));
+  const pending = (id: string) => config.groups.find((g) => g.id === id)?.settings.filter((s) => draft[s.name] !== undefined).length ?? 0;
+  const wrong = (id: string) => config.groups.find((g) => g.id === id)?.settings.some((s) => errors[s.name]) ?? false;
 
   return (
     <>
-      <div className="page-head">
-        <h1>System</h1>
+      <div className="page-head with-action">
+        <div>
+          <h1>Settings</h1>
+          <p className="muted">Changes take effect as soon as they are saved. No restart is needed.</p>
+        </div>
+        <label className="set-find">
+          <Icon name="search" size={16} />
+          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a setting" aria-label="Find a setting" />
+        </label>
       </div>
 
-      <div className="stats">
-        <Fact icon="check" label="Version" value={String(sys.version ?? "—")} sub={`Node.js ${String(sys.node ?? "—")}`} />
-        <Fact icon="clock" label="Uptime" value={sys.uptimeS === null || sys.uptimeS === undefined ? "—" : ago(Number(sys.uptimeS))}
-          sub={sys.startedAt ? `Started ${dayTime(String(sys.startedAt))}` : undefined} />
-        <Fact icon="pulse" label="Memory" value={sys.rssMB === null || sys.rssMB === undefined ? "—" : `${sys.rssMB} MB`}
-          sub={sys.heapUsedMB !== null && sys.heapUsedMB !== undefined ? `JavaScript heap ${sys.heapUsedMB} MB` : undefined} />
-        <Fact icon="caches" label="Platform" value={String(sys.platform ?? "—")} sub={`Process ${String(sys.pid ?? "—")}`} />
+      {config.missing.length > 0 && (
+        <div className="set-setup" role="status">
+          <Icon name="alert" size={18} />
+          <div>
+            <strong>Setup is not complete</strong>
+            <p>The activity opens once these settings are filled in: {config.missing.map((n) => all.find((s) => s.name === n)?.label ?? n).join(", ")}.</p>
+          </div>
+          {group !== "connection" && <a className="button ghost" href="#settings/connection">Open Connection</a>}
+        </div>
+      )}
+
+      <div className="set-layout">
+        <nav className="set-nav" aria-label="Setting groups">
+          {groups.map((g) => (
+            <a key={g.id} href={`#settings/${g.id}`} aria-current={!words && g.id === group ? "page" : undefined}
+              className={!words && g.id === group ? "on" : undefined} onClick={() => setFind("")}>
+              {g.title}
+              {wrong(g.id) ? <span className="set-mark bad" title="Needs attention" /> : pending(g.id) > 0 ? <span className="set-mark" title="Unsaved changes" /> : null}
+            </a>
+          ))}
+        </nav>
+        <div className="set-groups">
+          {words && shown.length === 0 && <section className="card"><p className="muted">No settings match.</p></section>}
+          {shown.map((g) => (
+            <section key={g.id} className="card set-card">
+              <h3>{g.title}</h3>
+              <p className="muted small set-about">{g.about}</p>
+              {g.settings.map(row)}
+            </section>
+          ))}
+          {!words && group === "streaming" && <CodecMarks onError={onError} />}
+          {!words && group === "dashboard" && (
+            <>
+              <Password setAt={config.passwordSetAt} onError={onError} />
+              <DeleteHistory onError={onError} />
+            </>
+          )}
+        </div>
       </div>
-      <SystemLoadPanel onError={onError} />
-      <section className="card">
-        <h3>Paths</h3>
-        <dl className="grid">
-          <dt>Log directory</dt><dd className="mono">{String(sys.logDir ?? "—")}</dd>
-          {Object.entries(sys).filter(([k]) => !["version", "node", "uptimeS", "startedAt", "rssMB", "heapUsedMB", "platform", "pid", "logDir"].includes(k))
-            .map(([k, v]) => <span key={k} style={{ display: "contents" }}><dt>{k}</dt><dd className="mono">{v === null ? "—" : String(v)}</dd></span>)}
-        </dl>
-      </section>
 
-      <HistoryFile onError={onError} />
-      <CodecMarks onError={onError} />
-
-      <section className="card">
-        <div className="panel-head">
-          <h3>Configuration</h3>
-          <span className="muted small">{total} of {data.settings.length} settings are set</span>
+      {(changes > 0 || done) && (
+        <div className="set-save" role="status">
+          {changes > 0 ? (
+            <>
+              <span>{Object.keys(errors).length ? <span className="error">Some settings need attention</span> : `${changes} unsaved ${changes === 1 ? "change" : "changes"}`}</span>
+              <button className="ghost" type="button" disabled={busy} onClick={() => { setDraft({}); setErrors({}); }}>Discard</button>
+              <button type="button" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
+            </>
+          ) : <span className="set-ok"><Icon name="check" size={16} /> {done}</span>}
         </div>
-        <p className="note">
-          Read-only. To change a setting, edit your Docker Compose file or <span className="mono">.env</span> and restart the container.
-          Secret values are not shown.
-        </p>
-        <div className="toolbar config-tools">
-          <label className="grow">
-            <span>Filter by name</span>
-            <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="For example FFMPEG" />
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={unset} onChange={(e) => setUnset(e.target.checked)} /> Include settings left at their default
-          </label>
-        </div>
-        {rows.length === 0 && <p className="empty">No settings match.</p>}
-        {names.map((g) => {
-          const mine = rows.filter((s) => groupOf(s.name) === g);
-          if (mine.length === 0) return null;
-          const about = GROUPS.find(([name]) => name === g)?.[2];
-          return (
-            <details key={g} className="config-group" open={!!f || mine.some((s) => s.set)}>
-              <summary>
-                <span className="config-name">{g}</span>
-                <span className="muted small">{about}</span>
-                <span className="badge muted">{mine.filter((s) => s.set).length} set{unset ? ` of ${mine.length}` : ""}</span>
-              </summary>
-              <table className="table config">
-                <tbody>
-                  {mine.map((s) => (
-                    <tr key={s.name}>
-                      <td className="mono">{s.name}</td>
-                      <td className={s.set ? (s.secret ? "muted" : "mono") : "muted"}>
-                        {s.set ? (s.secret ? <span className="badge good">Set</span> : s.value) : "Default"}
-                        {s.set && s.secret && s.value ? <span className="muted small"> {String(s.value).replace(/^set · /, "")}</span> : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
-          );
-        })}
-      </section>
+      )}
     </>
   );
 }
 
+function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
+  s: SettingField;
+  draft: string | undefined;
+  error: string | undefined;
+  onChange: (value: string) => void;
+  onUndo: () => void;
+  onEnter: () => void;
+  test?: { result: Tried | undefined; waiting: boolean; run: () => void };
+}) {
+  const [info, setInfo] = useState(false);
+  const id = `set-${s.name}`;
+  const standard = standardOf(s);
+  const wide = s.type === "ids" || s.type === "paths";
+  const result = test?.result;
+  return (
+    <div className={`set-row${wide ? " wide" : ""}${draft !== undefined ? " changed" : ""}`}>
+      <div className="set-label">
+        <label htmlFor={id}>{s.label}{s.required && !s.set && draft === undefined && <span className="badge warn">Required</span>}</label>
+        <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} onClick={() => setInfo(!info)}>
+          {info ? "Less info" : "More info"}
+        </button>
+      </div>
+      <div className="set-control">
+        <Control id={id} s={s} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
+        {test && (
+          <button type="button" className="ghost small-button" disabled={test.waiting || (result?.busy ?? false)} onClick={test.run}
+            title={test.waiting ? "Save the changes first" : undefined}>{result?.busy ? "Testing…" : "Test"}</button>
+        )}
+      </div>
+      {error && <p className="error small set-below" role="alert">{error}</p>}
+      {!error && result && !result.busy && !test?.waiting && (
+        <p className={`small set-below ${result.ok ? "set-ok" : "error"}`} role="status">
+          <Icon name={result.ok ? "check" : "alert"} size={15} /> {result.text}
+        </p>
+      )}
+      {info && (
+        <div className="set-help" id={`${id}-info`}>
+          <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
+          <p className="muted small">
+            {standard && !s.required && <>When empty: {standard}. </>}
+            Compose variable: <span className="mono">{s.name}</span>.
+            {s.compose === "used" && " Your compose file also sets this. Once it is changed here, the value saved here is used, and the line can be removed."}
+            {s.compose === "overridden" && " Your compose file sets a different value, which is no longer used. The line can be removed."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Control({ id, s, value, draft, onChange, onUndo, onEnter }: {
+  id: string; s: SettingField; value: string; draft: string | undefined;
+  onChange: (value: string) => void; onUndo: () => void; onEnter: () => void;
+}) {
+  const enter = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } };
+  const standard = standardOf(s);
+  switch (s.type) {
+    case "switch":
+      return <Switch id={id} on={value === "on"} onChange={(on) => onChange(on ? "on" : "off")} />;
+    case "choice":
+      return (
+        <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+          {s.choices?.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+        </select>
+      );
+    case "secret":
+      return <Secret id={id} s={s} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />;
+    case "ids":
+      return <Ids id={id} of={s.of ?? "server"} value={value} empty={s.whenEmpty} onChange={onChange} />;
+    case "paths":
+      return <Paths id={id} value={value} empty={s.whenEmpty} onChange={onChange} />;
+    case "number":
+    case "size": {
+      const unit = s.type === "size" ? "GB" : s.unit;
+      const word = Object.entries(s.words ?? {})[0];
+      const isWord = !!word && value.toLowerCase() === word[0];
+      return (
+        <span className="set-number">
+          <input id={id} inputMode="decimal" value={isWord ? word[1] : value} readOnly={isWord} placeholder={String(s.standard ?? s.whenEmpty ?? "")}
+            className={!s.standard && s.whenEmpty ? "long" : undefined} onChange={(e) => onChange(e.target.value)} onKeyDown={enter} />
+          {unit && !isWord && <span className="muted">{unit}</span>}
+          {word && <button type="button" className="ghost small-button" onClick={() => onChange(isWord ? String(s.standard ?? "") : word[0])}>{isWord ? "Set a number" : word[1]}</button>}
+        </span>
+      );
+    }
+    default:
+      return (
+        <input id={id} className="set-text" value={value} placeholder={s.placeholder ?? standard ?? ""} spellCheck={false} autoComplete="off"
+          onChange={(e) => onChange(e.target.value)} onKeyDown={enter} />
+      );
+  }
+}
+
+export function Switch({ id, on, onChange }: { id?: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button id={id} type="button" role="switch" aria-checked={on} className={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}>
+      <span className="switch-knob" /><span className="switch-word">{on ? "On" : "Off"}</span>
+    </button>
+  );
+}
+
+/** A key or token: never sent here, so what is saved can only be replaced or removed. */
+function Secret({ id, s, draft, onChange, onUndo, onEnter }: {
+  id: string; s: SettingField; draft: string | undefined; onChange: (v: string) => void; onUndo: () => void; onEnter: () => void;
+}) {
+  const [typing, setTyping] = useState(false);
+  // Saved, or discarded: back to what is there.
+  const had = useRef(draft);
+  useEffect(() => {
+    if (had.current !== undefined && draft === undefined) setTyping(false);
+    had.current = draft;
+  }, [draft]);
+  if (s.set && draft === "" && !typing) {
+    return <span className="set-secret"><span className="badge warn">Removed when saved</span><button type="button" className="ghost small-button" onClick={onUndo}>Undo</button></span>;
+  }
+  if (s.set && !typing && draft === undefined) {
+    return (
+      <span className="set-secret">
+        <span className="badge good">Saved</span>
+        <button id={id} type="button" className="ghost small-button" onClick={() => setTyping(true)}>Replace</button>
+        {!s.required && <button type="button" className="ghost small-button" onClick={() => onChange("")}>Remove</button>}
+      </span>
+    );
+  }
+  return (
+    <span className="set-secret grow">
+      <input id={id} className="set-text" type="password" autoComplete="new-password" autoFocus={typing} value={draft ?? ""}
+        placeholder={s.set ? "Enter the new value" : s.whenEmpty ?? "Not set"}
+        onChange={(e) => (e.target.value ? onChange(e.target.value) : onUndo())}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } }} />
+      {s.set && <button type="button" className="ghost small-button" onClick={() => { setTyping(false); onUndo(); }}>Cancel</button>}
+    </span>
+  );
+}
+
+const DISCORD_ID = /^\d{17,20}$/;
+
+/** Discord servers or users, each shown by the name the history knows it by. */
+function Ids({ id, of, value, empty, onChange }: { id: string; of: "server" | "user"; value: string; empty?: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState(false);
+  const known = useKnown(of);
+  const ids = value.split(",").filter(Boolean);
+  const nameOf = (v: string) => known.find((k) => k.id === v)?.name ?? null;
+  const given = text.split(/[\s,]+/).filter(Boolean);
+  const ready = given.length > 0 && given.every((g) => DISCORD_ID.test(g));
+  const add = (more: string[]) => {
+    onChange([...new Set([...ids, ...more])].join(","));
+    setText("");
+  };
+  const q = text.trim().toLowerCase();
+  const offers = known.filter((k) => !ids.includes(k.id) && (!q || k.name.toLowerCase().includes(q) || k.id.startsWith(q))).slice(0, 8);
+  return (
+    <div className="set-ids">
+      {ids.length === 0 ? <p className="muted small">{empty ?? "None"}</p> : (
+        <ul className="set-chips">
+          {ids.map((v) => (
+            <li key={v}>
+              <span className="set-chip-name">{nameOf(v) ?? (of === "server" ? "Unknown server" : "Unknown user")}</span>
+              <span className="mono muted">{v}</span>
+              <button type="button" aria-label={`Remove ${nameOf(v) ?? v}`} title="Remove" onClick={() => onChange(ids.filter((x) => x !== v).join(","))}><Icon name="close" size={13} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="set-add" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+        <input id={id} value={text} spellCheck={false} autoComplete="off" placeholder={of === "server" ? "Server ID, or a name to search" : "User ID, or a name to search"}
+          onFocus={() => setOpen(true)} onChange={(e) => { setText(e.target.value); setOpen(true); }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            if (ready) add(given);
+          }} />
+        <button type="button" className="ghost" disabled={!ready} onClick={() => add(given)}>Add</button>
+        {open && offers.length > 0 && (
+          <ul className="set-offers" aria-label={of === "server" ? "Servers seen before" : "Users seen before"}>
+            {offers.map((k) => (
+              <li key={k.id}><button type="button" onClick={() => { add([k.id]); setOpen(false); }}><span>{k.name}</span><span className="mono muted">{k.id}</span></button></li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The servers or users the history has met, by name. */
+function useKnown(of: "server" | "user"): Array<{ id: string; name: string }> {
+  const [list, setList] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    let gone = false;
+    // Without a history there are no names; IDs work all the same.
+    (of === "server"
+      ? api.names().then((n) => Object.entries(n.guilds).map(([id, name]) => ({ id, name })))
+      : api.people({ limit: 200 }).then((p) => p.people.map((x) => ({ id: x.userId, name: x.username ?? x.userId }))))
+      .then((l) => { if (!gone) setList(l.filter((x) => DISCORD_ID.test(x.id))); }).catch(() => {});
+    return () => { gone = true; };
+  }, [of]);
+  return list;
+}
+
+/** Where Plex has the library, and where this container has it, folder by folder. */
+function Paths({ id, value, empty, onChange }: { id: string; value: string; empty?: string; onChange: (v: string) => void }) {
+  const pairs = value ? value.split(",").map((p) => { const [from = "", to = ""] = p.split("=>"); return { from, to }; }) : [];
+  const put = (next: Array<{ from: string; to: string }>) => onChange(next.map((p) => `${p.from}=>${p.to}`).join(","));
+  const edit = (i: number, part: Partial<{ from: string; to: string }>) => put(pairs.map((p, at) => (at === i ? { ...p, ...part } : p)));
+  return (
+    <div className="set-paths">
+      {pairs.length === 0 && <p className="muted small">{empty}</p>}
+      {pairs.map((p, i) => (
+        <div key={i} className="set-pair">
+          <input id={i === 0 ? id : undefined} value={p.from} spellCheck={false} placeholder="Path in Plex" aria-label="Path in Plex" onChange={(e) => edit(i, { from: e.target.value.replace(/,/g, "") })} />
+          <Icon name="chevron" size={14} />
+          <input value={p.to} spellCheck={false} placeholder="Path in this container" aria-label="Path in this container" onChange={(e) => edit(i, { to: e.target.value.replace(/,/g, "") })} />
+          <button type="button" className="ghost small-button" onClick={() => put(pairs.filter((_, at) => at !== i))}>Remove</button>
+        </div>
+      ))}
+      <button id={pairs.length ? undefined : id} type="button" className="ghost small-button" onClick={() => put([...pairs, { from: "", to: "" }])}>Add a folder</button>
+    </div>
+  );
+}
+
+// ─── The dashboard's own ─────────────────────────────────────────
+
+function Password({ setAt, onError }: { setAt: number | null; onError: (e: unknown) => void }) {
+  const [open, setOpen] = useState(false);
+  const [changedAt, setChangedAt] = useState(setAt);
+  const [done, setDone] = useState(false);
+  return (
+    <section className="card">
+      <h3>Password</h3>
+      <dl className="grid set-facts"><dt>Last changed</dt><dd>{changedAt ? dateTime(changedAt) : "Unknown"}</dd></dl>
+      {!open ? (
+        <p className="history-actions">
+          <button className="ghost" type="button" onClick={() => { setOpen(true); setDone(false); }}>Change password</button>
+          <span className="muted small">Every other browser is signed out.</span>
+        </p>
+      ) : (
+        <NewPassword label="Change password" first={{ label: "Current password", type: "password", autoComplete: "current-password" }}
+          onCancel={() => setOpen(false)} onSubmit={async (current, password) => {
+            try {
+              await api.changePassword(current, password);
+            } catch (e) {
+              if (e instanceof SignedOut) onError(e);
+              throw e;
+            }
+            setOpen(false);
+            setDone(true);
+            setChangedAt(Date.now());
+          }} />
+      )}
+      {done && <p className="note" role="status">The password was changed.</p>}
+    </section>
+  );
+}
 
 /**
  * Each device's record of what it couldn't play — a codec that failed to
@@ -140,12 +462,10 @@ function CodecMarks({ onError }: { onError: (e: unknown) => void }) {
     <section className="card">
       <h3>Playback checks on devices</h3>
       <p className="note">
-        When a device fails to decode a stream, drops frames on it or its picture sticks, it remembers that and is given a
-        lighter stream of its own, transcoded for it (shown on Activity as, for example, "10-bit video: frames dropped by the
-        client"). A device tries again by itself after two weeks, longer if it fails again soon after, and each viewer can
-        reset their own device under Settings in the Activity.
+        A device that cannot play a stream remembers it and receives a transcoded stream of its own. It tries again after two
+        weeks, and each viewer can reset their own device under Settings in the activity.
       </p>
-      <dl className="grid">
+      <dl className="grid set-facts">
         <dt>Last reset for every device</dt><dd>{resetAt ? dateTime(resetAt) : "Never"}</dd>
       </dl>
       {!confirm ? (
@@ -180,57 +500,33 @@ function CodecMarks({ onError }: { onError: (e: unknown) => void }) {
 
 const MAX_DAYS = 3650;
 
-/** The history file: what it holds, a copy to download, and removing what is old. */
-function HistoryFile({ onError }: { onError: (e: unknown) => void }) {
+/** Removing history that is old: looked at first, then done. */
+function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
   const [summary, setSummary] = useState<HistorySummary | null>(null);
-  const [none, setNone] = useState<string | null>(null);
+  const [none, setNone] = useState(false);
   const [days, setDays] = useState("365");
   const [preview, setPreview] = useState<TrimCounts | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOut) onError(e);
-    else setNone(e instanceof Error ? e.message : String(e));
+    else setNone(true);
   }, [onError]);
   const load = useCallback(() => api.historyFile().then((f) => setSummary(f.summary)).catch(fail), [fail]);
   useEffect(() => { load(); }, [load]);
 
-  if (none) {
-    return (
-      <section className="card">
-        <h3>History database</h3>
-        <p className="muted">{none}. History recording needs ADMIN_PASSWORD set and a writable data folder.</p>
-      </section>
-    );
-  }
+  if (none) return null;
   if (!summary) return null;
   const n = Number(days);
   const valid = Number.isInteger(n) && n >= 1 && n <= MAX_DAYS;
   const nothing = preview && preview.plays + preview.events + preview.usage + preview.requests + preview.people === 0;
   return (
     <section className="card">
-      <h3>History database</h3>
-      <dl className="grid">
-        <dt>File</dt><dd className="mono">{summary.path}</dd>
-        <dt>Size</dt><dd>{bytes(summary.bytes)}</dd>
-        <dt>Contents</dt>
-        <dd>
-          {summary.plays} sessions ({summary.open} in progress), {summary.events} timeline events,
-          {" "}{summary.usage} launches and joins, {summary.requests} requests, {summary.people} users
-        </dd>
-        <dt>Period covered</dt><dd>{summary.first ? `${dayTime(summary.first)} – ${dayTime(summary.last)}` : "No data yet"}</dd>
-      </dl>
-
-      <h4>Backup</h4>
-      <p className="history-actions">
-        <a className="button ghost" href="/api/export/admin.sqlite" download>Download database (admin.sqlite)</a>
-        <span className="muted small">
-          A snapshot of the database at the time of download. Individual lists can be exported as CSV or JSON from their pages.
-        </span>
+      <h3>Delete old history</h3>
+      <p className="muted small set-about">
+        The history holds {summary.plays} sessions in {bytes(summary.bytes)}. A copy can be downloaded under <a href="#system">System</a>.
       </p>
-
-      <h4>Delete old history</h4>
-      <form className="toolbar" onSubmit={(e) => {
+      <form className="toolbar set-facts" onSubmit={(e) => {
         e.preventDefault();
         setDone(null);
         setBusy(true);
@@ -272,8 +568,4 @@ function HistoryFile({ onError }: { onError: (e: unknown) => void }) {
       {done && <p className="note" role="status">{done}</p>}
     </section>
   );
-}
-
-function Pair({ label, value }: { label: string; value: string }) {
-  return <><dt>{label}</dt><dd className="mono">{value}</dd></>;
 }

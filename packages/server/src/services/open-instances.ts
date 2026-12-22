@@ -1,0 +1,194 @@
+/**
+ * Activities open somewhere that isn't an allowed server: in another server,
+ * or in a personal chat, started by somebody who may (guild-access.ts).
+ *
+ * Whoever is there may join one of these and carry on with it, the one who
+ * started it gone or not, until everyone has left. In another server it also
+ * ends after ALLOWED_USER_SESSION_HOURS, 72 unless set, however full it is:
+ * everyone in it is told that it timed out and has to be started again. An
+ * allowed server has no such limit, and nor does a personal chat.
+ *
+ * Kept in the data folder, so a restart doesn't end what people are watching.
+ * What time it was started is never moved: joining doesn't renew it, not even
+ * for the one who started it.
+ */
+import Database from "better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  ACCESS_SETTINGS, accessRestricted, guildAllowed, guildRefusal, otherServerLimitMs, personalChatRefusal, personalChatsOn, timedOutRefusal,
+  userAllowed, type Refusal,
+} from "./guild-access.js";
+import { onSettings } from "./live-settings.js";
+import { logEvent } from "./logger.js";
+
+/** Empty this long, everyone has left: longer than a reload, a client update or this server's restart. */
+export const EMPTY_FOR_MS = 10 * 60_000;
+/** Ones that have ended are remembered this long, to say why to whoever comes back. */
+const REMEMBER_MS = 7 * 24 * 3_600_000;
+/** How often "someone is still here" is written down. */
+const SEEN_EVERY_MS = 60_000;
+
+export type EndedWhy = "timeout" | "left" | "access";
+export interface OpenInstance {
+  instanceId: string;
+  /** Null in a personal chat. */
+  guildId: string | null;
+  channelId: string | null;
+  openedBy: string;
+  /** For somebody not on the list of users: the allowed server they are in. */
+  viaGuild: string | null;
+  openedAt: number;
+  seenAt: number;
+  endedAt: number | null;
+  ended: EndedWhy | null;
+}
+
+const dbDir = process.env.THUMB_CACHE_DIR
+  ? path.resolve(process.env.THUMB_CACHE_DIR)
+  : path.resolve(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), "../../data");
+fs.mkdirSync(dbDir, { recursive: true });
+const db = new Database(path.join(dbDir, "open-instances.sqlite"));
+db.pragma("journal_mode = WAL");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS open_instances (
+    instance_id TEXT PRIMARY KEY,
+    guild_id TEXT,
+    channel_id TEXT,
+    opened_by TEXT NOT NULL,
+    via_guild TEXT,
+    opened_at INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    ended TEXT
+  )
+`);
+const putStmt = db.prepare(`INSERT OR REPLACE INTO open_instances
+  (instance_id, guild_id, channel_id, opened_by, via_guild, opened_at, seen_at, ended_at, ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+const seenStmt = db.prepare("UPDATE open_instances SET seen_at = ? WHERE instance_id = ?");
+const dropStmt = db.prepare("DELETE FROM open_instances WHERE instance_id = ?");
+
+const instances = new Map<string, OpenInstance & { writtenAt: number }>();
+
+function put(i: OpenInstance): void {
+  try {
+    putStmt.run(i.instanceId, i.guildId, i.channelId, i.openedBy, i.viaGuild, i.openedAt, i.seenAt, i.endedAt, i.ended);
+  } catch {
+    // Kept in memory; only a restart would forget it.
+  }
+}
+
+/** Read what was open before. `now` stands for everyone's last sign: the time the server was down isn't theirs. */
+export function loadOpenInstances(now = Date.now()): void {
+  instances.clear();
+  const rows = db.prepare("SELECT * FROM open_instances").all() as Array<{
+    instance_id: string; guild_id: string | null; channel_id: string | null; opened_by: string; via_guild: string | null;
+    opened_at: number; seen_at: number; ended_at: number | null; ended: string | null;
+  }>;
+  for (const r of rows) {
+    if (r.ended_at !== null && now - r.ended_at > REMEMBER_MS) {
+      dropStmt.run(r.instance_id);
+      continue;
+    }
+    instances.set(r.instance_id, {
+      instanceId: r.instance_id, guildId: r.guild_id, channelId: r.channel_id, openedBy: r.opened_by, viaGuild: r.via_guild,
+      openedAt: r.opened_at, seenAt: r.ended_at === null ? now : r.seen_at, writtenAt: r.seen_at,
+      endedAt: r.ended_at, ended: r.ended as EndedWhy | null,
+    });
+  }
+}
+loadOpenInstances();
+
+function end(i: OpenInstance, why: EndedWhy, now: number): void {
+  i.endedAt = now;
+  i.ended = why;
+  put(i);
+  logEvent("Access", why === "timeout" ? "an activity outside the allowed servers timed out"
+    : why === "left" ? "an activity outside the allowed servers ended: everyone had left"
+    : "an activity outside the allowed servers ended: whoever started it no longer may", {
+    instance: i.instanceId.slice(0, 12), guild: i.guildId ?? "personal chat", openedBy: i.openedBy,
+    openH: Number(((now - i.openedAt) / 3_600_000).toFixed(1)),
+  });
+}
+
+/** How it stands: open, why it ended, or null for one never opened here. */
+export function instanceState(instanceId: string, now = Date.now()): "open" | EndedWhy | null {
+  const i = instances.get(instanceId);
+  if (!i) return null;
+  if (i.ended) return i.ended;
+  // An allowed server has no limit, one added to the list since included.
+  if (i.guildId && !guildAllowed(i.guildId) && now - i.openedAt >= otherServerLimitMs()) end(i, "timeout", now);
+  else if (now - i.seenAt >= EMPTY_FOR_MS) end(i, "left", now);
+  return i.ended ?? "open";
+}
+
+export function instanceOpen(instanceId: string, now = Date.now()): boolean {
+  return instanceState(instanceId, now) === "open";
+}
+
+/** Whether an activity may be used where it is: in an allowed server, or open there. */
+export function instancePermitted(instanceId: string, guildId: string | null): boolean {
+  if (!accessRestricted()) return !!guildId || personalChatsOn();
+  return guildAllowed(guildId) || instanceOpen(instanceId);
+}
+
+/** Why one may not be, for whoever asks. */
+export function refusalFor(instanceId: string, guildId: string | null): Refusal {
+  if (instanceState(instanceId) === "timeout") return timedOutRefusal();
+  return guildId ? guildRefusal() : personalChatRefusal();
+}
+
+/** Somebody who may has started one, or has come back to one that ended. */
+export function openInstance(
+  o: { instanceId: string; guildId: string | null; channelId: string | null; openedBy: string; viaGuild?: string | null },
+  now = Date.now(),
+): void {
+  if (instanceOpen(o.instanceId, now)) return;
+  const i = {
+    instanceId: o.instanceId, guildId: o.guildId, channelId: o.channelId, openedBy: o.openedBy, viaGuild: o.viaGuild ?? null,
+    openedAt: now, seenAt: now, writtenAt: now, endedAt: null, ended: null,
+  };
+  instances.set(o.instanceId, i);
+  put(i);
+  logEvent("Access", "an activity opened outside the allowed servers", {
+    instance: o.instanceId.slice(0, 12), guild: o.guildId ?? "personal chat", openedBy: o.openedBy,
+    why: o.viaGuild ? "a member of an allowed server" : "an allowed user",
+  });
+}
+
+/** Somebody is in it now. */
+export function seenInstance(instanceId: string, now = Date.now()): void {
+  const i = instances.get(instanceId);
+  if (!i || i.ended) return;
+  i.seenAt = now;
+  if (now - i.writtenAt < SEEN_EVERY_MS) return;
+  i.writtenAt = now;
+  try { seenStmt.run(now, instanceId); } catch { /* the next one is written instead */ }
+}
+
+/** Opened by somebody a moment from now, perhaps: a guest's page can be quicker than the page of the one who started it. */
+export async function waitUntilOpen(instanceId: string, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (!instanceOpen(instanceId)) {
+    // Ended already: whoever may start it again would have opened it by now.
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return true;
+}
+
+// Somebody taken off the list, or personal chats turned off, takes what they
+// had open with them. What is still allowed carries on.
+onSettings(ACCESS_SETTINGS, () => {
+  const now = Date.now();
+  for (const i of instances.values()) {
+    if (i.ended) continue;
+    const may = userAllowed(i.openedBy)
+      || (!i.guildId && personalChatsOn() && guildAllowed(i.viaGuild));
+    if (!may && !(i.guildId && guildAllowed(i.guildId))) end(i, "access", now);
+  }
+});
+
+export function closeOpenInstancesDb(): void {
+  db.close();
+}

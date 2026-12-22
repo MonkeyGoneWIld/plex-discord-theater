@@ -3,11 +3,14 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import rateLimit from "express-rate-limit";
 import { plexJSON } from "../services/plex.js";
 import { getQbtManagerStreams } from "../services/sync.js";
+import { onSettings } from "../services/live-settings.js";
 
 const router = Router();
 const instanceId = randomUUID();
 let sequence = 0;
 let identity: string | null = null;
+// Another Plex server has another identity.
+onSettings(["PLEX_URL", "PLEX_TOKEN"], () => { identity = null; });
 let identityRequest: Promise<string> | null = null;
 
 export function validIntegrationKey(header: string | undefined, key: string | undefined): boolean {

@@ -2,6 +2,9 @@ import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
 import { isValidSession, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal } from "../middleware/proxy-auth.js";
+import { ACCESS_SETTINGS, instanceLocation } from "./guild-access.js";
+import { onSettings } from "./live-settings.js";
+import { instancePermitted, refusalFor, seenInstance } from "./open-instances.js";
 import { instanceHosts, updateInstanceHost, touchInstance } from "../routes/discord.js";
 import {
   declineRequest, dropRequest, handedOver, hostWentAway, mayReclaim, newHostRequests, startRequest, viewFor, whyNot,
@@ -2544,7 +2547,53 @@ function endRoomStream(room: Room, roomId: string, why: string, leftName: string
   killPlexTranscode(disconnectedSessionId).catch(() => {});
 }
 
+/** How often each room is asked whether it may carry on where it is. */
+const ACCESS_CHECK_MS = 10_000;
+
+/**
+ * Rooms that may no longer be used where they are: an activity an allowed
+ * user started in another server, its time up, or one whose server or user
+ * was taken off the lists. Everyone in it is told why, and it ends: nothing is
+ * held for anyone to come back to. Whoever is in the others is said to be
+ * there, which is what keeps theirs open.
+ */
+export function checkRoomsAccess(): void {
+  for (const [roomId, room] of [...rooms]) {
+    if (room.clients.size > 0) {
+      seenInstance(roomId);
+      // In use, so not stale: a party of more than a day nobody new had come
+      // into lost its registration, and whoever reconnected was refused.
+      touchInstance(roomId);
+    }
+    const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
+    if (instancePermitted(roomId, guildId)) continue;
+    const refusal = refusalFor(roomId, guildId);
+    logEvent("Sync", "the room ends: it may no longer be used where it is", {
+      room: roomId.substring(0, 12), why: refusal.code, people: room.clients.size,
+    });
+    const clients = [...room.clients];
+    const host = clients.find((c) => c.isHost && c.isWatching);
+    if (host) persistProgress(room, host, "always");
+    sendToAll(room, { type: "access-ended", code: refusal.code, message: refusal.error });
+    if (room.emptyHold) clearTimeout(room.emptyHold);
+    room.emptyHold = undefined;
+    endRoomStream(room, roomId, "access ended, killing transcode", host?.username ?? "everyone");
+    closeGather(room);
+    clearAway(room);
+    // Gone before the sockets close, so their closing has no room to hand over or hold.
+    rooms.delete(roomId);
+    room.clients.clear();
+    for (const c of clients) c.ws.close(ACCESS_ENDED_CLOSE, "Access ended");
+  }
+}
+/** The socket's close code for it, so a page doesn't dial again. */
+const ACCESS_ENDED_CLOSE = 4403;
+let accessTimer: ReturnType<typeof setInterval> | null = null;
+onSettings(ACCESS_SETTINGS, () => { if (accessTimer) checkRoomsAccess(); });
+
 export function attachWebSocketServer(server: Server): void {
+  accessTimer = setInterval(checkRoomsAccess, ACCESS_CHECK_MS);
+  accessTimer.unref();
   wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 
   startPlexReports(ffmpegStreamsNow, durationFor);
@@ -2703,6 +2752,7 @@ export function attachWebSocketServer(server: Server): void {
         // Someone is using this instance, so it isn't stale. Without this the
         // 24h TTL counted from first registration and reaped live parties.
         touchInstance(instanceId);
+        seenInstance(instanceId);
 
         // The host opening the Activity again after closing it alone: the
         // room held for them is under the instance they closed — see
@@ -4331,6 +4381,8 @@ export function closeWebSocketServer(): void {
     clearInterval(cleanupInterval);
     cleanupInterval = null;
   }
+  if (accessTimer) clearInterval(accessTimer);
+  accessTimer = null;
   if (wss) {
     for (const client of wss.clients) {
       client.close(1001, "Server shutting down");

@@ -1,9 +1,10 @@
 /**
  * The admin page with made-up rooms, for working on it without a bot, Plex
  * or Discord: `npm run build -w packages/client`, then `npm run dev:admin`,
- * then http://localhost:3050 (or `npm run dev:admin -w packages/client` for
+ * then http://localhost:3730 (or `npm run dev:admin -w packages/client` for
  * the page itself on 5174, rebuilt on every change). The password is
- * ADMIN_PASSWORD, or "admin-fixture" when that is unset.
+ * ADMIN_PASSWORD, or "admin-fixture" when that is unset; FIXTURE_FIRST_RUN=1
+ * is a server just installed, with no password and nothing filled in.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -17,7 +18,7 @@ process.env.LOG_DIR = logDir;
 const day = new Date().toISOString().slice(0, 10);
 const at = (s: number) => new Date(Date.now() - s * 1000).toISOString();
 fs.writeFileSync(path.join(logDir, `theater-${day}.log`), [
-  `${at(300)} [Discord] instance registered room=i-156985 guild=999000111 channel=888000111`,
+  `${at(300)} [Discord] instance registered room=i-156985 guild=999000111000000001 channel=888000111000000001`,
   `${at(290)} [FFmpeg] copying session=1dcef3c0 ratingKey=58861 fromS=0 video=hevc hdr=SDR bits=10 audio=ac3 2ch → aac 2ch 256k`,
   `${at(288)} [Sync] a stream of their own, by what each can play room=i-156985 from=427812:0 to=427812:0/8bit who=robin why=hevc+tenBit`,
   `${at(287)} [FFmpeg] re-encoding session=0e9e5924 ratingKey=58861 why=10-bit picture: frames dropped on this player video=hevc → hevc Main 4000k`,
@@ -28,15 +29,27 @@ fs.writeFileSync(path.join(logDir, `theater-${day}.log`), [
 ].join("\n") + "\n");
 fs.writeFileSync(path.join(logDir, "theater-2026-11-09.log"), `2026-11-09T18:00:00.000Z [Sync] yesterday's line\n`);
 
-const password = process.env.ADMIN_PASSWORD?.trim() || "admin-fixture";
-const port = Number(process.env.ADMIN_PORT) || 3050;
+const firstRun = process.env.FIXTURE_FIRST_RUN === "1";
+const password = firstRun ? "" : process.env.ADMIN_PASSWORD?.trim() || "admin-fixture";
+const port = Number(process.env.ADMIN_PORT) || 3730;
+// Settings as a compose file would give them, all made up.
+if (!firstRun) {
+  Object.assign(process.env, {
+    DISCORD_CLIENT_ID: "100000000000000009", DISCORD_CLIENT_SECRET: "fixture-secret", REDIRECT_URI: "https://theater.example.com",
+    PLEX_URL: "http://127.0.0.1:32400", PLEX_TOKEN: "fixture-token", ALLOWED_GUILD_IDS: "999000111000000001,777000222000000001,555000333000000001,990000000000000003",
+    ALLOWED_USER_IDS: "402115789012345678", TMDB_API_KEY: "fixture-key", PLAYBACK_ENGINE: "ffmpeg",
+    MEDIA_PATH_MAP: "/data/media=>/media", DIRECT_STREAM_MAX_KBPS: "150000", WARM_CACHE: "0",
+  });
+}
+await import("../src/services/settings-store.js");
 
 const { createAdminApp, adminDbPath } = await import("../src/admin/server.js");
+const { AdminPassword } = await import("../src/admin/password.js");
 const { Recorder } = await import("../src/admin/recorder.js");
 const { setAdminHooks } = await import("../src/services/admin-hooks.js");
 const { rememberStreamNotes } = await import("../src/services/stream-notes.js");
 const { attachWebSocketServer } = await import("../src/services/sync.js");
-const { createSession } = await import("../src/middleware/auth.js");
+const { createSession, grantSession } = await import("../src/middleware/auth.js");
 const { instanceHosts } = await import("../src/routes/discord.js");
 const { WebSocket } = await import("ws");
 const { backfill, AGENTS } = await import("./admin-fixture-history.js");
@@ -76,14 +89,16 @@ const fixtureTitles = {
   },
 };
 // The names of its Discord servers and channels, as an Activity would have said them.
-for (const [id, name, guildId] of [["999000111", "Film Club", null], ["888000111", "Movie Night", "999000111"],
-  ["777000222", "Late Shows", null], ["666000222", "Main Hall", "777000222"], ["555000333", "Study Group", null],
-  ["444000333", "Lounge", "555000333"]] as Array<[string, string, string | null]>) {
+for (const [id, name, guildId] of [["999000111000000001", "Film Club", null], ["888000111000000001", "Movie Night", "999000111000000001"],
+  ["777000222000000001", "Late Shows", null], ["666000222000000001", "Main Hall", "777000222000000001"], ["555000333000000001", "Study Group", null],
+  ["444000333000000001", "Lounge", "555000333000000001"]] as Array<[string, string, string | null]>) {
   // Channels as Discord types them, for their icons: two voice channels and a text one.
   recorder.place({ at: Date.now(), kind: guildId ? "channel" : "guild", id, name, guildId,
-    channelType: guildId ? (id === "444000333" ? 0 : 2) : null });
+    channelType: guildId ? (id === "444000333000000001" ? 0 : 2) : null });
 }
-const server = http.createServer(createAdminApp({ password, recorder, titles: fixtureTitles,
+const access = new AdminPassword(process.env.THUMB_CACHE_DIR, (text) => console.log(`[Admin] ${text}`), password);
+access.offerSetup(`http://localhost:${port}`);
+const server = http.createServer(createAdminApp({ password: access, recorder, titles: fixtureTitles,
   // What Seerr would say of each request now: one available, one declined, the rest pending.
   requestState: async (_type, tmdbId) => (tmdbId === 129 ? { mediaStatus: 5, requestStatus: 2 } : tmdbId === 95396 ? { mediaStatus: 1, requestStatus: 3 } : { mediaStatus: 2, requestStatus: 1 }) }));
 attachWebSocketServer(server);
@@ -93,6 +108,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function join(roomId: string, userId: string, username: string, device: string) {
   const token = createSession(userId, null);
+  // As signing in from where the activity runs grants it (routes/discord.ts).
+  grantSession(token, roomId, instanceHosts.get(roomId)?.guildId ?? null);
   const ws = new WebSocket(`${origin.replace(/^http/, "ws")}/ws?token=${token}`);
   const seen: Array<{ type: string }> = [];
   ws.on("message", (d) => seen.push(JSON.parse(String(d))));
@@ -107,7 +124,7 @@ async function join(roomId: string, userId: string, username: string, device: st
 // A room on two streams of an episode: the host's 10-bit copy, and a viewer's
 // own 8-bit re-encode, their player dropping 10-bit frames.
 const ghosts = "i-156985-fixture";
-instanceHosts.set(ghosts, { hostUserId: "100000000000000001", guildId: "999000111", channelId: "888000111", createdAt: Date.now() - 40 * 60_000 });
+instanceHosts.set(ghosts, { hostUserId: "100000000000000001", guildId: "999000111000000001", channelId: "888000111000000001", createdAt: Date.now() - 40 * 60_000 });
 const copy = crypto.randomUUID();
 rememberStreamNotes(copy, {
   engine: "ffmpeg", video: "copy", kbps: 3837, videoFrom: "HEVC Main 10 · 10-bit · SDR · 1440×1080 · 23.976 fps", range: "SDR",
@@ -142,7 +159,7 @@ for (const [say, session] of [[host, copy], [kit, copy], [jo, copy], [robin, enc
 
 // A film, everyone on one copy.
 const film = "i-204417-fixture";
-instanceHosts.set(film, { hostUserId: "200000000000000001", guildId: "777000222", channelId: "666000222", createdAt: Date.now() - 55 * 60_000 });
+instanceHosts.set(film, { hostUserId: "200000000000000001", guildId: "777000222000000001", channelId: "666000222000000001", createdAt: Date.now() - 55 * 60_000 });
 const filmCopy = crypto.randomUUID();
 rememberStreamNotes(filmCopy, {
   fallback: "", video: "copy", kbps: 18450, quality: "Original", videoFrom: "H.264 High · 8-bit · SDR · 1920×1080 · 24 fps", range: "SDR", audio: "copy", audioFrom: "AAC 5.1",
@@ -158,7 +175,7 @@ marlowe({ type: "hand", colo: "LHR", session: filmCopy, sn: 1 });
 
 // An Activity opened with nothing chosen yet.
 const idle = "i-310021-fixture";
-instanceHosts.set(idle, { hostUserId: "300000000000000001", guildId: "555000333", channelId: "444000333", createdAt: Date.now() - 2 * 60_000 });
+instanceHosts.set(idle, { hostUserId: "300000000000000001", guildId: "555000333000000001", channelId: "444000333000000001", createdAt: Date.now() - 2 * 60_000 });
 await join(idle, "300000000000000001", "lurker", AGENTS.edge);
 
 // Each viewer's player, saying every 10 seconds what it has had: some from

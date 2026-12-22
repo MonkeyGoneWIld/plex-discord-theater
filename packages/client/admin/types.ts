@@ -160,8 +160,42 @@ export interface LogFile { name: string; bytes: number; modified: string }
 export interface LogLine { n: number; at: string | null; level: "error" | "warn" | "info"; tag: string | null; client: string | null; text: string }
 export interface LogResult { file: string | null; lines: LogLine[]; scanned: number; matched: number }
 
-export interface Setting { name: string; set: boolean; value: string | null; secret: boolean }
-export interface SettingsView { settings: Setting[]; system: Record<string, string | number | null> }
+export interface SettingsView { system: Record<string, string | number | null> }
+
+/** A setting as the page shows and changes it (packages/server/src/services/settings-schema.ts). */
+export interface SettingField {
+  name: string;
+  group: string;
+  label: string;
+  help: string;
+  link?: { text: string; url: string };
+  required?: boolean;
+  whenEmpty?: string;
+  only?: { name: string; is: string };
+  check?: string;
+  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "size" | "paths";
+  placeholder?: string;
+  unit?: string;
+  min?: number;
+  max?: number;
+  whole?: boolean;
+  words?: Record<string, string>;
+  standard?: string | number | boolean;
+  choices?: Array<{ value: string; label: string }>;
+  of?: "server" | "user";
+  /** In the page's own terms: "on" and "off", megabits, days. "" for a secret, whatever it is. */
+  value: string;
+  set: boolean;
+  /** Given in the compose file too, and whether that is the value used. */
+  compose: null | "used" | "overridden";
+}
+export interface ConfigView {
+  groups: Array<{ id: string; title: string; about: string; settings: SettingField[] }>;
+  /** Required and still empty: the Activity waits for them. */
+  missing: string[];
+  passwordSetAt: number | null;
+  container: Array<{ name: string; label: string; standard: string; value: string | null }>;
+}
 
 // ─── The history (packages/server/src/admin/recorder.ts) ─────────
 

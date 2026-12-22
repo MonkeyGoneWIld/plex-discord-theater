@@ -1,13 +1,17 @@
 import { Router, type Request, type Response } from "express";
-import { createSession, isValidSession, getSessionUserId, getSessionGuildIds, grantSession } from "../middleware/auth.js";
+import { createSession, isValidSession, getSessionUserId, getSessionGuildIds, grantSession, requireAuth } from "../middleware/auth.js";
 import { payloadUserId, type ProxyPayload } from "../middleware/proxy-auth.js";
 import {
-  DM_NOT_PERMITTED,
-  GUILD_NOT_PERMITTED,
+  accessRestricted,
   guildAllowed,
-  guildAllowlistOn,
+  guildRefusal,
   instanceLocation,
+  openElsewhere,
+  personalChatRefusal,
+  personalChatsOn,
+  userAllowed,
 } from "../services/guild-access.js";
+import { openInstance, refusalFor, waitUntilOpen } from "../services/open-instances.js";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
@@ -17,6 +21,8 @@ const router = Router();
 
 
 const INSTANCE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+/** How long somebody's page may be ahead of the page of the one who opened the activity. */
+const OPENING_WAIT_MS = 5_000;
 const MAX_INSTANCES = 10_000;
 export const instanceHosts = new Map<
   string,
@@ -226,11 +232,13 @@ router.post("/token", async (req: Request, res: Response) => {
     // "couldn't verify" — see /register.
     const verifiedGuildIds = await fetchUserGuildIds(data.access_token);
 
-    // In none of the allowed servers: no session at all, and words that say why.
-    // (Unknown membership still gets one; /register refuses it until it's known.)
-    if (guildAllowlistOn() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => guildAllowed(g))) {
+    // In none of the allowed servers, and nothing can be open anywhere else:
+    // no session at all, and words that say why. (Unknown membership still
+    // gets one; /register refuses it until it's known. So does anyone where an
+    // allowed user may have opened the activity: /register knows whether one is.)
+    if (accessRestricted() && !openElsewhere() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => guildAllowed(g))) {
       console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId ?? "unknown" });
-      res.status(403).json(GUILD_NOT_PERMITTED);
+      res.status(403).json(guildRefusal());
       return;
     }
 
@@ -320,6 +328,11 @@ async function fetchUserGuildIds(accessToken: string): Promise<string[] | null> 
  * POST /api/register
  * Register the first user per instanceId as the host.
  */
+/** Whether this session may still be used where it is: for a page whose socket was turned away, which can't be told why. */
+router.get("/access", requireAuth, (_req, res) => {
+  res.json({ ok: true });
+});
+
 router.post("/register", async (req: Request, res: Response) => {
   const { instanceId, userId, guildId, channelId } = req.body;
 
@@ -381,69 +394,76 @@ router.post("/register", async (req: Request, res: Response) => {
   const guildIsVerified =
     verifiedGuildIds !== null && !!normalizedGuildId && verifiedGuildIds.includes(normalizedGuildId);
 
-  // Reject guilds not in the allowlist. A DM (no guildId) can't be checked
-  // against a guild allowlist, so it's only permitted when the allowlist
-  // itself is disabled (ALLOWED_GUILD_IDS unset = open to everyone).
+  // Whether this person may be in this activity, where it is.
   //
   // The guildId arrives in the request body, so on its own it proves nothing —
   // any authenticated user could name an allowed guild and be let in, which
-  // made the allowlist a convention rather than a control. It is now checked
+  // made the allowlist a convention rather than a control. It is checked
   // against the membership list Discord returned for this session. A session
   // that predates verification, or one whose lookup failed, is refused here
   // rather than waved through: re-launching the activity mints a fresh session
   // and fixes it, whereas trusting the claim defeats the whole check.
-  if (guildAllowlistOn()) {
-    if (!normalizedGuildId) {
-      res.status(403).json(DM_NOT_PERMITTED);
+  if (!accessRestricted()) {
+    // Anyone may, in any server; in a personal chat unless that is turned off.
+    if (!normalizedGuildId && !personalChatsOn()) {
+      console.warn("[Discord] register refused — personal chats are off", { userId });
+      res.status(403).json(personalChatRefusal());
       return;
     }
-    if (!guildAllowed(normalizedGuildId)) {
-      console.warn("[Discord] register refused — server not allowed", { userId, guildId: normalizedGuildId });
-      res.status(403).json(GUILD_NOT_PERMITTED);
-      return;
-    }
-    if (!guildIsVerified) {
-      console.warn("[Discord] register refused — guild membership unverified", {
-        userId,
-        guildId: normalizedGuildId,
-        lookupFailed: verifiedGuildIds === null,
+  } else {
+    const refuse = (why: string, refusal: { code: string; error: string }) => {
+      console.warn(`[Discord] register refused — ${why}`, {
+        userId, guildId: normalizedGuildId || "personal chat", channelId: normalizedChannelId ?? "none",
       });
-      res.status(403).json(verifiedGuildIds === null
-        ? { code: "membership-unverified", error: "Couldn't check which Discord servers you're in. Close the activity and start it again." }
-        : GUILD_NOT_PERMITTED);
-      return;
-    }
+      res.status(403).json(refusal);
+    };
+    const where = normalizedGuildId || null;
     // The instance has to be in the server and channel claimed for it. Its id
     // says where Discord put it ("…-gc-<server>-<channel>"), so an allowed
-    // server can't be named for an activity running somewhere else; and one
-    // already registered keeps the server it was registered in.
+    // server can't be named for an activity running somewhere else, nor a
+    // personal chat for one in a server; one already registered keeps the
+    // place it was registered in; and what Discord's proxy signed, when it
+    // did, has the last word.
     const location = instanceLocation(instanceId);
     const registered = instanceHosts.get(instanceId);
-    if (
-      !location
-      || location.guildId !== normalizedGuildId
-      || (normalizedChannelId !== null && location.channelId !== normalizedChannelId)
-      || (registered && (registered.guildId ?? "") !== normalizedGuildId)
-    ) {
-      console.warn("[Discord] register refused — instance isn't where it was claimed", {
-        userId,
-        guildId: normalizedGuildId,
-        channelId: normalizedChannelId ?? "none",
-        instanceGuildId: location?.guildId ?? "none",
-      });
-      res.status(403).json(GUILD_NOT_PERMITTED);
+    const proxied = res.locals.discordProxy as ProxyPayload | null | undefined;
+    const signedAs = (key: string) => (typeof proxied?.[key] === "string" && proxied[key] ? proxied[key] as string : null);
+    const misplaced =
+      (location?.guildId ?? null) !== where
+      || (!!location && normalizedChannelId !== null && location.channelId !== normalizedChannelId)
+      || (!!registered && (registered.guildId ?? null) !== where)
+      || (signedAs("guild_id") !== null && signedAs("guild_id") !== where)
+      || (signedAs("channel_id") !== null && normalizedChannelId !== null && signedAs("channel_id") !== normalizedChannelId);
+    if (misplaced) {
+      refuse("instance isn't where it was claimed", where ? guildRefusal() : personalChatRefusal());
+      return;
+    }
+    // Being in the server: Discord's word, not theirs.
+    if (where && !guildIsVerified) {
+      refuse(verifiedGuildIds === null ? "guild membership couldn't be looked up" : "not a member of this server", verifiedGuildIds === null
+        ? { code: "membership-unverified", error: "Couldn't check which Discord servers you're in. Close the activity and start it again." }
+        : guildRefusal());
       return;
     }
     // With a bot token, Discord itself says whether the instance is real, where
     // it is and who is in it.
-    const confirmed = await confirmInstance(instanceId, normalizedGuildId, userId);
-    if (confirmed === false) {
-      console.warn("[Discord] register refused — Discord doesn't know this instance with this user in it", {
-        userId,
-        guildId: normalizedGuildId,
-      });
-      res.status(403).json(GUILD_NOT_PERMITTED);
+    if (await confirmInstance(instanceId, where, userId) === false) {
+      refuse("Discord doesn't know this instance with this user in it", where ? guildRefusal() : personalChatRefusal());
       return;
+    }
+    const place = { instanceId, guildId: where, channelId: normalizedChannelId, openedBy: userId };
+    // In an allowed server, everyone in it may. Anywhere else it has to have
+    // been opened by somebody who may: an allowed user anywhere; in a personal
+    // chat, with those on, a member of an allowed server too. Whoever else is
+    // there may then join it.
+    if (!where || !guildAllowed(where)) {
+      const viaGuild = !where && personalChatsOn() ? (verifiedGuildIds?.find((g) => guildAllowed(g)) ?? null) : null;
+      if (userAllowed(userId)) openInstance(place);
+      else if (viaGuild) openInstance({ ...place, viaGuild });
+      else if (!openElsewhere() || !(await waitUntilOpen(instanceId, OPENING_WAIT_MS))) {
+        refuse("not open here, and not theirs to open", refusalFor(instanceId, where));
+        return;
+      }
     }
   }
 
@@ -535,7 +555,7 @@ router.post("/register", async (req: Request, res: Response) => {
 const confirmedInstances = new Map<string, { ok: boolean; at: number }>();
 const CONFIRM_TTL_MS = 60_000;
 
-async function confirmInstance(instanceId: string, guildId: string, userId: string): Promise<boolean | null> {
+async function confirmInstance(instanceId: string, guildId: string | null, userId: string): Promise<boolean | null> {
   const botToken = process.env.DISCORD_BOT_TOKEN;
   const appId = process.env.DISCORD_CLIENT_ID;
   if (!botToken || !appId) return null;
@@ -553,8 +573,8 @@ async function confirmInstance(instanceId: string, guildId: string, userId: stri
       console.warn("[Discord] couldn't confirm an instance", { status: res.status });
       return null;
     } else {
-      const body = (await res.json()) as { location?: { guild_id?: string }; users?: unknown[] };
-      ok = body.location?.guild_id === guildId && Array.isArray(body.users) && body.users.includes(userId);
+      const body = (await res.json()) as { location?: { guild_id?: string | null }; users?: unknown[] };
+      ok = (body.location?.guild_id || null) === guildId && Array.isArray(body.users) && body.users.includes(userId);
     }
     confirmedInstances.set(key, { ok, at: Date.now() });
     if (confirmedInstances.size > 5_000) confirmedInstances.delete(confirmedInstances.keys().next().value!);

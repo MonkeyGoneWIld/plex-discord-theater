@@ -1,4 +1,7 @@
 import "dotenv/config";
+// The settings saved in the dashboard, into process.env before anything reads
+// one: every import below is evaluated after this one.
+import { reportSettings, settingsMissing } from "./services/settings-store.js";
 // Installs the console tee as a side effect of being imported, so every later
 // line also lands in <data>/logs. Must stay above the imports below: ESM
 // evaluates modules in import order, and auth.ts / watch-history.ts both log
@@ -36,27 +39,43 @@ import { transcodeCacheBytes } from "./services/segment-prefetch.js";
 import { checkFfmpeg, detectHardware, ffmpegPreviewsOn, mediaPathMap, segmentMemoryBytes } from "./services/ffmpeg/config.js";
 import { checkLibraryPaths, libraryReadabilityText } from "./services/ffmpeg/library-check.js";
 import { plexJSON } from "./services/plex.js";
+import { ACCESS_SETTINGS, accessRestricted, allowedCounts, personalChatsOn } from "./services/guild-access.js";
+import { closeOpenInstancesDb } from "./services/open-instances.js";
+import { liveSettings, onSettings } from "./services/live-settings.js";
 
-const required = ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "PLEX_URL", "PLEX_TOKEN", "REDIRECT_URI"] as const;
-for (const name of required) {
-  if (!process.env[name]) {
-    console.error(`Missing required environment variable: ${name}`);
-    process.exit(1);
-  }
-}
+reportSettings();
 
-const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
-if (!allowedOrigins || allowedOrigins.length === 0) {
-  console.error("Missing required environment variable: ALLOWED_ORIGINS");
-  process.exit(1);
-}
+/**
+ * What the activity needs before it can work at all. A server without it used
+ * to stop at once; now it runs, for the dashboard, where it is filled in, and
+ * the activity says that it hasn't been set up until then.
+ */
+let missing: string[] = [];
+liveSettings(["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "PLEX_URL", "PLEX_TOKEN", "REDIRECT_URI"], () => {
+  const was = missing.length;
+  missing = settingsMissing();
+  if (missing.length) console.warn(`[Settings] the activity waits for these to be set in the dashboard: ${missing.join(", ")}`);
+  else if (was) console.log("[Settings] everything the activity needs is set");
+});
+const NOT_SET_UP = {
+  code: "not-set-up",
+  error: "This activity has not been set up yet. Its owner can finish the setup in the dashboard.",
+} as const;
+
+/** ALLOWED_ORIGINS, and the public address, which is always one of them. */
+let allowedOrigins: string[] = [];
+liveSettings(["ALLOWED_ORIGINS", "REDIRECT_URI"], () => {
+  const own = (() => {
+    try { return [new URL(process.env.REDIRECT_URI ?? "").origin]; } catch { return []; }
+  })();
+  const given = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim().replace(/\/$/, "")).filter(Boolean);
+  allowedOrigins = [...new Set([...given, ...own])];
+});
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.set("trust proxy", 1);
-const PORT = parseInt(process.env.PORT || "3000", 10);
+const PORT = parseInt(process.env.PORT || "3725", 10);
 
 
 app.use(
@@ -97,7 +116,7 @@ app.use(proxyAuth);
 
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin: (_origin, answer) => answer(null, allowedOrigins),
     methods: ["GET", "POST", "PUT", "DELETE"],
   }),
 );
@@ -167,6 +186,13 @@ const logLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Nothing works until the required settings are in: said as that, and not as
+// whatever would fail first.
+app.use("/api", (req, res, next) => {
+  if (missing.length === 0 || req.path === "/health") next();
+  else res.status(503).json(NOT_SET_UP);
+});
+
 // Private service polling has its own authentication and rate budget.
 app.use("/api/integrations/qbt-manager", qbtManagerRoutes);
 app.use("/api/token", authLimiter);
@@ -210,6 +236,11 @@ let healthOk = false;
 const HEALTH_TTL_MS = 20_000;
 
 app.get("/api/health", async (_req, res) => {
+  // Waiting to be set up isn't ill: there is no Plex to reach yet.
+  if (missing.length > 0) {
+    res.json({ status: "setup", plex: "not set", uptimeS: Math.round(process.uptime()) });
+    return;
+  }
   const now = Date.now();
   if (now - healthAt > HEALTH_TTL_MS) {
     try {
@@ -267,15 +298,22 @@ function indexHtml(): string {
   );
 }
 
-// Read once at startup — it never changes while the process runs, and this is
-// on the path of every page load. A miss is not fatal: in development the
-// client is served by Vite and this file does not exist.
+// Read once at startup, and again for another application id: this is on the
+// path of every page load. A miss is not fatal: in development the client is
+// served by Vite and this file does not exist.
 let cachedIndex: string | null = null;
-try {
-  cachedIndex = indexHtml();
-} catch {
-  console.warn("[Client] no built index.html — serving the API only");
-}
+liveSettings(["DISCORD_CLIENT_ID"], () => {
+  try {
+    cachedIndex = indexHtml();
+  } catch {
+    console.warn("[Client] no built index.html — serving the API only");
+  }
+});
+
+/** The page before the server is set up: without an application id Discord's own code can't start, to say anything. */
+const SETUP_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plex Discord Theater</title>
+<style>html,body{height:100%;margin:0}body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0d0d0d;color:#f0f0f0;font:15px/1.5 Inter,system-ui,sans-serif;text-align:center;padding:24px;box-sizing:border-box}h1{font-size:20px;font-weight:600;margin:0}p{margin:0;max-width:440px;color:#a0a0a0}</style></head>
+<body><h1>Setup required</h1><p>${NOT_SET_UP.error}</p></body></html>`;
 
 // index: false so "/" falls through to the handler below rather than being
 // answered from disk, which would skip the injection above.
@@ -283,6 +321,11 @@ app.use(express.static(clientDist, { index: false }));
 app.get("*", (req, res) => {
   if (req.path.startsWith("/api/")) {
     res.status(404).json({ error: "Not found" });
+    return;
+  }
+  if (missing.length > 0) {
+    res.setHeader("Cache-Control", "no-store");
+    res.type("html").send(SETUP_PAGE);
     return;
   }
   if (cachedIndex === null) {
@@ -323,8 +366,9 @@ function reportIntegrations(): void {
         process.env.DIRECT_STREAM !== "0",
         "every title re-encoded",
       ),
-      on("Guild allowlist", allowedGuildCount > 0, "open to any Discord server"),
-      on("Proxy authentication", proxyAuthRequired, "reachable outside Discord; DISCORD_PROXY_AUTH=require once it's on in the Developer Portal"),
+      on(`Access limited to ${allowedCounts().servers} servers and ${allowedCounts().users} users`, accessRestricted(), "open to any Discord server"),
+      on("Personal chats", personalChatsOn(), "servers only"),
+      on("Proxy authentication", proxyAuthRequired(), "reachable outside Discord; turn it on once it is on in the Developer Portal"),
     ].join("   "),
   );
   const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
@@ -334,7 +378,6 @@ function reportIntegrations(): void {
     `and the rest on disk at ${directStreamCacheDir()} (STREAM_CACHE_DIR);`,
     `re-encoded ones ${mb(transcodeCacheBytes())} in memory (TRANSCODE_CACHE_MB), the rest on Plex's disk`,
   );
-  void reportEngine();
 }
 
 /**
@@ -372,10 +415,16 @@ async function reportEngine(): Promise<void> {
   }
 }
 
-const allowedGuildCount = (process.env.ALLOWED_GUILD_IDS || "")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean).length;
+// Said again when any of it is changed; and ffmpeg and the GPU looked for
+// again, as at a start, when what they go by is.
+onSettings([
+  "TMDB_API_KEY", "TVDB_API_KEY", "SEERR_URL", "PLEX_ACCOUNT_TOKEN", "HEVC_TRANSCODE", "DIRECT_STREAM", "DIRECT_STREAM_MAX_KBPS",
+  "VIDEO_BITRATE_KBPS", "DIRECT_STREAM_MEMORY_MB", "TRANSCODE_CACHE_MB", "DISCORD_PROXY_AUTH", ...ACCESS_SETTINGS,
+], reportIntegrations);
+let engineReport: Promise<void> = Promise.resolve();
+onSettings([
+  "PLAYBACK_ENGINE", "MEDIA_PATH_MAP", "FFMPEG_HWACCEL", "FFMPEG_HWACCEL_DEVICE", "FFMPEG_TONEMAP", "FFMPEG_SEGMENT_MEMORY_MB", "FFMPEG_PREVIEWS", "PLEX_URL", "PLEX_TOKEN",
+], () => { engineReport = engineReport.then(reportEngine, reportEngine); });
 
 const server = app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
@@ -383,6 +432,7 @@ const server = app.listen(PORT, () => {
   // restart out on what it holds, so this is what it has to cover.
   console.log(`[Startup] taking requests ${process.uptime().toFixed(1)} s after the process started`);
   reportIntegrations();
+  engineReport = reportEngine();
   startDataCleanup(directStreamCacheDir());
   // Pre-fill the detail-page caches (metadata, cast, collections, related) in
   // the background so opening a title doesn't wait on Plex and TMDB. Started
@@ -394,7 +444,7 @@ attachWebSocketServer(server);
 // What the port sends, for the dashboard's server upload.
 meterUpload(server);
 
-// The admin page, on a port of its own (ADMIN_PORT), with ADMIN_PASSWORD set.
+// The dashboard, on a port of its own (ADMIN_PORT).
 const admin = startAdminServer(PORT);
 
 async function shutdown(signal: string) {
@@ -414,6 +464,7 @@ async function shutdown(signal: string) {
     thumbCache.close();
     closeSessionDb();
     closeInstanceDb();
+    closeOpenInstancesDb();
     closeHistoryDb();
     closePlexAccountsDb();
     closeDetailCache();

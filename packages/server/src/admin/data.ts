@@ -195,54 +195,11 @@ export function overview(now = Date.now()): Overview {
 
 // ─── Settings ────────────────────────────────────────────────────
 
-const SECRET_NAME = /(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PIN|COOKIE|CREDENTIALS?)(?:_\d+)?$/;
-
-/** A value as the page may show it: secrets as whether they are set, credentials out of URLs. */
-export function shownValue(name: string, value: string | undefined): { set: boolean; value: string | null; secret: boolean } {
-  const secret = SECRET_NAME.test(name);
-  if (value === undefined || value === "") return { set: false, value: null, secret };
-  if (secret) return { set: true, value: `set · ${value.length} characters`, secret };
-  const clean = value
-    .replace(/\/\/[^/@\s]+@/g, "//<redacted>@")
-    .replace(/([?&](?:X-Plex-Token|token|key|apikey|api_key)=)[^&\s]+/gi, "$1<redacted>");
-  return { set: true, value: clean, secret };
-}
-
-let settingNames: string[] | null = null;
-
-/**
- * Every setting the server reads, found in its own code: process.env.NAME,
- * process.env["NAME"] and numberSetting / sizeSetting("NAME"). So the list is
- * never behind the code, and shows the settings left unset too.
- */
-export function readSettingNames(root = path.resolve(here, "..")): string[] {
-  const names = new Set<string>();
-  const patterns = [
-    /process\.env\.([A-Z][A-Z0-9_]*)/g,
-    /process\.env\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]/g,
-    /(?:numberSetting|sizeSetting)\(\s*["'`]([A-Z][A-Z0-9_]*)["'`]/g,
-  ];
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (/\.(?:ts|js)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
-        const text = fs.readFileSync(full, "utf8");
-        for (const re of patterns) for (const m of text.matchAll(re)) names.add(m[1]);
-      }
-    }
-  };
-  walk(root);
-  return [...names].sort();
-}
-
 export interface SettingsView {
-  settings: Array<{ name: string; set: boolean; value: string | null; secret: boolean }>;
   system: Record<string, string | number | null>;
 }
 
 export function settingsView(now = Date.now()): SettingsView {
-  settingNames ??= readSettingNames();
   let version: string | null = null;
   for (const file of [path.resolve(here, "../../../../package.json"), path.resolve(here, "../../package.json")]) {
     try {
@@ -252,7 +209,6 @@ export function settingsView(now = Date.now()): SettingsView {
   }
   const memory = process.memoryUsage();
   return {
-    settings: settingNames.map((name) => ({ name, ...shownValue(name, process.env[name]) })),
     system: {
       version,
       node: process.version,

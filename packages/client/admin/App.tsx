@@ -4,6 +4,8 @@ import type { Overview } from "./types";
 import { NowPlaying } from "./NowPlaying";
 import { Logs } from "./Logs";
 import { Settings } from "./Settings";
+import { System } from "./System";
+import { SignIn } from "./SignIn";
 import { History } from "./History";
 import { People } from "./People";
 import { Places } from "./Places";
@@ -14,7 +16,7 @@ import { timeOfDay } from "./format";
 import { liveFeed } from "./live";
 import { Icon, Logo } from "./icons";
 
-type Tab = "activity" | "history" | "graphs" | "people" | "places" | "requests" | "caches" | "logs" | "settings";
+type Tab = "activity" | "history" | "graphs" | "people" | "places" | "requests" | "caches" | "logs" | "system" | "settings";
 const TABS: Array<{ id: Tab; label: string; group: "Monitor" | "Library" | "System" }> = [
   { id: "activity", label: "Activity", group: "Monitor" },
   { id: "history", label: "History", group: "Monitor" },
@@ -24,7 +26,8 @@ const TABS: Array<{ id: Tab; label: string; group: "Monitor" | "Library" | "Syst
   { id: "requests", label: "Requests", group: "Library" },
   { id: "caches", label: "Caches", group: "System" },
   { id: "logs", label: "Logs", group: "System" },
-  { id: "settings", label: "System", group: "System" },
+  { id: "system", label: "System", group: "System" },
+  { id: "settings", label: "Settings", group: "System" },
 ];
 const GROUPS = ["Monitor", "Library", "System"] as const;
 
@@ -38,41 +41,9 @@ function routeFromHash(): Route {
   return { tab, id: id ? decodeURIComponent(id) : null };
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <main className="signin">
-      <form className="card signin-card" onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setError(null);
-        try {
-          await api.login(password);
-          onDone();
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err));
-        } finally {
-          setBusy(false);
-        }
-      }}>
-        <div className="signin-brand"><Logo size={40} /><h1>Theater Dashboard</h1></div>
-        <p className="muted">Enter the password set in <span className="mono">ADMIN_PASSWORD</span>.</p>
-        <label className="stack">
-          <span>Password</span>
-          <input type="password" autoFocus autoComplete="current-password" value={password}
-            onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={busy || !password}>{busy ? "Signing in…" : "Sign in"}</button>
-      </form>
-    </main>
-  );
-}
-
 export function App() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [password, setPassword] = useState({ setup: false, min: 12 });
   const [route, setRoute] = useState<Route>(routeFromHash);
   const { tab, id } = route;
   const [data, setData] = useState<Overview | null>(null);
@@ -84,17 +55,24 @@ export function App() {
     else setProblem(e instanceof Error ? e.message : String(e));
   }, []);
 
+  /** Signed in or not, and where to start: the settings, while the activity still waits for some. */
+  const openWith = useCallback(() => api.session().then((s) => {
+    setPassword({ setup: s.setup, min: s.minPassword });
+    if (s.unfinished && !location.hash.startsWith("#settings")) location.hash = "#settings/connection";
+    setSignedIn(s.signedIn);
+  }).catch(() => setSignedIn(false)), []);
+
   useEffect(() => {
     // Opened with nothing after the address: Activity, and the address says so.
     if (!location.hash.replace("#", "") || location.hash === "#now") history.replaceState(null, "", "#activity");
-    api.session().then((s) => setSignedIn(s.signedIn)).catch(() => setSignedIn(false));
+    void openWith();
     const onHash = () => {
       setRoute(routeFromHash());
       scrollTo(0, 0);
     };
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
-  }, []);
+  }, [openWith]);
 
   // The live feed, while signed in: opened again after a restart of the bot or a quiet spell
   // (live.ts); a session that ended says so, and the page goes back to its sign-in.
@@ -116,7 +94,7 @@ export function App() {
   }, [sessions]);
 
   if (signedIn === null) return <p className="empty">Loading…</p>;
-  if (!signedIn) return <SignIn onDone={() => setSignedIn(true)} />;
+  if (!signedIn) return <SignIn setup={password.setup} minPassword={password.min} onDone={() => void openWith()} />;
 
   return (
     <div className="shell">
@@ -164,7 +142,8 @@ export function App() {
           {tab === "requests" && <Requests onError={onError} />}
           {tab === "caches" && <Caches onError={onError} />}
           {tab === "logs" && <Logs onError={onError} route={id} />}
-          {tab === "settings" && <Settings onError={onError} />}
+          {tab === "system" && <System onError={onError} />}
+          {tab === "settings" && <Settings onError={onError} route={id} />}
         </main>
       </div>
     </div>

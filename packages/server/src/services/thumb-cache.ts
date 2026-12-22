@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
 import { sizeSetting } from "./env-settings.js";
+import { liveSettings } from "./live-settings.js";
 
 // Artwork paths are content-addressed by Plex/TMDB in practice, so keeping the
 // resized result for a season is both safe and much cheaper than regenerating
@@ -9,16 +10,20 @@ import { sizeSetting } from "./env-settings.js";
 const DEFAULT_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const DEFAULT_MAX_BYTES = 10 * 1024 ** 3; // 10 GB
 
-const TTL_MS = parseInt(process.env.THUMB_CACHE_TTL_MS || "", 10) || DEFAULT_TTL_MS;
+let TTL_MS!: number;
 /**
  * The size limit. THUMB_CACHE_MAX_SIZE takes a unit — "10G", "500M", "2T".
  * THUMB_CACHE_MAX_MB, the older setting, is read when it is unset, and a bare
  * number in either is megabytes. It used to be parsed with parseInt, which
  * read "50G" as 50 MB.
  */
-const MAX_BYTES = process.env.THUMB_CACHE_MAX_SIZE?.trim()
-  ? sizeSetting("THUMB_CACHE_MAX_SIZE", DEFAULT_MAX_BYTES)
-  : sizeSetting("THUMB_CACHE_MAX_MB", DEFAULT_MAX_BYTES);
+let MAX_BYTES!: number;
+liveSettings(["THUMB_CACHE_TTL_MS", "THUMB_CACHE_MAX_SIZE", "THUMB_CACHE_MAX_MB"], () => {
+  TTL_MS = parseInt(process.env.THUMB_CACHE_TTL_MS || "", 10) || DEFAULT_TTL_MS;
+  MAX_BYTES = process.env.THUMB_CACHE_MAX_SIZE?.trim()
+    ? sizeSetting("THUMB_CACHE_MAX_SIZE", DEFAULT_MAX_BYTES)
+    : sizeSetting("THUMB_CACHE_MAX_MB", DEFAULT_MAX_BYTES);
+});
 
 const dbDir = process.env.THUMB_CACHE_DIR
   ? path.resolve(process.env.THUMB_CACHE_DIR)

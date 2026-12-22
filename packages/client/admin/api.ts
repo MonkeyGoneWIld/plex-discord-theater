@@ -1,6 +1,6 @@
 import type {
   CachesResult, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlayDetail, PlaySummary,
-  SettingsView, TitleInfo, TitleRequest, UsageRow, Graphs, HistorySummary, TrimCounts, PlaceNames, SystemLoad
+  ConfigView, SettingsView, TitleInfo, TitleRequest, UsageRow, Graphs, HistorySummary, TrimCounts, PlaceNames, SystemLoad
 } from "./types";
 import { timeZone } from "./format";
 
@@ -17,22 +17,38 @@ export type GraphPeriod = { days: number } | { hours: number } | { from: number;
 
 /** Signed out: the page goes back to its sign-in. */
 export class SignedOut extends Error {}
+/** Settings that weren't taken, with what is wrong with each. */
+export class NotSaved extends Error {
+  constructor(message: string, readonly errors: Record<string, string>) { super(message); }
+}
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "same-origin", ...init });
   if (res.status === 401 && !url.endsWith("/login")) throw new SignedOut("Sign in first");
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  if (!res.ok) {
+    const { error = `HTTP ${res.status}`, errors } = body as { error?: string; errors?: Record<string, string> };
+    throw errors ? new NotSaved(error, errors) : new Error(error);
+  }
   return body as T;
 }
+const post = <T,>(url: string, body: unknown) => call<T>(url, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
 
 export const api = {
-  session: () => call<{ signedIn: boolean }>("/api/session"),
-  login: (password: string) => call<{ ok: true }>("/api/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
-  }),
+  /** `setup`: no password has been set yet. `unfinished`: settings the activity needs are still empty. */
+  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean }>("/api/session"),
+  login: (password: string) => post<{ ok: true }>("/api/login", { password }),
+  /** A code to replace a forgotten password, written to the server's log. */
+  recoverPassword: () => post<{ ok: true; minutes: number }>("/api/password/recover", {}),
+  setPassword: (code: string, password: string) => post<{ ok: true }>("/api/password/set", { code, password }),
+  changePassword: (current: string, password: string) => post<{ ok: true }>("/api/password/change", { current, password }),
+  config: () => call<ConfigView>("/api/config"),
+  saveConfig: (settings: Record<string, string>) => post<{ changed: string[]; config: ConfigView }>("/api/config", { settings }),
+  checkConfig: (check: string) => post<{ ok: boolean; text: string }>("/api/config/check", { check }),
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST" }),
   overview: () => call<Overview>("/api/overview"),
   titles: (keys: string[]) => call<{ titles: Record<string, TitleInfo | null> }>(`/api/titles${qs({ keys: keys.join(",") })}`),

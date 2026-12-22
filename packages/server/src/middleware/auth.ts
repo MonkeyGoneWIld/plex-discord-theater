@@ -3,7 +3,8 @@ import crypto from "crypto";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
-import { guildAllowed, guildAllowlistOn, GUILD_NOT_PERMITTED } from "../services/guild-access.js";
+import { accessRestricted, guildRefusal, type Refusal } from "../services/guild-access.js";
+import { instancePermitted, refusalFor } from "../services/open-instances.js";
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_SESSIONS = 10_000;
@@ -24,8 +25,8 @@ interface SessionEntry {
    *  which callers must treat as "unverified", not as "no guilds". */
   guildIds: string[] | null;
   /** The activity instances /register let this session into, with each one's
-   *  server. While ALLOWED_GUILD_IDS is set, a session is usable only once one
-   *  of them is an allowed server — see sessionPermitted. */
+   *  server. While access is limited, a session is usable only while one of
+   *  them may be used where it is — see sessionPermitted. */
   grants: SessionGrant[];
   /**
    * Made on a sign-in Discord's proxy signed (Proxy Authentication): the
@@ -291,10 +292,6 @@ export function grantSession(token: string, instanceId: string, guildId: string 
 }
 
 /**
- * Whether a session may use the activity: always without an allowlist; with
- * one, only once /register has let it into an instance in an allowed server.
- */
-/**
  * Sessions for the server's own calls to itself over loopback (the cache
  * warmer's): no Discord user, held to no server, and taken only from this
  * machine (proxyAuth checks the socket). Kept in memory, so they end with the
@@ -312,19 +309,35 @@ export function isInternalSession(token: string | undefined): boolean {
   return !!token && internalTokens.has(token) && !!getSession(token);
 }
 
+/**
+ * Whether a session may use the activity: always where anyone may; with a list
+ * of servers or users, only once /register has let it into an instance, and
+ * while that one is in an allowed server or open where it is (open-instances.ts).
+ */
 export function sessionPermitted(token: string): boolean {
   const session = getSession(token);
   if (!session) return false;
-  if (!guildAllowlistOn() || internalTokens.has(token)) return true;
-  return session.grants.some((g) => guildAllowed(g.guildId));
+  if (!accessRestricted() || internalTokens.has(token)) return true;
+  return session.grants.some((g) => instancePermitted(g.instanceId, g.guildId));
 }
 
-/** Whether /register let this session into `instanceId`, somewhere allowed. */
+/** Why it may not, by the activity it was let into last. */
+export function sessionRefusal(token: string): Refusal {
+  const last = getSession(token)?.grants[0];
+  return last ? refusalFor(last.instanceId, last.guildId) : guildRefusal();
+}
+
+/** Whether /register let this session into `instanceId`, and it may still be used. */
 export function sessionHasInstance(token: string, instanceId: string): boolean {
   const session = getSession(token);
   if (!session) return false;
-  if (!guildAllowlistOn()) return true;
-  return session.grants.some((g) => g.instanceId === instanceId && guildAllowed(g.guildId));
+  if (!accessRestricted()) return true;
+  return session.grants.some((g) => g.instanceId === instanceId && instancePermitted(g.instanceId, g.guildId));
+}
+
+/** Whether it was let into one open in this server, which isn't an allowed one. */
+export function sessionOpenIn(token: string, guildId: string): boolean {
+  return !!getSession(token)?.grants.some((g) => g.guildId === guildId && instancePermitted(g.instanceId, g.guildId));
 }
 
 /** The session token a request carries, in its header or (Safari's own player) its query. */
@@ -358,9 +371,9 @@ export function requireAuth(
     return;
   }
 
-  // Signed in, but not (yet) let into an allowed server: nothing here is theirs.
+  // Signed in, but not (or no longer) let in where they are: nothing here is theirs.
   if (!sessionPermitted(token)) {
-    res.status(403).json(GUILD_NOT_PERMITTED);
+    res.status(403).json(sessionRefusal(token));
     return;
   }
 

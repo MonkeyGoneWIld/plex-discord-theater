@@ -17,7 +17,7 @@ const PASSWORD = "correct horse battery";
 const PLEX_TOKEN = "plex-token-never-shown-1234";
 process.env.PLEX_TOKEN = PLEX_TOKEN;
 process.env.PLEX_URL = "http://plexuser:plexpass@127.0.0.1:9/?X-Plex-Token=url-token-never-shown";
-process.env.ADMIN_PASSWORD = PASSWORD;
+process.env.ALLOWED_GUILD_IDS = "";
 
 let pass = 0;
 let fail = 0;
@@ -39,7 +39,10 @@ fs.writeFileSync(path.join(logDir, "theater-2026-11-10.log"), [
 ].join("\n") + "\n");
 fs.writeFileSync(path.join(logDir, "notes.txt"), "not a log\n");
 
-const { createAdminApp, startAdminServer } = await import("../src/admin/server.js");
+// As index.ts has it: the settings before anything that reads them.
+await import("../src/services/settings-store.js");
+const { AdminPassword } = await import("../src/admin/password.js");
+const { ADMIN_PORT_DEFAULT, createAdminApp, startAdminServer } = await import("../src/admin/server.js");
 const { AdminSessions, cookieName, cookieToken } = await import("../src/admin/auth.js");
 const { summaryOf } = await import("../src/admin/data.js");
 const { rememberStreamNotes } = await import("../src/services/stream-notes.js");
@@ -49,7 +52,9 @@ const { instanceHosts } = await import("../src/routes/discord.js");
 const { WebSocket } = await import("ws");
 
 const emptyDist = fs.mkdtempSync(path.join(os.tmpdir(), "admin-dist-"));
-const app = createAdminApp({ password: PASSWORD, distDir: emptyDist, loginsPer15Min: 6, liveEveryMs: 50 });
+const said: string[] = [];
+const password = new AdminPassword(process.env.THUMB_CACHE_DIR, (text) => said.push(text), PASSWORD);
+const app = createAdminApp({ password, distDir: emptyDist, loginsPer15Min: 6, liveEveryMs: 50 });
 const server = http.createServer(app);
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -59,7 +64,7 @@ const login = (password: string) => fetch(`${origin}/api/login`, {
 });
 
 console.log("\n— nothing without signing in —");
-for (const p of ["/api/overview", "/api/live", "/api/logs", "/api/logs/files", "/api/settings", "/api/history", "/api/history/1", "/api/usage",
+for (const p of ["/api/overview", "/api/live", "/api/logs", "/api/logs/files", "/api/settings", "/api/config", "/api/history", "/api/history/1", "/api/usage",
   "/api/requests", "/api/people", "/api/people/111", "/api/places", "/api/names", "/api/caches", "/api/graphs", "/api/history-file",
   "/api/export/history.csv", "/api/export/admin.sqlite", "/api/titles?keys=1", "/api/poster/1"]) {
   const res = await fetch(origin + p);
@@ -86,9 +91,9 @@ const get = (p: string) => fetch(origin + p, { headers: { Cookie: cookie } });
 const sessionNow = await get("/api/session");
 check("  and the page knows it is signed in, and opening it renews the cookie",
   [await sessionNow.json(), (sessionNow.headers.get("set-cookie") ?? "").split(";")[0], /Max-Age=34560000/.test(sessionNow.headers.get("set-cookie") ?? "")],
-  [{ signedIn: true }, cookie, true]);
+  [{ signedIn: true, setup: false, minPassword: 12, unfinished: true }, cookie, true]);
 const unsignedSession = await fetch(`${origin}/api/session`);
-check("  signed out, no cookie is set", [await unsignedSession.json(), unsignedSession.headers.get("set-cookie")], [{ signedIn: false }, null]);
+check("  signed out, no cookie is set", [await unsignedSession.json(), unsignedSession.headers.get("set-cookie")], [{ signedIn: false, setup: false, minPassword: 12, unfinished: false }, null]);
 const noHistory = await get("/api/history");
 check("  without a recorder, no history, and it says so", [noHistory.status, await noHistory.json()], [503, { error: "History recording is off: no writable data folder" }]);
 check("  nor graphs, files or the history file",
@@ -196,7 +201,7 @@ console.log("\n— the history, from the live room —");
   };
   // What Seerr says of a requested title now: declined since.
   const requestState = async (type: string, id: number) => (type === "movie" && id === 129 ? { mediaStatus: 1, requestStatus: 3 } : null);
-  const withHistory = http.createServer(createAdminApp({ password: PASSWORD, distDir: emptyDist, recorder, titles, requestState }));
+  const withHistory = http.createServer(createAdminApp({ password, distDir: emptyDist, recorder, titles, requestState }));
   await new Promise<void>((r) => withHistory.listen(0, "127.0.0.1", r));
   const at = `http://127.0.0.1:${(withHistory.address() as AddressInfo).port}`;
   const c = ((await fetch(`${at}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -353,13 +358,35 @@ for (const bad of ["../../../etc/passwd", "notes.txt", "theater-2026-11-10.log/.
 
 console.log("\n— settings —");
 const settingsText = await (await get("/api/settings")).text();
-const settings = JSON.parse(settingsText) as { settings: Array<{ name: string; set: boolean; value: string | null; secret: boolean }>; system: Record<string, unknown> };
-const named = (n: string) => settings.settings.find((x) => x.name === n);
-check("every setting the server reads, set or not", ["PLEX_URL", "PLEX_TOKEN", "ADMIN_PORT", "FFMPEG_REPORT_TO_PLEX"].map((n) => !!named(n)), [true, true, true, true]);
-check("  a secret: only that it is set", named("PLEX_TOKEN"), { name: "PLEX_TOKEN", set: true, value: `set · ${PLEX_TOKEN.length} characters`, secret: true });
-check("  a URL: without its credentials or token", named("PLEX_URL")?.value, "http://<redacted>@127.0.0.1:9/?X-Plex-Token=<redacted>");
-check("  never the password, the token, or a URL's credentials anywhere",
-  [PASSWORD, PLEX_TOKEN, "plexpass", "url-token-never-shown"].map((v) => settingsText.includes(v)), [false, false, false, false]);
+const settings = JSON.parse(settingsText) as { system: Record<string, unknown> };
+const configText = await (await get("/api/config")).text();
+type Config = { groups: Array<{ id: string; settings: Array<{ name: string; value: string; set: boolean; type: string; compose: string | null }> }>;
+  missing: string[]; container: Array<{ name: string; value: string | null }> };
+const named = (c: Config, n: string) => c.groups.flatMap((g) => g.settings).find((x) => x.name === n);
+const config = JSON.parse(configText) as Config;
+check("a secret is only ever said to be set", [named(config, "PLEX_TOKEN")?.value, named(config, "PLEX_TOKEN")?.set, named(config, "TMDB_API_KEY")?.set], ["", true, false]);
+check("  an address without the name, password and token in it", named(config, "PLEX_URL")?.value, "http://127.0.0.1:9/");
+check("  and none of them anywhere on the page",
+  [PASSWORD, PLEX_TOKEN, "plexpass", "url-token-never-shown"].map((v) => settingsText.includes(v) || configText.includes(v)), [false, false, false, false]);
+check("  what is still to be filled in", config.missing, ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "REDIRECT_URI"]);
+const send = async (url: string, body: unknown, c = cookie) => {
+  const r = await fetch(`${origin}${url}`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: c }, body: JSON.stringify(body) });
+  return { status: r.status, cookie: r.headers.get("set-cookie"), body: await r.json() as Record<string, unknown> };
+};
+check("changing them needs signing in", (await send("/api/config", { settings: { LOG_RETENTION_DAYS: "9" } }, "")).status, 401);
+const bad = await send("/api/config", { settings: { LOG_RETENTION_DAYS: "9", VIDEO_BITRATE_KBPS: "lots", PATH: "x" } });
+check("  all or nothing, with what is wrong with each", [bad.status, bad.body.errors, process.env.LOG_RETENTION_DAYS ?? null],
+  [400, { VIDEO_BITRATE_KBPS: "Enter a number", PATH: "This setting is not known" }, null]);
+const saved = await send("/api/config", { settings: { LOG_RETENTION_DAYS: "9", VIDEO_BITRATE_KBPS: "12.5", PLEX_URL: "http://127.0.0.1:9/" } });
+check("  in force at once, in the units the code reads; an address sent back as shown is left as it is",
+  [saved.status, saved.body.changed, process.env.LOG_RETENTION_DAYS, process.env.VIDEO_BITRATE_KBPS, process.env.PLEX_URL?.includes("plexpass")],
+  [200, ["VIDEO_BITRATE_KBPS", "LOG_RETENTION_DAYS"], "9", "12500", true]);
+check("  what it answers with shows them", named(saved.body.config as Config, "VIDEO_BITRATE_KBPS")?.value, "12.5");
+const many = Array.from({ length: 400 }, (_, i) => String(900000000000000000n + BigInt(i))).join(",");
+check("  a list of 400 users is taken", (await send("/api/config", { settings: { ALLOWED_USER_IDS: many } })).status, 200);
+await send("/api/config", { settings: { ALLOWED_USER_IDS: "" } });
+check("trying a service: one that isn't there is said, one that isn't known is refused",
+  [(await send("/api/config/check", { check: "plex" })).body.ok, (await send("/api/config/check", { check: "constructor" })).status], [false, 404]);
 check("  the system: its Node.js and uptime", [settings.system.node, typeof settings.system.uptimeS], [process.version, "number"]);
 
 console.log("\n— the page —");
@@ -369,7 +396,7 @@ const unknown = await get("/api/nothing");
 check("an API path that isn't one: 404", unknown.status, 404);
 const built = fs.mkdtempSync(path.join(os.tmpdir(), "admin-built-"));
 fs.writeFileSync(path.join(built, "index.html"), "<!doctype html><title>Theater admin</title>");
-const builtServer = http.createServer(createAdminApp({ password: PASSWORD, distDir: built }));
+const builtServer = http.createServer(createAdminApp({ password, distDir: built }));
 await new Promise<void>((r) => builtServer.listen(0, "127.0.0.1", r));
 const builtOrigin = `http://127.0.0.1:${(builtServer.address() as AddressInfo).port}`;
 const deep = await fetch(`${builtOrigin}/logs`);
@@ -385,11 +412,12 @@ check("signing out clears the cookie", /Max-Age=0/.test(out.headers.get("set-coo
 check("  and the session is gone", (await get("/api/overview")).status, 401);
 // 17 November: sessions were in memory for 12 hours, so the dashboard
 // asked for the password after every restart and every evening.
-const sessions = new AdminSessions(PASSWORD);
+const sessions = new AdminSessions(() => password.sessionKey());
 const t = sessions.create();
 const tampered = t.slice(0, 63) + (t[63] === "0" ? "1" : "0");
 check("a session holds after a restart, as long as the password is the same, and never runs out",
-  [sessions.valid(t), new AdminSessions(PASSWORD).valid(t), new AdminSessions(`${PASSWORD}!`).valid(t),
+  [sessions.valid(t), new AdminSessions(() => new AdminPassword(process.env.THUMB_CACHE_DIR!, () => {}, undefined).sessionKey()).valid(t),
+    new AdminSessions(() => "another key").valid(t),
     sessions.valid(tampered), sessions.valid("a".repeat(64)), sessions.valid(null), /^[0-9a-f]{64}$/.test(t), t === sessions.create()],
   [true, true, false, false, false, false, true, false]);
 sessions.revoke(t);
@@ -410,11 +438,63 @@ const tries: number[] = [];
 for (let i = 0; i < 5; i++) tries.push((await login("guess")).status);
 check("sign-in attempts are limited", tries, [401, 401, 401, 401, 429]);
 
+console.log("\n— the password —");
+// Another dashboard, new: a limit of its own, and nothing set.
+const newDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-new-"));
+const log: string[] = [];
+let clock = 1_000_000;
+const fresh = new AdminPassword(newDir, (text) => log.push(text), undefined, () => clock);
+fresh.offerSetup("http://localhost:3730");
+const freshServer = http.createServer(createAdminApp({ password: fresh, distDir: emptyDist }));
+await new Promise<void>((r) => freshServer.listen(0, "127.0.0.1", r));
+const freshOrigin = `http://127.0.0.1:${(freshServer.address() as AddressInfo).port}`;
+const ask = async (url: string, body?: unknown, c = "") => {
+  const r = await fetch(`${freshOrigin}${url}`, body === undefined ? { headers: { Cookie: c } }
+    : { method: "POST", headers: { "Content-Type": "application/json", Cookie: c }, body: JSON.stringify(body) });
+  return { status: r.status, cookie: (r.headers.get("set-cookie") ?? "").split(";")[0]!, body: await r.json() as Record<string, unknown> };
+};
+const codeIn = (text: string) => /[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(text)?.[0] ?? "";
+const setup = codeIn(log[0] ?? "");
+check("a new dashboard has none, and says so without giving the code", (await ask("/api/session")).body,
+  { signedIn: false, setup: true, minPassword: 12, unfinished: false });
+check("  no password lets anyone in, nor an empty one", [(await ask("/api/login", { password: "" })).status, (await ask("/api/login", {})).status], [401, 401]);
+check("  it takes the code from the log, and a long enough password",
+  [(await ask("/api/password/set", { code: "AAAA-BBBB-CCCC", password: "a long password" })).body.error, (await ask("/api/password/set", { code: setup, password: "short" })).body.error],
+  ["The code is incorrect", "Use at least 12 characters"]);
+const first = await ask("/api/password/set", { code: setup.toLowerCase().replace(/-/g, " "), password: "the first password" });
+check("  set, and signed in with it; the code works once",
+  [first.status, (await ask("/api/overview", undefined, first.cookie)).status, (await ask("/api/password/set", { code: setup, password: "somebody else's" })).status], [200, 200, 400]);
+const onDisk = fs.readFileSync(path.join(newDir, "admin-auth.json"), "utf8");
+check("  kept as a hash", [onDisk.includes("the first password"), new AdminPassword(newDir, () => {}, undefined).right("the first password")], [false, true]);
+const changed = await ask("/api/password/change", { current: "the first password", password: "the second password" }, first.cookie);
+check("changed with the current one: this browser stays, every other is signed out",
+  [changed.status, (await ask("/api/overview", undefined, changed.cookie)).status, (await ask("/api/overview", undefined, first.cookie)).status, fresh.right("the first password")],
+  [200, 200, 401, false]);
+check("  not with a wrong one, nor signed out", [fresh.change({ current: "the first password", password: "the third password" }).ok,
+  (await ask("/api/password/change", { current: "the second password", password: "the third password" })).status], [false, 401]);
+freshServer.close();
+log.length = 0;
+fresh.offerRecovery();
+const recovery = codeIn(log[0] ?? "");
+const codeFile = path.join(newDir, "dashboard-recovery-code.txt");
+check("forgotten: a code in the log and in the data folder", [recovery !== "", fs.readFileSync(codeFile, "utf8").includes(recovery)], [true, true]);
+clock += 15 * 60_000 + 1;
+check("  good for 15 minutes", fresh.setWithCode({ code: recovery, password: "too late for this" }).ok, false);
+fresh.offerRecovery();
+const second = codeIn(log[1] ?? "");
+for (let i = 0; i < 10; i++) fresh.setWithCode({ code: "AAAA-AAAA-AAAA", password: "guessing at it" });
+check("  and for ten guesses", [second !== recovery, fresh.setWithCode({ code: second, password: "guessed too often" }).ok], [true, false]);
+fresh.offerRecovery();
+check("  one asked for again replaces it, and the file goes with it",
+  [fresh.setWithCode({ code: codeIn(log[2] ?? ""), password: "the recovered one" }).ok, fresh.right("the recovered one"), fs.existsSync(codeFile)], [true, true, false]);
+const again = () => new AdminPassword(newDir, () => {}, "from the compose file");
+check("ADMIN_PASSWORD: taken in once, and not over one set later",
+  [again().right("from the compose file"), (() => { const p = again(); p.change({ current: "from the compose file", password: "newer than compose" }); return again().right("newer than compose"); })(),
+    new AdminPassword(newDir, () => {}, "another in compose").right("another in compose")], [true, true, true]);
+
 console.log("\n— starting it —");
-delete process.env.ADMIN_PASSWORD;
-check("off without ADMIN_PASSWORD", startAdminServer(3000), null);
-process.env.ADMIN_PASSWORD = "   ";
-check("  or with a blank one", startAdminServer(3000), null);
+process.env.ADMIN_PORT = "off";
+check("off with ADMIN_PORT=off", startAdminServer(3000), null);
 process.env.ADMIN_PASSWORD = PASSWORD;
 process.env.ADMIN_PORT = "3000";
 check("off on the Activity's own port", startAdminServer(3000), null);
@@ -429,7 +509,7 @@ const { adminHooks } = await import("../src/services/admin-hooks.js");
 const started2 = startAdminServer(3000);
 for (let i = 0; i < 40 && !started2?.server.listening; i++) await sleep(25);
 const asked = await fetch(`http://127.0.0.1:${free}/api/session`).then((r) => r.json()).catch(() => null);
-check("  on a port of its own otherwise, ADMIN_PORT", [started2?.server.listening, asked], [true, { signedIn: false }]);
+check("  on a port of its own otherwise, ADMIN_PORT", [started2?.server.listening, asked], [true, { signedIn: false, setup: false, minPassword: 12, unfinished: false }]);
 check("  recording its history into admin.sqlite, beside the other databases",
   [started2?.recorder !== null, adminHooks.on, fs.existsSync(path.join(process.env.THUMB_CACHE_DIR!, "admin.sqlite"))], [true, true, true]);
 const unsigned = await fetch(`http://127.0.0.1:${free}/api/history`);
@@ -438,7 +518,7 @@ started2?.close();
 check("  and stops recording when it stops", adminHooks.on, false);
 const { numberSetting } = await import("../src/services/env-settings.js");
 process.env.ADMIN_PORT = "0";
-check("  3050 unless ADMIN_PORT is a port", numberSetting("ADMIN_PORT", 3050, 1), 3050);
+check("  3730 unless ADMIN_PORT is a port", numberSetting("ADMIN_PORT", ADMIN_PORT_DEFAULT, 1), 3730);
 
 for (const ws of sockets) ws.terminate();
 closeWebSocketServer();

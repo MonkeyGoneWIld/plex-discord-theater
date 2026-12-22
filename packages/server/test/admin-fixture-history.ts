@@ -32,7 +32,7 @@ const TITLES: Array<[string, string, number]> = [
   ["80002", "Paprika", 90], ["80003", "Tokyo Godfathers", 92], ["173951", "The Long Goodbye", 112],
   ["95397", "Severance — S01E01", 57], ["129", "Spirited Away", 125], ["80004", "Millennium Actress", 87],
 ];
-const GUILDS: Array<[string, string]> = [["999000111", "888000111"], ["777000222", "666000222"], ["555000333", "444000333"]];
+const GUILDS: Array<[string, string]> = [["999000111000000001", "888000111000000001"], ["777000222000000001", "666000222000000001"], ["555000333000000001", "444000333000000001"]];
 const REASONS = [
   "10-bit picture: frames dropped on this player", "HEVC: not decoded by this player",
   "Over the room's bandwidth: 20 Mbps", "Subtitles burned in: PGS", "10-bit picture: frames dropped on this player",

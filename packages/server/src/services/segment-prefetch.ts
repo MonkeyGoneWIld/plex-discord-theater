@@ -7,9 +7,11 @@
 import { segmentFromPlex } from "./plex.js";
 import { videoSpan } from "./ts-timestamps.js";
 import { logEvent } from "./logger.js";
+import { liveSettings } from "./live-settings.js";
 
 // Verbose per-poll logging, off in production unless DEBUG=1 (mirrors routes/plex.ts).
-const DEBUG = process.env.DEBUG === "1" || process.env.NODE_ENV !== "production";
+let DEBUG!: boolean;
+liveSettings(["DEBUG"], () => { DEBUG = process.env.DEBUG === "1" || process.env.NODE_ENV !== "production"; });
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -75,7 +77,8 @@ const EVICTION_THRESHOLD = 5000;
  * gets an equal share of this: all of it alone, half each with two rooms
  * running, a quarter each with four.
  */
-const GLOBAL_CACHE_BUDGET_BYTES = (() => {
+let GLOBAL_CACHE_BUDGET_BYTES!: number;
+liveSettings(["TRANSCODE_CACHE_MB"], () => {
   // From TRANSCODE_CACHE_MB: 2 GB of memory unless set. It was 384 MB with at
   // most 50 segments a session, which is the lead alone, so a segment already
   // watched went the moment the next came in; room beyond the lead is what has
@@ -83,8 +86,8 @@ const GLOBAL_CACHE_BUDGET_BYTES = (() => {
   // own: Plex keeps a re-encode's segments on its disk for the whole session,
   // and one let go here is fetched from there again.
   const mb = Number(process.env.TRANSCODE_CACHE_MB?.trim() || 2048);
-  return (Number.isFinite(mb) && mb > 0 ? mb : 2048) * 1024 * 1024;
-})();
+  GLOBAL_CACHE_BUDGET_BYTES = (Number.isFinite(mb) && mb > 0 ? mb : 2048) * 1024 * 1024;
+});
 /** The memory every transcode's prefetch cache together may hold — see GLOBAL_CACHE_BUDGET_BYTES. */
 export function transcodeCacheBytes(): number {
   return GLOBAL_CACHE_BUDGET_BYTES;

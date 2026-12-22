@@ -13,6 +13,7 @@ import { createInternalSession } from "../middleware/auth.js";
 import { detailCacheMatches, markDetailCacheVersion } from "./detail-cache.js";
 import { replaceLibraryIndex } from "./library-index.js";
 import { numberSetting } from "./env-settings.js";
+import { liveSettings, onSettings } from "./live-settings.js";
 import * as thumbCache from "./thumb-cache.js";
 import {
   BACKDROP_SIZE,
@@ -50,22 +51,20 @@ import {
  * belongs, and nothing is asked of Plex at all while a room is playing.
  */
 
-const ENABLED = process.env.WARM_CACHE !== "0";
+let ENABLED!: boolean;
 /** Posters, backdrops, portraits and episode stills. WARM_CACHE_ARTWORK=0 leaves
  *  artwork to be fetched when a page first shows it. */
-const ARTWORK = process.env.WARM_CACHE_ARTWORK !== "0";
+let ARTWORK!: boolean;
 /** Each warmed show's seasons and episodes. WARM_CACHE_EPISODES=0 stops at the
  *  show itself. */
-const EPISODES = process.env.WARM_CACHE_EPISODES !== "0";
+let EPISODES!: boolean;
 /** Titles to keep warm, newest first, or "all" for the whole library. Beyond
  *  the default the tail is unlikely to be opened before the next pass comes
  *  round anyway. */
-const MAX_ITEMS = process.env.WARM_CACHE_MAX_ITEMS?.trim().toLowerCase() === "all"
-  ? Infinity
-  : numberSetting("WARM_CACHE_MAX_ITEMS", 600);
+let MAX_ITEMS!: number;
 /** Pause after each title, episode or image fetched from Plex — the throttle
  *  that keeps this off Plex's critical path. Nothing already cached waits. */
-const ITEM_DELAY_MS = numberSetting("WARM_CACHE_DELAY_MS", 250);
+let ITEM_DELAY_MS!: number;
 /** How often to look again while a room is playing. */
 const BUSY_POLL_MS = 30_000;
 /**
@@ -80,8 +79,23 @@ const ARTWORK_CACHE_SHARE = 0.9;
 const START_DELAY_MS = 15_000;
 /** Re-run interval. Comfortably inside the 6h /collections TTL, so warm entries
  *  are refreshed rather than allowed to expire under a user. */
-const INTERVAL_MS = numberSetting("WARM_CACHE_INTERVAL_MIN", 240, 1) * 60 * 1000;
+let INTERVAL_MS!: number;
+liveSettings([
+  "WARM_CACHE", "WARM_CACHE_ARTWORK", "WARM_CACHE_EPISODES", "WARM_CACHE_MAX_ITEMS", "WARM_CACHE_DELAY_MS", "WARM_CACHE_INTERVAL_MIN",
+], () => {
+  ENABLED = process.env.WARM_CACHE !== "0";
+  ARTWORK = process.env.WARM_CACHE_ARTWORK !== "0";
+  EPISODES = process.env.WARM_CACHE_EPISODES !== "0";
+  MAX_ITEMS = process.env.WARM_CACHE_MAX_ITEMS?.trim().toLowerCase() === "all"
+    ? Infinity
+    : numberSetting("WARM_CACHE_MAX_ITEMS", 600);
+  ITEM_DELAY_MS = numberSetting("WARM_CACHE_DELAY_MS", 250);
+  INTERVAL_MS = numberSetting("WARM_CACHE_INTERVAL_MIN", 240, 1) * 60 * 1000;
+});
 
+/** What startCacheWarmer was given, for starting again when its settings change. */
+let started: { port: number; isBusy: () => boolean } | null = null;
+let starting: NodeJS.Timeout | null = null;
 let timer: NodeJS.Timeout | null = null;
 let running = false;
 
@@ -475,19 +489,33 @@ export async function runWarmPass(port: number, options: WarmOptions = {}): Prom
  * whether a room is playing, which holds every request to Plex until it isn't.
  */
 export function startCacheWarmer(port: number, isBusy: () => boolean = () => false): void {
+  started = { port, isBusy };
   if (!ENABLED) {
     console.log("[warm] disabled (WARM_CACHE=0)");
     return;
   }
-  setTimeout(() => {
+  starting = setTimeout(() => {
     void runWarmPass(port, { isBusy });
     timer = setInterval(() => void runWarmPass(port, { isBusy }), INTERVAL_MS);
     // Don't hold the process open on shutdown for the sake of a warm-up pass.
     timer.unref?.();
-  }, START_DELAY_MS).unref?.();
+  }, START_DELAY_MS);
+  starting.unref?.();
 }
 
+// Turned on or off, or given another interval, while the server runs. A pass
+// under way goes by the new settings from its next title.
+onSettings(["WARM_CACHE", "WARM_CACHE_INTERVAL_MIN", "WARM_CACHE_MAX_ITEMS", "WARM_CACHE_ARTWORK", "WARM_CACHE_EPISODES", "PLEX_URL", "PLEX_TOKEN", "TMDB_API_KEY", "TVDB_API_KEY"], () => {
+  const again = started;
+  if (!again) return;
+  stopCacheWarmer();
+  startCacheWarmer(again.port, again.isBusy);
+});
+
 export function stopCacheWarmer(): void {
+  if (starting) clearTimeout(starting);
   if (timer) clearInterval(timer);
+  starting = null;
   timer = null;
+  started = null;
 }

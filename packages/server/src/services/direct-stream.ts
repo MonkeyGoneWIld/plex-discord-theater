@@ -60,6 +60,7 @@ import { firstKeyframe, videoSpan } from "./ts-timestamps.js";
 import { logEvent } from "./logger.js";
 import { measuredPlaylist, round3 } from "./measured-playlist.js";
 import { streamBandwidth, type Bandwidth } from "./stream-bandwidth.js";
+import { liveSettings } from "./live-settings.js";
 
 /**
  * How far past the playhead to measure. The player fetches 150s ahead of
@@ -79,10 +80,11 @@ const LEAD_S = 180;
  * memory, which has Discord's 3 GB to stay inside. A copy is the file's own
  * bitrate — 30 Mbps and more for a Blu-ray, 13.5 GB an hour.
  */
-let memoryBudgetBytes = (() => {
+let memoryBudgetBytes!: number;
+liveSettings(["DIRECT_STREAM_MEMORY_MB"], () => {
   const mb = Number(process.env.DIRECT_STREAM_MEMORY_MB?.trim() || 6144);
-  return (Number.isFinite(mb) && mb > 0 ? mb : 6144) * 1024 * 1024;
-})();
+  memoryBudgetBytes = (Number.isFinite(mb) && mb > 0 ? mb : 6144) * 1024 * 1024;
+});
 /** The memory every copied session together may hold — see memoryBudgetBytes. */
 export function directStreamMemoryBytes(): number {
   return memoryBudgetBytes;

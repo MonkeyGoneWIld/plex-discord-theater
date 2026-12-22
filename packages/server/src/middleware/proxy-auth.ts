@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
-import { getSessionUserId, isInternalSession, sessionSignedByDiscord } from "./auth.js";
-import { GUILD_NOT_PERMITTED, guildAllowed, guildAllowlistOn } from "../services/guild-access.js";
+import { getSessionUserId, isInternalSession, sessionOpenIn, sessionRefusal, sessionSignedByDiscord } from "./auth.js";
+import { accessRestricted, guildAllowed, guildRefusal, openElsewhere } from "../services/guild-access.js";
+import { liveSettings, onSettings } from "../services/live-settings.js";
 
 /**
  * Discord's proxy authentication: every request that comes through Discord's
@@ -41,12 +42,19 @@ import { GUILD_NOT_PERMITTED, guildAllowed, guildAllowlistOn } from "../services
  * A browser that isn't Discord gets neither: no signed sign-in, no session.
  */
 
-const MODE = (process.env.DISCORD_PROXY_AUTH ?? "").trim().toLowerCase();
-export const proxyAuthRequired = ["require", "required", "true", "on", "1", "yes"].includes(MODE);
+let required = false;
+liveSettings(["DISCORD_PROXY_AUTH"], () => {
+  required = ["require", "required", "true", "on", "1", "yes"].includes((process.env.DISCORD_PROXY_AUTH ?? "").trim().toLowerCase());
+});
+export function proxyAuthRequired(): boolean {
+  return required;
+}
 
 const EXEMPT = [/^\/api\/health$/, /^\/api\/presence\/artwork(\/|$)/, /^\/api\/integrations\/qbt-manager(\/|$)/];
 /** The page's build files: Vite's hashed bundles under /assets, and the files at the top beside the page. */
 const BUILD_FILE = /^\/(?:assets\/[^/]+|[^/]+\.(?:js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|svg|ico|webp|avif|webmanifest))$/i;
+/** Signing in and joining, before a session has anything of its own. */
+const SIGN_IN = /^\/api\/(token|register)$/;
 /** Seconds of clock difference forgiven on expires_at. */
 const EXPIRY_SKEW_S = 30;
 const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -54,6 +62,13 @@ const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 let publicKey: crypto.KeyObject | null = null;
 let keyLoading: Promise<void> | null = null;
 let keyFailedAt = 0;
+
+// Another application, or another key for it: looked up again.
+onSettings(["DISCORD_CLIENT_ID", "DISCORD_PUBLIC_KEY"], () => {
+  publicKey = null;
+  keyFailedAt = 0;
+  void (keyLoading ?? Promise.resolve()).then(() => { publicKey = null; return loadProxyAuthKey(); });
+});
 
 function keyFromHex(hex: string): crypto.KeyObject {
   const raw = Buffer.from(hex.trim(), "hex");
@@ -147,12 +162,12 @@ export type ProxyCheck =
  * Check a request's proxy headers. `token` is the session it carries, if
  * any: a payload that names a Discord user must name that session's user.
  */
-export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, now = Date.now()): ProxyCheck {
+export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, now = Date.now(), path = ""): ProxyCheck {
   const signature = header(headers, "x-signature-ed25519");
   const timestamp = header(headers, "x-signature-timestamp");
   const payloadB64 = header(headers, "x-discord-proxy-payload");
   if (!signature && !timestamp && !payloadB64) {
-    return proxyAuthRequired ? { ok: false, status: 401, reason: "not through Discord" } : { ok: true, payload: null };
+    return required ? { ok: false, status: 401, reason: "not through Discord" } : { ok: true, payload: null };
   }
   if (!signature || !timestamp || !payloadB64) return { ok: false, status: 401, reason: "incomplete proxy headers" };
   if (!publicKey) {
@@ -190,16 +205,20 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
     console.log("[ProxyAuth] signed requests are arriving; payload fields:", JSON.stringify(shape));
   }
 
-  // Signed by Discord for this application, and from a server the allowlist
-  // lets in: the guild Discord names (11 December: application_id, user_id,
-  // guild_id, channel_id, surface…) holds every request to ALLOWED_GUILD_IDS,
-  // not only the launch.
+  // Signed by Discord for this application, and from somewhere it may be used:
+  // the guild Discord names (11 December: application_id, user_id, guild_id,
+  // channel_id, surface…) holds every request to that, not only the launch. In
+  // a server that isn't on the list, that is an activity an allowed user
+  // opened there, and signing in, on the way to joining one.
   const appId = process.env.DISCORD_CLIENT_ID;
   if (appId && typeof payload.application_id === "string" && payload.application_id !== appId) {
     return { ok: false, status: 401, reason: "signed for another application" };
   }
-  if (guildAllowlistOn() && typeof payload.guild_id === "string" && payload.guild_id && !guildAllowed(payload.guild_id)) {
-    return { ok: false, status: 403, reason: "server not permitted", ...GUILD_NOT_PERMITTED };
+  if (accessRestricted() && typeof payload.guild_id === "string" && payload.guild_id && !guildAllowed(payload.guild_id)) {
+    const joining = SIGN_IN.test(path) && openElsewhere();
+    if (!joining && !(token && sessionOpenIn(token, payload.guild_id))) {
+      return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token) : guildRefusal()) };
+    }
   }
 
   const signedUser = payloadUserId(payload);
@@ -255,7 +274,7 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
     next();
     return;
   }
-  const check = checkProxyHeaders(req.headers, token);
+  const check = checkProxyHeaders(req.headers, token, Date.now(), req.path);
   // The page's own scripts, styles and fonts, unsigned: the same for
   // everybody and nothing of the library (see the top).
   if (!check.ok && check.reason === "not through Discord" && (req.method === "GET" || req.method === "HEAD") && BUILD_FILE.test(req.path)) {
@@ -269,7 +288,7 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
   }
   // The page itself loads in a server that isn't permitted, so it can say so
   // in its own words; everything it asks of the server is refused.
-  if (!check.ok && check.code === GUILD_NOT_PERMITTED.code && !req.path.startsWith("/api/")) {
+  if (!check.ok && check.reason === "server not permitted" && !req.path.startsWith("/api/")) {
     next();
     return;
   }

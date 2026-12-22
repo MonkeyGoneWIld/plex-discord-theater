@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { LruMap } from "./lru.js";
 import { plexUrl } from "./plex.js";
 import * as thumbCache from "./thumb-cache.js";
+import { liveSettings } from "./live-settings.js";
 
 const PUBLIC_TTL_MS = 24 * 60 * 60 * 1000;
 const MISS_TTL_MS = 60 * 1000;
@@ -47,7 +48,7 @@ const resolved = new LruMap<string, { id: string | null; expiresAt: number }>(MA
 const inFlight = new Map<string, Promise<string | null>>();
 const imagesInFlight = new Map<string, Promise<Artwork | null>>();
 
-const publicOrigin = (() => {
+const publicOriginNow = (): string | null => {
   try {
     const redirect = new URL(process.env.REDIRECT_URI ?? "");
     return redirect.protocol === "https:" && !redirect.username && !redirect.password
@@ -56,7 +57,9 @@ const publicOrigin = (() => {
   } catch {
     return null;
   }
-})();
+};
+let publicOrigin!: string | null;
+liveSettings(["REDIRECT_URI"], () => { publicOrigin = publicOriginNow(); });
 
 export function isPresenceRatingKey(value: unknown): value is string {
   return typeof value === "string" && RATING_KEY_RE.test(value);

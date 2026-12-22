@@ -24,6 +24,7 @@ import { useMediaQuery, MOBILE_LANDSCAPE_QUERY, NARROW_QUERY, PHONE_QUERY } from
 import type { PlexItem } from "./lib/api";
 import type { QueueItem, SuggestionItem } from "./hooks/useSync";
 import { HEADER_PILL, QUIET_SURFACE } from "./lib/surface";
+import { refusalHeading } from "./lib/refusals";
 import { notePlayCause } from "./lib/commandCause";
 
 /**
@@ -945,21 +946,19 @@ export function App() {
     handleEpisodeShowClick(item);
   }, [effectiveIsHost, handleEpisodeShowClick]);
 
+  // Refused on purpose, or ended while watching (lib/refusals): said plainly,
+  // not as a connection that failed. The player goes with the page it was on.
+  const refused = syncState.accessEnded ?? (error && errorCode ? { code: errorCode, message: error } : null);
+  const refusal = syncState.accessEnded ? refusalHeading(syncState.accessEnded.code) ?? "Session ended" : refusalHeading(errorCode);
+  if (refused && refusal) {
+    return (
+      <div style={styles.center} role="alert">
+        <p style={styles.refusalTitle}>{refusal}</p>
+        <p style={styles.refusalText}>{refused.message}</p>
+      </div>
+    );
+  }
   if (error) {
-    // Refused on purpose (this server isn't allowed, a DM, or not through
-    // Discord): said plainly, not as a connection that failed.
-    const refusal = errorCode === "guild-not-permitted" ? "Server not authorized"
-      : errorCode === "dm-not-permitted" ? "Not available in direct messages"
-      : errorCode === "not-through-discord" ? "Discord required"
-      : null;
-    if (refusal) {
-      return (
-        <div style={styles.center} role="alert">
-          <p style={styles.refusalTitle}>{refusal}</p>
-          <p style={styles.refusalText}>{error}</p>
-        </div>
-      );
-    }
     return (
       <div style={styles.center}>
         <p style={styles.error}>Unable to connect: {error}</p>

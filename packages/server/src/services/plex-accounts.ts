@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { plexFetch, plexJSON } from "./plex.js";
+import { onSettings } from "./live-settings.js";
 import {
   clearHistory,
   deleteHistoryEntry,
@@ -168,10 +169,32 @@ function secretMaterial(): string {
     || "plex-discord-theater-development";
 }
 
-const encryptionKey = crypto
+const keyNow = (): Buffer => crypto
   .createHash("sha256")
   .update(`plex-account-link:${secretMaterial()}`)
   .digest();
+let encryptionKey = keyNow();
+
+// Another key, from the dashboard: every link is kept, under the new one. (A
+// new Discord client secret changes nothing here: the settings store keeps
+// the old one as PLEX_LINK_SECRET.)
+onSettings(["PLEX_LINK_SECRET", "DISCORD_CLIENT_SECRET", "PLEX_TOKEN"], () => {
+  const next = keyNow();
+  if (next.equals(encryptionKey)) return;
+  const rows = db.prepare("SELECT user_id, token_encrypted, server_token_encrypted FROM plex_accounts").all() as Array<{
+    user_id: string; token_encrypted: string; server_token_encrypted: string | null;
+  }>;
+  const read = (v: string | null): string | null => {
+    try { return v ? decryptToken(v) : null; } catch { return null; }
+  };
+  const plain = rows.map((r) => ({ id: r.user_id, token: read(r.token_encrypted), server: read(r.server_token_encrypted) }));
+  encryptionKey = next;
+  const put = db.prepare("UPDATE plex_accounts SET token_encrypted = ?, server_token_encrypted = ? WHERE user_id = ?");
+  db.transaction(() => {
+    for (const p of plain) if (p.token) put.run(encryptToken(p.token), p.server ? encryptToken(p.server) : null, p.id);
+  })();
+  console.log(`[PlexAccount] link key changed; ${plain.filter((p) => p.token).length} of ${rows.length} linked accounts kept`);
+});
 
 function encryptToken(token: string): string {
   const iv = crypto.randomBytes(12);

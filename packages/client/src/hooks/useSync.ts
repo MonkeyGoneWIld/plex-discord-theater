@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { recentSeeksMs, usualFindMs } from "../lib/roomWait";
-import { getSessionToken } from "../lib/api";
+import { apiGet, getSessionToken } from "../lib/api";
+import { endedBy, type Refused } from "../lib/refusals";
 import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow, shortestRoundTripMs } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { MARKS_CLEARED_EVENT, forgetMarksBefore } from "../lib/codecMarks";
@@ -283,6 +284,9 @@ export interface SyncState {
   othersLeastS?: number | null;
   /** True if the WebSocket closed due to authentication failure (code 1008) */
   authFailed: boolean;
+  /** The activity may no longer be used here, with the server's words for why (lib/refusals): it is over for
+   *  everyone in it, and has to be started again. */
+  accessEnded: Refused | null;
   /** True if max reconnect attempts exhausted. `retryConnection` clears it. */
   reconnectFailed: boolean;
   /** What the host is currently browsing, or null if playing/idle */
@@ -608,6 +612,7 @@ const INITIAL_STATE: SyncState = {
   serverRestartedAt: null,
   continues: false,
   authFailed: false,
+  accessEnded: null,
   reconnectFailed: false,
   browseContext: null,
   queue: [],
@@ -628,6 +633,9 @@ const HOLD_ANSWER_GRACE_MS = 3000;
  * the server was, and its stream a few seconds more.
  */
 const RESTART_HOLD_MS = 60_000;
+
+/** The server's close code for an activity that may no longer be used where it is (services/sync.ts). */
+const ACCESS_ENDED_CLOSE = 4403;
 
 export function useSync({ instanceId, userId, username, enabled }: UseSyncOptions): {
   state: SyncState;
@@ -969,6 +977,16 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
 
     if (!enabled || !instanceId || !userId) return;
 
+    /** Over, and said so: nothing dials again from here. */
+    const accessEnded = (why: Refused) => {
+      active = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+      logEvent("Sync", "the activity ended: it may no longer be used here", { why: why.code });
+      // Nothing is playing here any more, for the presence too.
+      setState({ ...INITIAL_STATE, accessEnded: why });
+    };
+
     function connect() {
       const token = getSessionToken();
       if (!token) return;
@@ -996,8 +1014,10 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         window.setTimeout(askClock, clockAsks < 5 ? 500 : 5_000);
       };
 
+      let opened = false;
       ws.addEventListener("open", () => {
         if (!active) return;
+        opened = true;
         window.setTimeout(askClock, 1_000);
         retryRef.current = 0;
         appliedTransportRevision.current = undefined;
@@ -1556,6 +1576,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
               suggestions: prev.suggestions.filter((s) => s.ratingKey !== msg.ratingKey),
             }));
             break;
+          case "access-ended":
+            accessEnded({ code: String(msg.code ?? ""), message: String(msg.message ?? "") });
+            break;
           case "host-reconnected":
             setState((prev) => ({ ...prev, hostDisconnected: false }));
             break;
@@ -1595,6 +1618,18 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           console.error("[Sync] Auth failure (1008), not reconnecting:", event.reason);
           setState((prev) => ({ ...prev, authFailed: true }));
           return;
+        }
+
+        if (event.code === ACCESS_ENDED_CLOSE) return;
+
+        // Turned away before it opened: a socket can't say why, so the server
+        // is asked. It ended while this page was away, perhaps, and dialling
+        // on would end in "couldn't reconnect".
+        if (!opened && retryRef.current > 0) {
+          void apiGet("/api/access").catch((err: unknown) => {
+            const why = endedBy(err);
+            if (why && active) accessEnded(why);
+          });
         }
 
         // Cap reconnect attempts to prevent infinite loops

@@ -14,6 +14,7 @@
  * accurately, exactly as it did before this existed.
  */
 import { LruMap } from "./lru.js";
+import { liveSettings } from "./live-settings.js";
 
 // Overridable so the integration can be exercised against a stand-in; there is
 // no reason to change it in a real deployment.
@@ -22,9 +23,9 @@ const TIMEOUT_MS = 8000;
 /** Bounds a pathological series (or a `next` link that never terminates). */
 const MAX_PAGES = 12;
 
-const API_KEY = process.env.TVDB_API_KEY?.trim();
+let API_KEY: string | undefined;
 /** Only user-supported subscriber keys need a PIN; project keys don't. */
-const PIN = process.env.TVDB_PIN?.trim();
+let PIN: string | undefined;
 
 export function isTvdbConfigured(): boolean {
   return !!API_KEY;
@@ -49,6 +50,13 @@ export interface TvdbEpisode {
 let token: string | null = null;
 let tokenAt = 0;
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+liveSettings(["TVDB_API_KEY", "TVDB_PIN"], () => {
+  API_KEY = process.env.TVDB_API_KEY?.trim();
+  PIN = process.env.TVDB_PIN?.trim();
+  // The old key's token isn't the new key's.
+  token = null;
+});
 
 async function login(): Promise<string | null> {
   if (!API_KEY) return null;

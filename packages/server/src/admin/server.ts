@@ -13,6 +13,7 @@ import { okRatingKey, plexTitles, type TitleSource } from "./titles.js";
 import { seerrNow, type SeerrNow } from "../routes/seerr.js";
 import { cachesView } from "./caches.js";
 import { numberSetting } from "../services/env-settings.js";
+import { answerOnFormerPort, FORMER_ADMIN_PORT } from "../services/former-ports.js";
 import { logEvent } from "../services/logger.js";
 import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
@@ -547,10 +548,12 @@ export function startAdminServer(mainPort: number): AdminHandle | null {
     logEvent("Admin", "dashboard listening", { url: `http://${host === "0.0.0.0" ? "localhost" : host}:${port}` });
     password.offerSetup(`http://<this server's address>:${port}`);
   });
+  const formerPort = answerOnFormerPort(server, "ADMIN_PORT", FORMER_ADMIN_PORT, [String(mainPort)], host);
   return {
     server,
     recorder,
     close() {
+      formerPort?.close();
       server.close();
       server.closeAllConnections();
       stopRecording();

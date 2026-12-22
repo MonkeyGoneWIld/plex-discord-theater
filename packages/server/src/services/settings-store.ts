@@ -15,8 +15,8 @@
  * dashboard, the dashboard's value is the one used, whatever compose says.
  *
  * settings.json holds the tokens and keys as .env did, in the clear, and only
- * the server's own user may read it. They are never sent to the page, which
- * is told only that one is set.
+ * the server's own user may read it. The Settings page shows them to whoever
+ * is signed in to the dashboard.
  */
 import fs from "node:fs";
 import path from "node:path";

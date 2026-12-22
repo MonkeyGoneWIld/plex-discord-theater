@@ -39,6 +39,7 @@ import { transcodeCacheBytes } from "./services/segment-prefetch.js";
 import { checkFfmpeg, detectHardware, ffmpegPreviewsOn, mediaPathMap, segmentMemoryBytes } from "./services/ffmpeg/config.js";
 import { checkLibraryPaths, libraryReadabilityText } from "./services/ffmpeg/library-check.js";
 import { plexJSON } from "./services/plex.js";
+import { answerOnFormerPort, FORMER_PORT } from "./services/former-ports.js";
 import { lookAtPlexServer } from "./services/plex-server.js";
 import { ACCESS_SETTINGS, accessRestricted, allowedCounts, personalChatsOn } from "./services/guild-access.js";
 import { closeOpenInstancesDb } from "./services/open-instances.js";
@@ -442,6 +443,7 @@ const server = app.listen(PORT, () => {
   startCacheWarmer(Number(PORT), anyRoomPlaying);
 });
 
+const formerPort = answerOnFormerPort(server, "PORT", FORMER_PORT, [process.env.ADMIN_PORT?.trim()]);
 attachWebSocketServer(server);
 // What the port sends, for the dashboard's server upload.
 meterUpload(server);
@@ -462,6 +464,7 @@ async function shutdown(signal: string) {
   // Close WebSocket connections first — server.close() won't complete while
   // WS connections are alive (they hold the underlying HTTP upgrade sockets open)
   closeWebSocketServer();
+  formerPort?.close();
   server.close(() => {
     thumbCache.close();
     closeSessionDb();

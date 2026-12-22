@@ -155,17 +155,21 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 ENV NODE_ENV=production
-ENV PORT=3000
+# The data folder, which compose mounts. PORT is left for compose to set: unset,
+# the server listens on 3725, and on 3000 as well for a compose file from
+# before 3725 was the default (services/former-ports.ts).
+ENV THUMB_CACHE_DIR=/data
+ENV FORMER_PORTS=1
 # Intel's OpenCL runtime keeps the kernels it compiles here, so tone mapping
 # doesn't compile them again on every start.
 ENV XDG_CACHE_HOME=/data/.cache
-EXPOSE ${PORT}
+EXPOSE 3725 3730
 
 # Health check — /api/health probes Plex (cached server-side), so the container
 # goes unhealthy when the thing it proxies is unreachable. `/` was answered off
 # disk by express.static and stayed green through a total Plex outage.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD ["node", "-e", "fetch(`http://localhost:${process.env.PORT}/api/health`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "fetch(`http://localhost:${process.env.PORT || 3725}/api/health`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
 ENTRYPOINT ["tini", "--", "entrypoint.sh"]
 CMD ["node", "packages/server/dist/index.js"]

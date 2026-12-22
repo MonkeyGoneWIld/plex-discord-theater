@@ -107,7 +107,7 @@ check("every one is in a group, once, with something to say for itself in a few 
 const { CONTAINER_SETTINGS } = await import("../src/services/settings-schema.js");
 const known = new Set([...SETTINGS.map((s) => s.name), ...CONTAINER_SETTINGS.map((s) => s.name)]);
 // PDT_ ones are the tests' own, to shorten waits.
-const NOT_SETTINGS = new Set(["NODE_ENV", "ADMIN_PASSWORD", "THUMB_CACHE_MAX_MB", "TVDB_API_BASE", "TMDB_API_BASE", "VPS_RELAY_URL", "VPS_RELAY_KEY"]);
+const NOT_SETTINGS = new Set(["FORMER_PORTS", "NODE_ENV", "ADMIN_PASSWORD", "THUMB_CACHE_MAX_MB", "TVDB_API_BASE", "TMDB_API_BASE", "VPS_RELAY_URL", "VPS_RELAY_KEY"]);
 const read = new Set<string>();
 const walk = (d: string) => {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {

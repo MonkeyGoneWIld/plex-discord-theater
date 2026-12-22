@@ -2,7 +2,7 @@
 //   npx tsx packages/client/test/sync-room-server.ts
 // then `npm run dev -w packages/client` and open /test/sync-room.html.
 //
-// The real room — the sync server from packages/server, on port 3000 where
+// The real room — the sync server from packages/server, on port 3725 where
 // the dev server's /ws and /api proxies point — and
 // a stand-in for Plex serving the media-errors fixture's two-minute stream
 // (generate it once with media-errors-server.mjs). Nothing else of the app's
@@ -90,7 +90,7 @@ const { measuredPlaylist } = await import("../../server/src/services/measured-pl
 const { initTracks, mp4Span } = await import("../../server/src/services/mp4-timestamps.js");
 const { splitSegment } = await import("../../server/src/services/ffmpeg/split-segment.js");
 
-const PORT = 3000;
+const PORT = 3725;
 const SMALL_STREAM = path.join(os.tmpdir(), "plex-theater-media-errors");
 const COPY_STREAM = path.join(os.tmpdir(), "plex-theater-copy-stream");
 const COPY4_STREAM = path.join(os.tmpdir(), "plex-theater-copy4-stream");

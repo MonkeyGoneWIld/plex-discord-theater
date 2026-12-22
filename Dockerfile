@@ -134,7 +134,7 @@ COPY --from=build /app/packages/server/dist packages/server/dist
 COPY --from=build /app/packages/client/dist packages/client/dist
 COPY --from=build /app/packages/client/dist-admin packages/client/dist-admin
 # Run with `docker exec <container> node scripts/<name>.mjs`.
-COPY scripts/diagnose-ffmpeg.mjs scripts/library-survey.mjs scripts/
+COPY scripts/saved-settings.mjs scripts/diagnose-ffmpeg.mjs scripts/library-survey.mjs scripts/
 
 # Debian's security fixes again, in a layer each new build of the app makes
 # afresh: the one at the top is cached from build to build, and the scan of

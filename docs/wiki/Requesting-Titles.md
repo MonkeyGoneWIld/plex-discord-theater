@@ -69,10 +69,10 @@ TVDB's numbering.
 
 | Problem | Cause |
 |---|---|
-| No **Request** button anywhere | `SEERR_URL` isn't set |
-| **Request failed** | Seerr couldn't be reached, or it refused the sign-in. Check that the account behind `PLEX_ACCOUNT_TOKEN` (or `PLEX_TOKEN`) can sign in to Seerr. |
-| Pages for titles not in the library have no description | `PLEX_ACCOUNT_TOKEN` isn't set |
-| Missing episodes are numbered differently from Sonarr | `TVDB_API_KEY` isn't set |
+| No **Request** button anywhere | The Seerr address isn't set in the dashboard |
+| **Request failed** | Seerr couldn't be reached, or it refused the sign-in. Check that the account behind the Plex account token can sign in to Seerr. |
+| Pages for titles not in the library have no description | The Plex account token isn't set |
+| Missing episodes are numbered differently from Sonarr | The TheTVDB API key isn't set |
 
 ## Next
 

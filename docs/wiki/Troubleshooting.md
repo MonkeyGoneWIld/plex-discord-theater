@@ -34,22 +34,19 @@ docker compose logs --tail 50
 
 | The log or Docker says | Fix |
 |---|---|
-| `Missing required environment variable: …` | Set all six required values: `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `PLEX_URL`, `PLEX_TOKEN`, `REDIRECT_URI` and `ALLOWED_ORIGINS`. See [Configuration Reference](Configuration-Reference#required). |
-| Port 3000 is already allocated | Another program uses port 3000. Change the host side of the port mapping, for example `3001:3000`, and point your proxy or tunnel at the new port. |
+| Port 3725 (or 3730) is already allocated | Another program uses that port. Change the left side of the port mapping, for example `8080:3725`, and point your proxy or tunnel at the new port. |
 | A build error in `better-sqlite3` (building from source) | Give Docker more memory, and build again. |
 
 ### The container is unhealthy or keeps restarting
 
 The health check asks the server whether it can reach Plex. `unhealthy` almost
-always means `PLEX_URL` is wrong from inside the container. Test it there:
+always means the Plex address is wrong from inside the container, or hasn't
+been entered yet. In the dashboard, under **Settings → Connection**, select
+**Test** beside **Plex server token**. The result says whether Plex answered,
+and why not if it didn't.
 
-```bash
-docker exec plex-discord-theater node -e "fetch(process.env.PLEX_URL + '/identity').then(r => r.text()).then(console.log, console.error)"
-```
-
-A short XML reply means Plex is reachable. An error means it isn't. Inside a
-container, `localhost` is the container itself, not your server. See
-[Choose PLEX_URL](Plex-Setup#choose-plex_url).
+Inside a container, `localhost` is the container itself, not your server. See
+[Choose the Plex address](Plex-Setup#choose-the-plex-address).
 
 A container that keeps restarting is stopping at startup: see
 [The container does not start](#the-container-does-not-start).
@@ -73,6 +70,20 @@ Check these in order, in the
    be launched in larger servers. See
    [Limits of an unverified application](Discord-Application-Setup#limits-of-an-unverified-application).
 
+### The Activity says it is not available here
+
+| Message | Cause |
+|---|---|
+| **Setup required** | The required settings haven't been entered yet. Open the [dashboard](Dashboard#open-it-the-first-time) and fill in **Settings → Connection**. |
+| **Server not authorized** | This Discord server isn't under **Allowed servers**, and nobody under **Allowed users** has started the Activity in this channel. |
+| **Not available in this chat** | The Activity was opened in a personal chat by someone who can't start it there. Turn on **Personal chats**, or add the person under **Allowed users**. |
+| **Session timed out** | An allowed user started it in a server that isn't on the list, and the time limit has passed. An allowed user can start it again at once. |
+| **Membership not confirmed** | Discord didn't answer when the server asked which servers this person is in. Close the Activity and open it again. |
+| **Discord required** | **Require requests through Discord** is on, and the page was opened outside Discord, or **Proxy Authentication** is off in the Developer Portal |
+
+Who can start it where is explained under
+[Access](Configuration-Reference#access).
+
 ### Failed to connect
 
 **Failed to connect:** followed by an error means the Activity couldn't sign
@@ -80,14 +91,12 @@ in with Discord.
 
 | Error | Cause |
 |---|---|
-| **This server is not authorized to use this activity.** | `ALLOWED_GUILD_IDS` is set and doesn't include this Discord server, or the Activity was launched in a DM. See [Access and security](Configuration-Reference#access-and-security). |
 | Any other error, when the address was opened in a web browser | The Activity only works when it is launched from Discord |
 
 ### The Activity shows a blank page
 
-`REDIRECT_URI`, `ALLOWED_ORIGINS` and the URL mapping in the Developer Portal
-must be the same address, starting with `https://` and without a slash at the
-end.
+**Public address** in the dashboard and the URL mapping in the Developer Portal
+must be the same host.
 
 To see the error, open Discord in a web browser, launch the Activity, and open
 the browser's developer tools (`F12`). Look for errors that mention CORS or
@@ -96,7 +105,7 @@ Content Security Policy.
 ### It worked before and has stopped working
 
 If you use a Cloudflare quick tunnel, its address changes every time it
-starts. Update the URL mapping, `REDIRECT_URI` and `ALLOWED_ORIGINS`, or use a
+starts. Update the URL mapping and **Public address** in the dashboard, or use a
 [named tunnel](HTTPS-and-Reverse-Proxy#named-tunnel), whose address stays the
 same.
 
@@ -115,28 +124,27 @@ Discord decides how each card is laid out; the Activity can't change it.
 
 ### The library is empty
 
-1. Check `PLEX_URL` and `PLEX_TOKEN`.
-2. Check that the container can reach Plex, as in
-   [The container is unhealthy](#the-container-is-unhealthy-or-keeps-restarting).
-3. Check that `PLEX_TOKEN` is the server owner's token. See
-   [Get PLEX_TOKEN](Plex-Setup#get-plex_token).
+1. In the dashboard, under **Settings → Connection**, select **Test** beside
+   **Plex server token**.
+2. Check that it is the server owner's token. See
+   [Get the server token](Plex-Setup#get-the-server-token).
 
 ### Discover pages have no description
 
 Pages for titles that aren't in your library come from Plex Discover, which
-refuses the server token. Set `PLEX_ACCOUNT_TOKEN`; see
-[Get PLEX_ACCOUNT_TOKEN](Plex-Setup#get-plex_account_token). Without it, the
+refuses the server token. Enter the Plex account token; see
+[Get the account token](Plex-Setup#get-the-account-token). Without it, the
 startup summary says `online search detail may 401`.
 
 ### Other missing information
 
 | Missing | Fix |
 |---|---|
-| Ratings | Ratings come from Plex's metadata. For titles not in your library, set `PLEX_ACCOUNT_TOKEN`. Not every title has every rating. |
-| Titles you don't have in **Also in this collection** | Set `TMDB_API_KEY`. See [TMDB](Optional-Integrations#tmdb). |
-| The **More Like This** row | Set `TMDB_API_KEY` |
-| Sonarr's numbering for missing episodes | Set `TVDB_API_KEY`. See [TVDB](Optional-Integrations#tvdb). |
-| The **Request** button | Set `SEERR_URL`. See [Requesting Titles](Requesting-Titles#when-requests-do-not-work). |
+| Ratings | Ratings come from Plex's metadata. For titles not in your library, set the Plex account token. Not every title has every rating. |
+| Titles you don't have in **Also in this collection** | Set the TMDB API key. See [TMDB](Optional-Integrations#tmdb). |
+| The **More Like This** row | Set the TMDB API key |
+| Sonarr's numbering for missing episodes | Set the TheTVDB API key. See [TVDB](Optional-Integrations#tvdb). |
+| The **Request** button | Set the Seerr address. See [Requesting Titles](Requesting-Titles#when-requests-do-not-work). |
 
 ## Playback
 
@@ -162,7 +170,7 @@ startup summary says `online search detail may 401`.
 
 Usually the cause is bandwidth: the viewer's download, or your upload. A
 stream needs the file's own bitrate when its video is sent unchanged, or up to
-`VIDEO_BITRATE_KBPS` for a transcode. In **Stats for nerds** (press `I`), the
+the transcode bitrate for a transcode. In **Stats for nerds** (press `I`), the
 **Connection** row turns amber, then red, as a viewer's connection falls
 behind. The [Dashboard](Dashboard) shows each viewer's buffering, and how much
 of the room's data your server is sending.
@@ -174,6 +182,15 @@ of the room's data your server is sending.
 - **Everyone struggles:** your upload is the limit. Lower the bitrate limits
   as described in
   [Choosing your bitrate limits](Streaming-and-Quality#choosing-your-bitrate-limits).
+
+### 10-bit titles stutter on one device
+
+Some devices decode 10-bit video too slowly. When the player is certain that
+this is why frames are missing, it asks whether to switch to a transcoded
+stream. Nothing changes unless the viewer selects **Switch**, and after **Not
+now** it doesn't ask again for a week. The choice can be changed at any time
+under **Settings → 10-bit video** on the Activity's home page. See
+[10-bit video](Streaming-and-Quality#10-bit-video).
 
 ### The loading screen never goes away, though the video has loaded
 
@@ -226,9 +243,9 @@ The rest of the room keeps playing meanwhile. See
 
 This is expected, up to a limit. Recent parts of each stream are kept in
 memory so that skipping back plays at once: up to 6 GB for video sent
-unchanged (`DIRECT_STREAM_MEMORY_MB`) and 2 GB for transcodes (`TRANSCODE_CACHE_MB`),
-for all streams together. On a small server, lower them; see
-[Stream caches](Configuration-Reference#stream-caches).
+unchanged and 2 GB for transcodes, for all streams together. On a small server,
+lower both under **Settings → Streaming**; see
+[Memory and disk for video](Configuration-Reference#memory-and-disk-for-video).
 
 ### An episode ends before its timeline does
 
@@ -300,7 +317,7 @@ docker compose logs | grep 'playback engine'
 
 | The startup line or player says | Cause |
 |---|---|
-| `playback engine: Plex` | `PLAYBACK_ENGINE` isn't set to `ffmpeg` |
+| `playback engine: Plex` | **Playback engine** isn't set to FFmpeg under **Settings → FFmpeg engine** |
 | `ffmpeg wanted (PLAYBACK_ENGINE=ffmpeg) but not found` | The image has no ffmpeg at `FFMPEG_PATH`. Pull the current image, and remove `FFMPEG_PATH`. |
 | **Stats for nerds** shows **Engine: Plex (ffmpeg fallback)** for one stream | The engine left that stream to Plex. The log has an `[FFmpeg] … left to Plex` line with the reason; see [When a stream goes to Plex](FFmpeg-Engine#when-a-stream-goes-to-plex). |
 
@@ -320,15 +337,15 @@ docker exec -it plex-discord-theater node scripts/diagnose-ffmpeg.mjs gpu
 
 ### Some files fail to transcode on the GPU
 
-A GPU's decoder can fail on files its encoder handles. Set
-[`FFMPEG_HW_DECODE=off`](FFmpeg-Engine#settings) to decode on the CPU
+A GPU's decoder can fail on files its encoder handles. Turn
+**Decode on the GPU** off under **Settings → FFmpeg engine** to decode on the CPU
 and keep encoding on the GPU.
 
 ### The stream cache disk fills up
 
 The engine writes each stream to `STREAM_CACHE_DIR` as it makes it, and
 deletes it when the stream ends. Give that folder room for the streams that
-play at once, or set [`FFMPEG_LOOKAHEAD`](FFmpeg-Engine#settings) to
+play at once, or set **Prepare ahead** under **Settings → FFmpeg engine** to
 keep each stream only a few minutes ahead of its room.
 
 ### No seek-bar previews
@@ -337,7 +354,7 @@ Plex's previews are used when Plex has them. For other files, the engine makes
 previews the first time the title is opened, which takes a minute or two for a
 film. The log has a `[Preview] previews made by ffmpeg` line when they are
 ready. None are made when the file can't be read from the library mount, or
-with `FFMPEG_PREVIEWS=off`.
+with **Make seek bar previews** off.
 
 ### intel_gpu_top shows nothing during a transcode
 
@@ -352,7 +369,7 @@ kernel's record of the process's GPU time: for example
 The engine couldn't read the file from the library mount, and read it from
 Plex over the network instead. The `[Config] library on the mount:` line at
 startup says which libraries it can read. Mount the library, or correct
-[`MEDIA_PATH_MAP`](FFmpeg-Engine#2-map-the-library-paths). To check every
+[**Library paths**](FFmpeg-Engine#2-map-the-library-paths). To check every
 library:
 
 ```bash
@@ -361,8 +378,8 @@ docker exec -it plex-discord-theater node scripts/diagnose-ffmpeg.mjs paths
 
 ### The stream is not in the Plex dashboard or Tautulli
 
-Streams are reported to Plex unless `FFMPEG_REPORT_TO_PLEX=0`. They appear
-under the account of `PLEX_TOKEN`, as the player **Plex Discord Theater**, and
+Streams are reported to Plex unless **Show streams in Plex** is off. They appear
+under the account of the Plex server token, as the player **Plex Discord Theater**, and
 Plex lists them as Direct Play. Plex can't stop them: stop them from the
 Activity. See
 [Plex dashboard, Tautulli and Tracearr](FFmpeg-Engine#plex-dashboard-tautulli-and-tracearr).
@@ -371,22 +388,35 @@ Activity. See
 
 ### The dashboard refuses the password
 
-The password must match `ADMIN_PASSWORD` exactly. If you keep it in a `.env`
-file and it contains a `$` or a `#`, Docker Compose changes it before the
-server sees it: `$name` is read as a variable. Wrap the value in single
-quotes, `ADMIN_PASSWORD='pa$$word#1'`, and recreate the container.
-
 After 10 wrong attempts from one address, sign-in is refused for 15 minutes.
+If you have forgotten the password, choose a new one with a recovery code: see
+[Forgotten password](Dashboard#forgotten-password).
+
+### I can't find the setup code
+
+It is in the container's log, on a line that starts with `[Admin]`:
+
+```bash
+docker compose logs plex-discord-theater | grep Admin
+```
+
+A code is written each time the server starts without a password. If the log
+no longer has it, restart the container.
 
 ### The dashboard does not open
 
-- `ADMIN_PASSWORD` must be set. Without it the dashboard is off, and the log
-  says `dashboard off`.
 - Its port must be published in the compose file. The dashboard listens on
-  3050 inside the container: `"3050:3050"` publishes it on the same port of
+  3730 inside the container: `"3730:3730"` publishes it on the same port of
   the server.
+- With `ADMIN_PORT=off` it is turned off, and the log says `dashboard off`.
 - Open it with `http://`, not `https://`, at the port on the left of the
   mapping.
+
+### A value in the compose file has no effect
+
+Once a setting has been changed in the dashboard, the dashboard's value is
+used. Change it there. See
+[Settings in the compose file](Configuration-Reference#settings-in-the-compose-file).
 
 ### Posters or running times are missing
 

@@ -38,6 +38,7 @@
  * --at, to diagnose-out/<ratingKey>-<time>/. The Plex token is never written.
  */
 
+import "./saved-settings.mjs"; // first: what the server is set to
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";

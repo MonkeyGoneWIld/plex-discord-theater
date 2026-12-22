@@ -33,6 +33,7 @@
  * /data/diagnose inside the container and diagnose-out/ elsewhere.
  */
 
+import "./saved-settings.mjs"; // first: what the server is set to
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";

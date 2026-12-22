@@ -25,6 +25,26 @@ docker compose up -d --build
 
 `--build` rebuilds the image, including the player that Discord loads.
 
+### Updating from v2.4 or earlier
+
+Your compose file and `.env` keep working as they are.
+
+- **Settings** in them are saved to the dashboard's settings when the new
+  version first starts. After that you can remove them from the compose file
+  and change them in the dashboard. Only the
+  [settings that belong to the container](Configuration-Reference#settings-that-stay-in-the-compose-file)
+  stay.
+- **The dashboard's password** is taken over from `ADMIN_PASSWORD`, which can
+  then be removed as well. Without one, the dashboard is now on, and the log has
+  a setup code for its first password. You sign in once more after the update.
+- **The ports** are now 3725 and 3730 by default. While `PORT` and `ADMIN_PORT`
+  aren't set, the container also answers on 3000 and 3050, so a file that maps
+  those keeps working. To move, change the mapping to `"3725:3725"` and
+  `"3730:3730"`, and point your proxy or tunnel, and plex-qbt-manager's
+  `THEATER_URL`, at the new port.
+- **Personal chats** stay off for a server that has a list of allowed servers,
+  as before. Turn them on under **Settings → Access**.
+
 ### After updating
 
 1. Run `docker compose ps`. After about 30 seconds the container should show
@@ -42,17 +62,19 @@ restart, so nobody has to authorize the Activity again.
 
 ## Change a setting
 
-Edit the value in your compose file or `.env`, then run:
+Open the [dashboard](Dashboard#settings) and select **Settings**. Changes take
+effect as soon as they are saved, and rooms that are open carry on. Every
+setting is described in the
+[Configuration Reference](Configuration-Reference).
+
+Ports, folders and the GPU are set in the compose file. After changing one,
+recreate the container:
 
 ```bash
 docker compose up -d
 ```
 
-Compose recreates the container with the new values. `docker compose restart`
-does not: it restarts the container with the values it already had.
-
-Every setting is described in the
-[Configuration Reference](Configuration-Reference).
+`docker compose restart` doesn't do this: it restarts the container as it was.
 
 ## Roll back
 
@@ -77,16 +99,20 @@ keeps it in the `app-data` volume.
 
 | File or folder | Holds | Back it up |
 |---|---|---|
+| `settings.json` | Every setting, API keys and tokens included. Only the server's own user can read it. | Yes |
+| `admin-auth.json` | The dashboard's password, as a hash | Yes |
 | `plex-accounts.sqlite` | Linked Plex accounts, with their tokens encrypted | Yes |
 | `watch-history.sqlite` | The Activity's watch history and history settings | Yes |
 | `instances.sqlite` | Each Activity window's channel and host | Optional |
+| `open-instances.sqlite` | What allowed users have started in other servers and chats, and when | Optional |
+| `cache-locations.json` | Which Cloudflare locations share Discord's cache | No: found out again |
 | `sessions.sqlite` | Sign-ins, each valid for 24 hours | Optional |
 | `admin.sqlite` | The dashboard's history: plays, viewers, streams, launches, requests | Optional |
 | `detail-cache.sqlite` | Title details from Plex Discover, TMDB and TVDB | No: cache warming rebuilds it |
-| `thumb-cache.sqlite` | Artwork, up to `THUMB_CACHE_MAX_SIZE` (10 GB) | No: fetched again when needed |
+| `thumb-cache.sqlite` | Artwork, up to 10 GB unless you change it | No: fetched again when needed |
 | `subtitles.sqlite` | Text subtitles read out of media files | No |
-| `previews/` | Seek-bar previews made by the FFmpeg engine, up to `FFMPEG_PREVIEWS_MAX_GB` (20 GB) | No |
-| `subtitles-pgs/` | Picture subtitles read out of media files by the FFmpeg engine, up to `FFMPEG_PGS_MAX_GB` (2 GB) | No |
+| `previews/` | Seek-bar previews made by the FFmpeg engine, up to 20 GB unless you change it | No |
+| `subtitles-pgs/` | Picture subtitles read out of media files by the FFmpeg engine, up to 2 GB unless you change it | No |
 | `subtitle-fonts/` | Fonts read out of media files for styled subtitles | No |
 | `stream-cache/` | The video being played, while it plays | No: emptied at every start |
 | `diagnose/` | Reports from the FFmpeg diagnosis script | No |
@@ -101,8 +127,8 @@ played for 60 days, and empty folders left in the stream cache.
 ### Logs
 
 The server writes a log file per day. A file that reaches 64 MB continues in a
-new one, and logs are kept for 7 days. `LOG_MAX_FILE_MB` and
-`LOG_RETENTION_DAYS` change these. To copy the logs out of the container:
+new one, and logs are kept for 7 days. Both can be changed under **Settings →
+Logs**. To copy the logs out of the container:
 
 ```bash
 docker cp plex-discord-theater:/data/logs ./logs
@@ -115,7 +141,7 @@ Streams are the largest use of disk. Video sent unchanged is kept in memory up t
 hour for a 25 Mbps film and 36 GB for an 80 Mbps one. The FFmpeg engine writes its streams to the same
 folder. Each stream's files are removed when it ends. If the data volume is on
 a small or slow disk, move them to an SSD with `STREAM_CACHE_DIR`; see
-[Stream caches](Configuration-Reference#stream-caches).
+[Memory and disk for video](Configuration-Reference#memory-and-disk-for-video).
 
 To see how much the volume uses:
 
@@ -125,8 +151,8 @@ docker system df -v | grep app-data
 
 ## Back up
 
-The data that can't be rebuilt is linked Plex accounts and watch history.
-The rest is cache. This backup leaves out the largest caches.
+The data that can't be rebuilt is your settings, linked Plex accounts and
+watch history. The rest is cache. This backup leaves out the largest caches.
 
 1. Find the volume's full name. Compose adds the project name, which is usually
    the name of the folder that holds the compose file:
@@ -149,15 +175,15 @@ The rest is cache. This backup leaves out the largest caches.
 
 This writes `theater-data.tar.gz` to the current folder.
 
-Keep a copy of your compose file and `.env` with the backup, somewhere private:
-they hold your Discord secret and Plex tokens.
+Keep the backup somewhere private: it holds your Discord secret and Plex tokens.
+Keep a copy of your compose file with it.
 
 > [!IMPORTANT]
-> Linked Plex tokens are encrypted with `PLEX_LINK_SECRET`, or, when that isn't
-> set, with `DISCORD_CLIENT_SECRET`. Restored with a different value, the
-> tokens can't be read, and everyone has to link their Plex account again.
-> Set [`PLEX_LINK_SECRET`](Configuration-Reference#plex-accounts) and keep it
-> with your backups.
+> Linked Plex tokens are encrypted with the
+> [**Account link key**](Configuration-Reference#advanced), or, when that isn't
+> set, with the Discord client secret. Both are in `settings.json`, so restore it
+> together with `plex-accounts.sqlite`. With a different value the tokens can't be
+> read, and everyone has to link their Plex account again.
 
 ## Restore
 
@@ -173,7 +199,7 @@ The caches left out of the backup fill again as they are used.
 ## Move to another machine
 
 1. Back up the data volume on the old machine.
-2. Copy the backup, your compose file and `.env` to the new machine.
+2. Copy the backup and your compose file to the new machine.
 3. On the new machine, run `docker compose up -d` once to create the volume,
    then restore the backup into it.
 4. For the [FFmpeg engine](FFmpeg-Engine#set-it-up), mount the library and GPU
@@ -181,7 +207,7 @@ The caches left out of the backup fill again as they are used.
 5. Point your domain or tunnel at the new machine.
 
 If the public address changes, update the URL mapping in the Discord Developer
-Portal, and `REDIRECT_URI` and `ALLOWED_ORIGINS`.
+Portal, and **Public address** in the dashboard.
 
 ## Next
 

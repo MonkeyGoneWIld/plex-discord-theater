@@ -58,4 +58,5 @@ Work down this list. Each check depends on the one above it.
 ## Next
 
 Setup is complete. To adjust bitrates, add integrations or enable the FFmpeg
-engine, continue with the [Configuration Reference](Configuration-Reference).
+engine, open the dashboard's **Settings**. The
+[Configuration Reference](Configuration-Reference) explains each one.

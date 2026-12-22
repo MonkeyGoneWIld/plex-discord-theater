@@ -10,9 +10,9 @@ give the server that address. Choose one option:
 
 Whichever you choose, the address must:
 
-- **Stay the same.** It is entered in the Discord Developer Portal and in
-  `REDIRECT_URI` and `ALLOWED_ORIGINS`. If it changes, update all three.
-- **Forward to the container's port**, 3000 by default.
+- **Stay the same.** It is entered in the Discord Developer Portal and as
+  **Public address** in the dashboard. If it changes, update both.
+- **Forward to the container's port**, 3725 by default.
 - **Pass WebSocket connections.** Room sync (`/ws`) uses WebSockets. Without
   them, everyone sees "Reconnecting".
 - **Not buffer responses.** Video segments stream through the server, and
@@ -32,7 +32,7 @@ A named tunnel keeps the same host name. It needs a domain on Cloudflare.
 2. Install the connector (`cloudflared`) on a machine that can reach the
    container, as the dashboard shows.
 3. Add a public hostname, for example `watch.example.com`, with the service
-   `http://<container-host>:3000`.
+   `http://<container-host>:3725`.
 
 Cloudflare's guide:
 [Create a tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/).
@@ -40,7 +40,7 @@ Cloudflare's guide:
 ### Quick tunnel, for testing
 
 ```bash
-cloudflared tunnel --url http://localhost:3000
+cloudflared tunnel --url http://localhost:3725
 ```
 
 This prints a temporary `https://….trycloudflare.com` address. The address
@@ -49,7 +49,7 @@ out.
 
 ## Reverse proxy
 
-Proxy your host name to `http://<container-host>:3000`.
+Proxy your host name to `http://<container-host>:3725`.
 
 ### nginx
 
@@ -60,7 +60,7 @@ server {
     # ssl_certificate and ssl_certificate_key as for your other sites
 
     location / {
-        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3725;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -79,13 +79,13 @@ certificate itself:
 
 ```caddyfile
 watch.example.com {
-    reverse_proxy 127.0.0.1:3000
+    reverse_proxy 127.0.0.1:3725
 }
 ```
 
 ### Traefik
 
-Route the host name to the container's port 3000. Traefik passes WebSockets by
+Route the host name to the container's port 3725. Traefik passes WebSockets by
 default.
 
 ## One proxy in front
@@ -93,7 +93,7 @@ default.
 The server trusts exactly one proxy in front of it to report each viewer's
 address, which it uses for rate limits and logs. A tunnel or a reverse proxy
 counts as one. Don't chain a second proxy in front of the first, and don't
-also expose port 3000 directly to the internet.
+also expose port 3725 directly to the internet.
 
 ## Check the address
 

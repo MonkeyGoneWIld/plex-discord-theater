@@ -241,6 +241,7 @@ every title starts with for you, on this device.
 | Subtitles and audio | A subtitle language (or off, or your last choice); whether to show subtitles always or only when the audio is in another language; and an audio language, or each title's original language |
 | Subtitle look | Size, position, colour, background, font, bold and italic, with a sample line |
 | Watch history | **All watch parties**, or **Only when I host** |
+| 10-bit video | **Original**, or **Transcode to 8-bit** if 10-bit titles stutter on this device. See [10-bit video](Streaming-and-Quality#10-bit-video). |
 | Saved settings | Reset everything to the defaults |
 | Playback on this device | What this device was found unable to play smoothly (such as 10-bit video, HEVC or 5.1 AAC sound), each converted for it since a date and tried again after two weeks. **Try again now** tries them all again at once. |
 
@@ -295,7 +296,12 @@ while.
 | **Waiting for host…** | Your picture is ready, and the room is waiting for the host's player to be ready too, so that everyone starts together. |
 | **Host is switching audio…** | The host changed tracks, and your player is moving to the new stream. |
 | **Buffering a lot?** | Playback keeps stalling because your connection can't keep up with the stream. **Try** switches to the suggested quality; **Not now** hides the suggestion for 10 minutes. It goes away by itself once playback recovers. |
+| **10-bit video is not playing smoothly on this device.** | Your device misses frames of 10-bit video. **Switch** gives you your own transcoded stream, for 10-bit titles from now on; **Not now** leaves it as it is, and it isn't asked again for a week. You can change this under **Settings → 10-bit video**. |
 | **The picture has stopped on this device, though the video is here.** | Your device's video decoder has stopped. Quit Discord fully (right-click its icon by the clock, then **Quit Discord**) and open it again. Closing the Activity isn't enough. |
+| **The media library has changed. Please choose a title to continue watching.** | The owner connected another Plex server. Choose a title from the library. |
+| **Host requests have been turned off** | The owner turned them off while a request was open. |
+| **Session timed out** | The Activity was open in a server that isn't on the owner's list for as long as is allowed there, 72 hours by default. Someone with access must restart it. |
+| **Server not authorized**, **Not available in this chat** | The Activity can't be used here until someone with access has started it, or the owner has withdrawn access. |
 | **Session expired** | Your sign-in is older than 24 hours. Close the Activity and open it again. |
 | **Unknown instance** | Discord's record of this Activity window is out of date. Close the Activity and open it again. |
 

@@ -1,12 +1,13 @@
 # FFmpeg Engine
 
-By default, Plex makes the streams the Activity plays. With
-`PLAYBACK_ENGINE=ffmpeg`, the container makes them itself, with its own FFmpeg,
+By default, Plex makes the streams the Activity plays. With **Playback
+engine** set to FFmpeg, the container makes them itself, with its own FFmpeg,
 straight from your files. Plex still provides the library, the metadata and
 the watch history, and still makes any stream the engine can't.
 
 The engine is optional. The image is the same either way, so switching is one
-setting and a restart.
+setting in the dashboard. Titles already playing keep the engine they started
+with.
 
 ## Plex engine or FFmpeg engine?
 
@@ -27,7 +28,7 @@ setting and a restart.
 
 | You need | Details |
 |---|---|
-| Your library, mounted read-only | At the path Plex uses, or mapped with [`MEDIA_PATH_MAP`](#2-map-the-library-paths). Without the mount, FFmpeg reads each file from Plex over the network, which works but makes seeks slower. |
+| Your library, mounted read-only | At the path Plex uses, or mapped under [**Library paths**](#2-map-the-library-paths). Without the mount, FFmpeg reads each file from Plex over the network, which works but makes seeks slower. |
 | A GPU, for transcodes | `/dev/dri` for Intel Quick Sync or VAAPI, or the NVIDIA Container Toolkit for NVENC. Without a GPU, transcodes are H.264 on the CPU. Video sent unchanged needs no GPU. |
 | Disk space for streams | Each stream's film is written to `STREAM_CACHE_DIR` and kept until the stream ends. Allow the size of what is being played: about 11 GB per hour for a 25 Mbps film, 36 GB for an 80 Mbps one. `FFMPEG_LOOKAHEAD` limits how far ahead each stream is made. |
 | Plex, set up as usual | For the library, and for the streams the engine leaves to Plex. Keep [Plex's transcoder](Plex-Setup#transcoder) working. |
@@ -41,7 +42,8 @@ tested.
 
 ### 1. Mount the library and the GPU
 
-Add your library and GPU to the compose file, and turn the engine on:
+Add your library and GPU to the compose file, and recreate the container with
+`docker compose up -d`:
 
 ```yaml
 services:
@@ -52,9 +54,6 @@ services:
     volumes:
       - app-data:/data
       - /mnt/media:/data/media:ro
-    environment:
-      PLAYBACK_ENGINE: "ffmpeg"
-      # ...the other settings from Installation
 ```
 
 The container's user is added to the groups of `/dev/dri` at startup, so no
@@ -69,22 +68,23 @@ instead of `devices`:
     environment:
       NVIDIA_VISIBLE_DEVICES: "all"
       NVIDIA_DRIVER_CAPABILITIES: "compute,video,utility"
-      FFMPEG_HWACCEL: "nvenc"
 ```
+
+and set **Hardware encoding** to **NVIDIA NVENC** in step 3.
 
 ### 2. Map the library paths
 
 FFmpeg opens each file at the path Plex reports for it. If Plex sees the
-library at different paths than this container does, map each of Plex's paths
-to the path here:
+library at different paths than this container does, add a pair for each under
+**Settings → FFmpeg engine → Library paths** in the dashboard:
 
-```env
-MEDIA_PATH_MAP=/media/movies=>/data/media/movies,/media/tv=>/data/media/tv
-```
+| Path in Plex | Path in this container |
+|---|---|
+| `/media/movies` | `/data/media/movies` |
+| `/media/tv` | `/data/media/tv` |
 
-Each pair is `Plex's path=>path in this container`. The first pair that
-matches is used. If both containers use the same paths, leave `MEDIA_PATH_MAP`
-unset.
+The first pair that matches is used. If both containers use the same paths,
+leave it empty.
 
 To check every library:
 
@@ -101,10 +101,13 @@ map for any it can't. The server also runs a quick check at every start:
 
 Files that can't be read on the mount are read through Plex instead.
 
-### 3. Restart and check
+### 3. Turn it on and check
+
+In the dashboard, under **Settings → FFmpeg engine**, set **Playback engine** to
+**FFmpeg, in this container** and save. The GPU is tested straight away, and
+the log says what was found:
 
 ```bash
-docker compose up -d
 docker compose logs plex-discord-theater | grep 'playback engine'
 ```
 
@@ -181,10 +184,10 @@ Reports are written to `/data/diagnose`. `--help` lists every option.
 - **10-bit H.264** is always transcoded, because Discord's player doesn't play
   it.
 - **Audio** in Opus, FLAC, AC3 or EAC3 is sent unchanged to devices that play
-  it. Surround audio a device can't play becomes 5.1 AAC (or stereo with
-  `FFMPEG_AUDIO_CHANNELS=2`). 7.1 becomes Opus 7.1, and PCM becomes FLAC.
+  it. Surround audio a device can't play becomes 5.1 AAC (or stereo, with
+  **Converted audio** set to it). 7.1 becomes Opus 7.1, and PCM becomes FLAC.
 - **Transcodes** are made at about the source's own bitrate, adjusted for the
-  codec, never above `VIDEO_BITRATE_KBPS` or the viewer's quality.
+  codec, never above your **Transcode bitrate** or the viewer's quality.
 - **The whole film is made ahead**, as fast as the hardware allows, and kept
   until the stream ends. A seek anywhere plays without a restart.
 
@@ -192,8 +195,8 @@ Reports are written to `/data/diagnose`. `--help` lists every option.
 
 | Subtitle | What happens |
 |---|---|
-| Text subtitles in the file (SRT, ASS, WebVTT) | Read from the file and drawn by each player. `FFMPEG_SUBTITLES=off` leaves reading them to Plex. |
-| Picture subtitles in the file (PGS, VobSub, DVB) | Cut out of the film once, and drawn by each player over the picture. The video stays unchanged. `FFMPEG_PGS=off` burns them in instead. `FFMPEG_PGS_MAX_GB` (2 by default) limits the disk they use. |
+| Text subtitles in the file (SRT, ASS, WebVTT) | Read from the file and drawn by each player. **Read subtitles from the file** turned off leaves that to Plex. |
+| Picture subtitles in the file (PGS, VobSub, DVB) | Cut out of the film once, and drawn by each player over the picture. The video stays unchanged. With **Draw picture subtitles in the player** off, they are burned in instead. **Disk for picture subtitles** (2 GB by default) limits the space they use. |
 | Subtitles that must be burned in (a VobSub file beside the film, or a text subtitle a player can't draw) | Drawn by FFmpeg in a transcode, with the film's own fonts for text |
 
 ### Seek-bar previews
@@ -206,7 +209,7 @@ at a time.
 
 Previews are kept in the data folder, so each file is done once. The first
 viewer of a long film may see them arrive a minute or two in.
-`FFMPEG_PREVIEWS=off` turns this off, and `FFMPEG_PREVIEWS_MAX_GB` (20 by
+**Make seek bar previews** turns this off, and **Disk for previews** (20 GB by
 default) limits the folder's size.
 
 ### HDR
@@ -214,15 +217,15 @@ default) limits the folder's size.
 | Stream | Result |
 |---|---|
 | Video sent unchanged, to a screen in HDR | Kept as it is |
-| A transcode for a device that plays HEVC, on a screen in HDR | Kept as HDR10. `FFMPEG_HDR_REENCODE=tonemap` maps it to SDR instead. |
+| A transcode for a device that plays HEVC, on a screen in HDR | Kept as HDR10. **HDR in transcodes** can map it to SDR instead. |
 | HDR10 or Dolby Vision 7 or 8.1, on a screen in SDR | The same stream as for HDR screens, labelled so the browser maps it well. See below. |
-| HLG on a screen in SDR, or `FFMPEG_HDR_ON_SDR=server` | Mapped to SDR in the container |
+| HLG on a screen in SDR, or **HDR on SDR screens** set to the server | Mapped to SDR in the container |
 | H.264, for a device that can't play HEVC | Mapped to SDR |
 | A burned-in subtitle | Mapped to SDR, so the subtitle isn't too bright |
 | Dolby Vision 5 | Mapped to SDR with its metadata applied, so the colours are right |
 | Dolby Vision 8.2 and 10.2 | Played as the SDR picture they carry |
 
-Mapping to SDR uses the curve in `FFMPEG_TONEMAP`. The default, `mobius`, is
+Mapping to SDR uses the curve in **Tone mapping**. The default, Mobius, is
 the closest match to Plex's own apps.
 
 #### HDR on a screen in SDR
@@ -232,11 +235,11 @@ brightness the stream declares. At a film's real peak, most films look too
 dark that way.
 
 For a screen in SDR, the engine labels the stream with a lower peak,
-`FFMPEG_HDR_ON_SDR_NITS` (200 by default). Only the stream's header differs,
+**HDR brightness on SDR screens** (200 nits by default). Only the stream's header differs,
 so screens in HDR and in SDR still share the same video. Values below 200 look
 the same as 200. Higher values look darker.
 
-`FFMPEG_HDR_ON_SDR=server` maps HDR to SDR in the container instead, and gives
+**HDR on SDR screens** set to **Converted by this server** maps HDR to SDR in the container instead, and gives
 that viewer a stream of their own.
 
 When a screen changes mid-film (HDR turned on or off, or the window moved to
@@ -251,10 +254,12 @@ version of the same film, one step at a time:
 | Dropping frames on | Moves to |
 |---|---|
 | AV1 | HEVC |
-| HEVC, 10-bit | HEVC, 8-bit |
 | HEVC, 8-bit | H.264 |
 
-The device remembers this and starts on the lighter version next time. Checks
+10-bit video isn't on this list: the viewer is asked instead, and only when it
+is certain to help. See [10-bit video](Streaming-and-Quality#10-bit-video).
+
+The device remembers a move and starts on the lighter version next time. Checks
 are skipped while the Activity is hidden, resized, paused or seeking, so a
 busy computer or a single burst of dropped frames never moves anyone.
 
@@ -274,14 +279,14 @@ on a `[FFmpeg] … left to Plex` line, and Stats for nerds shows it.
 | A text subtitle in the file must be burned in, and its text hasn't been read yet | FFmpeg needs the whole text. It is read in the meantime, so the next start uses the engine. |
 | A picture subtitle beside the film (`.sup`, `.idx`) isn't found on the mount | FFmpeg needs the file. It is found when exactly one file in the film's folder is named after the film with the subtitle's language, such as `Film (2001).en.forced.sup`. |
 | Dolby Vision 5 without OpenCL | Only OpenCL applies its metadata. Without it the colours would be wrong. |
-| Every transcode slot is taken | `FFMPEG_MAX_ENCODES`. Video sent unchanged doesn't take a slot. |
+| Every transcode slot is taken | **Transcodes at once** is reached. Video sent unchanged doesn't take a slot. |
 | The file on disk isn't the size Plex has for it | The file was replaced since Plex last scanned it. The stream stays with Plex until it rescans. |
 | The file's tracks aren't the ones Plex lists | Checked before each file's first start, so a track choice can't pick the wrong track |
 | Neither the mount nor Plex gives FFmpeg the file | Plex can still read it |
 | FFmpeg failed on the title twice within 15 minutes | It goes to Plex until 15 minutes after the last failure |
 
-To make these fail instead of going to Plex, for testing, set
-`FFMPEG_FALLBACK_TO_PLEX=off`.
+To make these fail instead of going to Plex, for testing, turn
+**Use Plex when FFmpeg cannot** off.
 
 ## Plex dashboard, Tautulli and Tracearr
 
@@ -289,7 +294,7 @@ Plex doesn't know about streams it isn't making, so the server reports them to
 Plex the way players that play files directly do. The engine's streams appear
 in Plex's dashboard, and so in Tautulli and Tracearr.
 
-- They are listed under `PLEX_TOKEN`'s account, and watch progress is saved on
+- They are listed under the Plex server token's account, and watch progress is saved on
   that account.
 - Plex labels them **Direct Play** at the file's own bitrate, because it can't
   know about the engine's transcode.
@@ -297,7 +302,7 @@ in Plex's dashboard, and so in Tautulli and Tracearr.
 - A room is one entry, however many streams it makes of the title. The
   [Dashboard](Dashboard) shows each stream separately.
 
-`FFMPEG_REPORT_TO_PLEX=0` turns this off.
+**Show streams in Plex** turns this off.
 
 ## Bandwidth and the qBittorrent manager
 
@@ -308,8 +313,10 @@ audio for a transcode.
 
 ## Settings
 
-All are optional except `PLAYBACK_ENGINE`. An empty value means the default.
-The switches turn off with `off` or `0`.
+These are in the dashboard under **Settings → FFmpeg engine**, by the names in
+the [Configuration Reference](Configuration-Reference#ffmpeg-engine). The
+variables below are what each takes when it is given in the compose file
+instead. All are optional except `PLAYBACK_ENGINE`.
 
 | Setting | Default | Description |
 |---|---|---|
@@ -342,7 +349,8 @@ See the [Configuration Reference](Configuration-Reference).
 
 ## Switching back to Plex
 
-Remove `PLAYBACK_ENGINE`, or set it to `plex`, and recreate the container.
+Set **Playback engine** to **Plex** in the dashboard. Titles already playing
+finish on the engine they started with.
 
 ## Next
 

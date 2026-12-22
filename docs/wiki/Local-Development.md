@@ -12,10 +12,7 @@ You need Node.js 24 or later, and an HTTPS address for Discord (below).
 git clone https://github.com/MonkeyGoneWIld/plex-discord-theater.git
 cd plex-discord-theater
 npm install
-cp .env.example .env
 ```
-
-Fill in `.env` as described in [Installation](Installation#2-fill-in-the-required-values).
 
 The client needs the Discord application ID at build time in development.
 Create `packages/client/.env` with:
@@ -33,7 +30,12 @@ Start both parts:
 npm run dev
 ```
 
-The server runs on port 3000 and reloads when its code changes. The Vite
+The server runs on port 3725 and its dashboard on 3730. Open the dashboard,
+enter the setup code from the server's output, and fill in **Settings →
+Connection** as in [Installation](Installation#4-fill-in-the-connection). The
+values are saved in `packages/server/data`. You can give them in a `.env` file
+in the project folder instead, by the names in the
+[Configuration Reference](Configuration-Reference). The server reloads when its code changes. The Vite
 client runs on port 5173 with hot reload, and passes API and WebSocket requests
 to the server.
 
@@ -50,7 +52,7 @@ cloudflared tunnel --url http://localhost:5173
 
 Map the address it prints in the Discord Developer Portal, as in
 [Discord Application Setup](Discord-Application-Setup#4-map-the-url), and set
-`REDIRECT_URI` and `ALLOWED_ORIGINS` to it. A quick tunnel's address changes
+**Public address** in the dashboard to it. A quick tunnel's address changes
 each time it starts; for longer work, use a named tunnel as described in
 [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy).
 
@@ -60,8 +62,8 @@ each time it starts; for longer work, use a named tunnel as described in
 |---|---|
 | `npm run dev` | Server and client, with reloading |
 | `npm run build` | Builds the client and the dashboard, then the server |
-| `npm run dev:admin` | The dashboard on 3050 with made-up rooms, recording a history as they play, after six made-up weeks of it for the graphs, with a few requests and cached files (build it first); password `admin-fixture` unless `ADMIN_PASSWORD` is set |
-| `npm run dev:admin -w packages/client` | The dashboard on 5174, reloading as you change it, against the server on 3050 |
+| `npm run dev:admin` | The dashboard on 3730 with made-up rooms, recording a history as they play, after six made-up weeks of it for the graphs, with a few requests and cached files (build it first); password `admin-fixture` unless `ADMIN_PASSWORD` is set |
+| `npm run dev:admin -w packages/client` | The dashboard on 5174, reloading as you change it, against the server on 3730 |
 | `npm start` | Runs the built server |
 | `npm test` | Runs the test suite |
 | `npx tsc --noEmit -p packages/server` | Type-checks the server |

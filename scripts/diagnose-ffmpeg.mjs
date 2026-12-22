@@ -31,6 +31,7 @@
  * test session under its own Plex client identifier.
  */
 
+import "./saved-settings.mjs"; // first: what the server is set to
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";

@@ -62,8 +62,8 @@ Activity answers for them.
 
 The person who asked can minimize or hide the countdown, and reopen it from
 the people list. All of this belongs to one Activity: a new one, after
-everyone leaves or in another channel, starts fresh. Set `HOST_REQUESTS=off`
-to turn it off.
+everyone leaves or in another channel, starts fresh. The
+owner can turn it off with **Host requests** in the dashboard.
 
 ### The host leaves
 

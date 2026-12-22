@@ -4,50 +4,73 @@ The Theater Dashboard is a web page for the server's owner. It shows the
 sessions in progress, who is watching, why each stream is sent as direct play,
 direct stream or transcode, and where each player's data comes from. It keeps
 a history of every session, with statistics, users, requests, caches, logs and
-the server's load.
+the server's load. It is also where the server is set up: Discord, Plex and
+every other setting are on its [Settings](#settings) page.
 
-It runs on a port of its own, apart from the Activity, and only once you set a
-password. Times are shown in your browser's time zone, on a 12-hour clock.
+It runs on a port of its own, apart from the Activity. Times are shown in your browser's time zone, on a 12-hour clock.
 
 ![The Activity page: a session in progress with its figures, streams and viewers](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-now-playing.png)
 
-## Turn it on
+## Open it the first time
 
-1. Set `ADMIN_PASSWORD` to a password of 12 characters or more.
-2. Publish its port in the compose file:
+1. Publish its port in the compose file, as the one in
+   [Installation](Installation#1-create-the-compose-file) does:
 
    ```yaml
    ports:
-     - "3000:3000"
-     - "3050:3050"
+     - "3725:3725"
+     - "3730:3730"
    ```
 
-   Keep this port on your local network: don't forward it on your router or
+   Keep port 3730 on your local network: don't forward it on your router or
    route it through your tunnel. To publish it on one address of the server
-   only, put that address in front, as in `"<server address>:3050:3050"`.
+   only, put that address in front, as in `"<server address>:3730:3730"`.
 
-3. Restart the container. The log says where it listens:
+2. Start the container. Its log says where the dashboard is, and gives a setup
+   code:
+
+   ```bash
+   docker compose logs | grep Admin
+   ```
 
    ```text
-   [Admin] dashboard listening url=http://localhost:3050
+   [Admin] the dashboard has no password yet. Open http://<this server's address>:3730 and enter this setup code: XXXX-XXXX-XXXX
    ```
 
-4. Open `http://<your server>:3050` and sign in. It opens on Activity.
+3. Open `http://<your server>:3730`, enter the setup code, and choose a
+   password of 12 characters or more.
 
-| Setting | Default | Description |
-|---|---|---|
-| `ADMIN_PASSWORD` | None | Turns the dashboard on, and is its password |
-| `ADMIN_PORT` | `3050` | Its port inside the container. It can't be the same as `PORT`. |
-| `ADMIN_HOST` | `0.0.0.0` | The address it listens on inside the container |
+The code proves that you run the server: whoever finds the page first can't
+claim it without reading the log. A new server then opens on Settings, where
+the values Discord and Plex need are filled in.
 
-> [!TIP]
-> If your password is in a `.env` file and contains a `$` or a `#`, wrap it in
-> single quotes: `ADMIN_PASSWORD='pa$$word#1'`. Docker Compose otherwise reads
-> `$name` as a variable, and the password the server gets is not the one you
-> typed.
+> [!NOTE]
+> With an earlier version, the password was `ADMIN_PASSWORD` in the compose
+> file. It is taken over when the server first starts, so you sign in with it
+> as before. The line can then be removed. Everyone signs in once more after
+> that update.
 
-`ADMIN_SECRET` is a different setting: the password for one maintenance
-command. See [Configuration Reference](Configuration-Reference#access-and-security).
+### Change the password
+
+Under **Settings → Dashboard**, enter the current password and a new one. Every
+other browser is signed out.
+
+### Forgotten password
+
+1. On the sign-in page, select **Forgot your password?**, then **Create a
+   recovery code**.
+2. Find the code in the container's log (`docker compose logs | grep Admin`),
+   or in `dashboard-recovery-code.txt` in the data folder.
+3. Enter it with a new password. The code is valid for 15 minutes, and
+   everyone else is signed out.
+
+Only someone who can read the server's log or its data folder can recover the
+password this way.
+
+### Turn it off
+
+Set `ADMIN_PORT=off` in the compose file. Nothing is recorded then, and every
+setting has to be given in the compose file.
 
 ## Keep it private
 
@@ -58,12 +81,13 @@ command. See [Configuration Reference](Configuration-Reference#access-and-securi
 - Each address gets 10 sign-in attempts every 15 minutes. A wrong password is
   logged with the address it came from.
 - A sign-in lasts until you sign out, through restarts of the container.
-  Changing `ADMIN_PASSWORD` signs everyone out. Each port has its own
+  Changing the password signs every other browser out. Each port has its own
   sign-in, so two servers' dashboards on one machine don't sign each other
   out.
-- Secrets are never shown. A setting whose name ends in `KEY`, `TOKEN`,
-  `SECRET`, `PASSWORD` or similar shows only that it is set. Tokens are removed
-  from URLs and from log lines.
+- The Settings page shows API keys and tokens in full, so that you can check
+  which one is in use. Anyone who is signed in can read them. The dashboard's
+  password is kept as a hash and is never shown. Tokens are removed from log
+  lines.
 
 ## Activity
 
@@ -93,11 +117,8 @@ seconds of the bot being back; no reload is needed.
    server and channel by name, and when the room opened.
 2. **Figures.** Streams by delivery method, the bitrate the players require,
    the data delivered with its split by source (server and Discord cache),
-   cache effectiveness, and buffering in green, amber or red. **Cache
-   effectiveness:** viewers on the same stream at the same Cloudflare location
-   can have from Discord's cache what one of them had from the server. Of what
-   the cache could have served that way, it gives the share it did, with both
-   amounts. It shows a dash when no two viewers shared a location.
+   cache effectiveness, and buffering in green, amber or red. See
+   [Cache effectiveness](#cache-effectiveness).
 3. **Viewers.** Each viewer's role and client (the Discord desktop app, the
    Discord app on a phone, Vesktop, or a browser, with the operating system),
    status, stream, subtitle track, sync offset from the session position to a hundredth of a
@@ -137,6 +158,26 @@ When every viewer leaves a room, its session is retained briefly so that the
 host can resume from the same position. When a viewer on a stream of their own
 disconnects, that stream is retained briefly in case they reconnect. The
 session says so, by name, while either is the case.
+
+### Cache effectiveness
+
+Discord's proxy keeps each piece of video it delivers for a while, at the
+Cloudflare location that delivered it. Another viewer can then have it from
+there instead of from your server. Which locations share what they keep isn't
+published, so the server finds out: each player reports the location every
+piece came from and whether it came from the cache, and two locations are taken
+to share once one has repeatedly had pieces the other loaded.
+
+Of the data the cache **could** have delivered to the viewers who share one, the
+effectiveness is the part it **did**. At least one viewer has to load each piece
+from your server, so with two viewers who share a cache, half the data is the
+most that can come from it: 50% from the cache is an effectiveness of 100%. The
+figure is shown with both amounts, for example **91%: 23% from the cache, 25%
+possible**. It shows a dash when no two viewers share a cache.
+
+The server uses the same knowledge to spare your upload: when several viewers
+who share a cache need the same piece, one loads it first and the others follow
+a moment later from the cache.
 
 ## History
 
@@ -188,7 +229,7 @@ figures:
 | Key moments | The significant events and their causes, newest first: a stream starting and why, the host changing a track and who followed, a viewer changing stream, quality or subtitles, a change of host or co-host and how it happened, Skip Intro and Skip Credits, a stream ending early, long buffering, and errors. This is where to look when a second stream started part way through. |
 | Viewing coverage | One bar per viewer across the title's runtime, and one for all viewers: the portions they watched, with buffering (a red bar) and player errors (a red diamond) where they happened in the title. For sessions recorded from this version on, each viewer's portions are coloured by how the video reached them: green for direct play or direct stream, amber for transcode. A viewer who joined onto the host's stream is shown on the stream the host was on; striped grey marks a portion whose delivery method was not recorded. The all-viewers bar is grey. Above them, a Seeks row draws each seek as an arc from where it left to where it landed, labelled as on the position line, and a tick where the title finished. |
 | Streams | Each stream, as on Activity |
-| Discord cache | Shown for sessions recorded from v2.4.0 on. For each Cloudflare location and stream: the viewers there, what they received, what Discord's cache could have served them (all they received but the most any one of them did), what it served, and the effectiveness. |
+| Discord cache | Shown for sessions recorded from v2.4.0 on. For each stream, the viewers who share a cache, with their Cloudflare locations: what they received, how much of it the cache could have served (all but one copy of each piece), what it served, and the [effectiveness](#cache-effectiveness). Viewers whose location shares with nobody else's are listed as not shared. |
 | Media processing | How long the server took to prepare the title and its streams. **Startup** totals file analysis, stream setup and the first segment; each of those has its own figure. Below, every step with its time, the stream it applies to, its duration, its result and its details: file analysis (reading the file's video, audio and subtitle tracks), stream setup (from the stream request to FFmpeg running), first segment (from FFmpeg start to the first playable segment, as a remux or a transcode), full-file remux or transcode (through to the end of the file), subtitle extraction (a whole track, or the lines around the current position), image subtitle conversion (PGS), external subtitle loading, seek preview generation, and a stream that stopped with an error. |
 | Sharing between viewers | Shown only for sessions from before December 2026, when players still shared video with each other: what each player sent another, largest first. Those sessions also keep what each viewer received from and sent to other viewers. |
 | Event log | Every event, newest first. Select one or more types (playback; viewers; streams and tracks; loading, buffering and errors) to show only those; with none selected, every event is shown. Each event names who did it and how: a seek says whether it came from Skip Intro, Skip Credits, the jump controls or the seek bar; a viewer moving to another client says from which to which; a change of host says how it happened (handed over; requested and accepted; requested with no answer in time, and whether the host was away from Discord; taken back by the host it was passed from; the host leaving, or not reconnecting in time; the host reconnecting in time); a co-host says who granted or removed it; a request for host that was not granted says why (declined by the host, or ended because the requester left or the role changed first, with whether the host was away from Discord and how long they had to respond); a title whose audio ends before its video says where each ends (the audio is padded with silence to the end); and a session's end says whether the title finished, the host closed the player, started the next episode or started a different title. Select an event for its details. |
@@ -220,7 +261,8 @@ back one zoom and **Reset zoom** back to the period chosen.
   for each processing step.
 - **Viewers:** one row per viewer, coloured by role (host, co-host or
   viewer), with their roles summarised under the name, and buffering,
-  loading and time away from Discord marked on the row.
+  loading and time away from Discord marked on the row. Time away is hatched,
+  so the role shows through it.
 - **Data delivered:** the data delivered to the players by source (server
   and Discord cache), with the required bitrate as a dashed line: the
   combined bitrate of the streams the viewers were on while the session
@@ -391,9 +433,23 @@ whole file** clears that.
   every device** has every device try everything again: those in a watch
   party at once, the rest when they next join. Each viewer can do the same
   for their own device under Settings in the Activity.
-- **Configuration.** Every environment setting the server reads, grouped by
-  area. They are shown for reference. To change one, edit your compose file
-  or `.env` and restart the container.
+- **Container.** The ports and folders set in the compose file, for reference.
+
+## Settings
+
+Every setting, in groups, with a search box. A change takes effect as soon as
+it is saved, without a restart.
+
+- **More info** under a setting says what it does and where to get its value.
+- **Test** tries a connection: Discord, Plex, TMDB, TheTVDB, Seerr.
+- **Save changes** saves everything you changed together. If a value isn't
+  valid, nothing is saved and the setting says why.
+- Before a change that would end a session or keep people out, the dashboard
+  says what will happen and asks whether to save it.
+
+Every setting is described in the
+[Configuration Reference](Configuration-Reference), with what people who are
+watching notice when it changes.
 
 ## What is recorded
 
@@ -429,8 +485,8 @@ folder:
 - **Names:** the names of Discord servers and channels.
 - **Requests:** each title requested through Seerr.
 
-Nothing is deleted unless you delete it on the System page. Without
-`ADMIN_PASSWORD`, nothing is recorded. Back up `admin.sqlite` with the rest of
+Nothing is deleted unless you delete it on the System page. With
+`ADMIN_PORT=off`, nothing is recorded. Back up `admin.sqlite` with the rest of
 the data folder. See [Updating and Backups](Updating-and-Backups).
 
 Updating keeps everything already recorded: the database is upgraded in

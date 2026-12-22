@@ -7,11 +7,11 @@ carry: it takes Plex's figure for every Plex stream, Direct Stream copies
 included, and has nothing to budget an ffmpeg stream by.
 Both services should share the internet connection whose upload is being budgeted.
 
-Set `QBT_MANAGER_API_KEY` in Theater to a long random secret. Set the manager's
+Set **qBittorrent manager key** in Theater's dashboard (Settings, Advanced; `QBT_MANAGER_API_KEY` in the environment) to a long random secret. Set the manager's
 `THEATER_API_KEY` to the same value and `THEATER_URL` to Theater's server URL,
-for example `http://plex-discord-theater:3000` on a shared Docker network.
-Use HTTPS if the connection crosses an untrusted network. Restart services after
-changing environment settings. An empty Theater key disables the endpoint.
+for example `http://plex-discord-theater:3725` on a shared Docker network.
+Use HTTPS if the connection crosses an untrusted network. Restart the manager
+after changing its environment settings. An empty Theater key disables the endpoint.
 
 The manager also accepts:
 

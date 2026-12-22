@@ -25,10 +25,10 @@ A file's video is sent unchanged when all of these are true:
 
 | Condition | Setting |
 |---|---|
-| Direct streaming is on | `DIRECT_STREAM`, on by default |
+| Direct streaming is on | **Send the original video**, on by default |
 | The viewer's device can play the video codec: H.264, or HEVC where the device plays it. With the [FFmpeg engine](FFmpeg-Engine), also AV1 and VP9. | — |
 | For video above 1080p, the device plays that size smoothly | — |
-| The file's average bitrate is within your limit | `DIRECT_STREAM_MAX_KBPS`, 100000 by default |
+| The file's average bitrate is within your limit | **Highest bitrate for original video**, 100 Mbps by default |
 | The file's average bitrate is within the quality the viewer chose | **Original** by default |
 | No subtitle has to be burned into the picture | — |
 
@@ -39,7 +39,7 @@ force a transcode.
 
 | Reason | Detail |
 |---|---|
-| The file is over your bitrate limit | Its average bitrate is above `DIRECT_STREAM_MAX_KBPS` |
+| The file is over your bitrate limit | Its average bitrate is above **Highest bitrate for original video** |
 | The viewer chose a lower quality | The file doesn't fit under the quality they picked |
 | The device can't play the codec | For example, HEVC in Firefox, which gets H.264 |
 | The device can't play 4K smoothly | It gets a 1080p stream of its own |
@@ -48,9 +48,9 @@ force a transcode.
 | A Blu-ray H.264 file with open GOPs, with the Plex engine | Plex's unchanged copy of it doesn't play. The FFmpeg engine sends it unchanged. |
 | An earlier attempt to send the title unchanged failed | It stays transcoded until the server restarts |
 
-A transcode is HEVC for a device that plays HEVC (`HEVC_TRANSCODE`, on by
+A transcode is HEVC for a device that plays HEVC (**Transcode to HEVC**, on by
 default), and H.264 otherwise. With the FFmpeg engine, a device that plays AV1
-in hardware can receive AV1 (`AV1_TRANSCODE`). With the Plex engine, HEVC
+in hardware can receive AV1 (**Transcode to AV1**). With the Plex engine, HEVC
 transcodes need Plex Pass and hardware HEVC encoding in Plex. Without them,
 Plex sends H.264.
 
@@ -83,8 +83,12 @@ Video reaches viewers through Discord's proxy, which caches each piece. Once
 one viewer has fetched a piece, other viewers who reach Discord through the
 same place can get it from Discord's cache rather than from your server.
 
-The player's **Stats for nerds** shows this under **Discord cache**. The [Dashboard](Dashboard) shows it for every session, live and in
-its history.
+The server learns which viewers share a cache, and has one of them load each
+piece first, so that your upload carries it once.
+
+The player's **Stats for nerds** shows this under **Discord cache**. The
+[Dashboard](Dashboard#cache-effectiveness) shows it for every session, live and
+in its history.
 
 ## Quality
 
@@ -93,7 +97,7 @@ their own stream.
 
 | Quality | What they get |
 |---|---|
-| **Original** | The file unchanged when possible; otherwise a transcode at `VIDEO_BITRATE_KBPS` |
+| **Original** | The file unchanged when possible; otherwise a transcode at your **Transcode bitrate** |
 | 20, 12, 10, 8 or 4 Mbps | The file unchanged if its average bitrate fits under that; otherwise a transcode at that bitrate (720p at 4 Mbps) |
 
 A choice lasts for the title and the next episodes of its show, through a
@@ -113,13 +117,38 @@ with a **Try** button.
 - It goes away by itself once playback runs smoothly again. **Not now** hides
   it for 10 minutes.
 
+## 10-bit video
+
+10-bit video is sent as it is to every device that plays it. Some devices play
+it but can't keep up. The player then asks the viewer whether to switch to a
+transcoded stream:
+
+> 10-bit video is not playing smoothly on this device. Switch to a transcoded
+> stream?
+
+- It asks only when it is certain that 10-bit is the reason. The device has
+  missed frames for 30 seconds of playback while nothing else was slowing it
+  down, it hasn't played 10-bit video of that size well lately, and it is
+  known to play 8-bit better.
+- **Switch** gives that viewer their own 8-bit stream, for this title and every
+  later 10-bit one. HDR titles are then shown in SDR. Nobody else is affected.
+- **Not now** leaves everything as it is, and it doesn't ask again for a week.
+- Each viewer can change their choice under **Settings → 10-bit video** on the
+  Activity's home page.
+
+A device that can't decode a stream at all, or can't keep up with 4K, is still
+moved to one it plays without being asked.
+
 ## Choosing your bitrate limits
+
+These are in the dashboard, under **Settings → Streaming**. A change applies to
+streams started afterwards.
 
 | Setting | Default | Controls |
 |---|---|---|
-| `VIDEO_BITRATE_KBPS` | `20000` | The average bitrate of a transcode |
-| `VIDEO_PEAK_BITRATE_KBPS` | `200000` | The peak bitrate of a transcode |
-| `DIRECT_STREAM_MAX_KBPS` | `100000` | The highest average bitrate a file may have and still be sent unchanged |
+| **Transcode bitrate** | 20 Mbps | The average bitrate of a transcode |
+| **Transcode peak bitrate** | 200 Mbps | The peak bitrate of a transcode |
+| **Highest bitrate for original video** | 100 Mbps | The highest average bitrate a file may have and still be sent unchanged |
 
 The defaults let nearly every file play unchanged, 4K remuxes included, and
 leave a transcode's peaks almost unbounded. That gives the best picture and
@@ -130,13 +159,13 @@ Only the average counts toward the direct-play limit: a film averaging 18 Mbps
 with short peaks above 60 Mbps is still sent unchanged under a 25 Mbps limit,
 because the players' buffers absorb the peaks.
 
-| Upload you can spare per stream | `VIDEO_BITRATE_KBPS` | `VIDEO_PEAK_BITRATE_KBPS` | `DIRECT_STREAM_MAX_KBPS` |
+| Upload you can spare per stream | Transcode bitrate | Transcode peak bitrate | Highest bitrate for original video |
 |---|---|---|---|
-| 100 Mbps or more | `20000` | `200000` | `100000` (the defaults) |
-| 25 Mbps | `20000` | `33000` | `25000` |
-| 15 Mbps | `12000` | `20000` | `15000` |
-| 10 Mbps | `8000` | `12000` | `10000` |
-| 5 Mbps | `4000` | `6000` | `5000` |
+| 100 Mbps or more | 20 Mbps | 200 Mbps | 100 Mbps (the defaults) |
+| 25 Mbps | 20 Mbps | 33 Mbps | 25 Mbps |
+| 15 Mbps | 12 Mbps | 20 Mbps | 15 Mbps |
+| 10 Mbps | 8 Mbps | 12 Mbps | 10 Mbps |
+| 5 Mbps | 4 Mbps | 6 Mbps | 5 Mbps |
 
 Lower limits mean more files are transcoded, which uses more GPU or CPU time.
 

@@ -56,7 +56,7 @@ the host you map here.
    | `/` | `watch.example.com` |
 
 Enter your public host name without `https://`. It must be the same host you
-use in `REDIRECT_URI` and `ALLOWED_ORIGINS`.
+enter as **Public address** in the dashboard.
 
 ![Activity URL Mappings, with the root mapping set](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-url-mappings.png)
 
@@ -91,11 +91,13 @@ appear for them.
 
 ## Values for the server
 
-| From the portal | Server setting |
+These go into the dashboard, under **Settings → Connection**:
+
+| From the portal | Setting |
 |---|---|
-| Application ID | `DISCORD_CLIENT_ID` |
-| Client Secret | `DISCORD_CLIENT_SECRET` |
-| The host you mapped, with `https://` in front | `REDIRECT_URI` and `ALLOWED_ORIGINS` |
+| Application ID | **Discord application ID** |
+| Client Secret | **Discord client secret** |
+| The host you mapped, with `https://` in front | **Public address** |
 
 ---
 
@@ -134,8 +136,10 @@ does and how it handles data.
 | Effort | Two settings | Identity check and review |
 
 For a small group, stay unverified and private. For a larger server, verify the
-application and set [`ALLOWED_GUILD_IDS`](Configuration-Reference#access-and-security)
-so your server accepts only your own Discord servers.
+application and list your Discord servers under
+[**Allowed servers**](Configuration-Reference#access), so your server accepts
+only those. People you list under **Allowed users** can also start it in other
+servers and in personal chats.
 
 ## Permissions the Activity requests
 
@@ -145,7 +149,7 @@ three scopes:
 | Scope | Used for |
 |---|---|
 | `identify` | Their user ID and display name, so the room knows who is who |
-| `guilds` | The servers they belong to, so `ALLOWED_GUILD_IDS` can be enforced |
+| `guilds` | The servers they belong to, so **Allowed servers** can be enforced |
 | `rpc.activities.write` | Showing what they are watching on their Discord profile. Playback works without it. |
 
 The application doesn't read or send messages, and has no moderation

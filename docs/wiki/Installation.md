@@ -1,12 +1,12 @@
 # Installation
 
-On this page you deploy the server with Docker Compose and check that it
-works. Have these ready first:
+On this page you deploy the server with Docker Compose, set it up in its
+dashboard, and check that it works. Have these ready first:
 
 | Value | From |
 |---|---|
-| `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` | [Discord Application Setup](Discord-Application-Setup) |
-| `PLEX_URL` and `PLEX_TOKEN`, and ideally `PLEX_ACCOUNT_TOKEN` | [Plex Setup](Plex-Setup) |
+| Application ID and Client Secret | [Discord Application Setup](Discord-Application-Setup) |
+| Plex address and server token, and ideally the account token | [Plex Setup](Plex-Setup) |
 | Your public HTTPS address | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) |
 
 Most people should [install the published image](#install-the-published-image).
@@ -26,62 +26,66 @@ services:
     container_name: plex-discord-theater
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3725:3725" # The Activity: what your public HTTPS address forwards to.
+      - "3730:3730" # The dashboard. Keep it on your local network.
     extra_hosts:
-      - "host.docker.internal:host-gateway" # Lets PLEX_URL below reach Plex on this machine.
-    volumes:
-      - app-data:/data
+      - "host.docker.internal:host-gateway" # Lets http://host.docker.internal:32400 reach Plex on this machine.
     environment:
-      DISCORD_CLIENT_ID: "" # From the Discord Developer Portal: Application ID.
-      DISCORD_CLIENT_SECRET: "" # From the Discord Developer Portal: Client Secret.
-      PLEX_URL: "http://host.docker.internal:32400" # Plex on this machine. If Plex runs elsewhere, use its local network address.
-      PLEX_TOKEN: "" # Your Plex server's X-Plex-Token.
-      REDIRECT_URI: "https://watch.example.com" # Your public HTTPS address, with no trailing slash.
-      ALLOWED_ORIGINS: "https://watch.example.com" # The same address.
-
-      # PLEX_ACCOUNT_TOKEN: "" # Recommended: pages for titles you don't own, and Seerr sign-in.
-      # TMDB_API_KEY: "" # Recommended: collections, More Like This and cast pages.
-
-      DIRECT_STREAM_MAX_KBPS: "100000" # Highest average bitrate (kbps) a file may have and still be sent unchanged.
-      VIDEO_BITRATE_KBPS: "20000" # Average bitrate of a transcode (kbps).
-      VIDEO_PEAK_BITRATE_KBPS: "200000" # Peak bitrate of a transcode (kbps).
-
-      THUMB_CACHE_DIR: "/data" # Leave as it is: it matches the volume above.
+      PORT: "3725"
+      ADMIN_PORT: "3730"
+      # STREAM_CACHE_DIR: "/cache/stream" # Keep the video being played on the SSD mounted below.
+    volumes:
+      - app-data:/data # Settings, databases, caches and logs. Kept across updates.
+      # - /path/to/ssd/theater-stream-cache:/cache/stream # Optional: an SSD for the video being played.
+      # - /mnt/media:/data/media:ro # FFmpeg engine: your library, read-only, at the path Plex has it.
+    # devices: # FFmpeg engine: the GPU, for Intel Quick Sync or VAAPI. For NVIDIA, see the wiki.
+    #   - /dev/dri:/dev/dri
 
 volumes:
   app-data:
 ```
 
-The [README](https://github.com/MonkeyGoneWIld/plex-discord-theater#3-deploy-with-docker-compose)
-has the same file with every optional setting, the FFmpeg engine's included.
-Each one is explained in the [Configuration Reference](Configuration-Reference).
+Everything else is set in the dashboard. Only ports, folders and the GPU
+belong to the container, and stay in this file.
 
-### 2. Fill in the required values
-
-| Setting | Value |
-|---|---|
-| `DISCORD_CLIENT_ID` | The Application ID from the Developer Portal |
-| `DISCORD_CLIENT_SECRET` | The Client Secret from the Developer Portal |
-| `PLEX_URL` | Plex's address as the container reaches it. `http://host.docker.internal:32400` reaches Plex on the same machine. If Plex runs elsewhere, use its local network address. Never `localhost`, which is the container itself. See [Plex Setup](Plex-Setup#choose-plex_url). |
-| `PLEX_TOKEN` | The server owner's Plex token |
-| `REDIRECT_URI` | Your public address, with `https://` and no trailing slash |
-| `ALLOWED_ORIGINS` | The same address. For more than one, separate them with commas. |
-
-`REDIRECT_URI` and `ALLOWED_ORIGINS` must match the host you mapped in the
-Discord Developer Portal exactly.
-
-> [!TIP]
-> If you keep values in a `.env` file and one contains a `$` or a `#`, wrap it
-> in single quotes: `ADMIN_PASSWORD='pa$$word#1'`. Docker Compose otherwise
-> reads `$name` as a variable and changes the value.
-
-### 3. Start it
+### 2. Start it
 
 ```bash
 docker compose up -d
 ```
 
 In a stack manager, deploy the stack.
+
+### 3. Open the dashboard
+
+The log has a setup code, on a line that starts with `[Admin]`:
+
+```bash
+docker compose logs plex-discord-theater | grep Admin
+```
+
+Open `http://<your server>:3730`, enter the code, and choose a password of 12
+characters or more. See [Dashboard](Dashboard#open-it-the-first-time).
+
+### 4. Fill in the connection
+
+Under **Settings → Connection**:
+
+| Setting | Value |
+|---|---|
+| **Discord application ID** | The Application ID from the Developer Portal |
+| **Discord client secret** | The Client Secret from the Developer Portal |
+| **Public address** | Your public address, with `https://`. It must match the host you mapped in the Developer Portal exactly. |
+| **Plex address** | Plex's address as the container reaches it. `http://host.docker.internal:32400` reaches Plex on the same machine. If Plex runs elsewhere, use its local network address. Never `localhost`, which is the container itself. See [Plex Setup](Plex-Setup#choose-the-plex-address). |
+| **Plex server token** | The server owner's Plex token |
+| **Plex account token** | Recommended: pages for titles you don't own, and Seerr sign-in |
+
+Save, then select **Test** beside the Discord secret and the Plex token. The
+changes are in effect at once; nothing needs restarting.
+
+Under **Access**, list the Discord servers or people that may use the
+Activity. With both lists empty, anyone who can launch your application can.
+See [Access](Configuration-Reference#access).
 
 ### Image tags
 
@@ -95,17 +99,12 @@ In a stack manager, deploy the stack.
 ```bash
 git clone https://github.com/MonkeyGoneWIld/plex-discord-theater.git
 cd plex-discord-theater
-cp .env.example .env
-```
-
-Edit `.env` and set the six required values. Then build and start:
-
-```bash
 docker compose up -d --build
 ```
 
-The repository's `docker-compose.yml` reads its settings from `.env`. The first
-build takes several minutes.
+The first build takes several minutes. Then continue with
+[Open the dashboard](#3-open-the-dashboard). To use other ports, copy
+`.env.example` to `.env` and set `PORT` and `ADMIN_PORT`.
 
 ## Check that it works
 
@@ -116,7 +115,8 @@ docker compose ps
 ```
 
 The status should become `healthy` within a minute. The health check asks Plex
-for its identity, so `unhealthy` usually means `PLEX_URL` is wrong. See
+for its identity, so `unhealthy` usually means the Plex address is wrong or
+hasn't been entered yet. See
 [Troubleshooting](Troubleshooting#the-container-is-unhealthy-or-keeps-restarting).
 
 ### 2. The startup summary
@@ -134,7 +134,7 @@ docker compose logs plex-discord-theater | grep Config
 | Line | What it tells you |
 |---|---|
 | First | Which features are on (`✓`) or off (`·`). The optional ones are in [Optional Integrations](Optional-Integrations). |
-| Second | How much memory and disk the films being played may use. See [Stream caches](Configuration-Reference#stream-caches). |
+| Second | How much memory and disk the films being played may use. See [Memory and disk for video](Configuration-Reference#memory-and-disk-for-video). |
 | Third | Which engine makes the streams: Plex, or the [FFmpeg engine](FFmpeg-Engine) |
 
 ### 3. The public address
@@ -153,7 +153,7 @@ If the page doesn't load, check the tunnel or proxy in
 ## Where your data is kept
 
 Everything the server stores is in the `app-data` volume, mounted at `/data`:
-sign-in sessions, watch history, linked Plex accounts, cached artwork and
+settings, sign-in sessions, watch history, linked Plex accounts, cached artwork and
 details, logs, and the films being played. Keep the volume when you update.
 See [Updating and Backups](Updating-and-Backups).
 
@@ -161,7 +161,6 @@ See [Updating and Backups](Updating-and-Backups).
 
 | Extra | What it adds | Page |
 |---|---|---|
-| The dashboard | A page for you, on its own port, showing what is playing and why | [Dashboard](Dashboard) |
 | The FFmpeg engine | Streams made in the container, on your GPU | [FFmpeg Engine](FFmpeg-Engine) |
 | Seerr, TMDB and TVDB | Requests and richer title pages | [Optional Integrations](Optional-Integrations) |
 | plex-qbt-manager | Lower qBittorrent upload while people watch | [qBittorrent Manager API](qBittorrent-Manager-API) |

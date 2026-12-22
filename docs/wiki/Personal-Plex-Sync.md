@@ -81,11 +81,13 @@ a note to link again.
 
 ## For administrators
 
-Tokens are encrypted with a key derived from `PLEX_LINK_SECRET`. When that
-isn't set, the key comes from `DISCORD_CLIENT_SECRET`, and failing that from
-`PLEX_TOKEN`. Changing whichever value is in use makes the stored tokens
-unreadable, and everyone has to link again. Set `PLEX_LINK_SECRET` once and
-keep it. See [Configuration Reference](Configuration-Reference#plex-accounts).
+Tokens are encrypted with the **Account link key** (`PLEX_LINK_SECRET`). When
+that isn't set, the Discord client secret is used, and failing that the Plex
+server token. Changing any of them in the dashboard keeps the links: the stored
+tokens are encrypted again with the new one. Restoring a backup on a server
+with a different key makes them unreadable, and everyone has to link again, so
+keep a copy of the key with your backups. See
+[Configuration Reference](Configuration-Reference#advanced).
 
 ## Next
 

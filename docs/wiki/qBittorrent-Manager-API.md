@@ -14,15 +14,8 @@ server provides its own; see [The server's own figures](#the-servers-own-figures
 
 Choose a long random shared secret, for example with `openssl rand -hex 32`.
 
-In the Theater service:
-
-```yaml
-services:
-  plex-discord-theater:
-    image: ghcr.io/monkeygonewild/plex-discord-theater:2.4.0
-    environment:
-      QBT_MANAGER_API_KEY: "the-shared-secret"
-```
+In the Theater's dashboard, enter it under **Settings → Advanced → qBittorrent
+manager key** and save.
 
 In the manager service:
 
@@ -32,7 +25,7 @@ services:
     image: ghcr.io/monkeygonewild/plex-qbt-manager:1.3.0
     environment:
       DYNAMIC_UPLOAD_ENABLED: "true"
-      THEATER_URL: "http://plex-discord-theater:3000"
+      THEATER_URL: "http://plex-discord-theater:3725"
       THEATER_API_KEY: "the-shared-secret"
       THEATER_EXTRA_VIEWER_FACTOR: "0.1"
       THEATER_POLL_INTERVAL_SECONDS: "5"
@@ -44,7 +37,8 @@ services:
   `plex-discord-theater`.
 - Use the same secret on both sides.
 - Use HTTPS if the traffic crosses a network you don't trust.
-- Recreate both containers after changing these settings.
+- Recreate the manager's container after changing its settings. The Theater's
+  key takes effect as soon as it is saved.
 
 | Manager setting | Meaning |
 |---|---|

@@ -18,10 +18,18 @@ DMs and group DMs. Nobody has to join a voice call. Everyone who opens it in
 the same channel joins the same room, and different channels have separate
 rooms.
 
-When `ALLOWED_GUILD_IDS` is set, the Activity works only in the servers it
-lists, and not in DMs. Opened anywhere else, it says that server isn't
-permitted. With `DISCORD_PROXY_AUTH=require` it can't be used outside Discord
-at all.
+The owner can limit it to certain Discord servers, and can also allow certain
+people to start it anywhere. Opened anywhere else, it says that it isn't
+available there. See
+[Who can start it where](Configuration-Reference#who-can-start-it-where).
+
+### Can someone use it in a server I haven't allowed?
+
+Yes, if you list them under **Allowed users** in the dashboard. They can start
+the Activity in any server or personal chat, and everyone there can join. It
+goes on after they leave, until the last person has left. In a server that
+isn't on your list it also ends after 72 hours, with a message that it must be
+restarted; you can change the limit.
 
 ### Do viewers need to be in my Discord server?
 
@@ -170,13 +178,26 @@ so the same image works for everyone. See
 
 ### Can I limit which Discord servers can use it?
 
-Yes, with `ALLOWED_GUILD_IDS`. The server checks each person's membership with
-Discord, and refuses DMs while the setting is in use. See
-[Access and security](Configuration-Reference#access-and-security).
+Yes. List them under **Settings → Access → Allowed servers** in the dashboard.
+The server checks each person's membership with Discord. Personal chats have a
+switch of their own. See [Access](Configuration-Reference#access).
+
+### Do I have to restart it to change a setting?
+
+No. Settings are changed in the dashboard and take effect as soon as they are
+saved, while people watch. Only ports, folders and the GPU are set in the
+compose file. See [Changing settings while people
+watch](Configuration-Reference#changing-settings-while-people-watch).
+
+### I forgot the dashboard's password
+
+Select **Forgot your password?** on its sign-in page. A recovery code is
+written to the container's log, and lets you choose a new password. See
+[Forgotten password](Dashboard#forgotten-password).
 
 ### How do I see what is playing and why?
 
-Turn on the [Dashboard](Dashboard). It shows every room live, each stream and
+Open the [Dashboard](Dashboard). It shows every room live, each stream and
 why it is direct or transcoded, where the data is coming from, and a history
 of every session.
 
@@ -205,9 +226,10 @@ common reasons are:
   VobSub and DVB always are. The FFmpeg engine has each player draw PGS, and
   VobSub or DVB inside the film, instead. A VobSub beside the film (`.idx` and
   `.sub`) is still burned in.
-- **The file is above your bitrate limit** (`DIRECT_STREAM_MAX_KBPS`, 100 Mbps
-  by default), or above the quality the viewer chose.
+- **The file is above your bitrate limit** (100 Mbps by default), or above the quality the viewer chose.
 - **The file is 10-bit H.264**, which Discord's player doesn't play.
+- **The viewer chose to have 10-bit video transcoded**, under **Settings →
+  10-bit video**.
 - **The file is above 1080p and this player can't decode it smoothly.** That
   player gets a 1080p transcode of its own; everyone else gets the file as it is.
 - **The player can't decode the codec**, such as HEVC in Discord in Firefox.

@@ -6,21 +6,21 @@ playback.
 
 ## Plex credentials
 
-| Credential | Belongs to | Required | Used for |
+| Setting | Belongs to | Required | Used for |
 |---|---|---|---|
-| `PLEX_TOKEN` | The server owner | Yes | Browsing the library and making streams |
-| `PLEX_ACCOUNT_TOKEN` | The server owner's plex.tv account | Recommended | Pages for titles that aren't in your library (Plex Discover), and signing in to Seerr |
+| **Plex server token** | The server owner | Yes | Browsing the library and making streams |
+| **Plex account token** | The server owner's plex.tv account | Recommended | Pages for titles that aren't in your library (Plex Discover), and signing in to Seerr |
 | Linked accounts | Each viewer | Optional | Each viewer's own watch history, resume points and Watchlist. See [Personal Plex Sync](Personal-Plex-Sync). |
 
-`PLEX_TOKEN` is a token for your server, and Plex's online services reject it.
-Without `PLEX_ACCOUNT_TOKEN`, search still finds titles outside your library,
+The server token is for your server only, and Plex's online services reject it.
+Without the account token, search still finds titles outside your library,
 but their pages have no description or cast.
 
-Use the server owner's token for `PLEX_TOKEN`. Besides playback, the server
+Use the server owner's token as the server token. Besides playback, the server
 uses it to remove its own streams from Plex's **Now Playing** and to stop
 streams nobody is watching, which only the owner can do.
 
-### Get PLEX_TOKEN
+### Get the server token
 
 Plex explains this in
 [Finding an authentication token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
@@ -31,7 +31,7 @@ In short:
 3. In the address of the page that opens, copy the value after
    `X-Plex-Token=`.
 
-### Get PLEX_ACCOUNT_TOKEN
+### Get the account token
 
 Plex Web sends the account token only with requests to Plex's online services,
 so you find it by opening a title that is **not** in your library:
@@ -56,23 +56,23 @@ app.plex.tv. If it prints `null`, use the steps above.
 localStorage.getItem("myPlexAccessToken")
 ```
 
-To check the token after installation, search the Activity for a title you
-don't own and open it. A description and cast mean the token works.
+To check it, enter it in the dashboard under **Settings → Connection → Plex
+account token**, save, and select **Test**.
 
 The account token stops working when you sign out of all devices, or change
 your Plex password and sign devices out. If Discover pages or requests stop
 working, get a new token the same way.
 
 > [!WARNING]
-> `PLEX_TOKEN` gives full access to your server, and `PLEX_ACCOUNT_TOKEN` to
+> The server token gives full access to your server, and the account token to
 > your whole Plex account. Keep both out of screenshots, issues and commits.
 
-## Choose PLEX_URL
+## Choose the Plex address
 
-`PLEX_URL` is the address the container uses to reach Plex. It is often
+**Plex address** is the address the container uses to reach Plex. It is often
 different from the address you use in your browser.
 
-| Your setup | PLEX_URL |
+| Your setup | Plex address |
 |---|---|
 | Plex on another machine | That machine's local network address, with port 32400 |
 | Plex in Docker on the same host, on a shared Docker network | The Plex container's name, for example `http://plex:32400` |
@@ -82,12 +82,9 @@ different from the address you use in your browser.
 > Don't use `http://localhost:32400`. Inside the container, `localhost` is the
 > container itself, not your Plex server.
 
-After installation, this command checks the address from inside the container.
-An XML reply means the container reaches Plex.
-
-```bash
-docker exec plex-discord-theater node -e "fetch(process.env.PLEX_URL + '/identity').then(r => r.text()).then(console.log, console.error)"
-```
+To check it, enter the address and the server token in the dashboard under
+**Settings → Connection**, save, and select **Test** beside the token. The
+result says whether Plex answered, and why not if it didn't.
 
 ## Plex settings
 
@@ -100,7 +97,7 @@ its transcoder must work. Under **Settings → Transcoder**:
   and a supported GPU. Without it, one 1080p transcode can occupy several CPU
   cores.
 - Turn on **Enable HEVC video encoding** for sharper transcodes for players
-  that decode HEVC (`HEVC_TRANSCODE`, on by default). It needs Plex Pass and
+  that decode HEVC (**Transcode to HEVC**, on by default). It needs Plex Pass and
   hardware HEVC encoding; without it, Plex sends H.264. Copying HEVC files
   needs neither.
 
@@ -160,7 +157,7 @@ pictures almost at once without interrupting playback.
 
 - **Library paths.** The engine opens each file at the path Plex reports for
   it. Mount the library into the container at the same path, or map Plex's
-  paths to yours with [`MEDIA_PATH_MAP`](FFmpeg-Engine#2-map-the-library-paths).
+  paths to yours with [**Library paths**](FFmpeg-Engine#2-map-the-library-paths).
 - **Plex's dashboard.** The engine's streams appear in Plex as **Direct Play**
   on the server owner's account. Stop them from the Activity; Plex can't stop
   them. See [FFmpeg Engine](FFmpeg-Engine#plex-dashboard-tautulli-and-tracearr).

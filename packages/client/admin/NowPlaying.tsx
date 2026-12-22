@@ -105,6 +105,7 @@ function status(c: Client, idle = false): { text: string; tone: string } {
   const p = c.player;
   if (p?.stall === "buffering") return { text: `Buffering${forS(p.sinceMs)}`, tone: "warn" };
   if (p?.stall === "start") return { text: `Loading at start${forS(p.sinceMs)}`, tone: "muted" };
+  if (p?.stall === "device") return { text: `Stopped: device busy${forS(p.sinceMs)}`, tone: "muted" };
   if (p?.stall === "seek") return { text: `Loading after seek${forS(p.sinceMs)}`, tone: "muted" };
   // Not recorded: only the room's word, that they have under 15 s in hand.
   if (p === undefined && c.loading) return { text: "Loading", tone: "muted" };

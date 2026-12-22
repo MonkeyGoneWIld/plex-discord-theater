@@ -41,7 +41,7 @@ export interface Client {
    * Null when it hasn't said for half a minute.
    */
   player?: {
-    stall: "buffering" | "start" | "seek" | null;
+    stall: "buffering" | "start" | "seek" | "device" | null;
     sinceMs: number | null;
     /** Its last sample: how far from the room it is (null for the host), and how much it has downloaded ahead, seconds. */
     driftS?: number | null;

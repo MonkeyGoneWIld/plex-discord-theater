@@ -109,6 +109,13 @@ export function audioDetails(notes: StreamNotes | null): Array<[string, string]>
   ];
 }
 
+/** The file's frames a second, from its picture's description; null when it doesn't say. */
+export function fileFps(videoFrom: string | null | undefined): number | null {
+  const m = /(?:^| )(\d+(?:\.\d+)?) fps/.exec(videoFrom ?? "");
+  const fps = m ? Number(m[1]) : 0;
+  return fps > 0 ? fps : null;
+}
+
 /** The file's picture as two short lines: its format, then its frame —
  *  "HEVC Main 10 · DV P8.1 / HDR10" and "3840×2160 · 23.976 fps". */
 export function fileLines(videoFrom: string | null): Array<[string, string]> {

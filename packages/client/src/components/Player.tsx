@@ -61,6 +61,7 @@ import { safeBackCutS, skipCutS } from "../lib/bufferTrim";
 import { rebuildToAdopt } from "../lib/adoptStream";
 import { MAX_PARTS, PARTS_AT_ONCE_BESIDE, edgeCacheOf, edgeColo, edgeTotals, resetEdgeTotals, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, keepLater, partBytesAt, partsFor, partsPeak, pumpSegmentParts, refusedStatus, segmentBytesOf, segmentProgress } from "../lib/segmentParts";
 import { NEXT_NEEDED_SLACK_S, nextNeededSegment, type ListedSegment } from "../lib/nextNeeded";
+import { keepWithinBuffer } from "../lib/browserBuffer";
 import { guardPieceLoads, keyframeGroups, leadInBytes, loadNextFromKeyframe, opensOnKeyframe } from "../lib/keyframeGroups";
 import { keepStats, stopKeepingSegments } from "../lib/segmentKeep";
 import { fragLoadFailure, freshUrl, mayEndAtBreak, waitsToPlay } from "../lib/segmentRetry";
@@ -527,11 +528,13 @@ const NEXT_EPISODE_READ_AHEAD_AT = 0.75;
  * A buffer in good enough shape to spare Plex for reading subtitles out of a
  * file — the title's other ones in the same language, or the next episode's:
  * this far ahead (or three quarters of the stream's whole window, for a heavy
- * one held to less — see makeRoom), for DECENT_BUFFER_FOR_MS, with no
+ * one held to less — see lib/browserBuffer), for DECENT_BUFFER_FOR_MS, with no
  * stall for DECENT_BUFFER_AFTER_STALL_MS. Each read is Plex going through the
  * whole film, and doing it while the stream struggles made the struggle worse.
  */
 const DECENT_BUFFER_S = 30;
+/** Stopped with this much loaded ahead, in one piece, a picture isn't waiting for data. */
+const HELD_UP_WITH_S = 5;
 const DECENT_BUFFER_FOR_MS = 10_000;
 const DECENT_BUFFER_AFTER_STALL_MS = 30_000;
 
@@ -703,13 +706,6 @@ const MSE_BACK_BUDGET_BYTES = 60_000_000;
 /** Peaks run well over a stream's average; the back buffer is sized for them. */
 const BITRATE_PEAK_FACTOR = 1.5;
 const MIN_BACK_BUFFER_S = 5;
-/**
- * The least the forward buffer is held to when the browser refuses more of a
- * stream. Only a stream that fills the browser's buffer is ever held below
- * FORWARD_BUFFER_FLUSH_S — see makeRoom.
- */
-const MIN_FORWARD_BUFFER_S = 30;
-
 /** The longest a switch is said for — see switchingFor. */
 const SWITCH_SAID_MAX_MS = 60_000;
 
@@ -6123,7 +6119,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           maxBufferSize: 320 * 1000 * 1000,
           // Never trimmed by hls.js: it cuts a fixed distance behind the
           // playhead, and on a heavy copied film that reached into the frames
-          // being played and froze the picture. trimMediaBuffer and makeRoom
+          // being played and froze the picture. trimMediaBuffer and lib/browserBuffer
           // keep the back buffer to this stream's window instead (backS), and
           // only ever cut as far as is safe — see lib/bufferTrim.
           backBufferLength: Infinity,
@@ -7419,21 +7415,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         // gap-jumps usually precedes the fatal one by several seconds, and
         // without them the log shows a stream dying with no run-up.
         /**
-         * The browser's buffer refused a segment: make room for it.
-         *
-         * hls.js answers by retrying the same append three times a second and
-         * halving its target, but frees nothing — and at the start of a stream
-         * there is nothing behind the playhead for its own eviction to take —
-         * so the retries went on until the picture ran out. What has already
-         * been watched goes at once, the rest as it is watched.
-         *
-         * Then the forward target, two ways. Refused with a good deal ahead,
-         * this stream evidently fills the browser's buffer at about that much
-         * — all it held, less the little that is kept behind the playhead — and
-         * is held a little under it from then on. Refused with little ahead,
-         * it was one outsized segment — a copied segment can run to 30 seconds
-         * and 100 MB — and the target is squeezed only until that one is in,
-         * then goes back to what it was.
+         * The browser's own buffer, filled by what fits in it — and what has
+         * been watched cut sooner on a film so heavy that it would take the
+         * room of what is ahead (lib/browserBuffer).
          *
          * Only what is *fetched into* the browser's buffer is held back. What
          * is already in it stays (frontBufferFlushThreshold is left at the full
@@ -7443,55 +7427,21 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
          * for a skip forward either way.
          */
         let bufferFullCount = 0;
-        let fitsS = FORWARD_BUFFER_FLUSH_S;
-        let squeezedForOne = false;
-        const holdAhead = (s: number) => {
-          hls.config.maxBufferLength = s;
-          hls.config.maxMaxBufferLength = s;
-        };
-        const makeRoom = () => {
-          const v = videoRef.current;
-          if (!v) return;
-          bufferFullCount++;
-          const held = v.buffered.length > 0 ? (bufferedEnd(v) ?? 0) - v.buffered.start(0) : 0;
-          const ahead = bufferAheadSeconds(v);
-          // What has been watched beyond the back window goes at once, and the
-          // window itself only once what is ahead is down to
-          // MIN_FORWARD_BUFFER_S: going back a little is the commonest thing
-          // anybody does, and kept, it plays at once. This used to cut to the
-          // segment playing every time, and the buffer filled every minute.
-          // Never closer than the segment before the one playing, or the cut
-          // takes the picture with it (lib/bufferTrim).
-          const keepBehind = ahead >= MIN_FORWARD_BUFFER_S ? backWindowRef.current : 1;
-          const behind = backCutS(hls, v.currentTime, v.currentTime - keepBehind);
-          if (behind !== null && v.buffered.length > 0 && v.buffered.start(0) < behind - 0.5) {
-            hls.trigger(Hls.Events.BUFFER_FLUSHING, { startOffset: 0, endOffset: behind, type: null });
-          }
-          if (ahead >= MIN_FORWARD_BUFFER_S) {
-            const keptBehind = backWindowRef.current;
-            const fits = Math.max(ahead, held - keptBehind);
-            fitsS = Math.min(fitsS, Math.max(MIN_FORWARD_BUFFER_S, Math.floor(fits * 0.9)));
-            squeezedForOne = false;
-            holdAhead(fitsS);
-          } else {
-            squeezedForOne = true;
-            holdAhead(Math.max(5, Math.floor(ahead * 0.75)));
-          }
-          if (bufferFullCount === 1) {
+        keepWithinBuffer(hls, () => videoRef.current, {
+          fragments: () => levelFragments(hls) as Array<{ start: number; duration: number; url: string }> | null,
+          bytesOf: segmentBytesOf,
+          backS: () => backWindowRef.current,
+          mostS: FORWARD_BUFFER_FLUSH_S,
+          onRefused: ({ aheadS, nowHoldsS, roomMB }) => {
+            const v = videoRef.current;
             logWarn("HLS", "the browser's buffer is full, making room", {
               session: sessionId?.substring(0, 8),
-              aheadS: Number(ahead.toFixed(1)),
-              nowHoldsS: hls.config.maxBufferLength,
-              ...snapshot(v),
+              aheadS: Number(aheadS.toFixed(1)),
+              nowHoldsS: Number(nowHoldsS.toFixed(1)),
+              roomMB: roomMB ?? "by seconds",
+              ...(v ? snapshot(v) : {}),
             });
-          }
-        };
-        // The outsized segment is in: back to the stream's own target. (Also
-        // undoes hls.js's halving, which nothing here asked for.)
-        hls.on(Hls.Events.FRAG_BUFFERED, () => {
-          if (!squeezedForOne) return;
-          squeezedForOne = false;
-          holdAhead(fitsS);
+          },
         });
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -7501,9 +7451,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           // the playlist working, not trouble.
           if (data.details === Hls.ErrorDetails.FRAG_GAP) return;
           if (data.details === Hls.ErrorDetails.BUFFER_FULL_ERROR) {
-            makeRoom();
-            // Logged once above; hls.js raises it on every retry.
-            if (bufferFullCount > 1) return;
+            // Room is made for it, and said, above; hls.js raises it on every retry.
+            if (++bufferFullCount > 1) return;
           }
           const fragStart = data.frag?.start;
           // Past a known break is the blank tail; it has been said once.
@@ -7973,6 +7922,21 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
         // Buffering indicator events
         const onWaiting = () => {
+          // With the video in hand and all in one piece it isn't waiting for
+          // data: this device stopped giving it time — Discord in the
+          // background, or the computer busy. On 21 December a viewer away
+          // from Discord, its page drawing 17 times a second and standing
+          // still for up to a second, stopped so for 408 ms with 98 s loaded,
+          // and had the loading screen put up and buffering counted for it.
+          // Its last frame stays up instead, unless it goes on (the poll's
+          // starved check), and it is said as what it is.
+          if (!video.paused && !video.seeking && streamShownRef.current && video.buffered.length === 1 &&
+              bufferAheadSeconds(video) >= HELD_UP_WITH_S) {
+            logWarn("Video", "held up by this device, with the video loaded", {
+              ...snapshot(video), hidden: document.hidden, focused: document.hasFocus(),
+            });
+            return;
+          }
           logWarn("Video", "waiting (buffer starved)", snapshot(video));
           // A stop while playing, for Stats for nerds — not a seek's wait.
           const stalls = stallStatsRef.current;

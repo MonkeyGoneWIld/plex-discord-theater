@@ -119,6 +119,7 @@ function markOf(e: PlayEvent): string {
     case "loaded at start": case "loaded after seek": return "loading";
     case "player error": return "error";
     case "stream restarted": return "restart";
+    case "device busy": return "paused";
     case "play": case "resume": return "good";
     case "pause": return "paused";
     case "room waited": return "warn";

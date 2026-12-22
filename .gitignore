@@ -30,6 +30,7 @@ packages/client/.vite/
 
 # Generated test streams — see packages/client/test/gop-trim.tsx
 packages/client/test/.gop-stream/
+packages/client/test/.heavy-stream/
 
 # Server data (thumbnail cache, etc.)
 packages/server/data/

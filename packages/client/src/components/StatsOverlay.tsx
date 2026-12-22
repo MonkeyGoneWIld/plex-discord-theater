@@ -4,14 +4,14 @@ import HlsPkg from "hls.js";
 import { qualityLabel } from "../lib/quality";
 import { hdrScreen } from "../lib/codecs";
 import { codecFamily, codecName, splitCodecs } from "../lib/codecName";
-import { audioDetails, audioSummary, engineText, fileLines, playbackMode, type StreamNotes } from "../lib/streamNotes";
+import { audioDetails, audioSummary, engineText, fileFps, fileLines, playbackMode, type StreamNotes } from "../lib/streamNotes";
 import type { StreamTrack } from "../lib/api";
 import { previewDetails, previewSummary, type PreviewStatus } from "../lib/previewStatus";
 import { edgeTotals } from "../lib/segmentParts";
 import { discordCacheShare } from "../lib/discordCache";
 import { subtitleDetails, subtitleSummary, type SubtitleLoadStatus, type SubtitleShown } from "../lib/subtitleStatus";
 import {
-  HEALTH_COLORS, bufferFalling, bufferHealth, framesHealth, modeHealth, playbackWhy, previewHealth, pushSample, sparkLines,
+  HEALTH_COLORS, bufferFalling, bufferHealth, framesHealth, framesMissing, modeHealth, playbackWhy, previewHealth, pushSample, sparkLines,
   speedHealth, stallsHealth, startSummary, subtitleHealth, syncSummary, type Health, type SyncInfo,
 } from "../lib/statsHealth";
 
@@ -207,7 +207,11 @@ export function StatsOverlay({
   const [, setTick] = useState(0);
 
   // FPS is derived from the delta in decoded frames between polls.
-  const prevFramesRef = useRef<{ frames: number; dropped: number; t: number } | null>(null);
+  const prevFramesRef = useRef<{ frames: number; dropped: number; t: number; mediaT: number } | null>(null);
+  /** Frames due by the file's own rate for what has played of this stream, and those counted. */
+  const dueRef = useRef({ due: 0, counted: 0 });
+  const fileFpsRef = useRef<number | null>(null);
+  fileFpsRef.current = fileFps(notes?.videoFrom);
   // The download meter's readings over the last few seconds, and the last
   // speed they gave.
   const meterReadingsRef = useRef<Array<{ bytes: number; activeMs: number; at: number }>>([]);
@@ -295,9 +299,17 @@ export function StatsOverlay({
         if (playing) {
           fps = shown / ((now - prev.t) / 1000);
           pushSample(history.frames, { shown, dropped }, FRAMES_WINDOW);
+          // Not across a skip, which plays nothing of what it passes.
+          const playedS = video.currentTime - prev.mediaT;
+          if (fileFpsRef.current && playedS > 0 && playedS < ((now - prev.t) / 1000) * 1.25) {
+            dueRef.current.due += playedS * fileFpsRef.current;
+            dueRef.current.counted += shown;
+          }
         }
+      } else if (!prev || totalFrames < prev.frames) {
+        dueRef.current = { due: 0, counted: 0 };
       }
-      prevFramesRef.current = q ? { frames: totalFrames, dropped: droppedFrames, t: now } : null;
+      prevFramesRef.current = q ? { frames: totalFrames, dropped: droppedFrames, t: now, mediaT: video.currentTime } : null;
       pushSample(history.fps, fps, GRAPH_SLOTS);
       pushSample(history.drops, dropped > 0, GRAPH_SLOTS);
 
@@ -444,11 +456,12 @@ export function StatsOverlay({
   // the median of the last half minute, which one jittery sample can't move.
   const recentFrames = history.frames.reduce((a, f) => ({ shown: a.shown + f.shown, dropped: a.dropped + f.dropped }), { shown: 0, dropped: 0 });
   const playedFps = history.fps.filter((f): f is number => f !== null).slice(-30).sort((a, b) => a - b);
-  const nominalFps = playedFps.length >= 5 ? playedFps[Math.floor(playedFps.length / 2)] : null;
+  const nominalFps = fileFpsRef.current ?? (playedFps.length >= 5 ? playedFps[Math.floor(playedFps.length / 2)] : null);
+  const missing = framesMissing(dueRef.current.due, dueRef.current.counted);
   const framesState: Health = snap?.paused || snap?.fps == null ? "none" : framesHealth(recentFrames, snap.fps, nominalFps);
   const framesText = !snap || snap.totalFrames === 0 && snap.fps === null
     ? "—"
-    : `${snap.paused ? "paused" : snap.fps === null ? "—" : `${snap.fps.toFixed(1)} fps`} · ${snap.droppedFrames}/${snap.totalFrames} dropped`;
+    : `${snap.paused ? "paused" : snap.fps === null ? "—" : `${snap.fps.toFixed(1)} fps`} · ${snap.droppedFrames}/${snap.totalFrames} dropped${missing ? ` · ${missing} missing` : ""}`;
 
   const subtitleStatus = subtitleStatusRef?.current ?? null;
   const subtitleState = subtitle ? subtitleHealth(subtitle.shown, subtitle.track, subtitleStatus, subtitle.failed) : "none";

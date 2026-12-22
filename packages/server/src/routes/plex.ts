@@ -1625,8 +1625,9 @@ async function tmdbGet<T>(path: string, params?: Record<string, string>): Promis
     const res = await fetch(url, { headers: { Accept: "application/json" }, signal: controller.signal });
     if (!res.ok) {
       if (res.status === 404) {
-        // Said once a day: it isn't there, and won't be asked for again until then.
-        if (missedAt === undefined) console.warn("[TMDB] not found:", path);
+        // Said once a day: it isn't there, and won't be asked for again until
+        // then. Nothing wrong: TMDB has no such season, often one TVDB counts.
+        if (missedAt === undefined) console.log("[TMDB] not found:", path);
         tmdbNotFound.set(missKey, Date.now());
       } else {
         console.warn("[TMDB] request failed:", path, res.status);

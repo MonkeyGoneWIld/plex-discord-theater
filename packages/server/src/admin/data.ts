@@ -67,7 +67,7 @@ export interface ViewerData {
 
 /** What a viewer's player is doing, from its log lines (admin/recorder.ts). */
 export interface PlayerNowView {
-  stall: "buffering" | "start" | "seek" | null;
+  stall: "buffering" | "start" | "seek" | "device" | null;
   sinceMs: number | null;
   /** Its last Health sample: how far from the room (null for the host) and how much downloaded ahead, seconds; and those lately. */
   driftS?: number | null;

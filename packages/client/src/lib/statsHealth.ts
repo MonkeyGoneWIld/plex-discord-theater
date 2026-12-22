@@ -78,6 +78,21 @@ export function speedHealth(
   return "warn";
 }
 
+/** Frames due but neither shown nor counted as dropped, fewer than which is only the count's own jitter. */
+const MISSING_FROM = 6;
+const MISSING_SHARE = 0.01;
+
+/**
+ * Frames the film had for the time played that the browser neither showed nor
+ * counted as dropped: what it never had in one piece to decode. Dune in 4K
+ * stuttered through two minutes of them on 19 December (lib/browserBuffer)
+ * with "0 dropped" here all along. 0 for a handful.
+ */
+export function framesMissing(due: number, counted: number): number {
+  const missing = Math.round(due - counted);
+  return missing >= Math.max(MISSING_FROM, MISSING_SHARE * due) ? missing : 0;
+}
+
 /**
  * Frames over the last few seconds of playing: any dropped is worth a look,
  * a share of them past DROPPED_BAD_SHARE is bad, and so is a rate well under

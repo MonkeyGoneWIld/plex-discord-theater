@@ -3,10 +3,10 @@
  * words of its Sync line and of why a stream isn't Direct Play.
  */
 import {
-  RUN_OUT_SOON_S, bufferFalling, bufferHealth, framesHealth, modeHealth, playbackWhy, previewHealth, pushSample, sparkLines, speedHealth,
+  RUN_OUT_SOON_S, bufferFalling, bufferHealth, framesHealth, framesMissing, modeHealth, playbackWhy, previewHealth, pushSample, sparkLines, speedHealth,
   stallsHealth, startSummary, subtitleHealth, syncSummary, type SyncInfo,
 } from "../src/lib/statsHealth";
-import type { StreamNotes } from "../src/lib/streamNotes";
+import { fileFps, type StreamNotes } from "../src/lib/streamNotes";
 import type { StreamTrack } from "../src/lib/api";
 import type { PreviewStatus } from "../src/lib/previewStatus";
 
@@ -70,6 +70,9 @@ check("a few dropped is amber", framesHealth({ shown: 240, dropped: 2 }, 24, 24)
 check("two in a hundred is red", framesHealth({ shown: 200, dropped: 5 }, 23.5, 24), "bad");
 check("well under the usual rate is red, drops or not", framesHealth({ shown: 150, dropped: 0 }, 15, 24), "bad");
 check("a 60 fps film at 60 is green", framesHealth({ shown: 600, dropped: 0 }, 59.9, 60), "ok");
+check("frames the browser never had whole: 1200 due, 1001 counted, none of them dropped", framesMissing(1200, 1001), 199);
+check("  a handful short is the count's own jitter", [framesMissing(240, 236), framesMissing(2400, 2380), framesMissing(100, 103)], [0, 0, 0]);
+check("the file's own rate, from its description", [fileFps("HEVC Main 10 · HDR10 · 3840×2160 · 23.976 fps"), fileFps("H.264 · 1920×1080"), fileFps(null)], [23.976, null, null]);
 check("paused, nothing to judge", framesHealth({ shown: 0, dropped: 0 }, null, 24), "none");
 
 console.log("\n— sync —");

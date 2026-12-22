@@ -264,6 +264,7 @@ export function eventText(e: PlayEvent, ctx?: EventContext): string {
       return `Playback waited ${secs(d.ms)} for the host's video${why ? ` ${why}` : ""}`;
     }
     case "buffering": return `Buffering for ${who}: ${secs(d.ms)}`;
+    case "device busy": return `Playback stopped for ${who} for ${secs(d.ms)}: their device was busy, with the video already loaded`;
     case "loaded after seek": return `Load after seek for ${who}: ${secs(d.ms)}`;
     case "loaded at start": return `Initial load for ${who}: ${secs(d.ms)}`;
     case "player error": return `Player error for ${who}: ${d.msg ?? "unknown error"}`;

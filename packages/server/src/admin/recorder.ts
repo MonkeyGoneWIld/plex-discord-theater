@@ -39,6 +39,8 @@ const MAX_ERROR_EVENTS_PER_PLAY = 200;
 const BASELINE_WINDOW_MS = 30_000;
 /** A wait shorter than this isn't buffering anybody notices. */
 const MIN_BUFFERING_MS = 250;
+/** Stopped with this much loaded ahead, seconds, a player isn't waiting for data (client: HELD_UP_WITH_S). */
+const LOADED_AHEAD_S = 5;
 /**
  * A stop of the picture that began this soon after the viewer joined, the
  * title started or their stream changed is the start loading, not
@@ -259,6 +261,8 @@ interface PlayerState {
   waitingAfterSeek: boolean;
   /** The picture's readyState as it stopped: 0 is a player with nothing loaded yet. */
   waitingReady: number | null;
+  /** Stopped with the video loaded well ahead: its device, not its data. */
+  waitingLoaded: boolean;
   /** Whether the picture has moved on this page: a stop before it does is the start loading. */
   played: boolean;
   lastAt: number;
@@ -272,7 +276,7 @@ interface PlayerState {
 /** What a viewer's player is doing, as the Now Playing page shows it. */
 export interface PlayerNow {
   /** Stopped for want of data, loading the start or a stream, or loading after a seek; null when it isn't. */
-  stall: "buffering" | "start" | "seek" | null;
+  stall: "buffering" | "start" | "seek" | "device" | null;
   sinceMs: number | null;
   /** Its last sample: how far from the room it is (null for the host), and how much it has downloaded ahead, seconds. */
   driftS?: number | null;
@@ -1217,6 +1221,7 @@ export class Recorder {
       for (const entry of e.entries) {
         if (entry.tag === "Health" && entry.msg === "sample") this.sample(key, userId, entry);
         else if (entry.tag === "Video" && entry.msg === "waiting (buffer starved)") this.waiting(key, entry);
+        else if (entry.tag === "Video" && entry.msg === "held up by this device, with the video loaded") this.waiting(key, entry);
         else if (entry.tag === "Video" && entry.msg === "playing") this.playing(key, userId, entry);
         else if (entry.tag === "Discord" && entry.msg === "channel") this.channelName(entry);
         else if ((entry.tag === "Video" && entry.msg === "ended")
@@ -1230,7 +1235,7 @@ export class Recorder {
     let p = this.players.get(key);
     if (!p) {
       p = { session: "", http: 0, edge: 0, edgeHit: 0, sampled: false,
-        waitingSince: null, waitingAfterSeek: false, waitingReady: null, played: false, lastAt: t, driftS: null, aheadS: null, health: [] };
+        waitingSince: null, waitingAfterSeek: false, waitingReady: null, waitingLoaded: false, played: false, lastAt: t, driftS: null, aheadS: null, health: [] };
       this.players.set(key, p);
     }
     p.lastAt = t;
@@ -1335,21 +1340,23 @@ export class Recorder {
     p.waitingAfterSeek = entry.data.seeking === true;
     const ready = num(entry.data.readyState);
     p.waitingReady = Number.isFinite(ready) ? ready : null;
+    p.waitingLoaded = num(entry.data.bufAheadS) >= LOADED_AHEAD_S && num(entry.data.ranges) === 1;
   }
 
   /**
    * What a stop of a player's picture from `start` is: loading after a seek,
    * loading the start (of the title, of their stream, of a player that
-   * hasn't shown anything yet), or buffering — the picture stopping for want
-   * of data, which is all that counts as buffering.
+   * hasn't shown anything yet), the viewer's own device holding it up with the
+   * video loaded, or buffering — the picture stopping for want of data, which
+   * is all that counts as buffering.
    */
-  private stallKind(p: PlayerState, start: number, userId: string, play: OpenPlay): "seek" | "start" | "buffering" {
+  private stallKind(p: PlayerState, start: number, userId: string, play: OpenPlay): "seek" | "start" | "device" | "buffering" {
     const near = (t: number | undefined, before: number, after: number) => !!t && start >= t - before && start - t <= after;
     if (p.waitingAfterSeek || near(play.seekAt, SEEK_LOAD_BEFORE_MS, SEEK_LOAD_AFTER_MS)) return "seek";
     if (!p.played || p.waitingReady === 0) return "start";
     const v = play.viewers.get(userId);
     const starts = [play.startedAt, play.playAt, v?.joinedAt, v?.streamAt];
-    return starts.some((t) => near(t, 2_000, START_LOAD_MS)) ? "start" : "buffering";
+    return starts.some((t) => near(t, 2_000, START_LOAD_MS)) ? "start" : p.waitingLoaded ? "device" : "buffering";
   }
 
   private playing(key: string, userId: string, entry: ClientLogEntry): void {
@@ -1371,7 +1378,7 @@ export class Recorder {
       now.v.dirty = true;
     }
     const posS = num(entry.data.posS);
-    this.event(now.play, now.roomId, entry.t, kind === "seek" ? "loaded after seek" : kind === "start" ? "loaded at start" : "buffering",
+    this.event(now.play, now.roomId, entry.t, kind === "seek" ? "loaded after seek" : kind === "start" ? "loaded at start" : kind === "device" ? "device busy" : "buffering",
       userId, this.nameOf(userId), Number.isFinite(posS) ? posS : null, { ms });
   }
 

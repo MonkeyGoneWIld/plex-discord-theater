@@ -145,7 +145,8 @@ interface StreamController<F extends LoadableFragment> {
  * keyframe, and for MPEG-TS it goes back one segment at a time. The piece
  * loaded instead may be one it already holds, from before the skip, and is
  * loaded again all the same: the browser needs the keyframe appended first.
- * `onInstead` hears of each one. False when hls.js isn't as this expects, and
+ * One asked for again though it is held, with no skip since, isn't loaded at
+ * all: the one after the last it was given is (heldAlready). `onInstead` hears of each one. False when hls.js isn't as this expects, and
  * nothing is changed.
  */
 export function guardPieceLoads<F extends LoadableFragment>(
@@ -181,6 +182,34 @@ export function guardPieceLoads<F extends LoadableFragment>(
     });
     on.call(hls, "hlsMediaDetaching", () => { appended = null; });
   }
+  /**
+   * The browser still holds everything from the start of `frag` to the end of
+   * the last piece it was given, with no skip since: what comes next is the
+   * piece after that one, whichever hls.js asks for. Refused a piece, its
+   * buffer full, hls.js forgets the one before it, which is held, and asks for
+   * that again; as it isn't what follows, its whole group was loaded from the
+   * keyframe over the picture there, and the browser was left with holes and
+   * frames it couldn't decode. Dune in 4K (19 December): eleven times in two
+   * minutes, 132 to 236 of every 240 frames shown and none counted as
+   * dropped. test/heavy-copy.html shows it.
+   */
+  const heldAlready = (frag: F, fragments: ReadonlyArray<F>): F | null => {
+    const b = media()?.buffered;
+    const { start } = frag as { start?: number };
+    const last = appended as (F & { start?: number }) | null;
+    if (!last || !b || last.level !== frag.level || typeof frag.sn !== "number" || typeof last.sn !== "number") return null;
+    if (frag.sn > last.sn || typeof start !== "number" || typeof last.start !== "number") return null;
+    const first = fragments[0]?.sn;
+    const next = typeof first === "number" ? fragments[last.sn - first + 1] : undefined;
+    const nextStart = (next as { start?: number } | undefined)?.start;
+    if (!next || typeof nextStart !== "number") return null;
+    // Up to a little short of where the next begins: the sound and the
+    // picture of a piece don't end together.
+    for (let i = 0; i < b.length; i++) {
+      if (start + 0.05 >= b.start(i) && nextStart - 0.3 <= b.end(i)) return next;
+    }
+    return null;
+  };
   const followsHeld = (frag: F) => {
     const b = media()?.buffered;
     const start = (frag as { start?: number }).start;
@@ -192,7 +221,9 @@ export function guardPieceLoads<F extends LoadableFragment>(
   sc.loadFragment = function (this: StreamController<F>, frag, level, targetBufferTime) {
     watch();
     const fragments = level?.details?.fragments;
-    const instead = fragments ? loadInstead(frag, this.fragPrevious ?? null, fragments, followsHeld(frag)) : frag;
+    const instead = fragments
+      ? heldAlready(frag, fragments) ?? loadInstead(frag, this.fragPrevious ?? null, fragments, followsHeld(frag))
+      : frag;
     if (instead !== frag) {
       this.fragmentTracker?.removeFragment?.(instead);
       onInstead?.(frag, instead);

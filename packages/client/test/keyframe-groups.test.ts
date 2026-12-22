@@ -147,6 +147,38 @@ console.log("\n— what hls.js loads after a skip —");
     c3.loadFragment(at(11), level, 44);
     check("  on the next try", loaded, [11, 8]);
   }
+  {
+    // 19 December, Dune in 4K: refused the next group's first piece, its
+    // buffer full, hls.js asked again for the one before it, which the
+    // browser held, and the group was loaded over the picture there.
+    const loaded: number[] = [];
+    const insteads: number[] = [];
+    const handlers = new Map<string, (e: string, data: { frag?: F }) => void>();
+    const seekers: Array<() => void> = [];
+    const media = {
+      buffered: { length: 1, start: () => 32.91, end: () => at(16).start - 0.18 },
+      addEventListener: (event: string, fn: () => void) => { if (event === "seeking") seekers.push(fn); },
+    };
+    const c4 = {
+      fragPrevious: null as F | null,
+      fragmentTracker: { removeFragment: () => {} },
+      loadFragment(frag: F) { loaded.push(frag.sn); },
+    };
+    const h4 = { streamController: c4, media, on: (event: string, fn: (e: string, data: { frag?: F }) => void) => handlers.set(event, fn) };
+    guardPieceLoads<F>(h4, (_asked, instead) => insteads.push(instead.sn));
+    handlers.get("hlsFragBuffered")?.("hlsFragBuffered", { frag: at(15) });
+    c4.loadFragment(at(15), level, 63);
+    check("the last piece it was given, held and asked for again: the one after it", [loaded, insteads], [[16], [16]]);
+    c4.loadFragment(at(8), level, 63);
+    check("  or an earlier one of what it holds: the same", loaded, [16, 16]);
+    media.buffered.end = () => at(13).start;
+    c4.loadFragment(at(14), level, 63);
+    check("  but one it no longer holds, from its group's first piece", loaded, [16, 16, 8]);
+    media.buffered.end = () => at(16).start;
+    seekers.forEach((f) => f());
+    c4.loadFragment(at(15), level, 63);
+    check("  and after a skip, as it always was", loaded, [16, 16, 8, 8]);
+  }
   check("nothing wrapped where hls.js isn't as expected", [guardPieceLoads({}), guardPieceLoads(null), guardPieceLoads({ streamController: { loadFragment() {} } })],
     [false, false, false]);
 }

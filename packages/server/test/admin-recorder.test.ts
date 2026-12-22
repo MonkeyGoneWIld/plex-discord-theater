@@ -182,6 +182,10 @@ rec.clientLog({ at: t, userId: "222", clientId: "pageA", entries: [
   video("playing", b - 5_000),
   video("waiting (buffer starved)", b + 500),
   video("playing", b + 2_000),
+  // 21 December: away from Discord, its page drawing 17 times a second, with
+  // 98.5 s loaded.
+  video("held up by this device, with the video loaded", b + 2_500, { bufAheadS: 98.5, ranges: 1, readyState: 2 }),
+  video("playing", b + 2_908),
   video("waiting (buffer starved)", b + 5_000, { seeking: true }),
   video("playing", b + 5_800),
   video("waiting (buffer starved)", b + 7_000, { paused: true }),
@@ -194,6 +198,8 @@ step(2_000);
 const v222b = rec.play(play1.id)!.viewers.find((v) => v.userId === "222")!;
 check("a stall is counted with how long it lasted; loading after a seek, a pause or a blink isn't",
   [v222b.stalls, v222b.stalledMs, v222b.errors], [1, 1500, 1]);
+check("  a picture its own device stopped, the video loaded, isn't buffering: said as what it is", rec.play(play1.id)!.events
+  .filter((e) => e.kind === "device busy").map((e) => [e.posS, (e.detail as Any).ms]), [[640, 408]]);
 check("  each is in the history", rec.play(play1.id)!.events
   .filter((e) => ["buffering", "loaded after seek", "player error"].includes(e.kind))
   .map((e) => [e.kind, e.posS, (e.detail as Any).ms ?? (e.detail as Any).msg]),

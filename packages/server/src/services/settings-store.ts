@@ -136,9 +136,10 @@ function keepLinkKey(before: ReadonlyMap<string, string>): string | null {
  * taking the last name off it doesn't let everybody in.
  */
 function sayLists(): void {
-  if (!values.get("ACCESS_LISTS") && ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS"].some((n) => idList(values.get(n) ?? "").length > 0)) {
-    values.set("ACCESS_LISTS", "1");
-  }
+  if (hasLists() && !values.get("ACCESS_LISTS")) values.set("ACCESS_LISTS", "1");
+}
+function hasLists(): boolean {
+  return ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS"].some((n) => idList(values.get(n) ?? "").length > 0);
 }
 
 function load(): void {
@@ -303,7 +304,9 @@ export function saveSettings(given: Record<string, unknown>, checked = false): S
     values.set(name, value);
   }
   keepLinkKey(before);
-  sayLists();
+  // A list limits nothing until the switch is on, nor does taking its word
+  // away turn it off: the switch in the dashboard says which it is.
+  if (hasLists() && !values.get("ACCESS_LISTS")) values.set("ACCESS_LISTS", before.get("ACCESS_LISTS") || "0");
   const changed = SETTINGS.map((s) => s.name).filter((n) => (before.get(n) ?? "") !== inForce(n));
   const found = lost && checked;
   if (!changed.length && !found) return { ok: true, changed };

@@ -50,6 +50,8 @@ export function App() {
   const [data, setData] = useState<Overview | null>(null);
   const [live, setLive] = useState<"connecting" | "live" | "lost">("connecting");
   const [problem, setProblem] = useState<string | null>(null);
+  /** On a phone or tablet the pages are a menu under the bar at the top: closed by choosing one, going back, Escape, or a tap elsewhere. */
+  const [menu, setMenu] = useState(false);
 
   const onError = useCallback((e: unknown) => {
     if (e instanceof SignedOut) setSignedIn(false);
@@ -59,11 +61,12 @@ export function App() {
   /**
    * Signed in or not, and where to start: the introduction on a server just
    * set up (`first`: its password has only now been chosen), or whose
-   * activity still waits for a setting; the settings, once that was put off.
+   * activity still waits for a setting; the settings, once that was put off,
+   * or where they were lost and have to be looked through and confirmed.
    */
   const openWith = useCallback((first = false) => api.session().then((s) => {
     setPassword({ setup: s.setup, min: s.minPassword });
-    if (s.signedIn && (first || (s.missing && !setupPutOff()))) location.hash = "#setup";
+    if (s.signedIn && !s.lost && (first || (s.missing && !setupPutOff()))) location.hash = "#setup";
     else if (s.unfinished && !/^#(settings|setup)/.test(location.hash)) location.hash = "#settings/connection";
     setSignedIn(s.signedIn);
   }).catch(() => setSignedIn(false)), []);
@@ -74,14 +77,13 @@ export function App() {
     void openWith();
     const onHash = () => {
       setRoute(routeFromHash());
+      setMenu(false);
       scrollTo(0, 0);
     };
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
   }, [openWith]);
 
-  /** On a phone or tablet the pages are a menu under the bar at the top: closed by choosing one, Escape, or a tap elsewhere. */
-  const [menu, setMenu] = useState(false);
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -119,7 +121,7 @@ export function App() {
   return (
     <div className="shell">
       <aside ref={bar} className={`sidebar${menu ? " open" : ""}`}>
-        <a className="brand" href="#activity" aria-label="Theater Dashboard"><Logo /><span>Theater<br /><small>Dashboard</small></span></a>
+        <a className="brand" href="#activity" aria-label="Theater Dashboard" onClick={() => setMenu(false)}><Logo /><span>Theater<br /><small>Dashboard</small></span></a>
         <button type="button" className="nav-toggle" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>
           <Icon name={here.id} /><span>{here.label}</span>
           {here.id === "activity" && sessions > 0 && <span className="nav-count">{sessions}</span>}

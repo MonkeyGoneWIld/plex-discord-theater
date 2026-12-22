@@ -1,8 +1,8 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
-import { countAsSigned, isValidSession, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
+import { countAsSigned, isValidSession, getSessionGuildIds, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
-import { ACCESS_SETTINGS, instanceLocation, userAllowed, type Access } from "./guild-access.js";
+import { ACCESS_SETTINGS, guildAllowed, instanceLocation, personalChatsOn, userAllowed, type Access } from "./guild-access.js";
 import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
 import { endEmptyInstances, instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
@@ -2674,14 +2674,26 @@ onSettings(ACCESS_SETTINGS, () => {
  * in counts as opened by them. With neither list anyone may, anywhere, and
  * nobody is said to have opened anything; the owner adding themselves as the
  * first allowed user would have ended every room there was, their own first.
+ * A personal chat, with those on, counts as opened by a member of an allowed
+ * server in it, as it would if they opened it now.
  */
 function adoptRooms(): void {
   for (const [roomId, room] of rooms) {
     const where = instanceHosts.get(roomId);
     const guildId = where?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
     if (instancePermitted(roomId, guildId) || instanceState(roomId) === "timeout") continue;
-    const by = [...room.clients].sort((a, b) => Number(b.isHost) - Number(a.isHost)).find((c) => userAllowed(c.userId));
-    if (by) openInstance({ instanceId: roomId, guildId, channelId: where?.channelId ?? null, openedBy: by.userId });
+    const inOrder = [...room.clients].sort((a, b) => Number(b.isHost) - Number(a.isHost));
+    const place = { instanceId: roomId, guildId, channelId: where?.channelId ?? null };
+    const by = inOrder.find((c) => userAllowed(c.userId));
+    if (by) openInstance({ ...place, openedBy: by.userId });
+    else if (!guildId && personalChatsOn()) {
+      for (const c of inOrder) {
+        const viaGuild = serversOf(c).find((g) => guildAllowed(g));
+        if (!viaGuild) continue;
+        openInstance({ ...place, openedBy: c.userId, viaGuild });
+        break;
+      }
+    }
   }
 }
 
@@ -2691,7 +2703,8 @@ export function roomsEndedBy(next: Access): Array<{ guildId: string | null; peop
     if (!room.clients.size) return [];
     const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
     const people = [...new Set([...room.clients].map((c) => c.userId))];
-    return !instancePermitted(roomId, guildId) || wouldBePermitted(roomId, guildId, people, next) ? [] : [{ guildId, people: people.length }];
+    const servers = [...room.clients].flatMap(serversOf);
+    return !instancePermitted(roomId, guildId) || wouldBePermitted(roomId, guildId, people, next, servers) ? [] : [{ guildId, people: people.length }];
   });
 }
 
@@ -2707,6 +2720,10 @@ titlesPlayingFrom(() => [...rooms.values()].flatMap((r) => (r.state.ratingKey ? 
 
 /** The sessions behind the open sockets. */
 const socketTokens = new Map<WebSocket, string>();
+/** The Discord servers somebody in a room is in, as Discord said when they signed in. */
+function serversOf(c: { ws: WebSocket }): string[] {
+  return getSessionGuildIds(socketTokens.get(c.ws) ?? "") ?? [];
+}
 onSettings(["DISCORD_PROXY_AUTH"], () => {
   if (!proxyAuthRequired()) return;
   const n = countAsSigned(socketTokens.values());

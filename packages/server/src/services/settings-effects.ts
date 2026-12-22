@@ -24,7 +24,8 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
   const { people, playing } = peopleNow();
 
   if (changed(...ACCESS_SETTINGS)) {
-    const access = readAccess(to);
+    // A list on its own turns nothing on (settings-store.ts saveSettings).
+    const access = readAccess((name) => to(name) || (name === "ACCESS_LISTS" ? (accessNow().restricted ? "1" : "0") : ""));
     const ended = roomsEndedBy(access);
     if (ended.length) {
       const inThem = ended.reduce((n, r) => n + r.people, 0);

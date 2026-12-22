@@ -89,7 +89,8 @@ export function TurnedAway({ access, kind }: { access: AccessState; kind: "user"
     const row = rows.get(id) ?? { id, name: null, lastAt: 0, about: new Set<string>() };
     row.name ??= kind === "user" ? t.username : t.guildName;
     row.lastAt = Math.max(row.lastAt, t.lastAt);
-    row.about.add(kind === "user" ? (t.guildId ? t.guildName ?? `server ${t.guildId}` : "a personal chat") : t.username ?? t.userId);
+    if (kind === "server") row.about.add(t.username ?? t.userId);
+    else if (t.guildId || t.personal) row.about.add(t.guildId ? t.guildName ?? `server ${t.guildId}` : "a personal chat");
     rows.set(id, row);
   }
   if (rows.size === 0) return null;
@@ -108,7 +109,7 @@ export function TurnedAway({ access, kind }: { access: AccessState; kind: "user"
           <li key={r.id}>
             <div>
               <strong>{r.name ?? (kind === "user" ? "Unknown user" : "Unknown server")}</strong> <span className="mono muted small">{r.id}</span>
-              <div className="muted small">{kind === "user" ? `Tried in ${several(r.about)}` : `Opened by ${several(r.about)}`} · {dayTime(r.lastAt)}</div>
+              <div className="muted small">{kind === "server" ? `Opened by ${several(r.about)}` : r.about.size ? `Tried in ${several(r.about)}` : "Last tried"} · {dayTime(r.lastAt)}</div>
             </div>
             <AccessControl access={access} kind={kind} id={r.id} name={r.name ?? r.id} />
           </li>

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { progressivePreview, previewTierIndices as serverTierIndices, type PreviewTierProgress } from "../src/services/preview-stream.js";
+import { progressivePreview, spreadMs, previewTierIndices as serverTierIndices, type PreviewTierProgress } from "../src/services/preview-stream.js";
 import { createProgressivePreviewReader, previewTierIndices, PREVIEW_DETAILS } from "../../client/src/lib/previewFrames.js";
 
 function bif(count: number, multiplier = 1000) {
@@ -199,6 +199,10 @@ for (const count of [1, 7, 385, 3214]) {
   assert.deepEqual(Buffer.concat(paced), Buffer.concat(plain), "the same bytes, spread out");
   assert.ok(took >= 1_350 && took < 3_000, `about as long as asked (${took.toFixed(0)} ms)`);
   assert.ok(halfAt >= 550 && halfAt < 1_600, `evenly, half of it half way (${halfAt.toFixed(0)} ms)`);
+
+  assert.equal(spreadMs(50_000, 11_280_000), 50_000, "Dune's last pass takes the time asked for");
+  assert.equal(spreadMs(50_000, 24_100_000), 96_400, "a longer film's more, at 2 Mbps");
+  assert.equal(spreadMs(0, 24_100_000), 0, "and none where none is asked for");
 
   const abort = new AbortController();
   setTimeout(() => abort.abort(), 300);

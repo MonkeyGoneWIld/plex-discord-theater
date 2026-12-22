@@ -112,13 +112,16 @@ const origin = `http://127.0.0.1:${port}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function join(roomId: string, userId: string, username: string, device: string) {
-  const token = createSession(userId, null);
   // As signing in from where the activity runs grants it (routes/discord.ts).
-  grantSession(token, roomId, instanceHosts.get(roomId)?.guildId ?? null);
+  const guildId = instanceHosts.get(roomId)?.guildId ?? null;
+  const token = createSession(userId, guildId ? [guildId] : []);
+  grantSession(token, roomId, guildId);
   const ws = new WebSocket(`${origin.replace(/^http/, "ws")}/ws?token=${token}`);
   const seen: Array<{ type: string }> = [];
   ws.on("message", (d) => seen.push(JSON.parse(String(d))));
-  await new Promise<void>((r, j) => { ws.once("open", () => r()); ws.once("error", j); });
+  // Closed while its settings are lost (FIXTURE_LOST): nobody gets in.
+  const open = await new Promise<boolean>((r) => { ws.once("open", () => r(true)); ws.once("error", () => r(false)); });
+  if (!open) return () => {};
   ws.send(JSON.stringify({ type: "join", sessionToken: token, instanceId: roomId, userId, username, device }));
   for (let i = 0; i < 80 && !seen.some((m) => m.type === "state"); i++) await sleep(25);
   const send = (m: Record<string, unknown>) => ws.send(JSON.stringify(m));

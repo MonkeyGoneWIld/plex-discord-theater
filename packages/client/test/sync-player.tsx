@@ -386,6 +386,17 @@ window.addEventListener("message", (e: MessageEvent) => {
   events.push({ t: realNow(), tag: "Fixture", msg: "jumped", data: { byS: m.byS, fromS: v.currentTime } });
   v.currentTime += m.byS;
 });
+// Moved by a moment against the room with no seek of its own, which the
+// player would land with the room: played a fifth faster or slower for it.
+window.addEventListener("message", (e: MessageEvent) => {
+  const m = e.data as { kind?: string; byS?: number };
+  if (m?.kind !== "drift" || typeof m.byS !== "number") return;
+  const v = document.querySelector("video");
+  if (!v) return;
+  events.push({ t: realNow(), tag: "Fixture", msg: "drifted", data: { byS: m.byS, fromS: v.currentTime } });
+  v.playbackRate = m.byS > 0 ? 1.2 : 0.8;
+  setTimeout(() => { v.playbackRate = 1; }, (Math.abs(m.byS) / 0.2) * 1000);
+});
 
 window.addEventListener("message", async (e: MessageEvent) => {
   const m = e.data as { kind?: string; press?: string[]; keys?: string[] };

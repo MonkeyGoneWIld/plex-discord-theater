@@ -3,8 +3,8 @@ import crypto from "crypto";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
-import { accessRestricted, guildRefusal, type Refusal } from "../services/guild-access.js";
-import { instancePermitted, refusalFor } from "../services/open-instances.js";
+import { accessRestricted, guildAllowed, guildRefusal, instanceLocation, type Refusal } from "../services/guild-access.js";
+import { instanceOpen, instancePermitted, refusalFor } from "../services/open-instances.js";
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_SESSIONS = 10_000;
@@ -329,6 +329,18 @@ export function isInternalSession(token: string | undefined): boolean {
 }
 
 /**
+ * Whether a session's way into an activity still holds. Let in while anyone
+ * might use it, nobody asked whether they were in the server they named: once
+ * access is limited, an allowed one counts for somebody Discord said is in it,
+ * in an activity whose id doesn't say it is elsewhere, as /register asks.
+ */
+function grantHolds(session: SessionEntry, g: { instanceId: string; guildId: string | null }): boolean {
+  if (!instancePermitted(g.instanceId, g.guildId)) return false;
+  if (!g.guildId || !guildAllowed(g.guildId) || instanceOpen(g.instanceId)) return true;
+  return !!session.guildIds?.includes(g.guildId) && (instanceLocation(g.instanceId)?.guildId ?? g.guildId) === g.guildId;
+}
+
+/**
  * Whether a session may use the activity: always where anyone may; with a list
  * of servers or users, only once /register has let it into an instance, and
  * while that one is in an allowed server or open where it is (open-instances.ts).
@@ -337,7 +349,7 @@ export function sessionPermitted(token: string): boolean {
   const session = getSession(token);
   if (!session) return false;
   if (!accessRestricted() || internalTokens.has(token)) return true;
-  return session.grants.some((g) => instancePermitted(g.instanceId, g.guildId));
+  return session.grants.some((g) => grantHolds(session, g));
 }
 
 /** Why it may not, by the activity it was let into last. */
@@ -351,7 +363,7 @@ export function sessionHasInstance(token: string, instanceId: string): boolean {
   const session = getSession(token);
   if (!session) return false;
   if (!accessRestricted()) return true;
-  return session.grants.some((g) => g.instanceId === instanceId && instancePermitted(g.instanceId, g.guildId));
+  return session.grants.some((g) => g.instanceId === instanceId && grantHolds(session, g));
 }
 
 /** Whether it was let into one open in this server, which isn't an allowed one. */

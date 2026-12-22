@@ -105,6 +105,9 @@ check("  the last one taken off it: still limited, not open to everybody", start
 check("  turned off in the dashboard: the list is kept, and stays off through a restart with compose giving it",
   [start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}", ACCESS_LISTS: "off" }); ${access}`), start(listed, { ALLOWED_GUILD_IDS: LIST }, access)], [["0", LIST], ["0", LIST]]);
 check("a new server has neither: open to everyone", start(folder(), {}, access), [null, null]);
+const later = folder();
+check("  and stays open with names put on a list, till the switch is turned on, through a restart too",
+  [start(later, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}" }); ${access}`), start(later, {}, access)], [["0", LIST], ["0", LIST]]);
 
 console.log("\n— a file that can't be read —");
 const broken = folder();

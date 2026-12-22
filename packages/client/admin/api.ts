@@ -48,8 +48,8 @@ const post = <T,>(url: string, body: unknown) => call<T>(url, {
 });
 
 export const api = {
-  /** `setup`: no password has been set yet. `unfinished`: the settings need a look before the activity opens; `missing`: because some it needs are empty. */
-  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean; missing: boolean }>("/api/session"),
+  /** `setup`: no password has been set yet. `unfinished`: the settings need a look before the activity opens; `missing`: because some it needs are empty; `lost`: because the saved ones couldn't be read. */
+  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean; missing: boolean; lost: boolean }>("/api/session"),
   login: (password: string) => post<{ ok: true }>("/api/login", { password }),
   /** A code to replace a forgotten password, written to the server's log. */
   recoverPassword: () => post<{ ok: true; minutes: number }>("/api/password/recover", {}),

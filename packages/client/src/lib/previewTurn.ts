@@ -11,8 +11,9 @@
  *
  * So each pass has a time by which it is asked for whatever the buffer holds,
  * and then spread out by the bot (PREVIEW_PASS_OVER_S) rather than sent at
- * full speed: under 2 Mbps for Dune's. All of them are in by 105 s after the
- * picture, or 120 s for a player whose picture is stopped as one is due.
+ * full speed, at 2 Mbps at the most (server preview-stream.ts). All of them
+ * are in by 105 s after the picture, or 120 s for a player whose picture is
+ * stopped as one is due; a three hour film's 40 MB take about three minutes.
  */
 
 /**

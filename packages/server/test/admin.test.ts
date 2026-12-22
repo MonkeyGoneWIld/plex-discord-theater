@@ -91,9 +91,9 @@ const get = (p: string) => fetch(origin + p, { headers: { Cookie: cookie } });
 const sessionNow = await get("/api/session");
 check("  and the page knows it is signed in, and opening it renews the cookie",
   [await sessionNow.json(), (sessionNow.headers.get("set-cookie") ?? "").split(";")[0], /Max-Age=34560000/.test(sessionNow.headers.get("set-cookie") ?? "")],
-  [{ signedIn: true, setup: false, minPassword: 12, unfinished: true, missing: true }, cookie, true]);
+  [{ signedIn: true, setup: false, minPassword: 12, unfinished: true, missing: true, lost: false }, cookie, true]);
 const unsignedSession = await fetch(`${origin}/api/session`);
-check("  signed out, no cookie is set", [await unsignedSession.json(), unsignedSession.headers.get("set-cookie")], [{ signedIn: false, setup: false, minPassword: 12, unfinished: false, missing: false }, null]);
+check("  signed out, no cookie is set", [await unsignedSession.json(), unsignedSession.headers.get("set-cookie")], [{ signedIn: false, setup: false, minPassword: 12, unfinished: false, missing: false, lost: false }, null]);
 const noHistory = await get("/api/history");
 check("  without a recorder, no history, and it says so", [noHistory.status, await noHistory.json()], [503, { error: "History recording is off: no writable data folder" }]);
 check("  nor graphs, files or the history file",
@@ -384,10 +384,10 @@ check("  in force at once, in the units the code reads; an address sent back as 
   [200, ["VIDEO_BITRATE_KBPS", "LOG_RETENTION_DAYS"], "9", "12500", true]);
 check("  what it answers with shows them", named(saved.body.config as Config, "VIDEO_BITRATE_KBPS")?.value, "12.5");
 const many = Array.from({ length: 400 }, (_, i) => String(900000000000000000n + BigInt(i))).join(",");
-const asks = await send("/api/config", { settings: { ALLOWED_USER_IDS: many } });
+const asks = await send("/api/config", { settings: { ACCESS_LISTS: "on", ALLOWED_USER_IDS: many } });
 check("  one that keeps people out says so first, and nothing is saved until that is answered",
   [asks.status, (asks.body.confirm as string[]).length, process.env.ALLOWED_USER_IDS ?? null], [409, 2, null]);
-check("  a list of 400 users is taken", (await send("/api/config", { settings: { ALLOWED_USER_IDS: many }, confirmed: true })).status, 200);
+check("  a list of 400 users is taken", (await send("/api/config", { settings: { ACCESS_LISTS: "on", ALLOWED_USER_IDS: many }, confirmed: true })).status, 200);
 await send("/api/config", { settings: { ALLOWED_USER_IDS: "" }, confirmed: true });
 
 console.log("\n— who may use it, from beside a user or a server —");
@@ -478,7 +478,7 @@ const ask = async (url: string, body?: unknown, c = "") => {
 const codeIn = (text: string) => /[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(text)?.[0] ?? "";
 const setup = codeIn(log[0] ?? "");
 check("a new dashboard has none, and says so without giving the code", (await ask("/api/session")).body,
-  { signedIn: false, setup: true, minPassword: 12, unfinished: false, missing: false });
+  { signedIn: false, setup: true, minPassword: 12, unfinished: false, missing: false, lost: false });
 check("  no password lets anyone in, nor an empty one", [(await ask("/api/login", { password: "" })).status, (await ask("/api/login", {})).status], [401, 401]);
 check("  it takes the code from the log, and a long enough password",
   [(await ask("/api/password/set", { code: "AAAA-BBBB-CCCC", password: "a long password" })).body.error, (await ask("/api/password/set", { code: setup, password: "short" })).body.error],
@@ -531,7 +531,7 @@ const { adminHooks } = await import("../src/services/admin-hooks.js");
 const started2 = startAdminServer(3000);
 for (let i = 0; i < 40 && !started2?.server.listening; i++) await sleep(25);
 const asked = await fetch(`http://127.0.0.1:${free}/api/session`).then((r) => r.json()).catch(() => null);
-check("  on a port of its own otherwise, ADMIN_PORT", [started2?.server.listening, asked], [true, { signedIn: false, setup: false, minPassword: 12, unfinished: false, missing: false }]);
+check("  on a port of its own otherwise, ADMIN_PORT", [started2?.server.listening, asked], [true, { signedIn: false, setup: false, minPassword: 12, unfinished: false, missing: false, lost: false }]);
 check("  recording its history into admin.sqlite, beside the other databases",
   [started2?.recorder !== null, adminHooks.on, fs.existsSync(path.join(process.env.THUMB_CACHE_DIR!, "admin.sqlite"))], [true, true, true]);
 const unsigned = await fetch(`http://127.0.0.1:${free}/api/history`);

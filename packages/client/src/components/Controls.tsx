@@ -1280,12 +1280,12 @@ export function Controls({
     // The frames these controls had before they went — the Activity PiP was
     // open — waiting for them in lib/previewKeep, rather than fetched again.
     const parked = takeParkedPreview(previewPartId);
-    const progressive = parked?.reader ?? createProgressivePreviewReader(onTierReady);
+    let progressive = parked?.reader ?? createProgressivePreviewReader(onTierReady);
     let reader: PreviewFrameReader = progressive;
     // For Stats for nerds: how many have come, and when.
     const status: PreviewStatus = parked?.status ?? {
       partId: previewPartId, state: "downloading", transport: null, frames: 0, ready: 0, bytes: 0,
-      passes: [], waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null, pictureAt: null,
+      passes: [], waitingPass: null, waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null, pictureAt: null,
     };
     if (previewStatusRef) previewStatusRef.current = status;
     const sinceStart = () => (performance.now() - transferStartedAt) / 1000;
@@ -1327,7 +1327,7 @@ export function Controls({
         if (turn !== "wait") return turn;
         const mark = PREVIEW_PASS_BUFFER_S[pass];
         Object.assign(status, {
-          state: "waiting", waitingForBufferS: mark, waitingForOthers: inHandS >= mark,
+          state: "waiting", waitingPass: pass, waitingForBufferS: mark, waitingForOthers: inHandS >= mark,
           waitingUntilS: status.pictureAt === null ? null
             : Math.round((status.pictureAt - transferStartedAt) / 1000 + previewDueS(pass, inHandS)),
         });
@@ -1342,10 +1342,17 @@ export function Controls({
 
     const read = async (again = false) => {
       if (!again) transferStartedAt = performance.now();
+      // The first pass failed, and there is nothing to go on from: started over.
+      if (again && !progressive.frames()) {
+        progressive.dispose();
+        progressive = createProgressivePreviewReader(onTierReady);
+        reader = progressive;
+        status.bytes = 0;
+      }
       let bytes = status.bytes;
       // Taken up again, kept while the controls were away or after a pass
       // broke off: it goes on from the pass it was in.
-      const resumed = !!parked || again;
+      const resumed = (!!parked || again) && !!progressive.frames();
       if (parked && !again) {
         logEvent("Preview", "frames kept while the controls were away", {
           partId: previewPartId, ready: progressive.frames()?.ready ?? 0, passesDone: progressive.passesDone(),
@@ -1367,7 +1374,7 @@ export function Controls({
         const turn = await waitForTurn(pass);
         if (cancelled || !turn) return;
         const overS = turn === "paced" ? PREVIEW_PASS_OVER_S[pass] : 0;
-        Object.assign(status, { state: "downloading", waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null });
+        Object.assign(status, { state: "downloading", waitingPass: null, waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null });
         if (pass > 0) {
           logEvent("Preview", "pass requested", {
             partId: previewPartId, pass, bufferS: Math.round(Math.min(headroom(), 999)),
@@ -1399,8 +1406,12 @@ export function Controls({
           };
         } else {
           const res = await fetch(authUrl(previewPassPath(previewPartId, pass, overS)), { signal: abort.signal });
-          // The frames are there, the first pass said so: asked for again.
-          if (res.status >= 500 && pass > 0) throw new Error(`answered ${res.status}`);
+          // Plex too busy to answer, or the bot starting again: asked for
+          // again (readOn). A 404 is no frames for this file, and final.
+          if (res.status >= 500) {
+            status.httpStatus = res.status;
+            throw new Error(`answered ${res.status}`);
+          }
           if (!res.ok || !res.body) {
             if (!cancelled) Object.assign(status, { state: "unavailable", httpStatus: res.status });
             return;
@@ -1497,7 +1508,7 @@ export function Controls({
     const readOn = (again: boolean) => read(again).catch((err: unknown) => {
       if (cancelled) return;
       const ready = reader.frames()?.ready ?? 0;
-      if (reader === progressive && progressive.frames() && breaks < PREVIEW_RETRIES_MS.length) {
+      if (reader === progressive && !progressive.rejected() && breaks < PREVIEW_RETRIES_MS.length) {
         const againInMs = PREVIEW_RETRIES_MS[breaks++];
         logEvent("Preview", "a pass broke off, asking for it again", {
           partId: previewPartId, pass: progressive.passesDone(), ready, attempt: breaks, error: String(err),
@@ -1506,7 +1517,7 @@ export function Controls({
         return;
       }
       // The per-frame path is still there.
-      status.state = "failed";
+      status.state = progressive.frames() ? "failed" : "unavailable";
       logEvent("Preview", "frames failed", { partId: previewPartId, ready, error: String(err) });
     });
     void readOn(false);

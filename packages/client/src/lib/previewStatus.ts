@@ -37,6 +37,8 @@ export interface PreviewStatus {
   ready: number;
   bytes: number;
   passes: PreviewPass[];
+  /** The pass waiting its turn, while one is: one that broke off waits again. */
+  waitingPass: number | null;
   /** Seconds of buffer the next pass waits for, while it waits. */
   waitingForBufferS: number | null;
   /** That much is there, and another player is short of picture. */
@@ -79,7 +81,7 @@ export function previewSummary(status: PreviewStatus | null, hasFrames: boolean)
     case "unreadable": return "Index unreadable · per frame";
     case "failed": return `${count(status)} · failed · per frame`;
     case "waiting":
-      return `${count(status)} · pass ${Math.min(passesAsked(status) + 1, passes)}/${passes} queued`;
+      return `${count(status)} · pass ${Math.min((status.waitingPass ?? passesAsked(status)) + 1, passes)}/${passes} queued`;
     default: return `${count(status)} · pass ${Math.max(1, passesAsked(status))}/${passes}`;
   }
 }
@@ -92,6 +94,7 @@ export function previewDetails(status: PreviewStatus | null): Array<[string, str
     ["Transport", status.transport === null ? "Progressive · asked" : progressive ? "Progressive · 4 passes" : "Single index"],
   ];
   for (const p of status.passes) {
+    if (status.state === "waiting" && p.pass === status.waitingPass) continue;
     const name = progressive ? `Pass ${p.pass + 1} · ${PASS_NAMES[p.pass] ?? "?"}` : "Index";
     const value = p.doneS === null
       ? `asked ${p.askedS?.toFixed(1) ?? "0.0"} s · ${p.paced ? "paced · " : ""}${size(p.bytes)}…`
@@ -101,7 +104,7 @@ export function previewDetails(status: PreviewStatus | null): Array<[string, str
     rows.push([name, value]);
   }
   if (status.state === "waiting" && progressive) {
-    const next = passesAsked(status);
+    const next = status.waitingPass ?? passesAsked(status);
     if (next < PASS_NAMES.length) {
       const by = status.waitingUntilS === null ? "" : `, or by ${status.waitingUntilS} s`;
       rows.push([`Pass ${next + 1} · ${PASS_NAMES[next]}`,

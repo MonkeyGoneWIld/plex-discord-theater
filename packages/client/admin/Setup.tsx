@@ -58,7 +58,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
   const last = at > STEPS.length;
   /** What was saved and then didn't work, in its own words: nobody can watch until the required ones do. */
   const wrong = Object.entries(tried).flatMap(([check, t]) => (!t.busy && !t.ok ? [{ check, text: t.text }] : []));
-  const notReady = config.missing.length > 0 || wrong.some((w) => w.check === "discord" || w.check === "plex");
+  const notReady = config.missing.length > 0 || config.lost || wrong.some((w) => w.check === "discord" || w.check === "plex");
 
   const change = (s: SettingField, value: string) => {
     setDraft((d) => {
@@ -130,7 +130,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
 
         {at === 0 && (
           <>
-            <p>This bot plays your Plex library as a Discord activity, in sync for everyone in the room. Two connections are needed before the activity can open:</p>
+            <p>This bot plays your Plex library as a Discord activity, in sync for everyone in the room. {config.missing.length ? "Two connections are needed before the activity can open:" : "Its two connections are already set, and can be reviewed here:"}</p>
             <ul className="setup-list">
               <li><span className="setup-dot">1</span><span><strong>Discord.</strong> The ID and client secret of your Discord application, and the public HTTPS address of this server.</span></li>
               <li><span className="setup-dot">2</span><span><strong>Plex.</strong> The address of your Plex server and its token.</span></li>
@@ -171,6 +171,8 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
         )}
         {last && (config.missing.length ? (
           <p>The activity opens once these settings are filled in: {config.missing.map((n) => all.get(n)?.label ?? n).join(", ")}.</p>
+        ) : config.lost ? (
+          <p>The saved settings could not be read earlier. Review them under Settings and select Confirm settings to open the activity.</p>
         ) : notReady ? (
           <p>Nobody can watch until this is corrected. The settings under Connection can be tested there at any time.</p>
         ) : (
@@ -187,7 +189,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
         <div className="setup-actions">
           {at > 0 && <button type="button" className="ghost" disabled={busy} onClick={() => { setAnyway(false); setEffects(null); setAt(at - 1); }}>Back</button>}
           <span className="setup-space" />
-          {!last && <button type="button" className="link" disabled={busy} onClick={step?.optional ? () => setAt(at + 1) : later}>{step?.optional ? "Skip" : "Set up later"}</button>}
+          {!last && <button type="button" className="link" disabled={busy} onClick={step?.optional ? () => { setAnyway(false); setEffects(null); setProblem(null); setAt(at + 1); } : later}>{step?.optional ? "Skip" : "Set up later"}</button>}
           {last ? (
             <>
               <a className={notReady ? "button" : "button ghost"} href="#settings/connection">Settings</a>

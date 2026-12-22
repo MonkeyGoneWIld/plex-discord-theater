@@ -99,6 +99,22 @@ export function starvedNow(p: PlayerNow): boolean | null {
   return holdingRoom || (p.bufferAheadS < 0.5 && p.readyState < 3);
 }
 
+/** Under this in hand, with no picture to go on from, a player is short. More, and it is a decoder that has lost its place. */
+const HELD_SHORT_S = 3;
+
+/**
+ * Whether a viewer stopped with the room for its host is short of data
+ * itself: `picture` for a picture in to go on from, and `ready` for enough in
+ * hand behind it by the host's own rule (Player's readyToGo). Not with
+ * HEALTHY_BUFFER_S in hand, whatever that rule asks for after a few stops:
+ * beside a host with little, a player is let fetch no further (lib/evenShare),
+ * and would be short for as long as it waited, on any connection.
+ */
+export function shortWhileHeld(p: { picture: boolean; ready: boolean; bufferAheadS: number; ended: boolean }): boolean {
+  if (p.ended || p.bufferAheadS >= HEALTHY_BUFFER_S) return false;
+  return p.picture ? !p.ready : p.bufferAheadS < HELD_SHORT_S;
+}
+
 /**
  * Whether to offer a lower quality, from the seconds this player was stalled
  * (`starvedAt`, oldest first, within OFFER_WINDOW_MS) and what is arriving

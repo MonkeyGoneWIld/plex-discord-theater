@@ -21,6 +21,7 @@ const { default: discordRoutes, closeInstanceDb } = await import("../src/routes/
 const { createInternalSession, createSession, requireAuth, sessionHasInstance } = await import("../src/middleware/auth.js");
 const { proxyAuth, proxyAuthRefusal, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
 const { instanceLocation } = await import("../src/services/guild-access.js");
+const { setAdminHooks } = await import("../src/services/admin-hooks.js");
 
 let pass = 0;
 let fail = 0;
@@ -87,6 +88,21 @@ mismatched["x-signature-timestamp"] = String(nowS() - 5);
 check("a timestamp that isn't the payload's: refused", (await call("GET", "/api/plex/library", null, mismatched)).status, 401);
 check("a hex signature is read", checkProxyHeaders(fresh() as never, undefined).ok, true);
 check("…and a base64 one", checkProxyHeaders(signed({ created_at: nowS(), expires_at: nowS() + 60 }, "base64") as never).ok, true);
+
+// — Who the dashboard hears was turned away —
+{
+  const { saveSettings } = await import("../src/services/settings-store.js");
+  const noted: unknown[] = [];
+  setAdminHooks({ refused: (e) => { noted.push([e.userId, e.guildId]); } });
+  const page = () => checkProxyHeaders(fresh({ guild_id: OTHER, user_id: "500000000000000003" }) as never, undefined, Date.now(), "/").ok;
+  check("opened in a server that isn't on the list, with nothing open elsewhere: noted", [page(), noted], [false, [["500000000000000003", OTHER]]]);
+  saveSettings({ ALLOWED_USER_IDS: "500000000000000001" });
+  noted.length = 0;
+  page();
+  check("  not where an allowed user may have opened it: they may be on their way into it", noted, []);
+  saveSettings({ ALLOWED_USER_IDS: "" });
+  setAdminHooks(null);
+}
 
 // — The allowlist, through Discord —
 const member = createSession("u-member", [ALLOWED, OTHER]);

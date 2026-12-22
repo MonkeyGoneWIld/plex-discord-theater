@@ -100,7 +100,7 @@ check("drawn: loading and reading blue, loaded green, failed red",
    subtitleHealth("drawn", track, status("complete"), false), subtitleHealth("drawn", track, status("failed"), false),
    subtitleHealth("drawn", track, status("complete"), true)], ["info", "info", "ok", "bad", "bad"]);
 check("the last subtitle's status isn't this one's: still coming", subtitleHealth("drawn", track, status("complete", 8), false), "info");
-const preview = (state: PreviewStatus["state"]): PreviewStatus => ({ partId: 1, state, transport: "progressive-v2", frames: 100, ready: 50, bytes: 0, passes: [], waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null, pictureAt: null });
+const preview = (state: PreviewStatus["state"]): PreviewStatus => ({ partId: 1, state, transport: "progressive-v2", frames: 100, ready: 50, bytes: 0, passes: [], waitingPass: null, waitingForBufferS: null, waitingForOthers: false, waitingUntilS: null, pictureAt: null });
 check("thumbnails by state",
   (["complete", "waiting", "downloading", "incomplete", "unavailable", "unreadable", "failed"] as const).map((s) => previewHealth(preview(s), true)),
   ["ok", "info", "info", "warn", "warn", "warn", "bad"]);

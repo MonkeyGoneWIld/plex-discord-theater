@@ -9,6 +9,15 @@ const MAX_FRAME_BYTES = 10 * 1024 * 1024;
 
 /** A spread out pass is held back in steps of at least this, not a millisecond at a time. */
 const PACE_STEP_MS = 20;
+/** And takes longer than asked where this would be passed: the index of a long
+ *  film is 40 MB, whose last pass over 50 s is 3.9 Mbps, taken from a player
+ *  short of video. Up to MAX_PACE_MS. */
+const MAX_PACE_BPS = 2_000_000;
+const MAX_PACE_MS = 300_000;
+/** How long a pass of `bytes` is spread over when `overMs` is asked for. */
+export function spreadMs(overMs: number, bytes: number): number {
+  return overMs > 0 ? Math.max(overMs, Math.min(MAX_PACE_MS, (bytes * 8_000) / MAX_PACE_BPS)) : 0;
+}
 
 /** The preview tiers, coarsest first — the order they are sent in. */
 const PREVIEW_DETAILS = ["coarse", "medium", "fine", "full"] as const;
@@ -155,13 +164,14 @@ export async function* progressivePreview(
       // what a page reads slowly has been sent at full speed all the same.
       let toSend = 0;
       for (let i = 0; i <= last; i++) if (stage(i) === pass) toSend += positions[i + 1] - positions[i];
+      const overall = spreadMs(overMs, toSend);
       let from = performance.now();
       let sent = 0;
       for (let i = 0; i <= last; i++) {
         const bytes = await image(i);
         if (stage(i) !== pass) continue;
-        if (overMs > 0 && toSend > 0) {
-          const early = from + (overMs * sent) / toSend - performance.now();
+        if (overall > 0 && toSend > 0) {
+          const early = from + (overall * sent) / toSend - performance.now();
           if (early > PACE_STEP_MS) await sleep(early, undefined, { signal });
           // Behind, on a connection slower than that: no burst to make it up.
           else if (early < -1_000) from -= early;

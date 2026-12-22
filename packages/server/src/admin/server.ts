@@ -140,7 +140,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const signedIn = sessions.valid(token);
     if (signedIn) res.setHeader("Set-Cookie", sessionCookie(req, token));
     const missing = signedIn && settingsMissing().length > 0;
-    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: missing || (signedIn && settingsLost()), missing });
+    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: missing || (signedIn && settingsLost()), missing, lost: signedIn && settingsLost() });
   });
 
   const admin = requireAdmin(sessions);

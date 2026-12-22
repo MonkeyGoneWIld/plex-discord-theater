@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { overview, type ClientView, type Overview, type RoomView, type StreamView, type ViewerData } from "./data.js";
 import { instanceHosts } from "../routes/discord.js";
 import type {
-  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
+  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, LetInEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
 } from "../services/admin-hooks.js";
 import { sharesCache } from "../services/cache-links.js";
 import { zoneClock } from "./zone.js";
@@ -497,7 +497,7 @@ CREATE TABLE IF NOT EXISTS people (
   last_seen INTEGER NOT NULL
 );
 -- Who was turned away for not being on the lists of who may use the activity,
--- and where: guild_id is '' in a personal chat.
+-- and where: guild_id is '' in a personal chat, '?' where it isn't known.
 CREATE TABLE IF NOT EXISTS turned_away (
   user_id TEXT NOT NULL,
   guild_id TEXT NOT NULL,
@@ -1534,13 +1534,19 @@ export class Recorder {
 
   /** Somebody turned away. A page asks several times over as it opens: one try a minute is one. */
   refused(e: RefusedEvent): void {
-    if (this.closed || !/^\d{1,20}$/.test(e.userId) || (e.guildId !== null && !/^\d{1,20}$/.test(e.guildId))) return;
+    if (this.closed || !/^\d{1,20}$/.test(e.userId) || (typeof e.guildId === "string" && !/^\d{1,20}$/.test(e.guildId))) return;
     const name = e.username ? cleanName(e.username) || null : null;
     if (e.guildId && e.guildName) this.place({ at: e.at, kind: "guild", id: e.guildId, name: e.guildName });
     this.st(`INSERT INTO turned_away (user_id, guild_id, username, times, first_at, last_at) VALUES (@userId, @guildId, @name, 1, @at, @at)
              ON CONFLICT (user_id, guild_id) DO UPDATE SET username = COALESCE(excluded.username, username),
                times = times + (excluded.last_at - last_at >= 60000), last_at = MAX(last_at, excluded.last_at)`)
-      .run({ userId: e.userId, guildId: e.guildId ?? "", name, at: e.at });
+      .run({ userId: e.userId, guildId: e.guildId === undefined ? "?" : e.guildId ?? "", name, at: e.at });
+  }
+
+  /** Let in where they were turned away, or it isn't known where they were: no longer waiting. */
+  letIn(e: LetInEvent): void {
+    if (this.closed) return;
+    this.st("DELETE FROM turned_away WHERE user_id = ? AND guild_id IN (?, '?')").run(e.userId, e.guildId ?? "");
   }
 
   /** Those turned away since `since`, most recently first. */
@@ -1548,8 +1554,9 @@ export class Recorder {
     return (this.st(`SELECT t.*, COALESCE(pe.username, t.username) AS name FROM turned_away t LEFT JOIN people pe ON pe.user_id = t.user_id
         WHERE t.last_at >= ? ORDER BY t.last_at DESC LIMIT 500`).all(since) as Array<Record<string, unknown>>)
       .map((r) => ({
-        userId: String(r.user_id), username: (r.name as string | null) ?? null, guildId: String(r.guild_id) || null,
-        guildName: r.guild_id ? this.guildName(String(r.guild_id)) : null, times: Number(r.times), lastAt: Number(r.last_at),
+        userId: String(r.user_id), username: (r.name as string | null) ?? null,
+        guildId: /^\d/.test(String(r.guild_id)) ? String(r.guild_id) : null,
+        guildName: /^\d/.test(String(r.guild_id)) ? this.guildName(String(r.guild_id)) : null, personal: r.guild_id === "", times: Number(r.times), lastAt: Number(r.last_at),
       }));
   }
 
@@ -2789,6 +2796,8 @@ export interface TurnedAway {
   username: string | null;
   guildId: string | null;
   guildName: string | null;
+  /** In a personal chat; with neither this nor a server, it isn't known where. */
+  personal: boolean;
   times: number;
   lastAt: number;
 }

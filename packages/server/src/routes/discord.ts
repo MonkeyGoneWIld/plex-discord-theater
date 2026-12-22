@@ -161,7 +161,7 @@ setInterval(pruneStaleInstances, 5 * 60 * 1000).unref();
  * Exchange Discord OAuth2 authorization code for access token.
  */
 router.post("/token", async (req: Request, res: Response) => {
-  const { code } = req.body;
+  const { code, instanceId, guildId } = req.body;
   if (!code || typeof code !== "string") {
     res.status(400).json({ error: "Missing authorization code" });
     return;
@@ -239,8 +239,13 @@ router.post("/token", async (req: Request, res: Response) => {
     // allowed user may have opened the activity: /register knows whether one is.)
     if (accessRestricted() && !openElsewhere() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => guildAllowed(g))) {
       console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId ?? "unknown" });
-      const from = (res.locals.discordProxy as ProxyPayload | null | undefined)?.guild_id;
-      if (discordUserId) noteTurnedAway(discordUserId, typeof from === "string" && from ? from : null);
+      // Where they were: by what Discord's proxy signed, or as the page says,
+      // for a server Discord confirmed them to be in. Older pages don't say.
+      const signed = (res.locals.discordProxy as ProxyPayload | null | undefined)?.guild_id;
+      const from = typeof signed === "string" && signed ? signed
+        : typeof guildId === "string" && verifiedGuildIds.includes(guildId) ? guildId
+        : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
+      if (discordUserId) noteTurnedAway(discordUserId, from);
       res.status(403).json(guildRefusal());
       return;
     }
@@ -296,7 +301,7 @@ function noteGuildNames(guilds: unknown[]): void {
  * Only with a server Discord confirmed them to be in, so nobody can put
  * another one's there.
  */
-function noteTurnedAway(userId: string, guildId: string | null): void {
+function noteTurnedAway(userId: string, guildId: string | null | undefined): void {
   if (!adminHooks.on) return;
   adminHooks.refused({ at: Date.now(), userId, username: userNames.get(userId) ?? null, guildId,
     guildName: guildId ? guildNames.get(guildId) ?? null : null });
@@ -563,6 +568,7 @@ router.post("/register", async (req: Request, res: Response) => {
   if (guildName && adminHooks.on) adminHooks.place({ at: Date.now(), kind: "guild", id: normalizedGuildId, name: guildName });
 
   grantSession(token, instanceId, normalizedGuildId || null);
+  if (adminHooks.on) adminHooks.letIn({ userId, guildId: normalizedGuildId || null });
   const hostId = instanceHosts.get(instanceId)!.hostUserId;
   res.json({ isHost: hostId === userId, hostId });
 });

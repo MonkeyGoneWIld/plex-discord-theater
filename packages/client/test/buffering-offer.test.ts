@@ -3,7 +3,7 @@
  * player plainly can't keep its buffer and won't without a lower quality, and
  * taken down soon after the buffering stops.
  */
-import { addSample, connectionKbps, dropOlderThan, offerLower, SAMPLE_BUCKET_MS, starvedNow, takeOfferDown, type PlayerNow } from "../src/lib/bufferingOffer";
+import { addSample, connectionKbps, dropOlderThan, offerLower, SAMPLE_BUCKET_MS, shortWhileHeld, starvedNow, takeOfferDown, type PlayerNow } from "../src/lib/bufferingOffer";
 
 let pass = 0;
 let fail = 0;
@@ -50,6 +50,11 @@ check("not with the room paused", starvedNow({ ...waitingPast, waitingOutStall: 
 // viewer beside it stopped with 2.4 s in hand.
 const held = { ...playing, paused: true, bufferAheadS: 2.4 };
 check("a viewer stopped for its host, short itself, is", starvedNow({ ...held, heldShort: true }), true);
+const inHold = { picture: true, ready: false, bufferAheadS: 2.4, ended: false };
+check("  with its picture in and 2.4 s in hand, or none and nothing", [shortWhileHeld(inHold), shortWhileHeld({ ...inHold, picture: false, bufferAheadS: 0.1 })], [true, true]);
+check("  not with enough to go on by the host's rule", shortWhileHeld({ ...inHold, ready: true, bufferAheadS: 6 }), false);
+check("  nor with 15 s, as far as it may fetch beside a host with little", shortWhileHeld({ ...inHold, bufferAheadS: 15 }), false);
+check("  nor a decoder stuck with the buffer in front of it, or the film's end", [shortWhileHeld({ ...inHold, picture: false, bufferAheadS: 9 }), shortWhileHeld({ ...inHold, ended: true, bufferAheadS: 0 })], [false, false]);
 check("one with enough in hand only waits for its host", starvedNow({ ...held, bufferAheadS: 9 }), null);
 check("nor with the room paused", starvedNow({ ...held, heldShort: true, roomPlaying: false }), null);
 // Three offers to hosts, 15 to 22 December, were made of nothing but skips.

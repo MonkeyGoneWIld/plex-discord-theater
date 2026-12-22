@@ -3400,6 +3400,113 @@ function Runner() {
     }
   }
 
+  /**
+   * A viewer a tenth of a second from the room, where it was left until
+   * 22 December: closed by one nudge from 0.05 s on (lib/softSync), and left
+   * at that, however quiet the film stays.
+   */
+  async function runSmallOffset() {
+    setRunning(true);
+    const out: string[] = ["— a viewer 0.1 s ahead of the room: one nudge, and level —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const posAt = (r: Report, at: number) => r.pos + (!r.paused && r.ready >= 3 ? (at - r.t) / 1000 : 0);
+    const keepViewer = viewerQuery;
+    /** The gap over two seconds, its middle reading. */
+    const gapOver = async () => {
+      const seen: number[] = [];
+      for (let i = 0; i < 20; i++) {
+        const now = Date.now();
+        seen.push(posAt(latest.get("u-viewer")!, now) - posAt(latest.get("u-host")!, now));
+        await pause(100);
+      }
+      return seen.sort((a, b) => a - b)[10];
+    };
+    try {
+      viewerQuery = `${keepViewer}&quiet`;
+      await startOnce("stream=copy", {});
+      await pause(18_000);
+      const before = await gapOver();
+      const at = Date.now();
+      (viewerFrame.current?.contentWindow as Window | null | undefined)?.postMessage({ kind: "drift", byS: 0.1 - before }, "*");
+      await pause(1_000);
+      const jumped = await gapOver();
+      await pause(24_000);
+      const after = await gapOver();
+      await pause(10_000);
+      const since = (events.get("u-viewer") ?? []).filter((e) => e.t > at);
+      const nudges = since.filter((e) => e.tag === "Sync" && /^a speed nudge wanted/.test(e.msg));
+      const ends = since.filter((e) => e.tag === "Sync" && /^a speed nudge ended/.test(e.msg));
+      const stops = since.filter((e) => e.tag === "Video" && e.msg === "pause");
+      const last = await gapOver();
+      say(`${before.toFixed(3)}s off after its start, put to ${jumped.toFixed(3)}s, ${after.toFixed(3)}s off 27 s on and ${last.toFixed(3)}s 39 s on`);
+      say(`${jumped > 0.06 && jumped < 0.14 ? "PASS" : "FAIL"} put about where it was meant`);
+      say(`${nudges.length === 1 ? "PASS" : "FAIL"} one nudge (${nudges.map((e) => `${((e.t - at) / 1000).toFixed(1)}s ${JSON.stringify(e.data)}`).join("; ") || "none"})`);
+      say(`${ends.length === 1 ? "PASS" : "FAIL"} that ended itself (${ends.map((e) => `${((e.t - at) / 1000).toFixed(1)}s ${JSON.stringify(e.data)}`).join("; ") || "never"})`);
+      say(`${Math.abs(after) <= 0.05 && Math.abs(last) <= 0.05 ? "PASS" : "FAIL"} within 0.05 s of the host after it, and still`);
+      say(`${stops.length === 0 ? "PASS" : "FAIL"} its picture never stood still (${stops.length})`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      viewerQuery = keepViewer;
+      (window as unknown as { results?: string[] }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
+   * "Buffering a lot?" asked of whoever is short of the film, each by its own
+   * connection: of a viewer beside a host as short, whose picture stops first
+   * and holds the room (22 December: the host asked four times, the viewer
+   * never), and not of one that only waits for its host.
+   */
+  async function runBothShort() {
+    setRunning(true);
+    const out: string[] = ["— asked about quality, each for its own connection —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    const offered = (user: string) => (events.get(user) ?? []).find((e) => e.tag === "Player" && /^buffering a lot, offering/.test(e.msg));
+    const shown = (user: string) => /Buffering a lot\?/.test(latest.get(user)?.text ?? "");
+    const query = "stream=copy4long&event=1&eventS=300&fresh=1&notes=1";
+    try {
+      // 8 Mbps of film for each of two, out of 8 Mbps in all, from the start:
+      // slowed later, they had a minute of it in hand to live off.
+      await startOnce(query, {}, 8_000);
+      const at = Date.now();
+      let bothSeen = false;
+      for (const end = at + 150_000; Date.now() < end; await pause(250)) {
+        bothSeen ||= shown("u-host") && shown("u-viewer");
+        if (offered("u-host") && offered("u-viewer") && bothSeen) break;
+      }
+      await api("/api/test/upload?kbps=0");
+      for (const user of ["u-host", "u-viewer"]) {
+        const e = offered(user);
+        say(`${e ? "PASS" : "FAIL"} both short: the ${user.slice(2)} is asked (${e ? `${((e.t - at) / 1000).toFixed(0)} s after, ${JSON.stringify(e.data)}` : "not in 150 s"})`);
+      }
+      say(`${bothSeen ? "PASS" : "FAIL"} and both see it at once`);
+
+      // The host's segments of 4 s of film, 6.5 s each; the viewer's as fast as they come.
+      await startOnce(query, {}, 0, "", async () => { await api("/api/test/pace?user=u-host&ms=6500"); });
+      const only = Date.now();
+      for (const end = only + 150_000; Date.now() < end && !offered("u-host"); await pause(250));
+      await pause(15_000);
+      await api("/api/test/pace?user=u-host&ms=0");
+      const h = offered("u-host");
+      const v = offered("u-viewer");
+      say(`${h ? "PASS" : "FAIL"} the host alone short: it is asked (${h ? `${((h.t - only) / 1000).toFixed(0)} s after` : "not in 150 s"})`);
+      say(`${!v ? "PASS" : "FAIL"} and the viewer waiting for it isn't${v ? ` (${JSON.stringify(v.data)})` : ""}`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      await api("/api/test/upload?kbps=0").catch(() => {});
+      await api("/api/test/pace?user=u-host&ms=0").catch(() => {});
+      (window as unknown as { results?: string[] }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
   async function runHostStopsWhileViewerAhead() {
     setRunning(true);
     const out: string[] = ["— the host's picture stops while a viewer waits ahead of the room —"];
@@ -3784,6 +3891,8 @@ function Runner() {
         <button disabled={running} onClick={() => void runCoHostThroughHostReload()}>Co-host through the host's device switch</button>
         <button disabled={running} onClick={() => void runHostFarAway()}>Host far away</button>
         <button disabled={running} onClick={() => void runAheadOrBehind()}>Viewer ahead or behind plays on</button>
+        <button disabled={running} onClick={() => void runSmallOffset()}>Viewer a tenth of a second off</button>
+        <button disabled={running} onClick={() => void runBothShort()}>Asked about quality</button>
         <button disabled={running} onClick={() => void runHostStopsWhileViewerAhead()}>Host stops while a viewer waits ahead</button>
         <button disabled={running} onClick={() => void runViewerFreeze()}>Viewer's picture freezes</button>
         <button disabled={running} onClick={() => void runSlowLink()}>Slow connection</button>

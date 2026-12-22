@@ -31,7 +31,7 @@ check("a file Plex has none for", [previewSummary(null, false), previewDetails(n
 check("before the film starts", previewSummary(null, true), "Waiting for playback");
 const status: PreviewStatus = {
   partId: 42, state: "waiting", transport: "progressive-v2", frames: 3759, ready: 564, bytes: 4_900_000,
-  waitingForBufferS: 25, waitingForOthers: false, waitingUntilS: 32, pictureAt: 0,
+  waitingPass: 2, waitingForBufferS: 25, waitingForOthers: false, waitingUntilS: 32, pictureAt: 0,
   passes: [
     { pass: 0, askedS: null, doneS: 0, playheadS: 0, bytes: 1_677_722, readyAfter: 188, fromTitlePage: true },
     { pass: 1, askedS: 1.5, doneS: 3.6, playheadS: 3.2, bytes: 3_460_300, readyAfter: 564, fromTitlePage: false },
@@ -56,7 +56,10 @@ check("all in", previewSummary(done, true), "3759/3759 · 32.8 MB");
 // Pass 3 resumed after a break is asked for again: still pass 3 of 4, one line.
 const resumedAgain = { ...coming, passes: [...coming.passes, { ...coming.passes[2], askedS: 80 }] };
 check("a resumed pass counts once, never \"5/4\"", previewSummary(resumedAgain, true), "564/3759 · pass 3/4");
-check("and a waiting one past the last pass names none", previewDetails({ ...done, state: "waiting", passes: [0, 1, 2, 3, 3].map((n) => ({ ...status.passes[1], pass: n })) }).length, 6);
+const brokeOff = { ...status, passes: [...coming.passes], waitingUntilS: 35 };
+check("one that broke off and waits its turn again is the one named",
+  [previewSummary(brokeOff, true), previewDetails(brokeOff).slice(3)], ["564/3759 · pass 3/4 queued", [["Pass 3 · fine", "queued until 25 s buffered, or by 35 s"]]]);
+check("and a waiting one past the last pass names none", previewDetails({ ...done, state: "waiting", waitingPass: null, passes: [0, 1, 2, 3, 3].map((n) => ({ ...status.passes[1], pass: n })) }).length, 6);
 check("none on the server", previewSummary({ ...status, state: "unavailable", httpStatus: 404, passes: [] }, true), "Unavailable (404) · per frame");
 check("an old server's whole index is one",
   previewDetails({ ...done, transport: "legacy-bif", passes: [status.passes[1]] }), [["Transport", "Single index"], ["Index", "564 · 1.5→3.6 s @0:03 · 3.3 MB"]]);

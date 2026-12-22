@@ -53,7 +53,13 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
     setEffects(null);
   }, []);
   useEffect(() => { api.config().then(setConfig).catch(onError); }, [onError]);
-  const changes = Object.keys(draft).length;
+  const all = useMemo(() => config?.groups.flatMap((g) => g.settings) ?? [], [config]);
+  const valueOf = (name: string) => draft[name] ?? all.find((s) => s.name === name)?.value ?? "";
+  const applies = (s: SettingField) => !s.only || valueOf(s.only.name) === s.only.is;
+  // What was typed into a field its switch has put away since isn't saved
+  // with the rest, nor counted: nothing on the page would say what it was.
+  const toSave = Object.fromEntries(Object.entries(draft).filter(([n]) => { const s = all.find((x) => x.name === n); return !s || applies(s); }));
+  const changes = Object.keys(toSave).length;
   useEffect(() => {
     if (!changes) return;
     const ask = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -66,12 +72,10 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
     return () => clearTimeout(t);
   }, [done]);
 
-  const all = useMemo(() => config?.groups.flatMap((g) => g.settings) ?? [], [config]);
   /** The last field of each check: where its button and its answer go. */
   const checkAt = useMemo(() => new Map(all.filter((s) => s.check).map((s) => [s.check!, s.name])), [all]);
   if (!config) return <p className="empty">Loading…</p>;
 
-  const valueOf = (name: string) => draft[name] ?? all.find((s) => s.name === name)?.value ?? "";
   const change = (s: SettingField, value: string) => {
     // From what is kept rather than what was drawn: two changes can come before the page is drawn again.
     const next = { ...unsaved };
@@ -98,7 +102,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const save = (confirmed = false) => {
     setBusy(true);
     setDone(null);
-    api.saveConfig(draft, confirmed).then((r) => {
+    api.saveConfig(toSave, confirmed).then((r) => {
       setConfig(r.config);
       setDraft({});
       setErrors({});
@@ -130,7 +134,6 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const group = groups.find((g) => g.id === route)?.id ?? groups[0].id;
   const words = find.trim().toLowerCase();
   const matches = (s: SettingField) => `${s.label} ${s.name} ${s.help}`.toLowerCase().includes(words);
-  const applies = (s: SettingField) => !s.only || valueOf(s.only.name) === s.only.is;
   const row = (s: SettingField) => (
     <Row key={s.name} s={s} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
@@ -139,7 +142,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   );
   const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => applies(s) && matches(s)) })).filter((g) => g.settings.length)
     : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(applies) }));
-  const pending = (id: string) => config.groups.find((g) => g.id === id)?.settings.filter((s) => draft[s.name] !== undefined).length ?? 0;
+  const pending = (id: string) => config.groups.find((g) => g.id === id)?.settings.filter((s) => toSave[s.name] !== undefined).length ?? 0;
   const wrong = (id: string) => config.groups.find((g) => g.id === id)?.settings.some((s) => errors[s.name]) ?? false;
 
   return (

@@ -269,7 +269,7 @@ export function useDiscord(): DiscordState {
         const { access_token, session_token } = await apiPost<{
           access_token: string;
           session_token: string;
-        }>("/api/token", { code }, ticket ? { discord_proxy_ticket: ticket } : undefined);
+        }>("/api/token", { code, instanceId: sdk.instanceId, guildId: sdk.guildId ?? null }, ticket ? { discord_proxy_ticket: ticket } : undefined);
         if (session_token) {
           setSessionToken(session_token);
           // Only now can shipped logs authenticate, so this is the earliest

@@ -403,6 +403,11 @@ console.log("\n— who was turned away —");
   check("a page asking several times over is one try; a name heard later is added", door.turnedAway(0).map((r) => [r.username, r.guildName, r.times]),
     [["sam", "Weekend Watchers", 2], ["noor", null, 1]]);
   check("  those from long ago aren't shown", door.turnedAway(t + 60_000).map((r) => r.username), ["sam"]);
+  tried({ userId: "402115789012345692", username: "ivy", guildId: undefined });
+  check("  in a personal chat, or it isn't known where", door.turnedAway(0).filter((r) => !r.guildId).map((r) => [r.username, r.personal]).sort(), [["ivy", false], ["noor", true]]);
+  door.letIn({ userId: "402115789012345692", guildId: "333000444000000001" });
+  door.letIn({ userId: "402115789012345691", guildId: "333000444000000001" });
+  check("  let in there, or it wasn't known where: no longer waiting; elsewhere, still", door.turnedAway(0).map((r) => r.username), ["sam", "noor"]);
   check("  none of it counts as use of the Activity", [door.places().length, door.people().length], [0, 0]);
   door.trim(t + day);
   check("  and it goes with the history from then", door.turnedAway(0).length, 0);

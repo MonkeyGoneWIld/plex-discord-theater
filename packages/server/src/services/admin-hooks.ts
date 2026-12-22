@@ -87,9 +87,14 @@ export interface RefusedEvent {
   at: number;
   userId: string;
   username: string | null;
-  /** The server it was in, as Discord confirmed it; null in a personal chat. */
-  guildId: string | null;
+  /** The server it was in, as Discord confirmed it; null in a personal chat, undefined where it isn't known. */
+  guildId: string | null | undefined;
   guildName?: string | null;
+}
+/** And somebody let in after all, there. */
+export interface LetInEvent {
+  userId: string;
+  guildId: string | null;
 }
 
 /** What the bot's port sent since the last one (services/upload-meter.ts). */
@@ -182,6 +187,7 @@ export interface AdminHooks {
   request(e: RequestEvent): void;
   place(e: PlaceEvent): void;
   refused(e: RefusedEvent): void;
+  letIn(e: LetInEvent): void;
   sent(e: SentEvent): void;
   processing(e: ProcessingEvent): void;
 }
@@ -216,6 +222,7 @@ export const adminHooks = {
   request: (e: RequestEvent) => call("request", e),
   place: (e: PlaceEvent) => call("place", e),
   refused: (e: RefusedEvent) => call("refused", e),
+  letIn: (e: LetInEvent) => call("letIn", e),
   sent: (e: SentEvent) => call("sent", e),
   processing: (e: ProcessingEvent) => call("processing", e),
 };

@@ -241,8 +241,10 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
     const joining = SIGN_IN.test(path) && openElsewhere();
     if (!joining && !(token && sessionOpenIn(token, payload.guild_id))) {
       const who = payloadUserId(payload);
-      // The dashboard shows who was turned away, and where, to be let in from there.
-      if (who) adminHooks.refused({ at: now, userId: who, username: null, guildId: payload.guild_id });
+      // The dashboard shows who was turned away, and where, to be let in from
+      // there. Where one may be open for them to join, this can be the page of
+      // somebody on their way into it, and /register says who was turned away.
+      if (who && !openElsewhere()) adminHooks.refused({ at: now, userId: who, username: null, guildId: payload.guild_id });
       return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token) : guildRefusal()) };
     }
   }

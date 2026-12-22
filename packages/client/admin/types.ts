@@ -194,7 +194,8 @@ export interface AccessLists {
   on: boolean;
   users: string[];
   servers: string[];
-  turnedAway: Array<{ userId: string; username: string | null; guildId: string | null; guildName: string | null; times: number; lastAt: number }>;
+  /** `personal`: in a personal chat. With neither that nor a server, it isn't known where. */
+  turnedAway: Array<{ userId: string; username: string | null; guildId: string | null; guildName: string | null; personal: boolean; times: number; lastAt: number }>;
 }
 export interface ConfigView {
   groups: Array<{ id: string; title: string; about: string; settings: SettingField[] }>;

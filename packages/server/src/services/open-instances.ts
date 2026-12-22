@@ -135,17 +135,18 @@ export function instancePermitted(instanceId: string, guildId: string | null): b
 /**
  * Whether an activity people are in now could carry on with the lists as
  * `next` has them, before they are saved: what instancePermitted would say
- * after, with whoever of them is an allowed user taken to have opened it
- * (sync.ts adoptRooms).
+ * after, with whoever of them is an allowed user taken to have opened it, or
+ * in a personal chat a member of an allowed server (sync.ts adoptRooms).
+ * `servers` are the ones the people in it are in.
  */
-export function wouldBePermitted(instanceId: string, guildId: string | null, people: readonly string[], next: Access, now = Date.now()): boolean {
+export function wouldBePermitted(instanceId: string, guildId: string | null, people: readonly string[], next: Access, servers: readonly string[] = [], now = Date.now()): boolean {
   if (!next.restricted) return !!guildId || next.personalChats;
   if (guildId && next.guilds.has(guildId)) return true;
   const i = instances.get(instanceId);
   if (i && !i.ended && (next.users.has(i.openedBy) || (!i.guildId && next.personalChats && !!i.viaGuild && next.guilds.has(i.viaGuild)))) {
     return !guildId || now - i.openedAt < next.limitMs;
   }
-  return people.some((id) => next.users.has(id));
+  return people.some((id) => next.users.has(id)) || (!guildId && next.personalChats && servers.some((g) => next.guilds.has(g)));
 }
 
 /** Why one may not be, for whoever asks. */

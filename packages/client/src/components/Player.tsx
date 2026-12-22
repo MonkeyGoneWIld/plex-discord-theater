@@ -81,7 +81,7 @@ import type { LastSegment } from "./StatsOverlay";
 import type { SubtitleLoadStatus, SubtitleShown } from "../lib/subtitleStatus";
 import { START_WATCH_S, type SyncInfo } from "../lib/statsHealth";
 import { readAssignment } from "../lib/trackMove";
-import { addSample, connectionKbps, OFFER_WINDOW_MS, offerLower, starvedNow, takeOfferDown } from "../lib/bufferingOffer";
+import { addSample, connectionKbps, OFFER_WINDOW_MS, offerLower, shortWhileHeld, starvedNow, takeOfferDown } from "../lib/bufferingOffer";
 import { ownStreamStart } from "../lib/ownStreamStart";
 import type { InviteResult } from "../hooks/useDiscord";
 
@@ -525,8 +525,6 @@ const HOLE_JUMP_AFTER_MS = 3_000;
 const REBUFFER_STARTUP_MS = 10_000;
 /** A check this long after the last one, made every second: the page slept, and wakes with nothing in hand. */
 const REBUFFER_SLEPT_MS = 3_000;
-/** Under this in hand, a viewer stopped for its host with no picture to go on from is short itself. */
-const HELD_SHORT_S = 3;
 /** How long "not now" holds. */
 const REBUFFER_SNOOZE_MS = 10 * 60_000;
 /** How long the word on where to undo a transcode of 10-bit video stays up. */
@@ -5280,11 +5278,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       const ownReady = hostsWait ? readyToGo(v) : null;
       const forHost = hostsWait && !!ownReady?.ready;
       // Stopped for the host, and short itself: its own connection's doing as
-      // much, which "Buffering a lot?" counts (lib/bufferingOffer). With no
-      // picture to go on from, only with little in hand: a decoder that has
-      // lost its place has the buffer in front of it.
+      // much, which "Buffering a lot?" counts (lib/bufferingOffer).
       heldShortRef.current = !isHostRef.current && !!sync?.playing && !!sync.ratingKey && !!sync.hostWaiting && !!v && !v.seeking &&
-        (hostsWait ? !!ownReady && !ownReady.ready : bufferAheadSeconds(v) < HELD_SHORT_S);
+        shortWhileHeld({ picture: hostsWait, ready: !!ownReady?.ready, bufferAheadS: bufferAheadSeconds(v), ended: v.ended });
       if (hostsWait) noteReadiness(ownReady);
       else if (ownCushionSaidRef.current) noteReadiness(null);
       ownCushionSaidRef.current = hostsWait;
@@ -8380,11 +8376,12 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
                 // A landing that came in late again goes by the care of a second
                 // go (lib/roomWait secondGoLanding), as catchUpAfterStop's does.
                 movedOn = catchUpWithRoom(why, !!caughtUpAtRef.current, true, behindS < LATE_START_S);
-                if (movedOn && sync) landingMovedRef.current = { seq: sync.seekSeq, at: Date.now() };
-                // A picture that stopped, and came back after the room had gone
-                // on: the wait past the room is still its stall's (forData).
-                if (movedOn && late && !unseen && roomWaitRef.current) roomWaitRef.current.forData = true;
-                else if (unseen && sync && behindS < LATE_START_S) {
+                if (movedOn) {
+                  if (sync) landingMovedRef.current = { seq: sync.seekSeq, at: Date.now() };
+                  // A picture that stopped, and came back after the room had gone
+                  // on: the wait past the room is still its stall's (forData).
+                  if (late && !unseen && roomWaitRef.current) roomWaitRef.current.forData = true;
+                } else if (unseen && sync && behindS < LATE_START_S) {
                   // Too little held where the room is to step there yet: held
                   // on this frame, unseen, till it is (holdForStep).
                   resetPlaybackRate(video);

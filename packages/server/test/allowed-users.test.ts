@@ -32,7 +32,8 @@ const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb, instanceHosts } = await import("../src/routes/discord.js");
 const { createSession, requireAuth } = await import("../src/middleware/auth.js");
 const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances } = await import("../src/services/open-instances.js");
-const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer } = await import("../src/services/sync.js");
+const { readAccess } = await import("../src/services/guild-access.js");
+const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer, roomsEndedBy } = await import("../src/services/sync.js");
 const { setAdminHooks } = await import("../src/services/admin-hooks.js");
 const { WebSocket } = await import("ws");
 
@@ -90,8 +91,9 @@ function backdate(instanceId: string, column: "opened_at" | "seen_at", byMs: num
 const HOUR = 3_600_000;
 
 /** What the dashboard is told of who was turned away. */
-const away: Array<[string, string | null]> = [];
-setAdminHooks({ refused: (e) => { away.push([e.userId, e.guildId]); } });
+const away: Array<[string, string | null | undefined]> = [];
+const letIn: Array<[string, string | null]> = [];
+setAdminHooks({ refused: (e) => { away.push([e.userId, e.guildId]); }, letIn: (e) => { letIn.push([e.userId, e.guildId]); } });
 
 console.log("— a server that isn't on the list —");
 const a = inServer(1, OTHER);
@@ -105,6 +107,7 @@ const guest = await arrive(GUEST, [OTHER], a);
 check("  and anyone there can then join", [guest.status, guest.library], [200, 200]);
 check("  not from outside that server", (await arrive(FRIEND, [LISTED], a)).status, 403);
 check("  the dashboard hears of the one turned away, and nothing of a server somebody isn't in", away, [[GUEST, OTHER]]);
+check("    and that they were let in after all", letIn, [[VIP, OTHER], [GUEST, OTHER]]);
 check("  nor another activity in it", (await ask(guest.token, "/api/register", { ...inServer(2, OTHER), userId: GUEST })).status, 403);
 // Opened together, the guest's page can be first.
 const b = inServer(3, OTHER);
@@ -210,6 +213,26 @@ saveSettings({ ALLOWED_GUILD_IDS: "", ALLOW_PERSONAL_CHATS: "" });
 check("both lists empty while access is limited: nobody, rather than everybody", [(await arrive(MEMBER, [LISTED], inServer(18, LISTED))).status, (await arrive(VIP, [LISTED], inChat(19))).status], [403, 403]);
 saveSettings({ ACCESS_LISTS: "off", ALLOWED_GUILD_IDS: LISTED });
 check("the limit turned off, a list kept: anyone, anywhere", [(await arrive(GUEST, [OTHER], inServer(20, OTHER))).status, (await arrive(GUEST, null as never, inChat(21))).status], [200, 200]);
+{
+  // While anyone may, nobody asks whether somebody is in the server they name.
+  const claims = await arrive(GUEST, [OTHER], inServer(30, LISTED));
+  const member = await arrive(MEMBER, [LISTED], inServer(31, LISTED));
+  const theirs = inChat(32);
+  const strangers = inChat(33);
+  const m1 = await watch((await arrive(MEMBER, [LISTED], theirs)).token, MEMBER, theirs.instanceId);
+  const s1 = await watch((await arrive(GUEST, [OTHER], strangers)).token, GUEST, strangers.instanceId);
+  saveSettings({ ALLOW_PERSONAL_CHATS: "on" });
+  const next = readAccess((n) => ({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: LISTED, ALLOW_PERSONAL_CHATS: "1" })[n]);
+  check("with the limit back on, a chat with a member of an allowed server in it would go on, and one without would end",
+    roomsEndedBy(next).filter((r) => r.guildId === null).length, 1);
+  saveSettings({ ACCESS_LISTS: "on" });
+  await sleep(100);
+  check("  and so they do", [m1.closed(), s1.closed()], [null, 4403]);
+  check("  a member let in before is still in; somebody who only named the server isn't",
+    [(await ask(member.token, "/api/plex/library")).status, (await ask(claims.token, "/api/plex/library")).status], [200, 403]);
+  for (const w of [m1, s1]) w.ws.terminate();
+  saveSettings({ ACCESS_LISTS: "off" });
+}
 saveSettings({ ALLOW_PERSONAL_CHATS: "off" });
 check("  but for personal chats, when they are turned off", (await arrive(GUEST, [OTHER], inChat(22))).status, 403);
 // Registrations are dropped after a day unused; a party going on longer lost
@@ -221,6 +244,28 @@ instanceHosts.get(p.instanceId)!.createdAt -= 25 * HOUR;
 checkRoomsAccess();
 await arrive(FRIEND, [OTHER], inServer(24, OTHER));
 check("a party of more than a day keeps its registration while someone is in it", [instanceHosts.has(p.instanceId), w5.closed()], [true, null]);
+
+console.log("\n— turned away at sign-in, and where from —");
+{
+  // Servers only: nothing can be open anywhere else, so it ends at sign-in.
+  saveSettings({ ACCESS_LISTS: "on", ALLOWED_GUILD_IDS: LISTED, ALLOWED_USER_IDS: "", ALLOW_PERSONAL_CHATS: "off" });
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith("https://discord.com/")) return real(input, init);
+    return Response.json(url.endsWith("/token") ? { access_token: "made-up" } : url.endsWith("/guilds") ? [{ id: OTHER, name: "Other" }] : { id: GUEST, username: "sam" });
+  }) as typeof fetch;
+  const signIn = async (from: object) => {
+    away.length = 0;
+    const res = await real(`${origin}/api/token`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "x", ...from }) });
+    return [res.status, away.map(([, where]) => where ?? (where === null ? "personal chat" : "not known"))];
+  };
+  check("in a server Discord says they are in", await signIn(inServer(40, OTHER)), [403, [OTHER]]);
+  check("  not one they only say they are", await signIn(inServer(41, "555555555555555555")), [403, ["not known"]]);
+  check("  in a personal chat", await signIn(inChat(42)), [403, ["personal chat"]]);
+  check("  a page from before it said where", await signIn({}), [403, ["not known"]]);
+  globalThis.fetch = real;
+}
 
 for (const w of [w1, w2, w3, w4, w5]) w.ws.terminate();
 closeWebSocketServer();

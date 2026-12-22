@@ -364,10 +364,11 @@ type Config = { groups: Array<{ id: string; settings: Array<{ name: string; valu
   missing: string[]; container: Array<{ name: string; value: string | null }> };
 const named = (c: Config, n: string) => c.groups.flatMap((g) => g.settings).find((x) => x.name === n);
 const config = JSON.parse(configText) as Config;
-check("a secret is only ever said to be set", [named(config, "PLEX_TOKEN")?.value, named(config, "PLEX_TOKEN")?.set, named(config, "TMDB_API_KEY")?.set], ["", true, false]);
-check("  an address without the name, password and token in it", named(config, "PLEX_URL")?.value, "http://127.0.0.1:9/");
-check("  and none of them anywhere on the page",
-  [PASSWORD, PLEX_TOKEN, "plexpass", "url-token-never-shown"].map((v) => settingsText.includes(v) || configText.includes(v)), [false, false, false, false]);
+check("keys and addresses are shown in full, for the admin to check which are used",
+  [named(config, "PLEX_TOKEN")?.value, named(config, "TMDB_API_KEY")?.value, named(config, "PLEX_URL")?.value], [PLEX_TOKEN, "", process.env.PLEX_URL]);
+check("  only to someone signed in", await (async () => { const r = await fetch(`${origin}/api/config`); return [r.status, (await r.text()).includes(PLEX_TOKEN)]; })(), [401, false]);
+check("  the dashboard's password is never shown, and System has none of them",
+  [configText.includes(PASSWORD), ...[PASSWORD, PLEX_TOKEN, "plexpass", "url-token-never-shown"].map((v) => settingsText.includes(v))], [false, false, false, false, false]);
 check("  what is still to be filled in", config.missing, ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "REDIRECT_URI"]);
 const send = async (url: string, body: unknown, c = cookie) => {
   const r = await fetch(`${origin}${url}`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: c }, body: JSON.stringify(body) });
@@ -377,7 +378,7 @@ check("changing them needs signing in", (await send("/api/config", { settings: {
 const bad = await send("/api/config", { settings: { LOG_RETENTION_DAYS: "9", VIDEO_BITRATE_KBPS: "lots", PATH: "x" } });
 check("  all or nothing, with what is wrong with each", [bad.status, bad.body.errors, process.env.LOG_RETENTION_DAYS ?? null],
   [400, { VIDEO_BITRATE_KBPS: "Enter a number", PATH: "This setting is not known" }, null]);
-const saved = await send("/api/config", { settings: { LOG_RETENTION_DAYS: "9", VIDEO_BITRATE_KBPS: "12.5", PLEX_URL: "http://127.0.0.1:9/" } });
+const saved = await send("/api/config", { settings: { LOG_RETENTION_DAYS: "9", VIDEO_BITRATE_KBPS: "12.5", PLEX_URL: named(config, "PLEX_URL")!.value } });
 check("  in force at once, in the units the code reads; an address sent back as shown is left as it is",
   [saved.status, saved.body.changed, process.env.LOG_RETENTION_DAYS, process.env.VIDEO_BITRATE_KBPS, process.env.PLEX_URL?.includes("plexpass")],
   [200, ["VIDEO_BITRATE_KBPS", "LOG_RETENTION_DAYS"], "9", "12500", true]);

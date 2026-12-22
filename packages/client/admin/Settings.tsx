@@ -63,8 +63,8 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const change = (s: SettingField, value: string) => {
     // From what is kept rather than what was drawn: two changes can come before the page is drawn again.
     const next = { ...unsaved };
-    // Back to what is saved: nothing to save. A secret's value isn't known here, so any typed one counts.
-    if (value === s.value && s.type !== "secret") delete next[s.name];
+    // Back to what is saved: nothing to save.
+    if (value === s.value) delete next[s.name];
     else next[s.name] = value;
     setDraft(next);
     if (errors[s.name]) setErrors(({ [s.name]: _gone, ...rest }) => rest);
@@ -254,7 +254,10 @@ function Control({ id, s, value, draft, onChange, onUndo, onEnter }: {
         </select>
       );
     case "secret":
-      return <Secret id={id} s={s} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />;
+      return (
+        <input id={id} className="set-text mono" value={value} placeholder={s.whenEmpty ?? "Not set"} spellCheck={false} autoComplete="off"
+          autoCapitalize="off" onChange={(e) => onChange(e.target.value)} onKeyDown={enter} />
+      );
     case "ids":
       return <Ids id={id} of={s.of ?? "server"} value={value} empty={s.whenEmpty} onChange={onChange} />;
     case "paths":
@@ -286,40 +289,6 @@ export function Switch({ id, on, onChange }: { id?: string; on: boolean; onChang
     <button id={id} type="button" role="switch" aria-checked={on} className={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}>
       <span className="switch-knob" /><span className="switch-word">{on ? "On" : "Off"}</span>
     </button>
-  );
-}
-
-/** A key or token: never sent here, so what is saved can only be replaced or removed. */
-function Secret({ id, s, draft, onChange, onUndo, onEnter }: {
-  id: string; s: SettingField; draft: string | undefined; onChange: (v: string) => void; onUndo: () => void; onEnter: () => void;
-}) {
-  const [typing, setTyping] = useState(false);
-  // Saved, or discarded: back to what is there.
-  const had = useRef(draft);
-  useEffect(() => {
-    if (had.current !== undefined && draft === undefined) setTyping(false);
-    had.current = draft;
-  }, [draft]);
-  if (s.set && draft === "" && !typing) {
-    return <span className="set-secret"><span className="badge warn">Removed when saved</span><button type="button" className="ghost small-button" onClick={onUndo}>Undo</button></span>;
-  }
-  if (s.set && !typing && draft === undefined) {
-    return (
-      <span className="set-secret">
-        <span className="badge good">Saved</span>
-        <button id={id} type="button" className="ghost small-button" onClick={() => setTyping(true)}>Replace</button>
-        {!s.required && <button type="button" className="ghost small-button" onClick={() => onChange("")}>Remove</button>}
-      </span>
-    );
-  }
-  return (
-    <span className="set-secret grow">
-      <input id={id} className="set-text" type="password" autoComplete="new-password" autoFocus={typing} value={draft ?? ""}
-        placeholder={s.set ? "Enter the new value" : s.whenEmpty ?? "Not set"}
-        onChange={(e) => (e.target.value ? onChange(e.target.value) : onUndo())}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } }} />
-      {s.set && <button type="button" className="ghost small-button" onClick={() => { setTyping(false); onUndo(); }}>Cancel</button>}
-    </span>
   );
 }
 

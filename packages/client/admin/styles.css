@@ -1170,8 +1170,6 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .set-number { display: flex; align-items: center; gap: 8px; }
 .set-number input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
 .set-number input.long { width: 200px; }
-.set-secret { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.set-secret.grow { flex: 1; min-width: 0; }
 .switch { display: inline-flex; align-items: center; gap: 8px; background: none; color: var(--muted); padding: 2px; font-weight: 500; }
 .switch-knob { position: relative; width: 38px; height: 22px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--border); transition: background .15s; }
 .switch-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }

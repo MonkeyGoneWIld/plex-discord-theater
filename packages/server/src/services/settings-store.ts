@@ -140,9 +140,10 @@ export function settingsMissing(): string[] {
 
 type ShownDef = Omit<SettingDef, "pattern" | "wrong" | "on" | "off">;
 export interface SettingView extends ShownDef {
-  /** In the page's own terms (settings-schema shownSetting); "" for a secret, always. */
+  /** In the page's own terms (settings-schema shownSetting). Keys and tokens as they are: the page is
+   *  the admin's, behind the password, for checking which one is used as well as changing it. */
   value: string;
-  /** Something is saved or given: all that is said of a secret. */
+  /** Something is saved or given. */
   set: boolean;
   /** The compose file gives it too, and whether that is what is used. */
   compose: null | "used" | "overridden";
@@ -160,7 +161,7 @@ export function settingsPage(shown: Record<string, string> = {}): SettingsPage {
     const given = compose.get(def.name);
     return {
       ...(rest as ShownDef),
-      value: def.type === "secret" ? "" : !value && shown[def.name] !== undefined ? shown[def.name]! : shownSetting(def, value),
+      value: !value && shown[def.name] !== undefined ? shown[def.name]! : shownSetting(def, value),
       set: !!value,
       compose: given === undefined ? null : !edited.has(def.name) || given === value ? "used" : "overridden",
     };
@@ -188,8 +189,6 @@ export function saveSettings(given: Record<string, unknown>): SaveResult {
       errors[name] = "This setting is not known";
       continue;
     }
-    // As it was shown, which leaves out what an address keeps to itself: not a change.
-    if (def.type === "url" && inForce(name) && value === shownSetting(def, inForce(name))) continue;
     const read = readSetting(def, value);
     if ("error" in read) errors[name] = read.error;
     else next.set(name, read.value);

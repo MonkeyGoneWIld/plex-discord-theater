@@ -432,8 +432,6 @@ export function shownSetting(def: SettingDef, value: string): string {
       return m ? tidy(Number(m[1]) * GIGS[(m[2] ?? "M").toUpperCase()]!) : "";
     }
     case "ids": return idList(v).join(",");
-    // A name and password, or a token, in an address stay here.
-    case "url": return v.replace(/\/\/[^/@\s]+@/, "//").replace(/[?#].*$/, "");
     default: return v;
   }
 }

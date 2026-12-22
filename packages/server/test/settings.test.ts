@@ -69,8 +69,8 @@ check("  one of them wrong: none is saved, and each says what is",
   [{ ok: false, errors: { PLEX_URL: "Enter a full address, such as http://192.168.1.10:32400",
     ALLOWED_USER_IDS: "123 is not a Discord ID. An ID is 17 to 20 digits", REDIRECT_URI: "The address must start with https" } }, null]);
 check("  a required one can't be emptied", start(dir, {}, "return s.saveSettings({ PLEX_URL: ' ' })"), { ok: false, errors: { PLEX_URL: "This setting is required" } });
-check("a key is never sent to the page, only that there is one",
-  start(dir, { PLEX_TOKEN: "tell-nobody" }, "return [view('PLEX_TOKEN').value, view('PLEX_TOKEN').set, JSON.stringify(s.settingsPage()).includes('tell-nobody')]"), ["", true, false]);
+check("a key is shown as it is, for the admin to check which one is used",
+  start(dir, { PLEX_TOKEN: "the-token" }, "return [view('PLEX_TOKEN').value, view('PLEX_TOKEN').set]"), ["the-token", true]);
 
 console.log("\n— what must outlast a change —");
 const linked = folder();

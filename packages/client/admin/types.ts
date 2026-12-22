@@ -183,7 +183,7 @@ export interface SettingField {
   standard?: string | number | boolean;
   choices?: Array<{ value: string; label: string }>;
   of?: "server" | "user";
-  /** In the page's own terms: "on" and "off", megabits, days. "" for a secret, whatever it is. */
+  /** In the page's own terms: "on" and "off", megabits, days. Keys and tokens in full. */
   value: string;
   set: boolean;
   /** Given in the compose file too, and whether that is the value used. */

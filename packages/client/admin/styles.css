@@ -809,7 +809,7 @@ a.fact, .fact a { color: var(--accent); }
 
 /* Activity: encoding progress and each player's forward buffer. */
 .stream-progress { color: var(--muted); font-size: 12.5px; }
-.ahead-cell { display: inline-flex; align-items: center; gap: 8px; }
+.ahead-cell { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .ahead-cell .spark { width: 56px; flex: none; }
 
 /* Statistics: sessions by weekday and hour. */
@@ -889,11 +889,15 @@ a.fact, .fact a { color: var(--accent); }
   background: repeating-linear-gradient(45deg, var(--info) 0 6px, color-mix(in oklab, var(--info) 72%, var(--surface)) 6px 9px);
 }
 .tl-seg.loading .tl-seg-text { background: var(--info); margin: 0 -4px; padding: 0 4px; border-radius: 3px; }
-.tl-seg.away {
-  background: repeating-linear-gradient(135deg, var(--surface-3) 0 4px, var(--surface-2) 4px 8px);
-  box-shadow: inset 0 0 0 1px var(--muted); color: var(--text);
+/* Away is hatched over the viewer's bar, which shows through in its own colour: who was host, and
+   when that changed, reads on while they are away. Dimming it instead made a host's white a viewer's grey. */
+.tl-seg.status.away {
+  --hatch: color-mix(in oklab, var(--surface) 70%, transparent);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, color-mix(in oklab, var(--surface) 16%, transparent) 2px 7px);
+  box-shadow: none; padding: 0 5px;
 }
-.tl-seg.status.away { box-shadow: 0 0 0 2px var(--surface-2), inset 0 0 0 1px var(--muted); }
+.tl-seg.status.away.thin { padding: 0; }
+.tl-seg.away .tl-seg-text { background: var(--surface); color: var(--text); border-radius: 999px; padding: 0 7px; font-size: 10.5px; line-height: 14px; }
 /* Viewing coverage: any viewer's in grey; a viewer's stretch whose delivery method is unknown striped grey. */
 .tl-seg.union { background: color-mix(in oklab, var(--muted) 75%, var(--surface-2)); }
 .tl-seg.unknown {
@@ -1006,7 +1010,9 @@ a.fact, .fact a { color: var(--accent); }
 .tl-key.union { background: color-mix(in oklab, var(--muted) 75%, var(--surface-2)); }
 .tl-key.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, color-mix(in oklab, var(--muted) 30%, var(--surface-2)) 2px 4px); }
 .tl-key.restart { width: 8px; height: 8px; border-radius: 50%; background: var(--info); }
-.tl-key.away { background: repeating-linear-gradient(135deg, var(--surface-3) 0 2px, var(--surface-2) 2px 4px); box-shadow: inset 0 0 0 1px var(--muted); }
+.tl-key.away {
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--surface) 70%, transparent) 0 1.5px, transparent 1.5px 4px), var(--role-viewer);
+}
 .tl-key.seek, .tl-key.event, .tl-key.stall { width: 8px; height: 8px; border-radius: 50%; }
 .tl-key.seek { background: var(--info); }
 .tl-key.event { background: var(--accent); }
@@ -1207,9 +1213,9 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   background: var(--surface-3); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .35);
 }
 .set-save > span { margin-right: 8px; font-weight: 500; }
-.set-save.asks { align-items: flex-end; gap: 20px; max-width: min(720px, 100%); padding: 16px 18px; }
+.set-save.asks { flex-direction: column; align-items: stretch; gap: 14px; width: max-content; max-width: min(640px, 100%); padding: 16px 18px; }
 .set-save.asks p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
-.set-asks-buttons { display: flex; gap: 10px; flex: none; }
+.set-asks-buttons { display: flex; justify-content: flex-end; gap: 10px; }
 @media (max-width: 1000px) {
   .set-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .set-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; padding: 0 4px; }
@@ -1217,8 +1223,6 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 @media (max-width: 640px) {
   .set-find, .set-find input { width: 100%; }
   .set-setup { flex-wrap: wrap; }
-  .set-save.asks { flex-direction: column; align-items: stretch; gap: 14px; }
-  .set-asks-buttons { justify-content: flex-end; }
   .set-row { grid-template-columns: minmax(0, 1fr); }
   .set-control { justify-content: flex-start; }
   .set-below { text-align: left; }

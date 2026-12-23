@@ -90,6 +90,22 @@ const fixtureTitles = {
     return { type: "image/svg+xml", body: Buffer.from(svg) };
   },
 };
+// What Plex has to choose from, for the settings that name libraries, collections or titles.
+const FIXTURE_CHOICES = {
+  library: [["1", "Movies", "Movies"], ["2", "TV Shows", "TV shows"], ["3", "Anime Movies", "Movies"], ["4", "Anime", "TV shows"]],
+  collection: [["7001", "A24", "Movies · 41 titles"], ["7002", "Christmas Classics", "Movies · 18 titles"], ["7003", "Halloween Night", "Movies · 26 titles"],
+    ["7004", "Satoshi Kon", "Anime Movies · 4 titles"], ["7005", "Studio Ghibli", "Anime Movies · 23 titles"], ["7006", "Weekend Binge", "TV Shows · 9 titles"]],
+  title: [...Object.entries(FIXTURE_TITLES).filter(([, t]) => t[0] === "movie").map(([k, t]) => [k, t[1], `${1990 + (Number(k) % 30)} · Movie`]),
+    ["91001", "Severance", "2022 · TV show"], ["91002", "Ghost Stories", "2000 · TV show"], ["91003", "The Lord of the Rings: The Fellowship of the Ring", "2001 · Movie"]],
+} as Record<"library" | "collection" | "title", string[][]>;
+const fixtureChoices = {
+  search: async (of: "library" | "collection" | "title", q: string) => {
+    await new Promise((r) => setTimeout(r, 200));
+    return FIXTURE_CHOICES[of].filter((c) => c[1]!.toLowerCase().includes(q.trim().toLowerCase())).map(([key, name, detail]) => ({ key: key!, name: name!, detail: detail! }));
+  },
+  named: async (of: "library" | "collection" | "title", keys: string[]) =>
+    FIXTURE_CHOICES[of].filter((c) => keys.includes(c[0]!)).map(([key, name, detail]) => ({ key: key!, name: name!, detail: detail! })),
+};
 // The names of its Discord servers and channels, as an Activity would have said them.
 for (const [id, name, guildId] of [["999000111000000001", "Film Club", null], ["888000111000000001", "Movie Night", "999000111000000001"],
   ["777000222000000001", "Late Shows", null], ["666000222000000001", "Main Hall", "777000222000000001"], ["555000333000000001", "Study Group", null],
@@ -103,7 +119,7 @@ for (const e of [{ userId: "402115789012345690", username: "sam", guildId: "3330
   { userId: "402115789012345691", username: "noor", guildId: null }]) recorder.refused({ at: Date.now() - 25 * 60_000, ...e });
 const access = new AdminPassword(process.env.THUMB_CACHE_DIR, (text) => console.log(`[Admin] ${text}`), password);
 access.offerSetup(`http://localhost:${port}`);
-const server = http.createServer(createAdminApp({ password: access, recorder, titles: fixtureTitles,
+const server = http.createServer(createAdminApp({ password: access, recorder, titles: fixtureTitles, choices: fixtureChoices,
   // What Seerr would say of each request now: one available, one declined, the rest pending.
   requestState: async (_type, tmdbId) => (tmdbId === 129 ? { mediaStatus: 5, requestStatus: 2 } : tmdbId === 95396 ? { mediaStatus: 1, requestStatus: 3 } : { mediaStatus: 2, requestStatus: 1 }) }));
 attachWebSocketServer(server);

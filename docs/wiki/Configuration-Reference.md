@@ -164,6 +164,27 @@ SERVER_USER_IDS: "111111111111111111:222222222222222222,333333333333333333;44444
 - Removing a server or a user ends what is open through them. The dashboard
   says how many sessions and people that is before you save.
 
+## Features
+
+Optional features of the Activity, off until you turn them on.
+
+| Setting | Variable | Default | Description |
+|---|---|---|---|
+| **I'm Feeling Lucky button** | `LUCKY_BUTTON` | Off | Adds a button to the search bar that starts a title immediately, without opening its page. Only the host sees it. |
+| **Titles to play** | `LUCKY_PLAYS` | `all` | What the button can start, one title at random each time: `all`, any movie or TV show; `movies`; `shows`; or only what is in the lists below: `libraries`, `collections` or `titles` |
+| **Selected libraries** | `LUCKY_LIBRARIES` | None | For `libraries`: any title in these Plex libraries |
+| **Selected collections** | `LUCKY_COLLECTIONS` | None | For `collections`: any title in these Plex collections. Titles you add to one in Plex are included automatically. |
+| **Selected titles** | `LUCKY_TITLES` | None | For `titles`: these movies and TV shows. With only one, the button always starts that title. |
+
+Choose libraries, collections and titles by name in the dashboard. In a compose
+file they are Plex rating keys, or section numbers for libraries, separated by
+commas. While the list in use is empty, the button is hidden.
+
+A TV show continues from the host's current episode, and from the point they
+reached in it. If the host has not watched the show, or has finished it, it
+starts at the first episode of season 1. A movie resumes from the host's last
+position. The same title is not started twice in a row unless it is the only one.
+
 ## Titles and requests
 
 | Setting | Variable | Description |

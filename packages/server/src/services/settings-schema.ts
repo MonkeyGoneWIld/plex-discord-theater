@@ -12,11 +12,12 @@
  */
 
 export type SettingGroup =
-  | "connection" | "access" | "titles" | "streaming" | "engine" | "storage" | "logs" | "advanced";
+  | "connection" | "access" | "features" | "titles" | "streaming" | "engine" | "storage" | "logs" | "advanced";
 
 export const SETTING_GROUPS: ReadonlyArray<{ id: SettingGroup; title: string; about: string }> = [
   { id: "connection", title: "Connection", about: "Connections to Discord and the Plex server." },
   { id: "access", title: "Access", about: "Controls who can use the activity, and where." },
+  { id: "features", title: "Features", about: "Optional features of the activity." },
   { id: "titles", title: "Titles and requests", about: "External services for title details, missing episodes and requests." },
   { id: "streaming", title: "Streaming", about: "Quality, bitrates and subtitles. Changes apply to new streams." },
   { id: "engine", title: "FFmpeg engine", about: "Settings for streams produced by this server instead of Plex. Changes apply to new streams." },
@@ -57,6 +58,8 @@ export type SettingDef = Common & (
   | { type: "choice"; choices: ReadonlyArray<{ value: string; label: string; only?: Common["only"] }>; standard: string }
   /** Discord IDs, one after another. */
   | { type: "ids"; of: "server" | "user" }
+  /** Libraries, collections or titles in Plex, by key, one after another. */
+  | { type: "plex"; of: "library" | "collection" | "title" }
   /** Servers, and for each the users of its own list: "server:user,user;server:". */
   | { type: "serverUsers" }
   /** A size with a unit in the environment ("10G"), gigabytes on the page. */
@@ -68,6 +71,8 @@ export type SettingDef = Common & (
 const DAY_MS = 86_400_000;
 const PORTAL = { text: "Discord Developer Portal", url: "https://discord.com/developers/applications" };
 const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
+const lucky = { name: "LUCKY_BUTTON", is: "on" };
+const luckyFrom = (is: string): When => ({ all: [lucky, { name: "LUCKY_PLAYS", is }] });
 const serversLimited = { name: "LIMIT_SERVERS", is: "on" };
 const COPY_ID = "To obtain an ID, enable Developer Mode in Discord under Settings, Advanced, then right-click";
 
@@ -184,6 +189,39 @@ export const SETTINGS: readonly SettingDef[] = [
     name: "DISCORD_BOT_TOKEN", group: "access", label: "Discord bot token", type: "secret", check: "bot",
     help: "Optional. Allows the server to verify with Discord that a session is genuine and that the user is a participant. In the Developer Portal, open Bot and select Reset Token to generate one.",
     link: PORTAL,
+  },
+
+  // ── Features ──────────────────────────────────────────────────
+  {
+    name: "LUCKY_BUTTON", group: "features", label: "I'm Feeling Lucky button", type: "switch", on: "1", off: "0", standard: false,
+    help: "Adds a button to the search bar that starts a title immediately, without opening its page. It is available to the host. Shows continue from the host's current episode, or start at the first episode if the host has not watched them. Movies resume from the host's last position.",
+  },
+  {
+    name: "LUCKY_PLAYS", group: "features", label: "Titles to play", type: "choice", standard: "all", nested: true, only: lucky,
+    choices: [
+      { value: "all", label: "Any movie or TV show" },
+      { value: "movies", label: "Any movie" },
+      { value: "shows", label: "Any TV show" },
+      { value: "libraries", label: "From selected libraries" },
+      { value: "collections", label: "From selected collections" },
+      { value: "titles", label: "Selected titles" },
+    ],
+    help: "Determines which titles the button can start. One is chosen at random each time. To always start the same title, choose Selected titles and add only that title.",
+  },
+  {
+    name: "LUCKY_LIBRARIES", group: "features", label: "Selected libraries", type: "plex", of: "library", nested: true, only: luckyFrom("libraries"),
+    whenEmpty: "No libraries are selected. The button is hidden until one is added.",
+    help: "Every title in these Plex libraries can be started.",
+  },
+  {
+    name: "LUCKY_COLLECTIONS", group: "features", label: "Selected collections", type: "plex", of: "collection", nested: true, only: luckyFrom("collections"),
+    whenEmpty: "No collections are selected. The button is hidden until one is added.",
+    help: "Every title in these Plex collections can be started. Titles added to a collection in Plex are included automatically.",
+  },
+  {
+    name: "LUCKY_TITLES", group: "features", label: "Selected titles", type: "plex", of: "title", nested: true, only: luckyFrom("titles"),
+    whenEmpty: "No titles are selected. The button is hidden until one is added.",
+    help: "Movies and TV shows the button can start. With a single title, the button always starts that title.",
   },
 
   // ── Titles and requests ───────────────────────────────────────
@@ -475,7 +513,8 @@ export function shownSetting(def: SettingDef, value: string): string {
       const m = SIZE.exec(v);
       return m ? tidy(Number(m[1]) * GIGS[(m[2] ?? "M").toUpperCase()]!) : "";
     }
-    case "ids": return idList(v).join(",");
+    case "ids":
+    case "plex": return idList(v).join(",");
     case "serverUsers": return serverUsersText(serverUserLists(v));
     default: return v;
   }
@@ -503,7 +542,7 @@ export type SettingCheck = { value: string } | { error: string };
 export function readSetting(def: SettingDef, given: unknown): SettingCheck {
   if (typeof given !== "string") return { error: "This value is not valid" };
   const v = given.trim();
-  if (v.length > (def.type === "ids" ? 16_000 : def.type === "serverUsers" ? 200_000 : 4000) || /[\r\n\0]/.test(v)) return { error: "This value is too long" };
+  if (v.length > (def.type === "ids" || def.type === "plex" ? 16_000 : def.type === "serverUsers" ? 200_000 : 4000) || /[\r\n\0]/.test(v)) return { error: "This value is too long" };
   if (!v) return def.required ? { error: "This setting is required" } : { value: "" };
   switch (def.type) {
     case "switch":
@@ -531,6 +570,12 @@ export function readSetting(def: SettingDef, given: unknown): SettingCheck {
       if (wrong) return { error: `${wrong.slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };
       if (ids.length > 500) return { error: "Up to 500 IDs can be listed" };
       return { value: ids.join(",") };
+    }
+    case "plex": {
+      const keys = idList(v);
+      if (keys.some((k) => !/^\d{1,12}$/.test(k))) return { error: "Choose from the list" };
+      if (keys.length > 500) return { error: "Up to 500 can be selected" };
+      return { value: keys.join(",") };
     }
     case "serverUsers": {
       if (v.split(";").some((part) => part.trim() && part.split(":").length !== 2)) return { error: "Give each server as its ID, a colon, and its user IDs" };

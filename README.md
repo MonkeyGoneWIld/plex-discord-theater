@@ -53,7 +53,8 @@ a pause, or ask to take over when the host has stepped away.
 
 The home screen shows the hubs Plex generates, including Continue Watching.
 Search covers your library and Plex Discover, and title pages carry ratings,
-cast, collections, versions and tracks.
+cast, collections, versions and tracks. An optional **I'm Feeling Lucky** button
+starts a random title from the libraries, collections or titles you choose.
 
 ![The Plex-style home screen inside the Activity](docs/screenshots/home.jpg)
 

@@ -27,6 +27,7 @@ If the Activity isn't listed, ask the server owner to add you as an
 |---|---|
 | Home | The same rows as Plex: Continue Watching, recently added, and recommendations |
 | Search | Your library and Plex Discover together. Titles the server doesn't have are marked **Not in library**, and can be [requested](Requesting-Titles) when requests are set up. |
+| I'm Feeling Lucky | A button in the search bar, when the server owner has [turned it on](Configuration-Reference#features) and you are the host. Select the search bar, then the button, and a title starts right away. A TV show continues from your current episode. |
 | Title | Description, ratings, cast and crew, collection, similar titles, versions, and audio and subtitle tracks |
 | Episode | The episode's still, its show, season and number, air date, ratings, synopsis and tracks |
 | Season | Every episode, including missing and upcoming ones with their air dates. Available episodes play straight from the list. |

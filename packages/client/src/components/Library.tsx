@@ -20,6 +20,8 @@ import {
   deleteHistoryEntry,
   dismissFromContinueWatching,
   clearHistory,
+  fetchLucky,
+  pickLucky,
   fetchPlexAccountStatus,
   fetchPlexWatchlist,
   setPlexWatchlistState,
@@ -32,6 +34,7 @@ import {
   type Genre,
   type PlexHub,
 } from "../lib/api";
+import { tracksToStart } from "../lib/startTracks";
 import { formatWhen } from "../lib/format";
 import { QUIET_SURFACE } from "../lib/surface";
 
@@ -64,6 +67,15 @@ function describeError(err: unknown): string {
 interface LibraryProps {
   isHost: boolean;
   onSelect: (item: PlexItem) => void;
+  /** Start a title outright, as its own page would: for "I'm Feeling Lucky". */
+  onPlay?: (
+    item: PlexItem,
+    subtitles: boolean,
+    resumePosition?: number,
+    mediaIndex?: number,
+    audioStreamId?: number,
+    subtitleStreamId?: number,
+  ) => void;
   /** Open a cast/crew member's page from a search result. */
   onSelectPerson?: (person: PersonResult) => void;
   activeSection: string | null;
@@ -79,7 +91,7 @@ interface LibraryProps {
   visible?: boolean;
 }
 
-export function Library({ isHost, onSelect, onSelectPerson, activeSection, onActiveSectionChange, onBrowseContext, historyNonce = 0, visible = true }: LibraryProps) {
+export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSection, onActiveSectionChange, onBrowseContext, historyNonce = 0, visible = true }: LibraryProps) {
   // How many posters fit across, and how wide each is — three on a phone,
   // as many as the window allows anywhere else. See lib/grid.
   const poster = usePosterLayout();
@@ -561,6 +573,49 @@ export function Library({ isHost, onSelect, onSelectPerson, activeSection, onAct
     setSearchResetSignal((n) => n + 1);
   }, [handleClearSearch]);
 
+  // "I'm Feeling Lucky": only where the owner has turned it on, and for the
+  // host, who is the one to start things.
+  const [luckyOn, setLuckyOn] = useState(false);
+  const [luckyBusy, setLuckyBusy] = useState(false);
+  const [luckyError, setLuckyError] = useState<string | null>(null);
+  const luckyAskedAt = useRef(0);
+  const askLucky = useCallback(() => {
+    // Asked again when the field is gone to, for a change of the setting since.
+    if (Date.now() - luckyAskedAt.current < 15_000) return;
+    luckyAskedAt.current = Date.now();
+    fetchLucky().then(({ on }) => setLuckyOn(on)).catch(() => { luckyAskedAt.current = 0; });
+  }, []);
+  useEffect(() => { if (isHost) askLucky(); }, [isHost, askLucky]);
+  /** Which press it is: one overtaken by typing, leaving the page or losing the role starts nothing. */
+  const luckyPress = useRef(0);
+  const cancelLucky = useCallback(() => {
+    luckyPress.current++;
+    setLuckyBusy(false);
+    setLuckyError(null);
+  }, []);
+  useEffect(() => { if (!visible || !isHost) cancelLucky(); }, [visible, isHost, cancelLucky]);
+  const handleLucky = useCallback(async () => {
+    if (!onPlay) return;
+    const press = ++luckyPress.current;
+    setLuckyBusy(true);
+    setLuckyError(null);
+    try {
+      const { item, positionMs } = await pickLucky();
+      if (press !== luckyPress.current) return;
+      const { mediaIndex, audioId, subtitleId } = await tracksToStart(item.ratingKey);
+      if (press !== luckyPress.current) return;
+      onPlay(item, subtitleId !== 0, positionMs > 0 ? positionMs / 1000 : undefined, mediaIndex, audioId, subtitleId);
+    } catch (err) {
+      if (press !== luckyPress.current) return;
+      console.error("I'm Feeling Lucky failed:", err);
+      const code = (err as { code?: string }).code;
+      if (code === "lucky-off") setLuckyOn(false);
+      setLuckyError(code?.startsWith("lucky-") && err instanceof Error ? err.message : "A title could not be started. Please try again.");
+    } finally {
+      if (press === luckyPress.current) setLuckyBusy(false);
+    }
+  }, [onPlay]);
+
   const handleClick = useCallback(
     (item: PlexItem) => {
       onSelect(item);
@@ -710,7 +765,14 @@ export function Library({ isHost, onSelect, onSelectPerson, activeSection, onAct
           placeholder={searchPlaceholder}
           clearSignal={searchResetSignal}
           busy={searchBusy}
+          lucky={isHost && onPlay && luckyOn ? { busy: luckyBusy, onPress: handleLucky, onCancel: cancelLucky, onSeen: askLucky } : undefined}
         />
+        {luckyError && !isSearching && (
+          <div style={styles.scopeBar} role="alert">
+            <span style={styles.scopeText}>{luckyError}</span>
+            <button className="btn" type="button" onClick={() => setLuckyError(null)} style={styles.scopeBtn}>Dismiss</button>
+          </div>
+        )}
 
         {/* What this search is actually showing.
             The request is never scoped — it always covers the whole library and

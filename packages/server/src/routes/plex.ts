@@ -7204,7 +7204,7 @@ router.delete("/hls/sessions", async (req: Request, res: Response) => {
 
 // ─── Helpers ────────────────────────────────────────────────────
 
-function mapItem(m: PlexMetadataItem) {
+export function mapItem(m: PlexMetadataItem) {
   return {
     ratingKey: m.ratingKey,
     title: m.title,

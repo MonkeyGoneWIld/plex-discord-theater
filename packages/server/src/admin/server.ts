@@ -9,6 +9,7 @@ import { AdminPassword, MIN_PASSWORD, RECOVERY_CODE_MS } from "./password.js";
 import { logFiles, overview, readLog, settingsView } from "./data.js";
 import { MAX_GRAPH_DAYS, Recorder } from "./recorder.js";
 import { EXPORTS, exportFile, exportName, type ExportKind } from "./export.js";
+import { plexChoices, type ChoiceSource } from "./choices.js";
 import { okRatingKey, plexTitles, type TitleSource } from "./titles.js";
 import { seerrNow, type SeerrNow } from "../routes/seerr.js";
 import { cachesView } from "./caches.js";
@@ -43,6 +44,8 @@ export interface AdminOptions {
   recorder?: Recorder;
   /** Posters and running times; Plex's, unless the tests give their own. */
   titles?: TitleSource;
+  /** What Plex has to choose from for a setting; Plex's own, unless the tests give theirs. */
+  choices?: ChoiceSource;
   /** What Seerr says of a requested title now; Seerr's, unless the tests give their own. */
   requestState?: (mediaType: string, tmdbId: number) => Promise<SeerrNow | null>;
 }
@@ -174,6 +177,25 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     res.setHeader("Content-Type", poster.type);
     res.setHeader("Cache-Control", "private, max-age=86400");
     res.send(poster.body);
+  });
+
+  // For a setting that names libraries, collections or titles: those found by
+  // name (?q=), or the names of the ones chosen (?keys=1,2,3).
+  const choices = opts.choices ?? plexChoices();
+  app.get("/api/plex-choices", admin, async (req: Request, res: Response) => {
+    const { of, q, keys } = req.query;
+    if (of !== "library" && of !== "collection" && of !== "title") {
+      res.status(400).json({ error: "Unknown kind of choice" });
+      return;
+    }
+    try {
+      const found = typeof keys === "string"
+        ? await choices.named(of, [...new Set(keys.split(",").filter(okRatingKey))].slice(0, 500))
+        : await choices.search(of, typeof q === "string" ? q.slice(0, 200) : "");
+      res.json({ choices: found });
+    } catch {
+      res.status(502).json({ error: "Plex could not be reached" });
+    }
   });
 
   // Server-sent events: the rooms every LIVE_EVERY_MS, for as long as the

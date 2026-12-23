@@ -166,6 +166,14 @@ export interface SettingsView { system: Record<string, string | number | null> }
 export type When = { name: string; is: string | string[] } | { name: string; filled: true } | { any: When[] } | { all: When[] };
 
 /** A setting as the page shows and changes it (packages/server/src/services/settings-schema.ts). */
+/** What a setting can be a list of, that only Plex knows. */
+export type PlexKind = "library" | "collection" | "title";
+export interface PlexChoice {
+  key: string;
+  name: string;
+  detail: string;
+}
+
 export interface SettingField {
   name: string;
   group: string;
@@ -180,7 +188,7 @@ export interface SettingField {
   /** The heading it stands under within its group; one without goes on under the last. */
   section?: string;
   check?: string;
-  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "serverUsers" | "size" | "paths";
+  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "plex" | "serverUsers" | "size" | "paths";
   placeholder?: string;
   unit?: string;
   min?: number;
@@ -189,7 +197,7 @@ export interface SettingField {
   words?: Record<string, string>;
   standard?: string | number | boolean;
   choices?: Array<{ value: string; label: string; only?: When }>;
-  of?: "server" | "user";
+  of?: "server" | "user" | PlexKind;
   /** In the page's own terms: "on" and "off", megabits, days. Keys and tokens in full. */
   value: string;
   set: boolean;

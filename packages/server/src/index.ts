@@ -15,6 +15,7 @@ import path from "path";
 import fs from "node:fs";
 import { fileURLToPath } from "url";
 import discordRoutes, { closeInstanceDb } from "./routes/discord.js";
+import luckyRoutes from "./routes/lucky.js";
 import plexRoutes, { COPY_LIMIT_KBPS } from "./routes/plex.js";
 import seerrRoutes from "./routes/seerr.js";
 import historyRoutes from "./routes/history.js";
@@ -276,6 +277,7 @@ app.get("/api/health", async (_req, res) => {
 app.use("/api", discordRoutes);
 app.use("/api/presence", presenceRoutes);
 app.use("/api/plex", requireAuth, plexRoutes);
+app.use("/api/lucky", requireAuth, luckyRoutes);
 app.use("/api/seerr", requireAuth, seerrRoutes);
 app.use("/api/history", requireAuth, historyRoutes);
 app.use("/api/plex-account", requireAuth, plexAccountRoutes);

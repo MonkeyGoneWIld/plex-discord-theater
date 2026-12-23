@@ -1249,6 +1249,16 @@ export function fetchShowNextUp(showRatingKey: string): Promise<{ nextUp: Histor
   return apiGet(`/api/history/show/${encodeURIComponent(showRatingKey)}/next-up`);
 }
 
+/** Whether the search has an "I'm Feeling Lucky" button: the owner's to turn on. */
+export function fetchLucky(): Promise<{ on: boolean }> {
+  return apiGet("/api/lucky");
+}
+
+/** A title for it to play, and where to start: where this viewer is in it. */
+export function pickLucky(): Promise<{ item: PlexItem; positionMs: number }> {
+  return apiPost("/api/lucky", {});
+}
+
 /** Progress for several items in one request, keyed by rating key. Items never
  *  played are absent from the map rather than null. */
 export function fetchProgressMany(

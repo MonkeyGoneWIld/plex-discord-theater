@@ -5,11 +5,7 @@ import {
   backdropThumbUrl, invalidateMeta, versionOf,
   type Credit, type HistoryEntry, type PlexItem, type PlexMeta, type SeerrSeason,
 } from "../lib/api";
-import { selectStreams } from "../lib/selectStreams";
-import {
-  loadAudioPref, loadSubtitlePref, matchAudioTrack, matchVersion, plexAudioChoice, startingSubtitle, titleTrackPrefs,
-  titleVersionPref, saveAudioPref, saveSubtitlePref,
-} from "../lib/trackPrefs";
+import { tracksToStart } from "../lib/startTracks";
 import { formatTimecode } from "../lib/format";
 import { useRevealTimeout } from "../lib/useRevealTimeout";
 import { MovieCard } from "./MovieCard";
@@ -349,48 +345,7 @@ export function ShowDetail({
     setStarting(true);
     setStartError(null);
     try {
-      const episodeMeta = await fetchMeta(startFrom.ratingKey);
-      // The file picked for this show on an episode's page, 4K included.
-      const mediaIndex = matchVersion(episodeMeta.versions, titleVersionPref(episodeMeta))?.mediaIndex;
-      const version = versionOf(episodeMeta, mediaIndex);
-      // The same two rules the movie page's pickers open on, so pressing Play
-      // here and pressing it there land on the same tracks. Audio always
-      // resolves to something; subtitles resolve to nothing when the remembered
-      // kind is absent, which is the "off" this app defaults to.
-      const audioTracks = version.audioTracks ?? [];
-      // What was picked for this show comes first, whatever Settings say.
-      const own = titleTrackPrefs(episodeMeta);
-      const audio =
-        matchAudioTrack(audioTracks, own.audio ?? loadAudioPref())
-        ?? plexAudioChoice(audioTracks);
-      const subtitle = startingSubtitle(version.subtitleTracks ?? [], own.subtitle ?? loadSubtitlePref(), audio);
-
-      // What you pressed play on is what you want to keep watching — the same
-      // reasoning as the movie page, which records the pair on play rather than
-      // only on a change to a picker.
-      saveAudioPref(audio);
-      // Only a match is worth writing down. There is no subtitle picker on this
-      // page, so someone who pressed Play never said "off" — recording it
-      // because this one episode lacks their language would throw the
-      // preference away for every episode after it. The movie page can write
-      // the null safely; it had a picker showing None when they pressed it.
-      if (subtitle) saveSubtitlePref(subtitle);
-
-      let audioId = audio?.id ?? 0;
-      let subtitleId = subtitle?.id ?? 0;
-      if (version.partId != null && audio) {
-        // The same tracks in the file as it is now, if it was replaced since
-        // the episode's details were cached.
-        const set = await selectStreams(startFrom.ratingKey, version, {
-          audioStreamID: audio.id,
-          subtitleStreamID: subtitleId,
-        });
-        audioId = set.audio(audio.id) ?? 0;
-        subtitleId = set.subtitle(subtitleId);
-        // The cached meta now reports stale selected-track flags — drop it.
-        invalidateMeta(startFrom.ratingKey);
-      }
-
+      const { mediaIndex, audioId, subtitleId } = await tracksToStart(startFrom.ratingKey);
       onPlay(
         startFrom,
         subtitleId !== 0,

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>I'm Feeling Lucky check</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #0d0d0d; color: #f0f0f0; font: 14px Inter, system-ui, sans-serif; }
+      #verdict { padding: 8px 12px; border-bottom: 1px solid #333; font: 12px ui-monospace, monospace; color: #9aa; white-space: pre-wrap; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes lucky-in { from { opacity: 0; transform: translateX(6px); } }
+    </style>
+  </head>
+  <body><div id="verdict">Running…</div><div id="root"></div><script type="module" src="./lucky-search.tsx"></script></body>
+</html>

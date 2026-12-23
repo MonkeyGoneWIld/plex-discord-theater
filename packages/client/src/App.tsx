@@ -1234,6 +1234,7 @@ export function App() {
           key={libraryEpoch}
           isHost={effectiveIsHost}
           onSelect={handleSelect}
+          onPlay={handlePlay}
           activeSection={librarySection}
           onSelectPerson={handleSelectPerson}
           onActiveSectionChange={setLibrarySection}

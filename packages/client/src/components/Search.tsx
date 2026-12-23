@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from "react";
+import { useMediaQuery, NARROW_QUERY } from "../lib/useMediaQuery";
 
 interface SearchProps {
   onSearch: (query: string) => void;
@@ -15,21 +16,38 @@ interface SearchProps {
    * otherwise a second or more of the screen doing nothing.
    */
   busy?: boolean;
+  /**
+   * "I'm Feeling Lucky": shown while the empty field is in use, and until the
+   * title it was pressed for has started. Omit to have no such button.
+   */
+  lucky?: {
+    /** A title is being chosen, or is on its way. */
+    busy: boolean;
+    onPress: () => void;
+    /** Something was typed instead: nothing is to start any more. */
+    onCancel: () => void;
+    /** The field was gone to. */
+    onSeen: () => void;
+  };
 }
 
-export function Search({ onSearch, onClear, placeholder = "Search your library...", clearSignal = 0, busy = false }: SearchProps) {
+export function Search({ onSearch, onClear, placeholder = "Search your library...", clearSignal = 0, busy = false, lucky }: SearchProps) {
   const [value, setValue] = useState("");
   // A keystroke has landed and the debounce hasn't fired yet. Tracked here
   // because the timer lives here — the parent has no way to know about it.
   const [pending, setPending] = useState(false);
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const showLucky = !!lucky && value.length === 0 && (focused || lucky.busy);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const onSearchRef = useRef(onSearch);
   const onClearRef = useRef(onClear);
 
   useEffect(() => { onSearchRef.current = onSearch; }, [onSearch]);
   useEffect(() => { onClearRef.current = onClear; }, [onClear]);
+  const luckyRef = useRef(lucky);
+  luckyRef.current = lucky;
 
   useEffect(() => {
     return () => clearTimeout(debounceRef.current);
@@ -53,6 +71,7 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const q = e.target.value;
       setValue(q);
+      if (luckyRef.current?.busy) luckyRef.current.onCancel();
 
       clearTimeout(debounceRef.current);
       if (q.trim().length === 0) {
@@ -87,10 +106,16 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
 
   return (
     <div style={styles.container}>
-      <div style={{
-        ...styles.inputWrap,
-        ...(focused ? styles.inputWrapFocused : {}),
-      }}>
+      <div
+        style={{
+          ...styles.inputWrap,
+          ...(focused ? styles.inputWrapFocused : {}),
+        }}
+        // The field and the button in it count as one: going from one to the
+        // other with Tab is not leaving.
+        onFocus={() => { if (!focused) lucky?.onSeen(); setFocused(true); }}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
+      >
         {/* The magnifier becomes a spinner while a search is on its way. Same
             place, same size, so nothing shifts — and it is in the one part of
             the screen the user is already looking at, which matters because the
@@ -114,13 +139,39 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
         <input
           ref={inputRef}
           type="text"
-          placeholder={placeholder}
+          // Beside the button there is room for one word of it on a phone.
+          placeholder={showLucky && narrow ? "Search..." : placeholder}
           value={value}
           onChange={handleChange}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
           style={styles.input}
         />
+        {lucky && showLucky && (
+          <button
+            className="btn"
+            type="button"
+            title="Starts playing a title right away"
+            aria-busy={lucky.busy}
+            // The press would take the focus from the field, and the button with it.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (lucky.busy) return;
+              // Away goes the phone's keyboard.
+              inputRef.current?.blur();
+              lucky.onPress();
+            }}
+            style={{ ...styles.luckyBtn, ...(lucky.busy ? styles.luckyBtnBusy : {}) }}
+          >
+            {lucky.busy ? <span style={styles.luckySpinner} /> : (
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="2.75" y="2.75" width="14.5" height="14.5" rx="3.5" stroke="currentColor" strokeWidth="1.6" />
+                <circle cx="6.9" cy="6.9" r="1.35" fill="currentColor" />
+                <circle cx="10" cy="10" r="1.35" fill="currentColor" />
+                <circle cx="13.1" cy="13.1" r="1.35" fill="currentColor" />
+              </svg>
+            )}
+            {lucky.busy ? "Choosing a title…" : "I'm Feeling Lucky"}
+          </button>
+        )}
         {value.length > 0 && (
           <button className="btn"
             type="button"
@@ -188,6 +239,36 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#f0f0f0",
     outline: "none",
     fontFamily: "inherit",
+  },
+  luckyBtn: {
+    display: "flex",
+    alignItems: "center",
+    gap: "7px",
+    flexShrink: 0,
+    height: "30px",
+    marginRight: "8px",
+    padding: "0 12px",
+    borderRadius: "8px",
+    border: "1px solid rgba(229,160,13,0.28)",
+    background: "rgba(229,160,13,0.12)",
+    color: "#f0b429",
+    fontSize: "13px",
+    fontWeight: 600,
+    fontFamily: "inherit",
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+    animation: "lucky-in 0.16s ease-out",
+  },
+  luckyBtnBusy: { cursor: "default" },
+  luckySpinner: {
+    width: "11px",
+    height: "11px",
+    margin: "0 2px",
+    boxSizing: "border-box",
+    border: "2px solid rgba(240,180,41,0.3)",
+    borderTopColor: "#f0b429",
+    borderRadius: "50%",
+    animation: "spin 0.7s linear infinite",
   },
   clearBtn: {
     display: "flex",

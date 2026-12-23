@@ -1,7 +1,6 @@
 import type { RuleChanges } from "./rules";
 import type {
-  AccessList, AccessLists, CachesResult, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlayDetail, PlaySummary,
-  ConfigView, SettingsView, TitleInfo, TitleRequest, UsageRow, Graphs, HistorySummary, TrimCounts, PlaceNames, SystemLoad
+  AccessList, AccessLists, CachesResult, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow,
 } from "./types";
 import { timeZone } from "./format";
 
@@ -67,6 +66,8 @@ export const api = {
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST" }),
   overview: () => call<Overview>("/api/overview"),
   titles: (keys: string[]) => call<{ titles: Record<string, TitleInfo | null> }>(`/api/titles${qs({ keys: keys.join(",") })}`),
+  /** For a setting that names them: libraries, collections or titles by name (`q`), or the names of the ones chosen (`keys`). */
+  plexChoices: (what: { of: PlexKind; q?: string; keys?: string }) => call<{ choices: PlexChoice[] }>(`/api/plex-choices${qs(what)}`),
   logFiles: () => call<{ files: LogFile[] }>("/api/logs/files"),
   logs: (q: { file?: string; q?: string; level?: string; tag?: string; limit?: number; from?: number; to?: number }) => {
     const p = new URLSearchParams();

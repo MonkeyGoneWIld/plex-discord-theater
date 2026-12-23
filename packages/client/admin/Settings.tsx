@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, NeedsConfirming, NotSaved, SignedOut } from "./api";
-import type { AccessList, ConfigView, HistorySummary, SettingField, TrimCounts } from "./types";
+import type { AccessList, ConfigView, HistorySummary, SettingField, TrimCounts, PlexKind } from "./types";
 import { bytes, dateTime } from "./format";
 import { usePlaceNames } from "./names";
 import { Icon } from "./icons";
@@ -8,6 +8,7 @@ import { intoStrip } from "./strip";
 import { NewPassword } from "./SignIn";
 import { applies, whoCanStart, withChoices } from "./who";
 import { Ids } from "./ids";
+import { PlexItems } from "./plex-items";
 import { changeRules, readRules, rulesText, type RuleChanges } from "./rules";
 import { ServerList } from "./servers";
 
@@ -346,7 +347,7 @@ export function Row({ s, help, under, beside, everywhere = false, draft, error, 
   const info = own ?? help;
   const id = `set-${s.name}`;
   const standard = standardOf(s);
-  const wide = s.type === "ids" || s.type === "paths" || s.type === "serverUsers";
+  const wide = s.type === "ids" || s.type === "plex" || s.type === "paths" || s.type === "serverUsers";
   const wrong = error ?? beside?.error;
   const result = test?.result;
   return (
@@ -369,7 +370,7 @@ export function Row({ s, help, under, beside, everywhere = false, draft, error, 
         <div className={`set-help${own ? " opened" : ""}`} id={`${id}-info`}>
           <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
           <p className="set-help-more">
-            {standard && !s.required && s.type !== "ids" && s.type !== "serverUsers" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
+            {standard && !s.required && s.type !== "ids" && s.type !== "plex" && s.type !== "serverUsers" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
             Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">SERVER_USER_IDS</span> for the users of each server</>}.
             {s.compose === "used" && " Your compose file also sets this. Once it is changed here, the value saved here is used, and the line can be removed."}
             {s.compose === "overridden" && " Your compose file sets a different value, which is no longer used. The line can be removed."}
@@ -425,7 +426,9 @@ function Control({ id, s, beside, everywhere, value, draft, onChange, onUndo, on
             if (rulesText(next) !== rulesText(rules)) beside.onChange(rulesText(next));
           }} />;
       }
-      return <Ids id={id} of={s.of ?? "server"} value={value} empty={s.whenEmpty} onChange={onChange} />;
+      return <Ids id={id} of={s.of === "user" ? "user" : "server"} value={value} empty={s.whenEmpty} onChange={onChange} />;
+    case "plex":
+      return <PlexItems id={id} of={s.of as PlexKind} value={value} empty={s.whenEmpty} onChange={onChange} />;
     case "paths":
       return <Paths id={id} value={value} empty={s.whenEmpty} onChange={onChange} />;
     case "number":

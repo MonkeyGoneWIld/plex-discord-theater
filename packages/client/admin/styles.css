@@ -1423,21 +1423,25 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .set-row.wide > .set-below { order: 3; }
 .set-ids, .set-paths { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .set-ids p, .set-paths p { margin: 0; }
-.set-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.set-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; max-width: 100%; }
 .set-chips li { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); max-width: 100%; }
-.set-chip-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-chip-name { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-chips .mono { font-size: 12px; white-space: nowrap; }
 .set-chips button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); }
 .set-chips button:hover { background: var(--surface-3); color: var(--text); }
 .set-add { position: relative; display: flex; gap: 8px; width: 100%; max-width: 420px; }
 .set-add input { flex: 1; }
 .set-offers {
-  position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; list-style: none; margin: 0; padding: 4px;
+  /* Over the bar with Save, which stays at the bottom of the window. */
+  position: absolute; z-index: 7; top: calc(100% + 4px); left: 0; right: 0; list-style: none; margin: 0; padding: 4px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / .35); max-height: 260px; overflow-y: auto;
 }
 .set-offers button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 7px 10px; background: transparent; color: var(--text); text-align: left; font-weight: 500; }
 .set-offers button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-offers button > .mono { font-size: 12px; white-space: nowrap; }
+.set-offers button > .small { white-space: nowrap; font-weight: 400; }
+.set-offers-note { padding: 8px 10px; }
+.set-chip-detail { white-space: nowrap; }
 .set-offers button:hover, .set-offers button:focus-visible { background: var(--surface-2); }
 .set-pair { display: flex; align-items: center; gap: 8px; width: 100%; }
 .set-pair input { flex: 1; font-family: var(--mono); font-size: 12.5px; }

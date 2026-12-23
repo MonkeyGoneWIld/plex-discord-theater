@@ -57,11 +57,11 @@ function historyMatches(entry: HistoryEntry, q: string): boolean {
   );
 }
 
-function describeError(err: unknown): string {
+function describeError(err: unknown, what = "Couldn't load the library"): string {
   const msg = err instanceof Error ? err.message : String(err);
   return msg.includes("429")
     ? "You're sending requests too quickly and have been temporarily rate limited. Wait a few minutes, then retry."
-    : "Couldn't load the library. Check your connection, then retry.";
+    : `${what}. Check your connection, then retry.`;
 }
 
 interface LibraryProps {
@@ -532,7 +532,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
       setSearchResults([]);
       setPeople([]);
       setSearchError(err instanceof DOMException && err.name === "AbortError"
-        ? "The search took too long. The server may be busy." : describeError(err));
+        ? "The search took too long. The server may be busy." : describeError(err, "Couldn't complete the search"));
     } finally {
       // A superseded request can return after a newer query or a clear. Keep
       // the newer request's spinner alive, but always clean up the request

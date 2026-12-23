@@ -13,6 +13,7 @@ import { RatingsRow } from "./RatingsRow";
 import { RelatedRows } from "./RelatedRows";
 import { CastRow } from "./CastRow";
 import { shelfStyles } from "./PosterShelf";
+import { RetryNote } from "./RetryNote";
 import { SeasonRequestGrid } from "./SeasonRequestGrid";
 import { DetailLoading } from "./DetailLoading";
 import { PlexMediaActions } from "./PlexMediaActions";
@@ -518,16 +519,10 @@ export function ShowDetail({
               is up at once, a "loading" line sat under every show for as long
               as Seerr took. */}
           {missingError && (
-            <p role="alert">
-              {missingError}{" "}
-              <button className="btn" onClick={retryMissingSeasons}>Retry</button>
-            </p>
+            <RetryNote text={missingError} onRetry={retryMissingSeasons} />
           )}
           {seasonsFailed && (
-            <p role="alert">
-              Couldn't load the seasons. Plex may be busy.{" "}
-              <button className="btn" onClick={() => setSeasonsRetry((n) => n + 1)}>Retry</button>
-            </p>
+            <RetryNote text="Couldn't load the seasons. Plex may be busy." onRetry={() => setSeasonsRetry((n) => n + 1)} />
           )}
           {seasons.length === 0 && missingSeasons.length === 0 && !loading && !missingLoading && !missingError && !seasonsFailed ? (
             <div style={{

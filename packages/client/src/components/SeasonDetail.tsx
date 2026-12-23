@@ -8,6 +8,7 @@ import {
   describeGaps, findSeasonGaps, formatAirDate, type GapEpisode,
 } from "../lib/seasonGaps";
 import { formatTimecode } from "../lib/format";
+import { RetryNote } from "./RetryNote";
 import { SkeletonBlock } from "./SkeletonBlock";
 import { PlexMediaActions, WatchedCheckIcon } from "./PlexMediaActions";
 import { useMediaQuery, NARROW_QUERY } from "../lib/useMediaQuery";
@@ -238,10 +239,7 @@ export function SeasonDetail({ season, show, onSelectEpisode, onBack, onShowClic
           padding: "48px 24px", gap: "12px",
         }}>
           {failed ? (
-            <>
-              <p role="alert" style={{ color: "#999", fontSize: "14px" }}>Couldn't load the episodes. Plex may be busy.</p>
-              <button className="btn" onClick={() => setRetryNonce((n) => n + 1)}>Retry</button>
-            </>
+            <RetryNote text="Couldn't load the episodes. Plex may be busy." onRetry={() => setRetryNonce((n) => n + 1)} />
           ) : <p style={{ color: "#666", fontSize: "14px" }}>No episodes available</p>}
         </div>
       ) : (

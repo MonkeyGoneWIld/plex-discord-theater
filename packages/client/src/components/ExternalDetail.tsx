@@ -3,6 +3,7 @@ import {
   authUrl, fetchDiscoverMeta, fetchTmdbMeta, fetchSeerrStatus, fetchSeerrTv, seerrRequest,
   type Credit, type PlexItem, type DiscoverMeta, type SeerrMediaType, type SeerrTv,
 } from "../lib/api";
+import { RetryNote } from "./RetryNote";
 import { SeasonRequestGrid } from "./SeasonRequestGrid";
 import { RatingsRow } from "./RatingsRow";
 import { SkeletonBlock } from "./SkeletonBlock";
@@ -233,10 +234,7 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
                 // lands — 44px and a pill, which is what it became.
                 <SkeletonBlock width={140} height={44} borderRadius={999} />
               ) : statusFailed ? (
-                <div style={styles.summaryMuted} role="alert">
-                  Couldn't check requests for this title.{" "}
-                  <button className="btn" onClick={() => setStatusNonce((n) => n + 1)}>Retry</button>
-                </div>
+                <RetryNote text="Couldn't check requests for this title." onRetry={() => setStatusNonce((n) => n + 1)} style={{ margin: 0 }} />
               ) : statusLabel ? (
                 <button className="btn" disabled style={{ ...styles.requestBtn, ...styles.requestBtnDone }}>
                   {statusLabel}
@@ -263,10 +261,7 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
         <div style={{ ...styles.seasonsWrap, ...(narrow ? styles.seasonsWrapNarrow : {}) }}>
           {seerrTv == null ? (
             tvFailed ? (
-              <div style={styles.summaryMuted} role="alert">
-                Couldn't load the seasons.{" "}
-                <button className="btn" onClick={() => setTvNonce((n) => n + 1)}>Retry</button>
-              </div>
+              <RetryNote text="Couldn't load the seasons." onRetry={() => setTvNonce((n) => n + 1)} />
             ) : <div style={styles.summaryMuted}>Loading seasons…</div>
           ) : seerrTv.seasons.length > 0 ? (
             <SeasonRequestGrid

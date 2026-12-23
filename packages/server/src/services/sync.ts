@@ -1152,22 +1152,28 @@ export function streamsDrivenBy(userId: string | null, ratingKey: string): strin
  * on was re-encoded only because its driver couldn't take the file as it is —
  * the host as much as anybody (seatOf, sortByCaps). A user in no room gets
  * H.264 and AAC; there is nobody to ask.
+ *
+ * `ratingKey`: the title it is for. The stream they are on counts only for its
+ * own title: until a new one is started the room is still on the last, and an
+ * HEVC episode after an H.264 one with AC3 sound was started in H.264 and then
+ * again as it is (23 December).
  */
-export function mayStart(userId: string): PlayerCaps & { av1Encode: boolean } {
+export function mayStart(userId: string, ratingKey?: string): PlayerCaps & { av1Encode: boolean } {
   const may = { ...ALL_CAPS, av1Encode: true };
   let found = false;
   for (const room of rooms.values()) {
     for (const c of room.clients) {
       if (c.userId !== userId) continue;
       found = true;
-      const twin = c.variantKey !== null && isH264Twin(c.variantKey);
+      const on = ratingKey === undefined || room.state.ratingKey === ratingKey ? c.variantKey : null;
+      const twin = on !== null && isH264Twin(on);
       // The twin is H.264 and AAC for anyone: its AAC above stereo only if
       // its driver decodes that (PlayerCaps.surround).
       for (const cap of PLAYER_CAPS) if ((twin && cap !== "surround") || !c.caps[cap]) may[cap] = false;
       if (twin || !c.av1Encode) may.av1Encode = false;
       // Whoever drives it now, it is for screens in SDR, players short of
       // AV1, or of 10 bits.
-      const own = c.variantKey !== null ? ownStreamOf(c.variantKey) : null;
+      const own = on !== null ? ownStreamOf(on) : null;
       if (own === SDR_COPY) may.hdr = false;
       if (own === HEVC_OWN || own === EIGHT_BIT) may.av1 = may.av1Encode = false;
       if (own === EIGHT_BIT) may.tenBit = may.hdr = false;

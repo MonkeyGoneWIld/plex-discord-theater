@@ -123,11 +123,11 @@ function newRoom(id: string) {
   instanceHosts.set(id, { hostUserId: "u-host", guildId: null, channelId: null, createdAt: Date.now() });
 }
 
-async function startPlayback(host: Client, codec: string) {
+async function startPlayback(host: Client, codec: string, ratingKey = "100") {
   const sid = crypto.randomUUID();
   recordSessionVideoCodec(sid, codec);
   host.send({
-    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    type: "play", ratingKey, title: "A Film", subtitles: false,
     hlsSessionId: sid, position: 0, sessionOffset: 0,
     audioStreamId: 1, subtitleStreamId: 0,
   });
@@ -270,6 +270,35 @@ console.log("\n— a host whose player turns out not to decode HEVC —");
   const aOn = a.seen.filter((m) => m.type === "variant").at(-1);
   check("the viewer stays on the copy, driving it now", [aOn?.variantKey, aOn?.hlsSessionId, aOn?.isOwner], ["1:0", sid, true]);
   check("and may still start HEVC", mayStartHevc("u-a"), true);
+  [host, a].forEach((c) => c.close());
+}
+
+console.log("\n— from an H.264 film on to an HEVC one —");
+{
+  // 23 December: an H.264 film with AC3 sound plays as AAC, on the stream for
+  // everyone (the twin), and the HEVC episode after it was started in H.264:
+  // being on that stream was taken for not decoding HEVC, whatever was next.
+  newRoom("hevc-next");
+  const host = await join("hevc-next", "u-host", "host", true);
+  const a = await join("hevc-next", "u-a", "a", true);
+  const sid = crypto.randomUUID();
+  recordSessionVideoCodec(sid, "h264");
+  recordWithheld(sid, ["ac3"]);
+  host.send({
+    type: "play", ratingKey: "100", title: "A Film", subtitles: false,
+    hlsSessionId: sid, position: 0, sessionOffset: 0,
+    audioStreamId: 1, subtitleStreamId: 0,
+  });
+  await sleep(60);
+  check("the film starts again as it was, in H.264", mayStart("u-host", "100").hevc, false);
+  check("the next title may be HEVC, for the host", [mayStart("u-host", "101").hevc, mayStart("u-host", "101").av1Encode], [true, mayStart("u-host", "102").av1Encode]);
+  check("  and for a viewer", mayStart("u-a", "101").hevc, true);
+  [host, a].forEach((c) => c.clear());
+  await startPlayback(host, "hevc", "101");
+  check("and started so, nobody is given another stream", [host, a].map((c) => c.toldToRebuild()), [false, false]);
+  host.send({ type: "caps", hevc: false });
+  await sleep(60);
+  check("a player that doesn't decode HEVC has none of any title", [mayStart("u-host", "101").hevc, mayStart("u-host", "102").hevc], [false, false]);
   [host, a].forEach((c) => c.close());
 }
 

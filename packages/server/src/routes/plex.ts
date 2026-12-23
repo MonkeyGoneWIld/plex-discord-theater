@@ -5784,7 +5784,7 @@ export function replaceStreamsForTests(streams: typeof streamsDrivenBy): void {
 }
 type StartCaps = PlayerCaps & { av1Encode: boolean };
 /** What a start may use beyond H.264 and AAC — mayStart, unless a test says otherwise. */
-let startCaps = (userId: string | null): StartCaps => userId !== null ? mayStart(userId)
+let startCaps = (userId: string | null, ratingKey: string): StartCaps => userId !== null ? mayStart(userId, ratingKey)
   : { ...NO_CAPS, av1Encode: false };
 /** For the tests, which have no room: what the player starting a stream decodes. */
 export function capsForTests(caps: StartCaps): void {
@@ -6290,7 +6290,7 @@ router.get(
       // Decided per start, so a room that has gained someone who can't decode
       // HEVC gets H.264 from its next transcode on — and likewise AV1, Opus
       // and FLAC, which only the ffmpeg engine copies.
-      const caps = startCaps(userId);
+      const caps = startCaps(userId, ratingKey);
       const roomHevc = caps.hevc;
       const version = await versionFacts(ratingKey, mediaIndex);
       const kbps = version?.bitrate ?? null;

@@ -9,11 +9,13 @@ import {
   onlyInListedServers,
   openToAll,
   personalChatRefusal,
+  placeRefusal,
   serverListed,
   serverRefusal,
   someMayOpen,
+  unknownMembershipRefusal,
 } from "../services/guild-access.js";
-import { openInstance, refusalFor, waitUntilOpen } from "../services/open-instances.js";
+import { openInstance, refusalFor, seenInstance, waitUntilOpen } from "../services/open-instances.js";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
@@ -248,7 +250,7 @@ router.post("/token", async (req: Request, res: Response) => {
         : typeof guildId === "string" && verifiedGuildIds.includes(guildId) ? guildId
         : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
       if (discordUserId) noteTurnedAway(discordUserId, from);
-      res.status(403).json(serverRefusal(null));
+      res.status(403).json(from === null ? personalChatRefusal() : serverRefusal(null));
       return;
     }
 
@@ -462,7 +464,7 @@ router.post("/register", async (req: Request, res: Response) => {
       || (signedAs("guild_id") !== null && signedAs("guild_id") !== where)
       || (signedAs("channel_id") !== null && normalizedChannelId !== null && signedAs("channel_id") !== normalizedChannelId);
     if (misplaced) {
-      refuse("instance isn't where it was claimed", where ? serverRefusal(null) : personalChatRefusal());
+      refuse("instance isn't where it was claimed", placeRefusal(where));
       return;
     }
     // Being in the server: Discord's word, not theirs. Where servers aren't
@@ -471,17 +473,16 @@ router.post("/register", async (req: Request, res: Response) => {
     // it in any server: which one this is changes nothing for them.
     const { limitServers, anyServerUsers, users } = accessNow();
     const asked = !!where && (limitServers || !openToAll(where));
-    const inAnyServer = limitServers ? anyServerUsers.has(userId) : users.has(userId);
+    const inAnyServer = anyServerUsers.has(userId) || (!limitServers && users.has(userId));
     if (asked && !guildIsVerified && !(verifiedGuildIds === null && inAnyServer)) {
-      refuse(verifiedGuildIds === null ? "guild membership couldn't be looked up" : "not a member of this server", verifiedGuildIds === null
-        ? { code: "membership-unverified", error: "Couldn't check which Discord servers you're in. Close the activity and start it again." }
-        : serverRefusal(null));
+      refuse(verifiedGuildIds === null ? "guild membership couldn't be looked up" : "not a member of this server",
+        verifiedGuildIds === null ? unknownMembershipRefusal() : placeRefusal(where));
       return;
     }
     // With a bot token, Discord itself says whether the instance is real, where
     // it is and who is in it.
     if (await confirmInstance(instanceId, where, userId) === false) {
-      refuse("Discord doesn't know this instance with this user in it", where ? serverRefusal(null) : personalChatRefusal());
+      refuse("Discord doesn't know this instance with this user in it", placeRefusal(where));
       return;
     }
     const place = { instanceId, guildId: where, channelId: normalizedChannelId, openedBy: userId };
@@ -492,6 +493,11 @@ router.post("/register", async (req: Request, res: Response) => {
       const as = mayOpen(userId, where, verifiedGuildIds ?? []);
       if (as) openInstance({ ...place, viaGuild: as.viaGuild });
       else if (!someMayOpen(where) || !(await waitUntilOpen(instanceId, OPENING_WAIT_MS))) {
+        // A member of an allowed server may start it in a chat, and Discord didn't say whether they are one.
+        if (!where && verifiedGuildIds === null && accessNow().personal === "members") {
+          refuse("guild membership couldn't be looked up", unknownMembershipRefusal());
+          return;
+        }
         refuse("not open here, and not theirs to open", refusalFor(instanceId, where));
         noteTurnedAway(userId, where);
         return;
@@ -574,6 +580,8 @@ router.post("/register", async (req: Request, res: Response) => {
   if (guildName && adminHooks.on) adminHooks.place({ at: Date.now(), kind: "guild", id: normalizedGuildId, name: guildName });
 
   grantSession(token, instanceId, normalizedGuildId || null);
+  // Back in one that has stood empty: here, before their socket is.
+  seenInstance(instanceId);
   if (adminHooks.on) adminHooks.letIn({ userId, guildId: normalizedGuildId || null });
   const hostId = instanceHosts.get(instanceId)!.hostUserId;
   res.json({ isHost: hostId === userId, hostId });

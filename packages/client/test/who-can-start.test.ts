@@ -55,7 +55,10 @@ const access = (v: Record<string, string>) => shown(v).filter((n) => /^(LIMIT|AL
 check("with nothing limited, only the switches are shown", access({}), ["LIMIT_SERVERS", "LIMIT_USERS", "PERSONAL_CHATS"]);
 check("  a limit brings its list; the time limit comes with somebody it is for, and goes with the limit",
   [access({ LIMIT_SERVERS: "on" }), access({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: A }).includes("ALLOWED_USER_SESSION_HOURS"), access({ ANY_SERVER_USER_IDS: A }).includes("ALLOWED_USER_SESSION_HOURS")],
-  [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "ANY_SERVER_USER_IDS", "LIMIT_USERS", "PERSONAL_CHATS"], true, false]);
+  [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "LIMIT_USERS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], true, false]);
+check("  the exceptions come with either limit; the servers' list stays while personal chats go by it",
+  [access({ LIMIT_USERS: "on" }), access({ PERSONAL_CHATS: "members" })],
+  [["LIMIT_SERVERS", "LIMIT_USERS", "ALLOWED_USER_IDS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "LIMIT_USERS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"]]);
 const chats = fields.find((s) => s.name === "PERSONAL_CHATS")!;
 const choices = (v: Record<string, string>) => withChoices(chats, given(v)).choices!.map((c) => c.value);
 check("members of the allowed servers can be chosen where servers are limited, and is shown where it was",

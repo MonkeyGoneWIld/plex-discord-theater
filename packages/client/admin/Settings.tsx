@@ -84,6 +84,8 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   // with the rest, nor counted: nothing on the page would say what it was.
   const toSave = Object.fromEntries(Object.entries(draft).filter(([n]) => { const s = field(n); return !s || inUse(s); }));
   const changes = Object.keys(toSave).length;
+  /** What was wrong with one its switch has put away since is no longer in the way. */
+  const inTheWay = (name: string) => { const s = field(name); return !!errors[name] && (!s || inUse(s)); };
   useEffect(() => {
     if (!changes) return;
     const ask = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -159,7 +161,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const words = find.trim().toLowerCase();
   const matches = (s: SettingField) => `${s.label} ${s.name} ${s.help}`.toLowerCase().includes(words);
   const row = (s: SettingField) => (
-    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && s.group === "access" && !!s.only} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
+    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
       test={s.check && checkAt.get(s.check) === s.name && all.some((o) => o.check === s.check && o.set)
         ? { result: tried[s.check], waiting: all.some((o) => o.check === s.check && draft[o.name] !== undefined), run: () => tryOut(s.check!) } : undefined} />
@@ -167,7 +169,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => inUse(s) && matches(s)) })).filter((g) => g.settings.length)
     : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(inUse) }));
   const pending = (id: string) => config.groups.find((g) => g.id === id)?.settings.filter((s) => toSave[s.name] !== undefined).length ?? 0;
-  const wrong = (id: string) => config.groups.find((g) => g.id === id)?.settings.some((s) => errors[s.name]) ?? false;
+  const wrong = (id: string) => config.groups.find((g) => g.id === id)?.settings.some((s) => inTheWay(s.name)) ?? false;
 
   return (
     <>
@@ -258,7 +260,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
         <div className="set-save" role="status">
           {changes > 0 ? (
             <>
-              <span>{Object.keys(errors).length ? <span className="error">Some settings need attention</span> : `${changes} unsaved ${changes === 1 ? "change" : "changes"}`}</span>
+              <span>{Object.keys(errors).some(inTheWay) ? <span className="error">Some settings need attention</span> : `${changes} unsaved ${changes === 1 ? "change" : "changes"}`}</span>
               <button className="ghost" type="button" disabled={busy} onClick={() => { setDraft({}); setErrors({}); }}>Discard</button>
               <button type="button" disabled={busy} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
             </>
@@ -302,8 +304,13 @@ export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, t
   test?: { result: Tried | undefined; waiting: boolean; run?: () => void };
 }) {
   /** Opened or closed on its own, until all of them are shown or hidden again. */
-  const [own, setOwn] = useState<{ with: boolean; open: boolean } | null>(null);
-  const info = own?.with === help ? own.open : help;
+  const [own, setOwn] = useState<boolean | null>(null);
+  const [all, setAll] = useState(help);
+  if (all !== help) {
+    setAll(help);
+    setOwn(null);
+  }
+  const info = own ?? help;
   const id = `set-${s.name}`;
   const standard = standardOf(s);
   const wide = s.type === "ids" || s.type === "paths";
@@ -312,7 +319,7 @@ export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, t
     <div className={`set-row${wide ? " wide" : s.type === "switch" ? " short" : ""}${under ? " under" : ""}${draft !== undefined ? " changed" : ""}`}>
       <div className="set-label">
         <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} aria-label={`About ${s.label}`}
-          title={info ? "Hide the explanation" : "What this does"} onClick={() => setOwn({ with: help, open: !info })}>
+          title={info ? "Hide the explanation" : "What this does"} onClick={() => setOwn(!info)}>
           <Icon name="info" size={17} />
         </button>
         <label htmlFor={id}>{s.label}{s.required && !s.set && draft === undefined && <span className="badge warn">Required</span>}</label>
@@ -325,7 +332,7 @@ export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, t
         )}
       </div>
       {info && (
-        <div className="set-help" id={`${id}-info`}>
+        <div className={`set-help${own ? " opened" : ""}`} id={`${id}-info`}>
           <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
           <p className="set-help-more">
             {standard && !s.required && s.type !== "ids" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}

@@ -4,7 +4,7 @@
  * Access, and the introduction). The rules themselves are the server's
  * (services/guild-access.ts mayOpen); these are the same ones, said.
  */
-import type { SettingField } from "./types";
+import type { SettingField, When } from "./types";
 
 export interface WhoRow {
   place: "server" | "other" | "chat";
@@ -26,8 +26,8 @@ export function whoCanStart(valueOf: (name: string) => string): WhoRow[] {
   const [limitServers, limitUsers] = [on("LIMIT_SERVERS"), on("LIMIT_USERS")];
   const rows: WhoRow[] = [];
 
-  // In a server of theirs, the people allowed in every server count with the ones on the list.
-  const listed = limitUsers ? new Set([...people, ...(limitServers ? every : [])]).size : null;
+  // The people allowed in every server count with the ones on the list.
+  const listed = limitUsers ? new Set([...people, ...every]).size : null;
   const inServer: Pick<WhoRow, "who" | "fix"> = listed === null ? { who: "Everyone in the server" }
     : listed ? { who: users(listed) } : { who: "Nobody", fix: "Add a user, or turn off Limit users." };
   if (!limitServers) rows.push({ place: "server", where: "Any Discord server", ...inServer });
@@ -43,8 +43,7 @@ export function whoCanStart(valueOf: (name: string) => string): WhoRow[] {
   const row = (who: string, fix?: string): WhoRow => ({ place: "chat", where: "Personal chats", who, ...(fix ? { fix } : {}) });
   if (chats === "off") rows.push(row("Nobody"));
   else if (chats === "users") rows.push(inChats.length ? row(users(inChats.length)) : row("Nobody", "Add a user under personal chats."));
-  // Members of the allowed servers, while every server is allowed: anybody.
-  else if (chats === "members" && limitServers) {
+  else if (chats === "members") {
     const more = inChats.length ? users(inChats.length) : "";
     rows.push(servers.length ? row(`Members of the allowed servers${more && `, and ${more}`}`)
       : more ? row(more) : row("Nobody", "Add a server, or choose who can start it in personal chats."));
@@ -52,15 +51,17 @@ export function whoCanStart(valueOf: (name: string) => string): WhoRow[] {
   return rows;
 }
 
-type Only = NonNullable<SettingField["only"]>;
-
-/** Whether what a setting hangs on is as it has to be, and that one's own, and so on up. */
-export function applies(s: { only?: Only }, of: (name: string) => SettingField | undefined, valueOf: (name: string) => string): boolean {
-  if (!s.only) return true;
-  const on = of(s.only.name);
-  if (on && !applies(on, of, valueOf)) return false;
-  const value = valueOf(s.only.name);
-  return "filled" in s.only ? value !== "" : [s.only.is].flat().includes(value);
+/** Whether a setting is in use: what it hangs on is as it has to be, and that one in use itself, and so on up. */
+export function applies(s: { only?: When }, of: (name: string) => SettingField | undefined, valueOf: (name: string) => string): boolean {
+  const holds = (w: When): boolean => {
+    if ("any" in w) return w.any.some(holds);
+    if ("all" in w) return w.all.every(holds);
+    const on = of(w.name);
+    if (on && !applies(on, of, valueOf)) return false;
+    const value = valueOf(w.name);
+    return "filled" in w ? value !== "" : [w.is].flat().includes(value);
+  };
+  return !s.only || holds(s.only);
 }
 
 /** With the choices that mean something as things are, and the one chosen whatever it means. */

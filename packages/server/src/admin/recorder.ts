@@ -1808,10 +1808,10 @@ export class Recorder {
     };
   }
 
-  /** How many sessions a search and filters leave, on every page together. */
-  historyCount(opts: HistoryQuery = {}): number {
+  /** How many sessions a search and filters leave: on every page together, or from before the session `before`. */
+  historyCount(opts: HistoryQuery = {}, before: number | null = null): number {
     const { from, values } = this.matching(opts);
-    return Number((this.st(`SELECT COUNT(*) AS n ${from}`).get({ ...values, before: null }) as { n: number }).n);
+    return Number((this.st(`SELECT COUNT(*) AS n ${from}`).get({ ...values, before }) as { n: number }).n);
   }
 
   history(opts: HistoryQuery = {}): PlaySummary[] {

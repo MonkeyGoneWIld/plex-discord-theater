@@ -25,6 +25,9 @@ export const SETTING_GROUPS: ReadonlyArray<{ id: SettingGroup; title: string; ab
   { id: "advanced", title: "Advanced", about: "Integrations and maintenance." },
 ];
 
+/** Of another setting: that it has this value, or one of these, or (`filled`) anything at all; or any or all of several. */
+export type When = { name: string; is: string | readonly string[] } | { name: string; filled: true } | { any: readonly When[] } | { all: readonly When[] };
+
 interface Common {
   name: string;
   group: SettingGroup;
@@ -35,8 +38,10 @@ interface Common {
   required?: boolean;
   /** What is used when it is empty, in words, for the field to show. */
   whenEmpty?: string;
-  /** Only means anything while another setting has this value, or one of these, or (`filled`) anything at all. */
-  only?: { name: string; is: string | readonly string[] } | { name: string; filled: true };
+  /** Only means anything while this holds of other settings. */
+  only?: When;
+  /** Belongs to the one over it, and is shown in under it. */
+  nested?: true;
   /** The heading it stands under within its group; one without goes on under the last. */
   section?: string;
   /** Can be tried from the page (settings-checks.ts), by this name. */
@@ -62,6 +67,7 @@ const DAY_MS = 86_400_000;
 const PORTAL = { text: "Discord Developer Portal", url: "https://discord.com/developers/applications" };
 const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
 const serversLimited = { name: "LIMIT_SERVERS", is: "on" };
+const usersLimited = { name: "LIMIT_USERS", is: "on" };
 const COPY_ID = "To copy an ID, turn on Developer Mode in Discord under Settings, Advanced, then right click";
 
 /** Who may start the activity in a personal chat: a direct message or a group call. */
@@ -121,28 +127,30 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "When off, the activity can be used in any Discord server. When on, it can only be used in the servers you list, and in none while the list is empty.",
   },
   {
-    name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server", only: serversLimited,
+    // Whose members may start it in personal chats, too: in use for that with the limit off.
+    name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server", nested: true,
+    only: { any: [serversLimited, { name: "PERSONAL_CHATS", is: "members" }] },
     whenEmpty: "No servers are listed yet",
     help: `The Discord servers where the activity can be used. You can also allow a server from the Discord Servers page. ${COPY_ID} the server and select Copy Server ID.`,
-  },
-  {
-    name: "ANY_SERVER_USER_IDS", group: "access", label: "Users allowed in every server", type: "ids", of: "user", only: serversLimited,
-    whenEmpty: "None",
-    help: "Optional. These users can start the activity in every server, including servers that are not listed. Everyone there can join, and the activity continues after the person who started it leaves, until the last person has left.",
-  },
-  {
-    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Time limit in servers that are not listed", type: "number", unit: "hours",
-    min: 1, max: 720, whole: true, standard: 72, only: { name: "ANY_SERVER_USER_IDS", filled: true },
-    help: "How long an activity can run in a server that is not listed. When the time is up, everyone is told that the session has timed out and that the activity must be restarted. Allowed servers and personal chats have no limit.",
   },
   {
     name: "LIMIT_USERS", group: "access", label: "Limit users", type: "switch", on: "1", off: "0", standard: false,
     help: "When off, everyone in a server can start the activity there. When on, only the users you list can start it, and nobody can while the list is empty. Once it has started, everyone in the same place can join.",
   },
   {
-    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user", only: { name: "LIMIT_USERS", is: "on" },
+    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user", nested: true, only: usersLimited,
     whenEmpty: "No users are listed yet",
     help: `The users who can start the activity in a server. When servers are limited as well, this applies in the allowed servers. You can also allow a user from the Users page. ${COPY_ID} the user and select Copy User ID.`,
+  },
+  {
+    name: "ANY_SERVER_USER_IDS", group: "access", label: "Users allowed in every server", type: "ids", of: "user", only: { any: [serversLimited, usersLimited] },
+    whenEmpty: "None",
+    help: "Optional, for exceptions to the limits above. These users can start the activity in every server, including servers that are not listed. Everyone there can join, and the activity continues after the person who started it leaves, until the last person has left.",
+  },
+  {
+    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Time limit in servers that are not listed", type: "number", unit: "hours", nested: true,
+    min: 1, max: 720, whole: true, standard: 72, only: { all: [serversLimited, { name: "ANY_SERVER_USER_IDS", filled: true }] },
+    help: "How long an activity can run in a server that is not listed. When the time is up, everyone is told that the session has timed out and that the activity must be restarted. Allowed servers and personal chats have no limit.",
   },
   {
     name: "PERSONAL_CHATS", group: "access", section: "In personal chats", label: "Who can start it in personal chats", type: "choice", standard: "everyone",
@@ -155,7 +163,7 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "Personal chats are direct messages and group calls. Once the activity has started, everyone in the chat can join. Select Nobody to turn it off in personal chats.",
   },
   {
-    name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Users allowed in personal chats", type: "ids", of: "user", only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
+    name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Users allowed in personal chats", type: "ids", of: "user", nested: true, only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
     whenEmpty: "No users are listed yet",
     help: "These users can start the activity in any direct message or group call. They are separate from the users allowed in servers.",
   },

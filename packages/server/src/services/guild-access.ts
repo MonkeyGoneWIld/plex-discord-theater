@@ -14,8 +14,9 @@
  * which servers (LIMIT_SERVERS, ALLOWED_GUILD_IDS), and which people in them
  * (LIMIT_USERS, ALLOWED_USER_IDS). With both on it takes a listed person in a
  * listed server; a limit that is on with nobody on its list lets nobody in.
- * ANY_SERVER_USER_IDS are people let into any server beside that, listed or
- * not. Personal chats have their own say (PERSONAL_CHATS), and their own list.
+ * ANY_SERVER_USER_IDS are the exception to both: people who may start it in
+ * every server. Personal chats have their own say (PERSONAL_CHATS), and their
+ * own list.
  *
  * Whoever may start it brings the others with them: anybody there may join
  * what they started, for as long as anyone is in it (open-instances.ts).
@@ -36,11 +37,13 @@ export interface Access {
   /** LIMIT_USERS: in a server, only the people on their list. Unsaid, it is on where there is one. */
   limitUsers: boolean;
   users: ReadonlySet<string>;
-  /** ANY_SERVER_USER_IDS: in any server, on the list or not. Goes by the servers' limit: without it there are no others. */
+  /** ANY_SERVER_USER_IDS: in every server, whatever is limited there. */
   anyServerUsers: ReadonlySet<string>;
   /** PERSONAL_CHATS. Unsaid, it is as it always was: anyone's where nothing is limited, off where something is. */
   personal: PersonalChats;
   personalUsers: ReadonlySet<string>;
+  /** For `members`: the servers whose members may, the ones on their list whether servers are limited or not. */
+  memberServers: ReadonlySet<string>;
   /** How long one may run in a server that isn't on the list. */
   limitMs: number;
 }
@@ -61,8 +64,9 @@ export function readAccess(setting: (name: string) => string | undefined): Acces
   return {
     limitServers, servers: when(limitServers, servers),
     limitUsers, users: when(limitUsers, users),
-    anyServerUsers: when(limitServers, list("ANY_SERVER_USER_IDS")),
+    anyServerUsers: when(limitServers || limitUsers, list("ANY_SERVER_USER_IDS")),
     personal, personalUsers: when(personal === "users" || personal === "members", list("PERSONAL_CHAT_USER_IDS")),
+    memberServers: when(personal === "members", servers),
     limitMs: (Number.isFinite(hours) ? Math.max(1, hours) : 72) * 3_600_000,
   };
 }
@@ -94,9 +98,7 @@ export function serverListed(guildId: string | null | undefined, a: Access = acc
 
 /** Whether everybody there may start it: in a server, or in a personal chat (null). */
 export function openToAll(guildId: string | null, a: Access = access): boolean {
-  if (guildId) return serverListed(guildId, a) && !a.limitUsers;
-  // Members of the allowed servers, while every server is one: anybody.
-  return a.personal === "everyone" || (a.personal === "members" && !a.limitServers);
+  return guildId ? serverListed(guildId, a) && !a.limitUsers : a.personal === "everyone";
 }
 
 /**
@@ -108,15 +110,15 @@ export function mayOpen(userId: string, guildId: string | null, memberOf: readon
   const own = { viaGuild: null };
   if (openToAll(guildId, a)) return own;
   if (guildId) return a.anyServerUsers.has(userId) || (serverListed(guildId, a) && a.users.has(userId)) ? own : null;
-  if (a.personalUsers.has(userId)) return own;
-  const viaGuild = a.personal === "members" ? memberOf.find((g) => a.servers.has(g)) : undefined;
-  return viaGuild ? { viaGuild } : null;
+  // As a member first: taken off the list of people, they still are one.
+  const viaGuild = memberOf.find((g) => a.memberServers.has(g));
+  return viaGuild ? { viaGuild } : a.personalUsers.has(userId) ? own : null;
 }
 
 /** Whether there is anybody who may start it where not everyone may, for the others to join. */
 export function someMayOpen(guildId: string | null, a: Access = access): boolean {
   if (guildId) return a.anyServerUsers.size > 0 || (serverListed(guildId, a) && a.users.size > 0);
-  return a.personalUsers.size > 0 || (a.personal === "members" && a.servers.size > 0);
+  return a.personalUsers.size > 0 || a.memberServers.size > 0;
 }
 
 /** Whether somebody in none of the allowed servers could be anywhere they may use it. */
@@ -134,15 +136,16 @@ export function accessInWords(a: Access = access): string {
   const people = (n: number) => `${n} user${n === 1 ? "" : "s"}`;
   const personal = { off: "off", everyone: "everyone", users: people(a.personalUsers.size), members: `members of the allowed servers and ${people(a.personalUsers.size)}` }[a.personal];
   return [
-    a.limitServers ? `servers limited to ${a.servers.size}${a.anyServerUsers.size ? `, and ${people(a.anyServerUsers.size)} in any` : ""}` : "any server",
+    a.limitServers ? `servers limited to ${a.servers.size}` : "any server",
     a.limitUsers ? `users limited to ${a.users.size}` : "everyone in it",
+    ...(a.anyServerUsers.size ? [`${people(a.anyServerUsers.size)} in every server`] : []),
     `personal chats: ${personal}`,
   ].join("; ");
 }
 
 /** What the player shows: the error's `code`, and words for a person. */
 export interface Refusal {
-  code: "guild-not-permitted" | "user-not-permitted" | "dm-not-permitted" | "session-timed-out";
+  code: "guild-not-permitted" | "user-not-permitted" | "dm-not-permitted" | "session-timed-out" | "membership-unverified";
   error: string;
 }
 
@@ -170,6 +173,17 @@ export function personalChatRefusal(): Refusal {
       ? `This activity can be used in this chat once someone with access has started it. ${ASK_OWNER}, or launch the activity from ${access.limitServers ? "an approved server" : "a Discord server"}.`
       : "This activity cannot be used in direct messages or group calls. Please launch it from a channel in a Discord server that has access.",
   };
+}
+
+/** Discord didn't say which servers they are in, which is what would let them in. */
+export function unknownMembershipRefusal(): Refusal {
+  return { code: "membership-unverified", error: "Couldn't check which Discord servers you're in. Close the activity and start it again." };
+}
+
+/** Not shown by Discord to be where they say they are: about the place only where that is what keeps them out. */
+export function placeRefusal(guildId: string | null): Refusal {
+  if (guildId ? !serverListed(guildId) : !openToAll(null)) return guildId ? serverRefusal(guildId) : personalChatRefusal();
+  return { code: "membership-unverified", error: `Discord could not confirm that you are in this ${guildId ? "server" : "chat"}. Close the activity and start it again.` };
 }
 
 export function timedOutRefusal(): Refusal {

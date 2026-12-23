@@ -137,8 +137,9 @@ does and how it handles data.
 
 For a small group, stay unverified and private. For a larger server, verify the
 application, turn on [**Limit servers**](Configuration-Reference#access) and
-list your Discord servers, so your server accepts only those. You can also
-limit which people can start it, and who can use it in personal chats.
+list your Discord servers, so it can only be used in those. Personal chats stay
+open to everyone until you choose who can start it there, beside it. You can
+also limit which people can start it.
 
 ## Permissions the Activity requests
 

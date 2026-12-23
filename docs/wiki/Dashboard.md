@@ -349,8 +349,9 @@ says since when.
 
 While [access is limited](Configuration-Reference#access), **Allow** beside a
 person asks where they can start the Activity: in the allowed servers, in every
-server, or in personal chats, whichever of these are limited. Marks beside
-their name show what they have, and **Change** or **Remove** takes it back.
+server, or in personal chats, whichever of these are limited. While only users
+are limited it is one click. Marks beside their name show what they have, and
+**Change** or **Remove** takes it back.
 **Waiting for access** lists whoever tried to start it in the last 30 days and
 couldn't, with where they tried.
 

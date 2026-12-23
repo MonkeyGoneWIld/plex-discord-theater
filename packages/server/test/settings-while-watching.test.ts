@@ -239,15 +239,20 @@ check("open to everyone: no room would end by itself", asIs(), 0);
 check("the owner adds themselves as the first allowed user: their room goes on, the other would end",
   await wouldDo({ LIMIT_USERS: "on", ALLOWED_USER_IDS: OWNER }),
   [`1 session in use by 1 person will end: server ${HOME}. Everyone there will be told that access has ended.`,
-    "After this change, only the users you listed can start the activity in a server. Everyone can still start it in personal chats."]);
+    "After this change, only the users you listed can start the activity in a server. Everyone can start it in personal chats."]);
 check("allowed in every server, with the other server on the list: nobody's would",
   await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }),
-  ["After this change, the activity can only be used in the servers you listed. Everyone can still start it in personal chats."]);
+  ["After this change, the activity can only be started in the servers you listed. The users allowed in every server can also start it, in any server. Everyone can start it in personal chats."]);
 check("a list with its switch left off keeps nobody out, and nothing is asked", await wouldDo({ ALLOWED_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }), []);
 check("a limit turned on with nobody listed: said to keep everybody out, and what to add",
   [(await wouldDo({ LIMIT_USERS: "on" })).at(-1), (await wouldDo({ LIMIT_SERVERS: "on", LIMIT_USERS: "on", PERSONAL_CHATS: "users" })).at(-1), await wouldDo({ PERSONAL_CHATS: "users" })],
   ["Nobody will be able to start the activity in Discord servers until you add a user.", "Nobody will be able to start the activity until you add a server and a user.",
     ["Nobody will be able to start the activity in personal chats until you add a user."]]);
+check("  the exceptions, and who may in personal chats, are said with it",
+  [await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, PERSONAL_CHATS: "users", PERSONAL_CHAT_USER_IDS: OWNER }).then((s) => s.at(-1)),
+    await wouldDo({ LIMIT_SERVERS: "on", LIMIT_USERS: "on", ALLOWED_GUILD_IDS: HOME, ALLOWED_USER_IDS: OWNER, PERSONAL_CHATS: "members" }).then((s) => s.at(-1))],
+  ["After this change, only the users allowed in every server can start the activity in a server. The users you selected can start it in personal chats.",
+    "After this change, only the users you listed can start the activity, in the servers you listed. Members of the allowed servers can start it in personal chats."]);
 check("  and personal chats turned off says nothing more: that is what was asked for", await wouldDo({ PERSONAL_CHATS: "off" }), []);
 set({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME });
 check("personal chats stay as the page showed them when a limit is turned on", process.env.PERSONAL_CHATS, "everyone");

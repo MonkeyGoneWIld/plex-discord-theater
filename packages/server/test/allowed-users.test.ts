@@ -284,7 +284,7 @@ console.log("\n— only some people, in a server —");
   saveSettings({ LIMIT_SERVERS: "off" });
   check("users limited, servers not: a listed user can start it in any server, and nobody else",
     [(await arrive(MEMBER, [OTHER], inServer(59, OTHER))).status, (await arrive(FRIEND, [OTHER], inServer(60, OTHER))).code], [200, "user-not-permitted"]);
-  check("  who was allowed in every server isn't listed for that", (await arrive(VIP, [OTHER], inServer(61, OTHER))).status, 403);
+  check("  who was allowed in every server still is: a limit turned off takes nothing away", (await arrive(VIP, [OTHER], inServer(61, OTHER))).status, 200);
   const anywhere = inServer(62, OTHER);
   await arrive(MEMBER, [OTHER], anywhere);
   backdate(anywhere.instanceId, "opened_at", 100 * HOUR);
@@ -299,11 +299,79 @@ console.log("\n— Discord not saying which servers somebody is in —");
   check("  nobody else gets in by it", (await arrive(FRIEND, unknown, inServer(70, OTHER))).code, "membership-unverified");
   saveSettings({ LIMIT_SERVERS: "on", LIMIT_USERS: "off" });
   check("servers limited: a member can't be told from anybody, and is asked to try again", (await arrive(MEMBER, unknown, inServer(71, LISTED))).code, "membership-unverified");
-  check("  somebody allowed in every server gets in all the same", [(await arrive(VIP, unknown, inServer(72, LISTED))).status, (await arrive(VIP, unknown, inServer(73, OTHER))).status], [200, 200]);
+  const sure = async (where: { instanceId: string; guildId: string | null; channelId: string }) => { const r = await arrive(VIP, unknown, where); return [r.status, r.library]; };
+  check("  somebody allowed in every server gets in all the same, and to the library", [await sure(inServer(72, LISTED)), await sure(inServer(73, OTHER))], [[200, 200], [200, 200]]);
   saveSettings({ LIMIT_SERVERS: "off", PERSONAL_CHATS: "users", PERSONAL_CHAT_USER_IDS: VIP });
   check("only personal chats limited: servers go on as they were, and it isn't asked about", (await arrive(FRIEND, unknown, inServer(74, OTHER))).status, 200);
   check("  a chat can't be passed off as a server", (await ask(createSession(FRIEND, null), "/api/register", { instanceId: "i-75-pc-444444444444519000", guildId: OTHER, channelId: null, userId: FRIEND })).status, 403);
   check("  and is only for its list", [(await arrive(FRIEND, [], inChat(76))).code, (await arrive(VIP, [], inChat(77))).status], ["dm-not-permitted", 200]);
+}
+
+console.log("\n— coming back, and limits changed under way —");
+{
+  const unknown = null as never;
+  saveSettings({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: LISTED, LIMIT_USERS: "on", ALLOWED_USER_IDS: MEMBER, ANY_SERVER_USER_IDS: "", PERSONAL_CHATS: "off" });
+  const mine = inServer(80, LISTED);
+  const [m1, g1] = [await arrive(MEMBER, [LISTED], mine), await arrive(GUEST, [LISTED], mine)];
+  const over = Date.now() + EMPTY_FOR_MS + 1_000;
+  endEmptyInstances(over);
+  check("empty for more than ten minutes: over, and a guest who comes back is refused", [instanceState(mine.instanceId), (await ask(g1.token, "/api/plex/library")).code], ["left", "user-not-permitted"]);
+  check("  the listed user whose phone was locked comes back to it without starting it again", [(await ask(m1.token, "/api/access")).status, instanceState(mine.instanceId)], [200, "open"]);
+  check("  and the guest can then join", (await ask(g1.token, "/api/plex/library")).status, 200);
+
+  saveSettings({ LIMIT_USERS: "off" });
+  const between = await arrive(MEMBER, [LISTED], inServer(81, LISTED));
+  saveSettings({ LIMIT_USERS: "on" });
+  check("limited while their socket is between two: a listed user is still in", (await ask(between.token, "/api/access")).status, 200);
+
+  // Named the server while nobody asked, and Discord says they aren't in it.
+  saveSettings({ LIMIT_SERVERS: "off", LIMIT_USERS: "off", PERSONAL_CHATS: "everyone" });
+  const shared = inServer(82, LISTED);
+  const claims = await arrive(GUEST, [OTHER], shared);
+  const w = await watch((await arrive(MEMBER, [LISTED], shared)).token, MEMBER, shared.instanceId);
+  saveSettings({ LIMIT_SERVERS: "on" });
+  const one = (await ask(claims.token, "/api/plex/library")).status;
+  saveSettings({ LIMIT_USERS: "on" });
+  await sleep(100);
+  check("servers limited: somebody who only named the server is out, and a second limit doesn't let them back in",
+    [one, (await ask(claims.token, "/api/plex/library")).status, w.closed()], [403, 403, null]);
+  w.ws.terminate();
+
+  // How long it may run in a server off the list counts from when it is off the list.
+  saveSettings({ LIMIT_SERVERS: "off", LIMIT_USERS: "on", ALLOWED_USER_IDS: MEMBER });
+  const days = inServer(83, OTHER);
+  const w2 = await watch((await arrive(MEMBER, [OTHER], days)).token, MEMBER, days.instanceId);
+  backdate(days.instanceId, "opened_at", 100 * HOUR);
+  const next = readAccess((n) => ({ LIMIT_SERVERS: "1", ALLOWED_GUILD_IDS: LISTED, LIMIT_USERS: "1", ALLOWED_USER_IDS: MEMBER, ANY_SERVER_USER_IDS: MEMBER })[n]);
+  check("its server taken off the list after days: it wouldn't end", roomsEndedBy(next), []);
+  saveSettings({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: MEMBER });
+  await sleep(100);
+  check("  and doesn't, its time starting then", [w2.closed(), instanceState(days.instanceId), instanceState(days.instanceId, Date.now() + 73 * HOUR)], [null, "open", "timeout"]);
+  saveSettings({ ALLOWED_GUILD_IDS: `${LISTED},${OTHER}` });
+  check("  timed out, and the server then allowed: whoever may start it there carries on, with nothing said of the time",
+    [instanceState(days.instanceId), w2.closed(), w2.ended()], ["open", null, null]);
+  w2.ws.terminate();
+
+  // Personal chats for members, somebody listed as well.
+  saveSettings({ ALLOWED_GUILD_IDS: LISTED, ANY_SERVER_USER_IDS: "", PERSONAL_CHATS: "members", PERSONAL_CHAT_USER_IDS: MEMBER });
+  const chat = inChat(84);
+  await arrive(MEMBER, [LISTED], chat);
+  const w3 = await watch((await arrive(GUEST, [], chat)).token, GUEST, chat.instanceId);
+  saveSettings({ PERSONAL_CHAT_USER_IDS: "" });
+  await sleep(100);
+  check("a member taken off the list of people: what they started in a chat goes on, as they are still a member", [w3.closed(), instanceState(chat.instanceId)], [null, "open"]);
+  w3.ws.terminate();
+  away.length = 0;
+  const asked = await arrive(MEMBER, unknown, inChat(85));
+  check("Discord not saying which servers a member is in: asked to try again, not to ask for access", [asked.code, away], ["membership-unverified", []]);
+  saveSettings({ LIMIT_SERVERS: "off", LIMIT_USERS: "off" });
+  check("servers not limited: members of the allowed servers are still that, and nobody else",
+    [(await arrive(MEMBER, [LISTED], inChat(86))).status, (await arrive(GUEST, [OTHER], inChat(87))).status], [200, 403]);
+
+  // What somebody is told is true of the limits there are.
+  saveSettings({ LIMIT_USERS: "on", PERSONAL_CHATS: "off" });
+  const outside = await ask(createSession(GUEST, [LISTED]), "/api/register", { ...inServer(88, OTHER), userId: GUEST });
+  check("only users limited: somebody Discord doesn't show in the server isn't told of approved servers", [outside.code, /approved/.test(outside.error ?? "")], ["membership-unverified", false]);
 }
 
 console.log("\n— every way the limits can stand —");
@@ -318,8 +386,8 @@ console.log("\n— every way the limits can stand —");
   }
   const all = "member vip friend guest";
   check("in the allowed server | in another | in a personal chat", rows, [
-    `00 off: ${all} | ${all} | nobody`, `00 everyone: ${all} | ${all} | ${all}`, `00 members: ${all} | ${all} | ${all}`, `00 users: ${all} | ${all} | friend`,
-    `01 off: member | member | nobody`, `01 everyone: member | member | ${all}`, `01 members: member | member | ${all}`, `01 users: member | member | friend`,
+    `00 off: ${all} | ${all} | nobody`, `00 everyone: ${all} | ${all} | ${all}`, `00 members: ${all} | ${all} | member friend guest`, `00 users: ${all} | ${all} | friend`,
+    `01 off: member vip | member vip | nobody`, `01 everyone: member vip | member vip | ${all}`, `01 members: member vip | member vip | member friend guest`, `01 users: member vip | member vip | friend`,
     `10 off: ${all} | vip | nobody`, `10 everyone: ${all} | vip | ${all}`, `10 members: ${all} | vip | member friend guest`, `10 users: ${all} | vip | friend`,
     `11 off: member vip | vip | nobody`, `11 everyone: member vip | vip | ${all}`, `11 members: member vip | vip | member friend guest`, `11 users: member vip | vip | friend`,
   ]);
@@ -335,14 +403,16 @@ console.log("\n— turned away at sign-in, and where from —");
     if (!url.startsWith("https://discord.com/")) return real(input, init);
     return Response.json(url.endsWith("/token") ? { access_token: "made-up" } : url.endsWith("/guilds") ? [{ id: OTHER, name: "Other" }] : { id: GUEST, username: "sam" });
   }) as typeof fetch;
+  let said: string | null = null;
   const signIn = async (from: object) => {
     away.length = 0;
     const res = await real(`${origin}/api/token`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "x", ...from }) });
+    said = ((await res.json()) as { code?: string }).code ?? null;
     return [res.status, away.map(([, where]) => where ?? (where === null ? "personal chat" : "not known"))];
   };
   check("in a server Discord says they are in", await signIn(inServer(40, OTHER)), [403, [OTHER]]);
   check("  not one they only say they are", await signIn(inServer(41, "555555555555555555")), [403, ["not known"]]);
-  check("  in a personal chat", await signIn(inChat(42)), [403, ["personal chat"]]);
+  check("  in a personal chat, and told so", [await signIn(inChat(42)), said], [[403, ["personal chat"]], "dm-not-permitted"]);
   check("  a page from before it said where", await signIn({}), [403, ["not known"]]);
   globalThis.fetch = real;
 }

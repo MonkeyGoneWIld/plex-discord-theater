@@ -17,7 +17,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ACCESS_SETTINGS, mayOpen, openToAll, otherServerLimitMs, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
+  accessNow, ACCESS_SETTINGS, mayOpen, openToAll, otherServerLimitMs, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
   type Access, type Refusal,
 } from "./guild-access.js";
 import { onSettings } from "./live-settings.js";
@@ -144,7 +144,8 @@ export function wouldBePermitted(
   if (openToAll(guildId, next)) return true;
   const i = instances.get(instanceId);
   if (i && !i.ended && mayOpen(i.openedBy, guildId, i.viaGuild ? [i.viaGuild] : [], next)) {
-    return !guildId || serverListed(guildId, next) || now - i.openedAt < next.limitMs;
+    // In a server allowed until now its time starts with the change (onSettings below).
+    return !guildId || serverListed(guildId, next) || serverListed(guildId) || now - i.openedAt < next.limitMs;
   }
   return people.some((p) => mayOpen(p.userId, guildId, p.servers, next));
 }
@@ -206,7 +207,22 @@ export function endWhatIsNoLongerAllowed(now = Date.now()): void {
     if (!mayOpen(i.openedBy, i.guildId, i.viaGuild ? [i.viaGuild] : [])) end(i, "access", now);
   }
 }
-onSettings(ACCESS_SETTINGS, () => endWhatIsNoLongerAllowed());
+let had = accessNow();
+onSettings(ACCESS_SETTINGS, () => {
+  const now = Date.now();
+  for (const i of instances.values()) {
+    if (!i.guildId) continue;
+    const listed = serverListed(i.guildId);
+    // Its server taken off the list: the time it may run there starts now, not when it was opened with no limit.
+    if (!i.ended && !listed && serverListed(i.guildId, had)) i.openedAt = now;
+    // Its server put on the list since its time was up: nothing there times out.
+    else if (i.ended === "timeout" && listed) i.ended = "left";
+    else continue;
+    put(i);
+  }
+  had = accessNow();
+  endWhatIsNoLongerAllowed(now);
+});
 endWhatIsNoLongerAllowed();
 
 /**

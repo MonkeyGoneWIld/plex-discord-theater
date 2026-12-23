@@ -48,7 +48,6 @@ export function Filter({ label, value, options, onChange, text, staysOpen, child
     return () => removeEventListener("pointerdown", outside);
   }, [open]);
   const keys = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); close(true); return; }
     // In the date fields the arrows are theirs.
     if ((e.target as HTMLElement).getAttribute("role") !== "option") return;
     const all = [...menu.current!.querySelectorAll<HTMLElement>("[role=option]")];
@@ -60,9 +59,15 @@ export function Filter({ label, value, options, onChange, text, staysOpen, child
   };
   return (
     <div ref={field} className={`filter${value ? " set" : ""}${open ? " open" : ""}`}
+      onKeyDown={(e) => { if (open && e.key === "Escape") { e.preventDefault(); close(true); } }}
       onBlur={(e) => { if (open && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
       <button ref={button} type="button" className="filter-field" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)} onKeyDown={(e) => { if (!open && e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } }}>
+        onClick={() => setOpen(!open)} onKeyDown={(e) => {
+          if (e.key !== "ArrowDown") return;
+          e.preventDefault();
+          if (open) menu.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus();
+          else setOpen(true);
+        }}>
         <span className="filter-name">{label}</span>
         <span className="filter-value">{text ?? chosen.label}</span>
         <span className="filter-caret"><Icon name="chevron" size={14} /></span>

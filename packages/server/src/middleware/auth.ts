@@ -3,8 +3,8 @@ import crypto from "crypto";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
-import { accessNow, accessRestricted, instanceLocation, serverRefusal, type Refusal } from "../services/guild-access.js";
-import { instanceOpen, instancePermitted, refusalFor } from "../services/open-instances.js";
+import { accessNow, accessRestricted, instanceLocation, mayOpen, openToAll, serverRefusal, unknownMembershipRefusal, type Refusal } from "../services/guild-access.js";
+import { instanceOpen, instancePermitted, instanceState, openInstance, refusalFor } from "../services/open-instances.js";
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_SESSIONS = 10_000;
@@ -331,15 +331,38 @@ export function isInternalSession(token: string | undefined): boolean {
 /**
  * Whether a session's way into an activity still holds. Let in while anyone
  * might use it, nobody asked whether they were in the server they named: once
- * access is limited, an allowed one counts for somebody Discord said is in it,
- * in an activity whose id doesn't say it is elsewhere, as /register asks.
+ * access is limited, a server counts for somebody Discord said is in it, in an
+ * activity whose id doesn't say it is elsewhere, as /register asks. Discord
+ * not having said is no reason to keep out somebody who may start it in every
+ * server, nor from an activity that is open there.
  */
-function grantHolds(session: SessionEntry, g: { instanceId: string; guildId: string | null }): boolean {
-  if (!instancePermitted(g.instanceId, g.guildId)) return false;
-  if (!g.guildId || instanceOpen(g.instanceId)) return true;
+function grantHolds(session: SessionEntry, g: SessionGrant): boolean {
+  if (!instancePermitted(g.instanceId, g.guildId) && !openedAgain(session, g)) return false;
+  const { limitServers, anyServerUsers } = accessNow();
+  // Where servers aren't limited and everybody may, being in it was never what let them in.
+  if (!g.guildId || (!limitServers && openToAll(g.guildId))) return true;
   if ((instanceLocation(g.instanceId)?.guildId ?? g.guildId) !== g.guildId) return false;
-  // Where servers aren't limited, being in it was never what let them in.
-  return !accessNow().limitServers || !!session.guildIds?.includes(g.guildId);
+  if (session.guildIds) return session.guildIds.includes(g.guildId);
+  return instanceOpen(g.instanceId) || anyServerUsers.has(session.userId ?? "");
+}
+
+/**
+ * An activity that ended for being empty, opened again by somebody coming back
+ * to it who may start it there: their phone locked, or their computer asleep,
+ * for longer than one is kept (EMPTY_FOR_MS). Their page asks to be let in
+ * only as it loads, so they were told they had no access. The same for one
+ * that wasn't recorded, as not everybody may start one there since. Not one
+ * whose time was up: that is started again on purpose.
+ */
+function openedAgain(session: SessionEntry, g: SessionGrant): boolean {
+  if (!session.userId || instanceState(g.instanceId) === "timeout") return false;
+  const { limitServers, anyServerUsers, users } = accessNow();
+  const there = !g.guildId || (session.guildIds ? session.guildIds.includes(g.guildId)
+    : anyServerUsers.has(session.userId) || (!limitServers && users.has(session.userId)));
+  const as = there ? mayOpen(session.userId, g.guildId, session.guildIds ?? []) : null;
+  if (!as) return false;
+  openInstance({ instanceId: g.instanceId, guildId: g.guildId, channelId: instanceLocation(g.instanceId)?.channelId ?? null, openedBy: session.userId, viaGuild: as.viaGuild });
+  return true;
 }
 
 /**
@@ -356,7 +379,10 @@ export function sessionPermitted(token: string): boolean {
 
 /** Why it may not, by the activity it was let into last: in this server, where one is said. */
 export function sessionRefusal(token: string, guildId?: string): Refusal {
-  const last = getSession(token)?.grants.find((g) => !guildId || g.guildId === guildId);
+  const session = getSession(token);
+  const last = session?.grants.find((g) => !guildId || g.guildId === guildId);
+  // Everybody there may start it: only not knowing whether they are there keeps them out.
+  if (last?.guildId && !session!.guildIds && openToAll(last.guildId)) return unknownMembershipRefusal();
   return last ? refusalFor(last.instanceId, last.guildId) : serverRefusal(guildId);
 }
 
@@ -370,7 +396,8 @@ export function sessionHasInstance(token: string, instanceId: string): boolean {
 
 /** Whether it was let into one that is open in this server, where not everybody may start one. */
 export function sessionOpenIn(token: string, guildId: string): boolean {
-  return !!getSession(token)?.grants.some((g) => g.guildId === guildId && instancePermitted(g.instanceId, g.guildId));
+  const session = getSession(token);
+  return !!session?.grants.some((g) => g.guildId === guildId && grantHolds(session, g));
 }
 
 /** The session token a request carries, in its header or (Safari's own player) its query. */

@@ -162,6 +162,9 @@ export interface LogResult { file: string | null; lines: LogLine[]; scanned: num
 
 export interface SettingsView { system: Record<string, string | number | null> }
 
+/** Of another setting: that it has this value, or one of these, or anything at all; or any or all of several. */
+export type When = { name: string; is: string | string[] } | { name: string; filled: true } | { any: When[] } | { all: When[] };
+
 /** A setting as the page shows and changes it (packages/server/src/services/settings-schema.ts). */
 export interface SettingField {
   name: string;
@@ -171,7 +174,9 @@ export interface SettingField {
   link?: { text: string; url: string };
   required?: boolean;
   whenEmpty?: string;
-  only?: { name: string; is: string | string[] } | { name: string; filled: true };
+  only?: When;
+  /** Belongs to the one over it. */
+  nested?: true;
   /** The heading it stands under within its group; one without goes on under the last. */
   section?: string;
   check?: string;
@@ -183,7 +188,7 @@ export interface SettingField {
   whole?: boolean;
   words?: Record<string, string>;
   standard?: string | number | boolean;
-  choices?: Array<{ value: string; label: string; only?: SettingField["only"] }>;
+  choices?: Array<{ value: string; label: string; only?: When }>;
   of?: "server" | "user";
   /** In the page's own terms: "on" and "off", megabits, days. Keys and tokens in full. */
   value: string;
@@ -196,7 +201,7 @@ export interface AccessLists {
   servers: string[] | null;
   /** In a server: in the allowed ones, where servers are limited. */
   users: string[] | null;
-  /** In every server, allowed or not. */
+  /** In every server, whatever is limited: there while anything is. */
   everyServer: string[] | null;
   personal: string[] | null;
   personalChats: "off" | "everyone" | "members" | "users";

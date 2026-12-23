@@ -130,6 +130,16 @@ console.log("\n— the one switch for both lists there was for a day —");
   check("  personal chats off: only for the people listed, as it was", from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "0" })[0], ["1", GUILD, PERSON, "0", null, "users", PERSON, null]);
   check("  nobody listed: off", from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD })[0], ["1", GUILD, null, "0", null, "off", null, null]);
   check("  off: open to everyone, the lists kept", from({ ACCESS_LISTS: "0", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON })[0], ["0", GUILD, null, "0", PERSON, "everyone", null, null]);
+  check("  from the day before that, with no switch in it: the same", from({ ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON }), [["1", GUILD, PERSON, "0", null, "users", PERSON, null], true]);
+  const both = { ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON };
+  check("  what was changed in the dashboard goes before what compose gives by the old names",
+    [from({ ...both, ALLOW_PERSONAL_CHATS: "0" }, { ACCESS_LISTS: "0", ALLOW_PERSONAL_CHATS: "1" }, ["ACCESS_LISTS", "ALLOW_PERSONAL_CHATS"])[0],
+      from({ ...both, ACCESS_LISTS: "0" }, { ACCESS_LISTS: "1" }, ["ACCESS_LISTS"])[0]],
+    [["1", GUILD, PERSON, "0", null, "users", PERSON, null], ["0", GUILD, null, "0", PERSON, "everyone", null, null]]);
+  check("  what compose gives by the new names stands",
+    [from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD }, { LIMIT_USERS: "1", ALLOWED_USER_IDS: PERSON })[0],
+      from(both, { LIMIT_SERVERS: "1" })[0], from({ ...both, ACCESS_LISTS: "0" }, { PERSONAL_CHATS: "everyone" })[0]],
+    [["1", GUILD, null, "1", PERSON, "off", null, null], ["1", GUILD, PERSON, "0", null, "users", PERSON, null], ["0", GUILD, null, "0", PERSON, "everyone", null, null]]);
   check("  a compose file that still gives the old names changes nothing back",
     from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "1" }, { ALLOW_PERSONAL_CHATS: "1", ALLOWED_USER_IDS: PERSON }),
     [["1", GUILD, PERSON, "0", null, "members", PERSON, null], true]);

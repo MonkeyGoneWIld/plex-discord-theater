@@ -92,10 +92,10 @@ couldn't.
 |---|---|---|---|
 | **Limit servers** | `LIMIT_SERVERS` | Off, or on when your compose file gives a list | Off: any Discord server. On: only the servers on the list, and none while it is empty. |
 | **Allowed servers** | `ALLOWED_GUILD_IDS` | None | The servers where the Activity can be used |
-| **Users allowed in every server** | `ANY_SERVER_USER_IDS` | None | These people can start it in every server, on the list or not. Shown while servers are limited. |
-| **Time limit in servers that are not listed** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long an Activity one of them started can run in a server that isn't on the list |
 | **Limit users** | `LIMIT_USERS` | Off, or on when your compose file gives a list | Off: everyone in a server can start it there. On: only the people on the list, and nobody while it is empty. |
 | **Allowed users** | `ALLOWED_USER_IDS` | None | The people who can start it in a server. Where servers are limited too, that is in the allowed ones. |
+| **Users allowed in every server** | `ANY_SERVER_USER_IDS` | None | The exception to both limits: these people can start it in every server. Shown while one of the limits is on. |
+| **Time limit in servers that are not listed** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long an Activity one of them started can run in a server that isn't on the list |
 | **Who can start it in personal chats** | `PERSONAL_CHATS` | `everyone`, or `off` when your compose file gives a list | Direct messages and group calls. `everyone`; `members`, members of the allowed servers; `users`, only the people on the list below; or `off`, nobody. |
 | **Users allowed in personal chats** | `PERSONAL_CHAT_USER_IDS` | None | The people who can start it in a personal chat, for `users`, and beside the members for `members` |
 | **Host requests** | `HOST_REQUESTS` | On | Lets anyone ask an away host for the host role. See [Roles and Permissions](Roles-and-Permissions). |
@@ -119,9 +119,10 @@ In a Discord server:
 | Off | On | Allowed users, in any server |
 | On | On | Allowed users, in the allowed servers |
 
-**Users allowed in every server** can start it in any server as well while
-servers are limited, whatever the rest says. A limit that is on with an empty
-list lets nobody in.
+**Users allowed in every server** can start it in every server as well,
+whatever the limits say. A limit that is on with an empty list lets nobody in.
+Personal chats aren't part of either limit: they stay open to everyone until
+you choose otherwise.
 
 Some examples:
 
@@ -130,7 +131,7 @@ Some examples:
 | Everyone in my server, and nobody else | **Limit servers** on, with your server. Personal chats: **Nobody**. |
 | Everyone in my server, and a few friends anywhere | The same, with your friends under **Users allowed in every server**. For personal chats too, choose **Only selected users** there and add them. |
 | Only certain people, wherever they are | **Limit users** on, with those people. Personal chats: **Only selected users**, with the same people. |
-| Only certain people in my server | Both limits on, with your server and those people |
+| Only certain people in my server | Both limits on, with your server and those people. Personal chats: **Nobody**, or **Only selected users** with the same people. |
 
 - Once it has started, everyone else in the same server or chat can join. It
   goes on after the person who started it leaves, for as long as anyone is

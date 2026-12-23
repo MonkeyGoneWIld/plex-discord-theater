@@ -1285,12 +1285,14 @@ button.set-info:hover, button.set-info[aria-expanded="true"] { color: var(--acce
 .set-below { grid-column: 1 / -1; margin: 2px 0 0; text-align: right; }
 .set-below .icon { vertical-align: -3px; }
 .set-ok { color: var(--good); }
-.set-help { grid-column: 1 / -1; padding: 0 0 2px 27px; color: var(--muted); font-size: 13px; line-height: 1.55; animation: help-in .16s ease-out; }
+.set-help { grid-column: 1 / -1; padding: 0 0 2px 27px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+/* Opened by its own icon: not each time a page with all of them open is drawn. */
+.set-help.opened { animation: help-in .16s ease-out; }
 .set-help p { margin: 0; max-width: 92ch; text-wrap: pretty; }
 .set-help .set-help-more { margin-top: 3px; font-size: 12px; opacity: .8; }
 .set-help .set-help-more .mono { font-size: 11.5px; }
 @keyframes help-in { from { opacity: 0; transform: translateY(-3px); } }
-@media (prefers-reduced-motion: reduce) { .set-help { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .set-help.opened { animation: none; } }
 /* A part of a group: the heading over its settings, and those that hang on a switch in under it. */
 h4.set-section { margin: 26px 0 8px; }
 .set-section + .set-row { border-top-color: var(--border); }

@@ -34,6 +34,24 @@ function nobodyLeft(had: Access, next: Access): string[] {
   ];
 }
 
+/** What a limit turned on comes to, and who may start it beside it: as mayOpen has it (guild-access.ts). */
+function limitsInWords(a: Access): string {
+  const servers = !a.limitServers || a.servers.size > 0;
+  const users = !a.limitUsers || a.users.size > 0;
+  const beside = a.anyServerUsers.size > 0;
+  const first = !servers || !users ? "After this change, only the users allowed in every server can start the activity in a server."
+    : a.limitServers && a.limitUsers ? "After this change, only the users you listed can start the activity, in the servers you listed."
+      : a.limitServers ? "After this change, the activity can only be started in the servers you listed."
+        : "After this change, only the users you listed can start the activity in a server.";
+  const chats = a.personal === "everyone" ? "Everyone"
+    : [a.memberServers.size ? "members of the allowed servers" : "", a.personalUsers.size ? "the users you selected" : ""].filter(Boolean).join(" and ");
+  return [
+    first,
+    beside && servers && users ? "The users allowed in every server can also start it, in any server." : "",
+    chats ? `${chats[0]!.toUpperCase()}${chats.slice(1)} can start it in personal chats.` : "",
+  ].filter(Boolean).join(" ");
+}
+
 /** `next` is every setting the page sent, as the environment would have it. */
 export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf: (guildId: string) => string | null): Promise<string[]> {
   const to = (name: string) => next.get(name)?.trim() ?? inForce(name);
@@ -54,11 +72,7 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
       said.push(`${count(ended.length, "session")} in use by ${count(inThem, "person", "people")} will end: ${names}. Everyone there will be told that access has ended.`);
     }
     said.push(...nobodyLeft(had, access));
-    if (inServers(access) && ((access.limitServers && !had.limitServers) || (access.limitUsers && !had.limitUsers))) {
-      const only = access.limitServers && access.limitUsers ? "only the users you listed can start the activity, and only in the servers you listed"
-        : access.limitServers ? "the activity can only be used in the servers you listed" : "only the users you listed can start the activity in a server";
-      said.push(`After this change, ${only}.${openToAll(null, access) ? " Everyone can still start it in personal chats." : ""}`);
-    }
+    if (inServers(access) && ((access.limitServers && !had.limitServers) || (access.limitUsers && !had.limitUsers))) said.push(limitsInWords(access));
   }
 
   if (changed("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET")) {

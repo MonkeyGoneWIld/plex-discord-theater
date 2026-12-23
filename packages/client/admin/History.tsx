@@ -189,10 +189,14 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
   const plays = data?.plays ?? [];
   const info = useTitles(plays.map((p) => p.ratingKey));
   const set = (k: keyof Filters) => (v: string) => { setFilters((f) => ({ ...f, [k]: v })); setPages([undefined]); };
+  // Pressed again before the page has come, the last row is still the same: that is one page on, not two.
+  const next = (last: number) => setPages((p) => (p[p.length - 1] === last ? p : [...p, last]));
   const active = activeFilters(filters);
   const servers = data?.servers ?? [];
   const total = data?.total ?? 0;
-  const first = (pages.length - 1) * PAGE + 1;
+  // By what came with these rows: another page may be on its way, and sessions start in the meantime.
+  const older = data?.older ?? 0;
+  const first = total - older - plays.length + 1;
   return (
     <>
       <div className="page-head">
@@ -263,7 +267,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
           </div>
         )}
         {busy && !data ? <p className="empty">Loading…</p> : plays.length === 0 ? (
-          <p className="empty">{query || active ? "No sessions match this search and these filters." : "No sessions have been recorded yet."}</p>
+          <p className="empty">{query || active ? "No sessions match this search and these filters." : total > 0 ? "There are no more sessions." : "No sessions have been recorded yet."}</p>
         ) : (
           <ol className={`plays${busy ? " updating" : ""}`}>
             <PlaysHead />
@@ -273,7 +277,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
         <div className="pager">
           {total > PAGE && plays.length > 0 && <span className="muted small pager-where">{first} to {first + plays.length - 1} of {total.toLocaleString("en")}</span>}
           <button className="ghost" disabled={pages.length < 2} onClick={() => setPages(pages.slice(0, -1))}>Previous</button>
-          <button className="ghost" disabled={first + plays.length > total} onClick={() => setPages([...pages, plays[plays.length - 1].id])}>Next</button>
+          <button className="ghost" disabled={older === 0} onClick={() => next(plays[plays.length - 1].id)}>Next</button>
         </div>
       </section>
     </>

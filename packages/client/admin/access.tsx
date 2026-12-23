@@ -22,13 +22,14 @@ export interface AccessState {
   dialog: React.ReactNode;
 }
 
-/** The lists a user can be put on as the limits are now, with what each lets them do. */
-function placesFor(a: AccessLists): Array<{ list: AccessList; label: string; about: string; badge: string }> {
+/** The lists a user can be put on as the limits are now, with what each lets them do. `id`: with those they are on already. */
+function placesFor(a: AccessLists, id: string): Array<{ list: AccessList; label: string; about: string; badge: string }> {
   return [
     ...(a.users ? [{ list: "users" as const, badge: a.servers ? "Allowed servers" : "Servers",
       label: a.servers ? "In the allowed servers" : "In Discord servers",
       about: a.servers ? "Start the activity in the servers on your list." : "Start the activity in any Discord server." }] : []),
-    ...(a.everyServer ? [{ list: "everyServer" as const, badge: "Every server", label: "In every server", about: "Start the activity in every server, including servers that are not on your list." }] : []),
+    // With only users limited, the list of them is for every server already.
+    ...(a.everyServer && (a.servers || a.everyServer.includes(id)) ? [{ list: "everyServer" as const, badge: "Every server", label: "In every server", about: a.servers ? "Start the activity in every server, including servers that are not on your list." : "Start the activity in every server, whatever is limited." }] : []),
     ...(a.personal ? [{ list: "personal" as const, badge: "Personal chats", label: "In personal chats", about: "Start the activity in direct messages and group calls." }] : []),
   ];
 }
@@ -69,7 +70,7 @@ export function useAccess(onError: (e: unknown) => void): AccessState {
 function Choose({ id, name, tried, lists, busy, onSave, onClose }: {
   id: string; name: string; tried: AccessList[]; lists: AccessLists; busy: boolean; onSave: (change: Lists) => void; onClose: () => void;
 }) {
-  const places = placesFor(lists);
+  const places = placesFor(lists, id);
   const now = (list: AccessList) => lists[list]?.includes(id) ?? false;
   const [on, setOn] = useState<Lists>(() => Object.fromEntries(places.map((p) => [p.list, now(p.list) || tried.includes(p.list)])));
   const change = Object.fromEntries(places.filter((p) => on[p.list] !== now(p.list)).map((p) => [p.list, on[p.list]!])) as Lists;
@@ -131,13 +132,13 @@ export function ServerAccess({ access, id, name }: { access: AccessState; id: st
   );
 }
 
-/** Where a user may start the activity, and the way to change it: at once where one place is limited, a choice where several are. */
+/** Where a user may start the activity, and the way to change it: at once where only users in servers are limited, which is what Allow says; a choice that names the places otherwise. */
 export function UserAccess({ access, id, name, tried }: { access: AccessState; id: string; name: string; tried?: AccessList[] }) {
-  const places = access.lists ? placesFor(access.lists) : [];
+  const places = access.lists ? placesFor(access.lists, id) : [];
   if (!places.length) return null;
   const has = places.filter((p) => access.lists![p.list]!.includes(id));
   const waiting = access.busy === id;
-  const only = places.length === 1 ? places[0].list : null;
+  const only = places.length === 1 && places[0].list === "users" ? places[0].list : null;
   return (
     <span className="access-control" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {has.map((p) => <span key={p.list} className="badge good" title={p.about}><Icon name="check" size={13} /> {only ? "Allowed" : p.badge}</span>)}
@@ -201,10 +202,18 @@ export function AccessNote({ access, kind }: { access: AccessState; kind: "user"
   if (!a) return null;
   const settings = <a href="#settings/access">Access settings</a>;
   if (kind === "server") {
+    const n = a.servers?.length ?? 0;
+    const chats = { off: "", everyone: "In personal chats, everyone can start it.", members: "In personal chats, members of the allowed servers can start it.",
+      users: a.personal?.length ? "In personal chats, selected users can start it." : "" }[a.personalChats];
     return (
       <p className="muted small page-note">
-        {a.servers ? `${a.servers.length} allowed ${a.servers.length === 1 ? "server" : "servers"}. The activity can only be used in ${a.servers.length === 1 ? "this server" : "these servers"}${a.everyServer?.length ? ", and where a user allowed in every server has started it" : ""}. `
-          : "The activity can be used in every server. "}
+        {!a.servers ? "The activity can be used in every server. "
+          : <>
+            {n === 0 ? "No servers are allowed yet. " : `${n} allowed ${n === 1 ? "server" : "servers"}. `}
+            {n === 0 && !a.everyServer?.length ? "The activity cannot be started in a server. "
+              : `In Discord servers, the activity can only be started ${n === 0 ? "by users allowed in every server" : n === 1 ? "in this one" : "in these"}${n > 0 && a.everyServer?.length ? ", or anywhere by users allowed in every server" : ""}. `}
+            {chats && `${chats} `}
+          </>}
         {settings}
       </p>
     );

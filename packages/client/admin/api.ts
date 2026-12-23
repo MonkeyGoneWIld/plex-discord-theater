@@ -74,7 +74,7 @@ export const api = {
   },
   settings: () => call<SettingsView>("/api/settings"),
   history: (q: { q?: string; before?: number; limit?: number } & HistoryFilters) =>
-    call<{ plays: PlaySummary[]; total: number; servers?: Array<{ guildId: string; plays: number }> }>(`/api/history${qs({ ...q })}`),
+    call<{ plays: PlaySummary[]; total: number; older: number; servers?: Array<{ guildId: string; plays: number }> }>(`/api/history${qs({ ...q })}`),
   play: (id: number) => call<PlayDetail>(`/api/history/${id}`),
   people: (q: { q?: string; offset?: number; limit?: number }) => call<{ people: PersonSummary[] }>(`/api/people${qs(q)}`),
   person: (id: string) => call<PersonDetail>(`/api/people/${encodeURIComponent(id)}`),

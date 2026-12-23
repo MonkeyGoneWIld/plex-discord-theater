@@ -285,7 +285,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const a = accessNow();
     const list = (name: AccessList, on: boolean) => (on ? idList(process.env[ACCESS_LIST[name]] ?? "") : null);
     const lists = {
-      servers: list("servers", a.limitServers), users: list("users", a.limitUsers), everyServer: list("everyServer", a.limitServers),
+      servers: list("servers", a.limitServers), users: list("users", a.limitUsers), everyServer: list("everyServer", a.limitServers || a.limitUsers),
       personal: list("personal", a.personal === "users" || a.personal === "members"), personalChats: a.personal,
     };
     const onAny = (id: string) => [lists.users, lists.everyServer, lists.personal].some((l) => l?.includes(id));
@@ -411,9 +411,12 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     await fillDurations().catch(() => {});
     const { limit, before, q, engagement, stream, buffering, company, guild, since, until } = req.query;
     const asked = { q, engagement, stream, buffering, company, guild, since, until };
+    const plays = recorder!.history({ limit, before, ...asked });
+    const total = recorder!.historyCount(asked);
     res.json({
-      plays: recorder!.history({ limit, before, ...asked }),
-      total: recorder!.historyCount(asked),
+      plays, total,
+      // How many come after these, which says where in the list they are, sessions started since the first page included.
+      older: plays.length ? recorder!.historyCount(asked, plays[plays.length - 1]!.id) : 0,
       servers: recorder!.historyServers(),
     });
   });

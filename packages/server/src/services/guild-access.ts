@@ -38,7 +38,7 @@ export interface Access {
   /** PERSONAL_CHATS. Unsaid, it is as it always was: anyone's where nothing is limited, off where something is. */
   personal: PersonalChats;
   personalUsers: ReadonlySet<string>;
-  /** For `members`: the servers whose members may, the ones on their list whether servers are limited or not. */
+  /** For `members`: the servers whose members may, the ones on their list whether servers are limited or not. One with users of its own lends it to those only (startsIn). */
   memberServers: ReadonlySet<string>;
   /** How long one may run in a server that isn't on the list. */
   limitMs: number;
@@ -95,6 +95,12 @@ export function openToAll(guildId: string | null, a: Access = access): boolean {
   return guildId ? serverListed(guildId, a) && !a.serverUsers.has(guildId) : a.personal === "everyone";
 }
 
+/** Whether a member of this server may start it there: anybody in it, or, where it has users of its own, only they. */
+function startsIn(guildId: string, userId: string, a: Access): boolean {
+  const own = a.serverUsers.get(guildId);
+  return !own || own.has(userId) || a.anyServerUsers.has(userId);
+}
+
 /**
  * Whether this person may start it there, and for a personal chat which
  * allowed server lets them, when that is what does. `memberOf` is the servers
@@ -104,16 +110,24 @@ export function mayOpen(userId: string, guildId: string | null, memberOf: readon
   const own = { viaGuild: null };
   if (openToAll(guildId, a)) return own;
   if (guildId) return a.anyServerUsers.has(userId) || (serverListed(guildId, a) && !!a.serverUsers.get(guildId)?.has(userId)) ? own : null;
-  // As a member first: taken off the list of people, they still are one.
-  const viaGuild = memberOf.find((g) => a.memberServers.has(g));
+  // As a member first: taken off the list of people, they still are one. Being
+  // in a server that is limited to users of its own isn't enough: it takes
+  // being one of them (23 December).
+  const viaGuild = memberOf.find((g) => a.memberServers.has(g) && startsIn(g, userId, a));
   return viaGuild ? { viaGuild } : a.personalUsers.has(userId) ? own : null;
 }
 
 /** Whether there is anybody who may start it where not everyone may, for the others to join. */
 export function someMayOpen(guildId: string | null, a: Access = access): boolean {
   if (guildId) return a.anyServerUsers.size > 0 || (serverListed(guildId, a) && (a.serverUsers.get(guildId)?.size ?? 0) > 0);
-  return a.personalUsers.size > 0 || a.memberServers.size > 0;
+  return a.personalUsers.size > 0 || membersMay(a);
 }
+/** Whether being a member of some allowed server lets anybody start it in a personal chat. */
+function membersMay(a: Access): boolean {
+  return [...a.memberServers].some((g) => a.serverUsers.get(g)?.size !== 0 || a.anyServerUsers.size > 0);
+}
+/** Whether any of those servers has users of its own: then it isn't all of its members. */
+const someMembersOnly = (a: Access) => [...a.memberServers].some((g) => a.serverUsers.has(g));
 
 /** Whether somebody in none of the allowed servers could be anywhere they may use it. */
 export function onlyInListedServers(a: Access = access): boolean {
@@ -128,7 +142,7 @@ export function otherServerLimitMs(): number {
 /** Who may start it, for the line in the log as the server starts. */
 export function accessInWords(a: Access = access): string {
   const people = (n: number) => `${n} user${n === 1 ? "" : "s"}`;
-  const personal = { off: "off", everyone: "everyone", users: people(a.personalUsers.size), members: `members of the allowed servers and ${people(a.personalUsers.size)}` }[a.personal];
+  const personal = { off: "off", everyone: "everyone", users: people(a.personalUsers.size), members: `members of the allowed servers${someMembersOnly(a) ? " who may start it there" : ""} and ${people(a.personalUsers.size)}` }[a.personal];
   const limited = [...a.serverUsers].filter(([server]) => serverListed(server, a)).map(([, users]) => users.size);
   return [
     a.limitServers ? `servers limited to ${a.servers.size}` : "any server",
@@ -169,7 +183,7 @@ export function serverRefusal(guildId: string | null | undefined): Refusal {
 }
 
 export function personalChatRefusal(): Refusal {
-  const { personal, memberServers, personalUsers } = access;
+  const { personal, personalUsers } = access;
   if (personal === "off") {
     return { code: "dm-not-permitted", error: `This activity is not available in direct messages or group calls. Please start it from ${inAServer()}.` };
   }
@@ -177,9 +191,11 @@ export function personalChatRefusal(): Refusal {
     return { code: "user-not-permitted", error: `No users are authorized to start this activity in personal chats yet. Please start it from ${inAServer()}.` };
   }
   // Members, where there is a server to be a member of: the people on the list beside them may too.
-  const who = !memberServers.size ? "You are not on the list of users who can start this activity in personal chats."
+  const members = membersMay(access);
+  const who = !members ? "You are not on the list of users who can start this activity in personal chats."
+    : someMembersOnly(access) ? `Only users who can start this activity in an authorized Discord server${personalUsers.size ? ", and selected users," : ""} can start it in personal chats.`
     : `Only members of an authorized Discord server${personalUsers.size ? " and selected users" : ""} can start this activity in personal chats.`;
-  return { code: "user-not-permitted", error: `${who} You can join once ${memberServers.size ? "one of them" : "an authorized user"} starts it.` };
+  return { code: "user-not-permitted", error: `${who} You can join once ${members ? "one of them" : "an authorized user"} starts it.` };
 }
 
 /** Discord didn't say which servers they are in, which is what would let them in. */
@@ -215,7 +231,7 @@ export function endedRefusal(guildId: string | null, why: "server" | "opener" | 
   if (!guildId && access.personal === "off") return said(`This activity is no longer available in personal chats. Please start it from ${inAServer()}.`);
   const where = guildId ? "in this server" : "in personal chats";
   if (why !== "limit") return said(`The user who started this session no longer has access ${where}. ${then}`);
-  const to = guildId || !access.memberServers.size ? "selected users" : `members of authorized Discord servers${access.personalUsers.size ? " and selected users" : ""}`;
+  const to = guildId || !membersMay(access) || someMembersOnly(access) ? "selected users" : `members of authorized Discord servers${access.personalUsers.size ? " and selected users" : ""}`;
   return said(`Access to this activity ${where} is now limited to ${to}. ${then}`);
 }
 

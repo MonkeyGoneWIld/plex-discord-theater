@@ -40,7 +40,7 @@ function nobodyLeft(had: Access, next: Access, nameOf: (guildId: string) => stri
 /** What limiting servers comes to, and who may start it beside them: as mayOpen has it (guild-access.ts). */
 function limitInWords(a: Access): string {
   const chats = a.personal === "everyone" ? "everyone"
-    : [a.memberServers.size ? "members of the allowed servers" : "", a.personalUsers.size ? "the selected users" : ""].filter(Boolean).join(" and ");
+    : [a.memberServers.size ? `members of the allowed servers${[...a.memberServers].some((g) => a.serverUsers.has(g)) ? " who can start it there" : ""}` : "", a.personalUsers.size ? "the selected users" : ""].filter(Boolean).join(" and ");
   return [
     a.servers.size ? "The activity will only be available in the servers you have allowed."
       : "In Discord servers, only users with access to every server will be able to start the activity.",

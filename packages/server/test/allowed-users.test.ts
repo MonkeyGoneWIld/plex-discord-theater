@@ -382,6 +382,23 @@ console.log("\n— coming back, and limits changed under way —");
   away.length = 0;
   const asked = await arrive(MEMBER, unknown, inChat(85));
   check("Discord not saying which servers a member is in: asked to try again, not to ask for access", [asked.code, away], ["membership-unverified", []]);
+  // A server with users of its own: its other members are nobody in a chat either (23 December).
+  saveSettings({ ALLOWED_GUILD_IDS: `${LISTED},${OTHER}`, SERVER_USER_IDS: only({ [LISTED]: MEMBER }) });
+  check("a server for selected users: only they can start one in a chat, not its other members",
+    [(await arrive(MEMBER, [LISTED], inChat(88))).status, (await arrive(GUEST, [LISTED], inChat(89))).code], [200, "user-not-permitted"]);
+  check("  a member of a server that is everybody's can", (await arrive(GUEST, [LISTED, OTHER], inChat(90))).status, 200);
+  check("  whoever may start it in every server can, as a member", await (async () => {
+    saveSettings({ ANY_SERVER_USER_IDS: VIP });
+    return [(await arrive(VIP, [LISTED], inChat(91))).status, (await arrive(VIP, ["999999999999999999"], inChat(92))).code];
+  })(), [200, "user-not-permitted"]);
+  saveSettings({ ANY_SERVER_USER_IDS: "" });
+  const lent = inChat(93);
+  const w5 = await watch((await arrive(MEMBER, [LISTED], lent)).token, MEMBER, lent.instanceId);
+  saveSettings({ SERVER_USER_IDS: only({ [LISTED]: VIP }) });
+  await sleep(100);
+  check("  taken off the server's list: what they started in a chat ends too", [w5.ended()?.code, w5.closed()], ["access-ended", 4403]);
+  saveSettings({ ALLOWED_GUILD_IDS: LISTED, SERVER_USER_IDS: `${LISTED}:` });
+  check("  a list with nobody on it: nobody in chats, and it says so", (await arrive(MEMBER, [LISTED], inChat(94))).code, "user-not-permitted");
   saveSettings({ LIMIT_SERVERS: "off", SERVER_USER_IDS: "" });
   check("servers not limited: members of the allowed servers are still that, and nobody else",
     [(await arrive(MEMBER, [LISTED], inChat(86))).status, (await arrive(GUEST, [OTHER], inChat(87))).status], [200, 403]);
@@ -429,9 +446,14 @@ console.log("\n— what somebody kept out is told —");
     ["access-ended", "The user who started this session no longer has access in personal chats. Please contact the owner to request access."]);
   check("  nobody listed", await told(GUEST, [LISTED], inChat(110)),
     ["user-not-permitted", "No users are authorized to start this activity in personal chats yet. Please start it from an authorized Discord server."]);
-  saveSettings({ PERSONAL_CHATS: "members" });
+  const lists = process.env.SERVER_USER_IDS ?? "";
+  saveSettings({ PERSONAL_CHATS: "members", SERVER_USER_IDS: "" });
   check("a personal chat, for members of the allowed servers", await told(GUEST, [OTHER], inChat(111)),
     ["user-not-permitted", "Only members of an authorized Discord server can start this activity in personal chats. You can join once one of them starts it."]);
+  saveSettings({ SERVER_USER_IDS: only({ [LISTED]: MEMBER }) });
+  check("  one of them with users of its own: the ones who may start it there", (await told(GUEST, [LISTED], inChat(121)))[1],
+    "Only users who can start this activity in an authorized Discord server can start it in personal chats. You can join once one of them starts it.");
+  saveSettings({ SERVER_USER_IDS: lists });
   const members = inChat(112);
   const w2 = await watch((await arrive(MEMBER, [LISTED], members)).token, MEMBER, members.instanceId);
   saveSettings({ PERSONAL_CHATS: "off" });
@@ -505,9 +527,9 @@ console.log("\n— every way the limits can stand —");
   const all = "member vip friend guest";
   check("in the allowed server, limited to its users or not | in another | in a personal chat", rows, [
     `00 off: ${all} | ${all} | nobody`, `00 everyone: ${all} | ${all} | ${all}`, `00 members: ${all} | ${all} | member friend guest`, `00 users: ${all} | ${all} | friend`,
-    `01 off: member vip | ${all} | nobody`, `01 everyone: member vip | ${all} | ${all}`, `01 members: member vip | ${all} | member friend guest`, `01 users: member vip | ${all} | friend`,
+    `01 off: member vip | ${all} | nobody`, `01 everyone: member vip | ${all} | ${all}`, `01 members: member vip | ${all} | member friend`, `01 users: member vip | ${all} | friend`,
     `10 off: ${all} | vip | nobody`, `10 everyone: ${all} | vip | ${all}`, `10 members: ${all} | vip | member friend guest`, `10 users: ${all} | vip | friend`,
-    `11 off: member vip | vip | nobody`, `11 everyone: member vip | vip | ${all}`, `11 members: member vip | vip | member friend guest`, `11 users: member vip | vip | friend`,
+    `11 off: member vip | vip | nobody`, `11 everyone: member vip | vip | ${all}`, `11 members: member vip | vip | member friend`, `11 users: member vip | vip | friend`,
   ]);
 }
 

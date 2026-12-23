@@ -61,8 +61,11 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   else if (chats === "users") rows.push(inChats.length ? row(users(inChats.length)) : row("No one", "Add a user to the personal chats list."));
   else if (chats === "members") {
     const more = inChats.length ? users(inChats.length) : "";
-    rows.push(allowed.length ? row(`Members of the allowed servers${more && `, and ${more}`}`)
-      : more ? row(more) : row("No one", "Add a server, or change the personal chat access."));
+    // Of a server with users of its own, only they.
+    const lending = allowed.filter((s) => rules.get(s)?.length !== 0 || everywhere.length > 0);
+    const who = `Members of the allowed servers${allowed.some((s) => rules.has(s)) ? " who can start it there" : ""}`;
+    rows.push(lending.length ? row(`${who}${more && `, and ${more}`}`)
+      : more ? row(more) : row("No one", allowed.length ? "Add a user to a server's list, or change the personal chat access." : "Add a server, or change the personal chat access."));
   } else rows.push(row("Everyone"));
   return rows;
 }

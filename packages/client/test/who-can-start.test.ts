@@ -41,6 +41,10 @@ check("  no server allowed", text({ LIMIT_SERVERS: "on", PERSONAL_CHATS: "off" }
 check("  a server's users stay unsaid while it isn't an allowed one", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, SERVER_USER_IDS: `${OTHER}:${A}`, PERSONAL_CHATS: "off" }),
   ["Film Club: Everyone in the server", "All other servers: No one", "Personal chats: No one"]);
 
+const membersOf = (lists: string, more: Record<string, string> = {}) => text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, SERVER_USER_IDS: lists, PERSONAL_CHATS: "members", ...more }).at(-1);
+check("personal chats for members, of a server with users of its own: only those who can start it there", [membersOf(`${HERE}:${A}`), membersOf(`${HERE}:;${OTHER}:`), membersOf(`${HERE}:;${OTHER}:`, { ANY_SERVER_USER_IDS: A })],
+  ["Personal chats: Members of the allowed servers who can start it there", "Personal chats: No one (Add a user to a server's list, or change the personal chat access.)", "Personal chats: Members of the allowed servers who can start it there"]);
+
 let wrong: string[] = [];
 let ways = 0;
 const THIRD = "333333333333333333";
@@ -50,7 +54,7 @@ for (const servers of ["on", "off"]) for (const guilds of ["", HERE, `${HERE},${
     const access = readAccess((n) => (v as Record<string, string>)[n]);
     const said = whoCanStart(given(v), (id) => names[id] ?? null);
     const all = (guild: string | null) => openToAll(guild, access);
-    const may = (guild: string | null) => all(guild) || [A, B, C].some((id) => mayOpen(id, guild, guilds ? [guilds.split(",")[0]!] : [], access));
+    const may = (guild: string | null) => all(guild) || [A, B, C].some((id) => mayOpen(id, guild, guilds.split(",").filter(Boolean), access));
     // What the summary says of each server: by its name where it is named, or as one of the others.
     const rowOf = (server: string) => said.find((r) => r.where.split(" and ").includes(names[server]!)) ?? said.find((r) => r.place === "other") ?? said.find((r) => r.place === "open" && /other|Any/.test(r.where))!;
     for (const server of [HERE, OTHER, THIRD]) {

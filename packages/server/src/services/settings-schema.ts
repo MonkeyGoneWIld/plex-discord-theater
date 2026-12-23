@@ -163,7 +163,7 @@ export const SETTINGS: readonly SettingDef[] = [
       { value: "users", label: "Selected users only" },
       { value: "off", label: "No one" },
     ],
-    help: "Determines who can start the activity in direct messages and group calls. Once started, it is open to everyone in the chat.",
+    help: "Determines who can start the activity in direct messages and group calls. Members of allowed servers includes only members who can start it in the server itself: in a server set to selected users, those users. Once started, it is open to everyone in the chat.",
   },
   {
     name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Allowed users in personal chats", type: "ids", of: "user", nested: true, only: { name: "PERSONAL_CHATS", is: ["users", "members"] },

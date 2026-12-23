@@ -9,46 +9,43 @@
  * one, a Discord application that isn't the one people have open.
  */
 import { signedByDiscordSeen, proxyAuthRequired } from "../middleware/proxy-auth.js";
-import { accessNow, ACCESS_SETTINGS, openToAll, readAccess, someMayOpen, type Access } from "./guild-access.js";
+import { accessNow, ACCESS_SETTINGS, openToAll, readAccess, serverListed, someMayOpen, type Access } from "./guild-access.js";
 import { identityOf, plexServerId } from "./plex-server.js";
 import { askPlex, checkSetting, inForce } from "./settings-checks.js";
 import { peopleNow, roomsEndedBy } from "./sync.js";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Whether anybody at all can start it in a server. */
-const inServers = (a: Access) => (a.limitServers && a.servers.size > 0 && (!a.limitUsers || a.users.size > 0))
-  || a.anyServerUsers.size > 0 || (!a.limitServers && (!a.limitUsers || a.users.size > 0));
 const inChats = (a: Access) => openToAll(null, a) || someMayOpen(null, a);
+const names = (all: string[]) => (all.length > 3 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : all.join(", "));
 
-/** Where nobody could start it any more, and somebody could until now: an empty list with its limit on. */
-function nobodyLeft(had: Access, next: Access): string[] {
-  const missing = [...(next.limitServers && !next.servers.size ? ["a server"] : []), ...(next.limitUsers && !next.users.size ? ["a user"] : [])].join(" and ");
-  const servers = inServers(had) && !inServers(next);
+/** Where no one could start it any more, and somebody could until now: a limit whose list is empty. */
+function nobodyLeft(had: Access, next: Access, nameOf: (guildId: string) => string): string[] {
+  const said: string[] = [];
+  if (next.anyServerUsers.size === 0) {
+    if (next.limitServers && next.servers.size === 0) {
+      if (!had.limitServers || had.servers.size > 0 || had.anyServerUsers.size > 0) said.push("No one will be able to start the activity in Discord servers until you allow a server.");
+    } else {
+      const closed = (a: Access) => [...a.serverUsers].filter(([g, users]) => users.size === 0 && serverListed(g, a)).map(([g]) => g);
+      const was = had.anyServerUsers.size === 0 ? closed(had) : [];
+      const now = closed(next).filter((g) => !was.includes(g));
+      if (now.length) said.push(`No one will be able to start the activity in ${names(now.map(nameOf))} until you add a user to ${now.length === 1 ? "its list" : "their lists"}.`);
+    }
+  }
   // Turned off is what was asked for, and says so itself.
-  const chats = next.personal !== "off" && inChats(had) && !inChats(next);
-  if (servers && !inChats(next)) return [`Nobody will be able to start the activity until you add ${missing}.`];
-  return [
-    ...(servers ? [`Nobody will be able to start the activity in Discord servers until you add ${missing}.`] : []),
-    ...(chats ? ["Nobody will be able to start the activity in personal chats until you add a user."] : []),
-  ];
+  if (next.personal !== "off" && inChats(had) && !inChats(next)) said.push("No one will be able to start the activity in personal chats until you add a user.");
+  return said;
 }
 
-/** What a limit turned on comes to, and who may start it beside it: as mayOpen has it (guild-access.ts). */
-function limitsInWords(a: Access): string {
-  const servers = !a.limitServers || a.servers.size > 0;
-  const users = !a.limitUsers || a.users.size > 0;
-  const beside = a.anyServerUsers.size > 0;
-  const first = !servers || !users ? "After this change, only the users allowed in every server can start the activity in a server."
-    : a.limitServers && a.limitUsers ? "After this change, only the users you listed can start the activity, in the servers you listed."
-      : a.limitServers ? "After this change, the activity can only be started in the servers you listed."
-        : "After this change, only the users you listed can start the activity in a server.";
-  const chats = a.personal === "everyone" ? "Everyone"
-    : [a.memberServers.size ? "members of the allowed servers" : "", a.personalUsers.size ? "the users you selected" : ""].filter(Boolean).join(" and ");
+/** What limiting servers comes to, and who may start it beside them: as mayOpen has it (guild-access.ts). */
+function limitInWords(a: Access): string {
+  const chats = a.personal === "everyone" ? "everyone"
+    : [a.memberServers.size ? "members of the allowed servers" : "", a.personalUsers.size ? "the selected users" : ""].filter(Boolean).join(" and ");
   return [
-    first,
-    beside && servers && users ? "The users allowed in every server can also start it, in any server." : "",
-    chats ? `${chats[0]!.toUpperCase()}${chats.slice(1)} can start it in personal chats.` : "",
+    a.servers.size ? "The activity will only be available in the servers you have allowed."
+      : "In Discord servers, only users with access to every server will be able to start the activity.",
+    a.servers.size && a.anyServerUsers.size ? "Users with access to every server can still start it in any server." : "",
+    chats ? `In personal chats, ${chats} can start it.` : "",
   ].filter(Boolean).join(" ");
 }
 
@@ -62,35 +59,36 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
   if (changed(...ACCESS_SETTINGS)) {
     const had = accessNow();
     // A list on its own turns nothing on (settings-store.ts saveSettings).
-    const unsaid: Record<string, string> = { LIMIT_SERVERS: had.limitServers ? "1" : "0", LIMIT_USERS: had.limitUsers ? "1" : "0", PERSONAL_CHATS: had.personal };
+    const unsaid: Record<string, string> = { LIMIT_SERVERS: had.limitServers ? "1" : "0", PERSONAL_CHATS: had.personal };
     const access = readAccess((name) => to(name) || unsaid[name] || "");
+    const named = (guildId: string) => nameOf(guildId) ?? `server ${guildId}`;
     const ended = roomsEndedBy(access);
     if (ended.length) {
       const inThem = ended.reduce((n, r) => n + r.people, 0);
-      const where = [...new Set(ended.map((r) => (r.guildId ? nameOf(r.guildId) ?? `server ${r.guildId}` : "a personal chat")))];
-      const names = where.length > 3 ? `${where.slice(0, 3).join(", ")} and ${where.length - 3} more` : where.join(", ");
-      said.push(`${count(ended.length, "session")} in use by ${count(inThem, "person", "people")} will end: ${names}. Everyone there will be told that access has ended.`);
+      const where = [...new Set(ended.map((r) => (r.guildId ? named(r.guildId) : "a personal chat")))];
+      said.push(`${count(ended.length, "session")} in use by ${count(inThem, "person", "people")} will end: ${names(where)}. Everyone in ${ended.length === 1 ? "it" : "them"} will be told that access has ended.`);
     }
-    said.push(...nobodyLeft(had, access));
-    if (inServers(access) && ((access.limitServers && !had.limitServers) || (access.limitUsers && !had.limitUsers))) said.push(limitsInWords(access));
+    said.push(...nobodyLeft(had, access, named));
+    // With nobody able to start it in a server, that is said above.
+    if (access.limitServers && !had.limitServers && (access.servers.size || access.anyServerUsers.size)) said.push(limitInWords(access));
   }
 
   if (changed("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET")) {
     const discord = await checkSetting("discord", to);
-    if (discord && !discord.ok) said.push(`${discord.text}. Nobody new will be able to sign in until this is corrected.`);
+    if (discord && !discord.ok) said.push(`${discord.text}. No one new will be able to sign in until this is corrected.`);
     if (people > 0 && changed("DISCORD_CLIENT_ID")) {
       said.push(`${count(people, "person is", "people are")} using the activity and can continue. After leaving, they will need to open it through the new application.`);
     }
   }
 
   if (to("DISCORD_PROXY_AUTH") && !proxyAuthRequired() && !signedByDiscordSeen()) {
-    said.push("No signed requests have arrived from Discord since the server started. Turn on Proxy Authentication for your application in the Discord Developer Portal first, or nobody will be able to open the activity.");
+    said.push("No signed requests have arrived from Discord since the server started. Enable Proxy Authentication for your application in the Discord Developer Portal first. Otherwise, no one will be able to open the activity.");
   }
 
   if (changed("PLEX_URL", "PLEX_TOKEN")) {
     const plex = await checkSetting("plex", to);
     if (plex && !plex.ok) {
-      said.push(`${plex.text}. Nobody will be able to browse or start a title until this is corrected.`);
+      said.push(`${plex.text}. No one will be able to browse or start a title until this is corrected.`);
     } else {
       const was = plexServerId();
       const id = was && playing > 0 ? await identityOf(askPlex(to, "/identity")) : null;

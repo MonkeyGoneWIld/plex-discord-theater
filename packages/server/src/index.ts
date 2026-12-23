@@ -63,7 +63,7 @@ liveSettings(["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "PLEX_URL", "PLEX_TO
 const ready = () => missing.length === 0 && !settingsLost();
 const NOT_SET_UP = {
   code: "not-set-up",
-  error: "This activity has not been set up yet. Its owner can finish the setup in the dashboard.",
+  error: "This activity has not been set up yet. The owner can complete the setup in the dashboard.",
 } as const;
 
 /** ALLOWED_ORIGINS, and the public address, which is always one of them. */
@@ -137,7 +137,16 @@ const isDev = process.env.NODE_ENV !== "production";
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 200 : 20,
-  message: { error: "Too many authentication attempts" },
+  message: { code: "too-many-attempts", error: "Too many attempts. Please wait a few minutes, then try again." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+// Asked again by Try again, while somebody waits for the activity to be
+// started: on a sign-in already made, so nothing can be guessed with it.
+const registerLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isDev ? 1000 : 200,
+  message: { code: "too-many-attempts", error: "Too many attempts. Please wait a few minutes, then try again." },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -200,7 +209,7 @@ app.use("/api", (req, res, next) => {
 // Private service polling has its own authentication and rate budget.
 app.use("/api/integrations/qbt-manager", qbtManagerRoutes);
 app.use("/api/token", authLimiter);
-app.use("/api/register", authLimiter);
+app.use("/api/register", registerLimiter);
 app.use("/api/plex/hls/seg", hlsLimiter);
 app.use("/api/plex/hls/seg.mp4", hlsLimiter);
 app.use("/api/plex/hls/ping", hlsLimiter);

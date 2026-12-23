@@ -207,13 +207,25 @@ that began halfway through is judged on the second half:
 | Abandoned | Under 20%, or under a minute |
 
 Search finds a title, a viewer's name or Discord user ID, or a server or
-channel ID, as you type. The filters under it narrow the list by when a
-session started (today, the last 7, 30 or 90 days, or a date range), its
-progress, stream (direct, transcoded, or none), buffering, viewers (one, or
-two or more) and Discord server. One that is set shows in the accent colour,
-with a cross to clear it, and the line above the list says how many sessions
-are left. On a phone, **Filters** opens them. **CSV** and **JSON** export
-every session the search and filters find.
+channel ID, as you type. The filters under it narrow the list further, and any
+number of them work together:
+
+| Filters | What they go by |
+|---|---|
+| Session | Date, server or personal chats, user (as host or viewer), title type, progress, how it ended |
+| Playback | Time played, title length, stream (direct, transcoded or none), resolution and dynamic range of the original file, subtitles |
+| Delivery | Viewers, buffering, playback errors, data received, bitrate, cache effectiveness |
+
+The first line always shows; **More filters** opens the others. Servers, users,
+progress and the like take several choices at once. Figures have the usual
+ranges ready, and a range of your own under them: 20 to 45 minutes, at least 10
+GB, or up to 60% cache effectiveness. Sessions without a figure, such as cache
+effectiveness when nobody could share, are left out while that filter is set.
+
+What is set is listed above the sessions, with how many were found, and can be
+removed one by one or all together. The filters stay as they are when you open
+a session and come back. On a phone, **Filters** opens them. **CSV** and
+**JSON** export every session the search and filters find.
 
 Select a session to open it. Its header shows how it ended, the title, when it
 started, the host, the server and channel, and **Logs for this session**,
@@ -347,11 +359,12 @@ says since when.
 
 ## Users
 
-While [access is limited](Configuration-Reference#access), **Allow** beside a
-person asks where they can start the Activity: in the allowed servers, in every
-server, or in personal chats, whichever of these are limited. While only users
-are limited it is one click. Marks beside their name show what they have, and
-**Change** or **Remove** takes it back.
+While [access is restricted](Configuration-Reference#access), **Allow** beside a
+person asks where they can start the Activity: in every server, in the servers
+that are restricted to selected users, or in personal chats. Marks beside their
+name show what they have, and **Change** adds to it or takes it back.
+**Manage users across servers** adds any number of users to the lists of any
+number of servers, or removes them.
 **Waiting for access** lists whoever tried to start it in the last 30 days and
 couldn't, with where they tried.
 
@@ -378,8 +391,10 @@ co-host and viewer. The sections follow in this order:
 
 ## Discord Servers
 
-While [servers are limited](Configuration-Reference#access), **Allow** and
-**Remove** beside a server add it to the allowed servers and take it off, and
+Beside each server is who can start the Activity in it, and **Manage access**
+changes that: everyone, or selected users. While
+[servers are restricted](Configuration-Reference#access), **Allow** and
+**Remove** add a server to the allowed ones and take it off, and
 **Waiting for access** lists the servers it was opened in that aren't allowed.
 
 Watch time per day by server. Then each Discord server the Activity was used
@@ -449,8 +464,8 @@ whole file** clears that.
 Every setting, in groups, with a search box. A change takes effect as soon as
 it is saved, without a restart.
 
-- The information icon beside a setting explains what it does and where to get
-  its value. **Show all help** opens every explanation, and this browser
+- The help icon beside a setting explains what it does and where to get
+  its value. **Show descriptions** opens every explanation, and this browser
   remembers it.
 - **Access** starts with a summary of who can start the Activity where, which
   follows your changes as you make them, before they are saved.

@@ -25,10 +25,10 @@ A file's video is sent unchanged when all of these are true:
 
 | Condition | Setting |
 |---|---|
-| Direct streaming is on | **Send the original video**, on by default |
+| Direct streaming is on | **Direct streaming**, on by default |
 | The viewer's device can play the video codec: H.264, or HEVC where the device plays it. With the [FFmpeg engine](FFmpeg-Engine), also AV1 and VP9. | — |
 | For video above 1080p, the device plays that size smoothly | — |
-| The file's average bitrate is within your limit | **Highest bitrate for original video**, 100 Mbps by default |
+| The file's average bitrate is within your limit | **Maximum direct streaming bitrate**, 100 Mbps by default |
 | The file's average bitrate is within the quality the viewer chose | **Original** by default |
 | No subtitle has to be burned into the picture | — |
 
@@ -39,7 +39,7 @@ force a transcode.
 
 | Reason | Detail |
 |---|---|
-| The file is over your bitrate limit | Its average bitrate is above **Highest bitrate for original video** |
+| The file is over your bitrate limit | Its average bitrate is above **Maximum direct streaming bitrate** |
 | The viewer chose a lower quality | The file doesn't fit under the quality they picked |
 | The device can't play the codec | For example, HEVC in Firefox, which gets H.264 |
 | The device can't play 4K smoothly | It gets a 1080p stream of its own |
@@ -151,8 +151,8 @@ streams started afterwards.
 | Setting | Default | Controls |
 |---|---|---|
 | **Transcode bitrate** | 20 Mbps | The average bitrate of a transcode |
-| **Transcode peak bitrate** | 200 Mbps | The peak bitrate of a transcode |
-| **Highest bitrate for original video** | 100 Mbps | The highest average bitrate a file may have and still be sent unchanged |
+| **Peak transcode bitrate** | 200 Mbps | The peak bitrate of a transcode |
+| **Maximum direct streaming bitrate** | 100 Mbps | The highest average bitrate a file may have and still be sent unchanged |
 
 The defaults let nearly every file play unchanged, 4K remuxes included, and
 leave a transcode's peaks almost unbounded. That gives the best picture and

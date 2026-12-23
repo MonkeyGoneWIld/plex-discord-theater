@@ -295,13 +295,29 @@ check("  a search's wildcards are only characters", rec.history({ q: "%" }).leng
     titles(list.filter((p) => p.reencoded > 0)), titles(list.filter((p) => p.streams > 0 && p.reencoded === 0)), titles(list.filter((p) => p.streams === 0)),
   ]);
   check("  by buffering, and by watched alone or together", [
-    titles(rec.history({ buffering: "some" })), titles(rec.history({ buffering: "none" })),
-    titles(rec.history({ company: "together" })), titles(rec.history({ company: "alone" })),
+    titles(rec.history({ buffering: "1-" })), titles(rec.history({ buffering: "-0" })),
+    titles(rec.history({ viewers: "2-" })), titles(rec.history({ viewers: "0-1" })),
   ], [
     titles(list.filter((p) => p.stalls > 0)), titles(list.filter((p) => p.stalls === 0)),
     titles(list.filter((p) => p.viewers > 1)), titles(list.filter((p) => p.viewers <= 1)),
   ]);
-  check("  by when it started", titles(rec.history({ since: list[1].startedAt, until: list[0].startedAt })),
+  {
+  const all = rec.history();
+  const one = all[0];
+  const ids = (o: object) => rec.history(o).map((p) => p.id);
+  const by = (f: (p: (typeof all)[number]) => boolean) => all.filter(f).map((p) => p.id);
+  // As the list shows it: of what the cache could have answered, what it did.
+  const share = (p: (typeof all)[number]) => (p.cacheableBytes ? (p.cachedBytes ?? 0) / p.cacheableBytes : null);
+  check("  by several of one kind at once, and by title type", [ids({ stream: "direct,transcode,none" }), ids({ stream: "none,made up" }), ids({ type: "episode" }).length + ids({ type: "movie" }).length],
+    [all.map((p) => p.id), ids({ stream: "none" }), all.length]);
+  check("  by ranges, open at either end: time played, data and Discord's share of it", [ids({ length: `${one.playedS}-` }), ids({ data: `-${one.bytes}` }), ids({ cache: "50-" }), ids({ cache: "-49" }), ids({ length: "nonsense" })],
+    [by((p) => p.playedS >= one.playedS), by((p) => p.bytes <= one.bytes), by((p) => share(p) !== null && share(p)! >= 0.495), by((p) => share(p) !== null && share(p)! < 0.495), all.map((p) => p.id)]);
+  const users = rec.historyUsers();
+  check("  by who was in it, as host or not", [ids({ user: users[0].userId }).length, ids({ user: users[0].userId, role: "host" }).length + ids({ user: users[0].userId, role: "viewer" }).length], [users[0].plays, users[0].plays]);
+  check("  by the picture and subtitles recorded: what wasn't is in neither", [ids({ subtitles: "some" }).length + ids({ subtitles: "none" }).length <= all.length, ids({ range: "hdr" }).filter((id) => ids({ range: "sdr" }).includes(id))], [true, []]);
+  check("  by how it ended", [ids({ ended: "playing" }), ids({ ended: "playing,finished,stopped,next,left,server,other" }).length], [by((p) => p.endedAt === null), all.length]);
+}
+check("  by when it started", titles(rec.history({ since: list[1].startedAt, until: list[0].startedAt })),
     titles(list.filter((p) => p.startedAt >= list[1].startedAt && p.startedAt < list[0].startedAt)));
   check("  a filter it doesn't know is no filter", rec.history({ stream: "everything", engagement: "x", guild: "'; --" }).length, list.length);
   rec.setDuration(list[2].ratingKey, 800);

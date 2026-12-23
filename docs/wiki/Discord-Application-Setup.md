@@ -136,10 +136,10 @@ does and how it handles data.
 | Effort | Two settings | Identity check and review |
 
 For a small group, stay unverified and private. For a larger server, verify the
-application, turn on [**Limit servers**](Configuration-Reference#access) and
+application, turn on [**Restrict by server**](Configuration-Reference#access) and
 list your Discord servers, so it can only be used in those. Personal chats stay
 open to everyone until you choose who can start it there, beside it. You can
-also limit which people can start it.
+also restrict each server to certain people.
 
 ## Permissions the Activity requests
 

@@ -17,7 +17,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  accessNow, ACCESS_SETTINGS, mayOpen, openToAll, otherServerLimitMs, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
+  accessNow, ACCESS_SETTINGS, endedRefusal, leftRefusal, mayOpen, openToAll, otherServerLimitMs, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
   type Access, type Refusal,
 } from "./guild-access.js";
 import { onSettings } from "./live-settings.js";
@@ -30,7 +30,8 @@ const REMEMBER_MS = 7 * 24 * 3_600_000;
 /** How often "someone is still here" is written down. */
 const SEEN_EVERY_MS = 60_000;
 
-export type EndedWhy = "timeout" | "left" | "access";
+/** `server`: its server was taken off the list. `access`: whoever opened it may no longer. */
+export type EndedWhy = "timeout" | "left" | "access" | "server";
 export interface OpenInstance {
   instanceId: string;
   /** Null in a personal chat. */
@@ -106,6 +107,7 @@ function end(i: OpenInstance, why: EndedWhy, now: number): void {
   put(i);
   logEvent("Access", why === "timeout" ? "an activity outside the allowed servers timed out"
     : why === "left" ? "an activity started by somebody with access ended: everyone had left"
+    : why === "server" ? "an activity ended: its server is no longer an allowed one"
     : "an activity ended: whoever started it no longer may", {
     instance: i.instanceId.slice(0, 12), guild: i.guildId ?? "personal chat", openedBy: i.openedBy,
     openH: Number(((now - i.openedAt) / 3_600_000).toFixed(1)),
@@ -150,10 +152,32 @@ export function wouldBePermitted(
   return people.some((p) => mayOpen(p.userId, guildId, p.servers, next));
 }
 
-/** Why one may not be, for whoever asks. */
+/** Why one may not be used, for whoever asks: how it ended, where it did, or else who may start one there. */
 export function refusalFor(instanceId: string, guildId: string | null): Refusal {
-  if (instanceState(instanceId) === "timeout") return timedOutRefusal();
-  return guildId ? serverRefusal(guildId) : personalChatRefusal();
+  const standing = () => (guildId ? serverRefusal(guildId) : personalChatRefusal());
+  switch (instanceState(instanceId)) {
+    case "timeout": return timedOutRefusal();
+    case "left": return leftRefusal(guildId);
+    case "server": return guildId && !serverListed(guildId) ? endedRefusal(guildId, "server") : standing();
+    case "access": {
+      // Allowed again since, whoever started it only hasn't come back.
+      const i = instances.get(instanceId)!;
+      return mayOpen(i.openedBy, i.guildId, i.viaGuild ? [i.viaGuild] : []) ? standing() : endedRefusal(guildId, "opener");
+    }
+    default: return standing();
+  }
+}
+
+/** The same for the people in it as it ends. One nobody was said to have opened was anybody's until now. */
+export function endingRefusal(instanceId: string, guildId: string | null): Refusal {
+  return instanceState(instanceId) === null ? endedRefusal(guildId, "limit") : refusalFor(instanceId, guildId);
+}
+
+/** In use where anybody may start one: how an earlier one there ended is nothing to do with it any more. */
+export function forgetEnded(instanceId: string): void {
+  if (!instances.get(instanceId)?.ended) return;
+  instances.delete(instanceId);
+  try { dropStmt.run(instanceId); } catch { /* a restart would remember it for a week at most */ }
 }
 
 /** Somebody who may has started one, or has come back to one that ended. */
@@ -177,6 +201,7 @@ export function openInstance(
 /** Somebody is in it now. */
 export function seenInstance(instanceId: string, now = Date.now()): void {
   const i = instances.get(instanceId);
+  if (i?.ended && openToAll(i.guildId)) forgetEnded(instanceId);
   if (!i || i.ended) return;
   i.seenAt = now;
   if (now - i.writtenAt < SEEN_EVERY_MS) return;
@@ -201,10 +226,11 @@ export async function waitUntilOpen(instanceId: string, ms: number): Promise<boo
  * starts too: a list kept in the compose file changes with a restart, and what
  * was open came back from the data folder whoever had opened it.
  */
-export function endWhatIsNoLongerAllowed(now = Date.now()): void {
+export function endWhatIsNoLongerAllowed(now = Date.now(), was?: Access): void {
   for (const i of instances.values()) {
     if (i.ended) continue;
-    if (!mayOpen(i.openedBy, i.guildId, i.viaGuild ? [i.viaGuild] : [])) end(i, "access", now);
+    if (mayOpen(i.openedBy, i.guildId, i.viaGuild ? [i.viaGuild] : [])) continue;
+    end(i, was && i.guildId && serverListed(i.guildId, was) && !serverListed(i.guildId) ? "server" : "access", now);
   }
 }
 let had = accessNow();
@@ -215,13 +241,14 @@ onSettings(ACCESS_SETTINGS, () => {
     const listed = serverListed(i.guildId);
     // Its server taken off the list: the time it may run there starts now, not when it was opened with no limit.
     if (!i.ended && !listed && serverListed(i.guildId, had)) i.openedAt = now;
-    // Its server put on the list since its time was up: nothing there times out.
-    else if (i.ended === "timeout" && listed) i.ended = "left";
+    // Its server put on the list since its time was up: nothing there times out, and nothing is to be said of it.
+    else if (i.ended === "timeout" && listed) { forgetEnded(i.instanceId); continue; }
     else continue;
     put(i);
   }
+  const was = had;
   had = accessNow();
-  endWhatIsNoLongerAllowed(now);
+  endWhatIsNoLongerAllowed(now, was);
 });
 endWhatIsNoLongerAllowed();
 

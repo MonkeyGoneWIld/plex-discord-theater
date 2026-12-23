@@ -185,7 +185,7 @@ Reports are written to `/data/diagnose`. `--help` lists every option.
   it.
 - **Audio** in Opus, FLAC, AC3 or EAC3 is sent unchanged to devices that play
   it. Surround audio a device can't play becomes 5.1 AAC (or stereo, with
-  **Converted audio** set to it). 7.1 becomes Opus 7.1, and PCM becomes FLAC.
+  **Audio conversion** set to it). 7.1 becomes Opus 7.1, and PCM becomes FLAC.
 - **Transcodes** are made at about the source's own bitrate, adjusted for the
   codec, never above your **Transcode bitrate** or the viewer's quality.
 - **The whole film is made ahead**, as fast as the hardware allows, and kept
@@ -195,8 +195,8 @@ Reports are written to `/data/diagnose`. `--help` lists every option.
 
 | Subtitle | What happens |
 |---|---|
-| Text subtitles in the file (SRT, ASS, WebVTT) | Read from the file and drawn by each player. **Read subtitles from the file** turned off leaves that to Plex. |
-| Picture subtitles in the file (PGS, VobSub, DVB) | Cut out of the film once, and drawn by each player over the picture. The video stays unchanged. With **Draw picture subtitles in the player** off, they are burned in instead. **Disk for picture subtitles** (2 GB by default) limits the space they use. |
+| Text subtitles in the file (SRT, ASS, WebVTT) | Read from the file and drawn by each player. **Direct subtitle extraction** turned off leaves that to Plex. |
+| Picture subtitles in the file (PGS, VobSub, DVB) | Cut out of the film once, and drawn by each player over the picture. The video stays unchanged. With **Render image subtitles in the player** off, they are burned in instead. **Image subtitle storage** (2 GB by default) limits the space they use. |
 | Subtitles that must be burned in (a VobSub file beside the film, or a text subtitle a player can't draw) | Drawn by FFmpeg in a transcode, with the film's own fonts for text |
 
 ### Seek-bar previews
@@ -209,7 +209,7 @@ at a time.
 
 Previews are kept in the data folder, so each file is done once. The first
 viewer of a long film may see them arrive a minute or two in.
-**Make seek bar previews** turns this off, and **Disk for previews** (20 GB by
+**Generate seek bar previews** turns this off, and **Preview storage** (20 GB by
 default) limits the folder's size.
 
 ### HDR
@@ -217,9 +217,9 @@ default) limits the folder's size.
 | Stream | Result |
 |---|---|
 | Video sent unchanged, to a screen in HDR | Kept as it is |
-| A transcode for a device that plays HEVC, on a screen in HDR | Kept as HDR10. **HDR in transcodes** can map it to SDR instead. |
+| A transcode for a device that plays HEVC, on a screen in HDR | Kept as HDR10. **HDR in transcoded streams** can map it to SDR instead. |
 | HDR10 or Dolby Vision 7 or 8.1, on a screen in SDR | The same stream as for HDR screens, labelled so the browser maps it well. See below. |
-| HLG on a screen in SDR, or **HDR on SDR screens** set to the server | Mapped to SDR in the container |
+| HLG on a screen in SDR, or **HDR on SDR displays** set to the server | Mapped to SDR in the container |
 | H.264, for a device that can't play HEVC | Mapped to SDR |
 | A burned-in subtitle | Mapped to SDR, so the subtitle isn't too bright |
 | Dolby Vision 5 | Mapped to SDR with its metadata applied, so the colours are right |
@@ -235,11 +235,11 @@ brightness the stream declares. At a film's real peak, most films look too
 dark that way.
 
 For a screen in SDR, the engine labels the stream with a lower peak,
-**HDR brightness on SDR screens** (200 nits by default). Only the stream's header differs,
+**HDR brightness on SDR displays** (200 nits by default). Only the stream's header differs,
 so screens in HDR and in SDR still share the same video. Values below 200 look
 the same as 200. Higher values look darker.
 
-**HDR on SDR screens** set to **Converted by this server** maps HDR to SDR in the container instead, and gives
+**HDR on SDR displays** set to **Converted by this server** maps HDR to SDR in the container instead, and gives
 that viewer a stream of their own.
 
 When a screen changes mid-film (HDR turned on or off, or the window moved to
@@ -279,14 +279,14 @@ on a `[FFmpeg] … left to Plex` line, and Stats for nerds shows it.
 | A text subtitle in the file must be burned in, and its text hasn't been read yet | FFmpeg needs the whole text. It is read in the meantime, so the next start uses the engine. |
 | A picture subtitle beside the film (`.sup`, `.idx`) isn't found on the mount | FFmpeg needs the file. It is found when exactly one file in the film's folder is named after the film with the subtitle's language, such as `Film (2001).en.forced.sup`. |
 | Dolby Vision 5 without OpenCL | Only OpenCL applies its metadata. Without it the colours would be wrong. |
-| Every transcode slot is taken | **Transcodes at once** is reached. Video sent unchanged doesn't take a slot. |
+| Every transcode slot is taken | **Maximum concurrent transcodes** is reached. Video sent unchanged doesn't take a slot. |
 | The file on disk isn't the size Plex has for it | The file was replaced since Plex last scanned it. The stream stays with Plex until it rescans. |
 | The file's tracks aren't the ones Plex lists | Checked before each file's first start, so a track choice can't pick the wrong track |
 | Neither the mount nor Plex gives FFmpeg the file | Plex can still read it |
 | FFmpeg failed on the title twice within 15 minutes | It goes to Plex until 15 minutes after the last failure |
 
 To make these fail instead of going to Plex, for testing, turn
-**Use Plex when FFmpeg cannot** off.
+**Fall back to Plex** off.
 
 ## Plex dashboard, Tautulli and Tracearr
 
@@ -302,7 +302,7 @@ in Plex's dashboard, and so in Tautulli and Tracearr.
 - A room is one entry, however many streams it makes of the title. The
   [Dashboard](Dashboard) shows each stream separately.
 
-**Show streams in Plex** turns this off.
+**Report streams to Plex** turns this off.
 
 ## Bandwidth and the qBittorrent manager
 

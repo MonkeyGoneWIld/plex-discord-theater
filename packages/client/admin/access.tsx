@@ -3,98 +3,141 @@ import { api, NeedsConfirming, SignedOut } from "./api";
 import type { AccessList, AccessLists } from "./types";
 import { dayTime } from "./format";
 import { Icon } from "./icons";
-import { listChanged } from "./Settings";
+import { usePlaceNames } from "./names";
+import { type RuleChanges, type Rules } from "./rules";
+import { OneServer, SeveralServers } from "./servers";
+import { listChanged, rulesChanged } from "./Settings";
 
 /**
  * Who may start the activity, changed from beside a user or a server: the
  * Users and Discord Servers pages. The limits and their lists are under
  * Settings, Access; nothing here shows for a limit that is off.
  */
-type Lists = Partial<Record<AccessList, boolean>>;
+interface Change { id?: string; lists?: Partial<Record<AccessList, boolean>>; serverUsers?: RuleChanges }
 export interface AccessState {
   lists: AccessLists | null;
-  /** Put somebody on a list, or take them off. What it would do to people watching is asked about first. */
-  set: (id: string, name: string, lists: Lists) => void;
-  /** Where a user may start it, chosen place by place. `tried` is where they were turned away. */
-  choose: (id: string, name: string, tried?: AccessList[]) => void;
+  /** Save a change. What it would do to people watching is asked about first. */
+  put: (change: Change, name: string) => void;
+  /** Where a user may start it, chosen place by place. `tried` is where they were turned away: a server, "everyServer" or "personal". */
+  choose: (id: string, name: string, tried?: string[]) => void;
+  /** Who may start it in one server. */
+  manage: (server: string, name: string) => void;
+  /** Users on the lists of several servers at once. */
+  several: () => void;
   busy: string | null;
   /** The question, while there is one, for the page to show. */
   dialog: React.ReactNode;
 }
+const rulesOf = (a: AccessLists): Rules => new Map(Object.entries(a.serverUsers));
+/** The servers limited to users of their own where the activity is available. */
+const limitedServers = (a: AccessLists) => Object.keys(a.serverUsers).filter((s) => !a.servers || a.servers.includes(s));
 
-/** The lists a user can be put on as the limits are now, with what each lets them do. `id`: with those they are on already. */
-function placesFor(a: AccessLists, id: string): Array<{ list: AccessList; label: string; about: string; badge: string }> {
-  return [
-    ...(a.users ? [{ list: "users" as const, badge: a.servers ? "Allowed servers" : "Servers",
-      label: a.servers ? "In the allowed servers" : "In Discord servers",
-      about: a.servers ? "Start the activity in the servers on your list." : "Start the activity in any Discord server." }] : []),
-    // With only users limited, the list of them is for every server already.
-    ...(a.everyServer && (a.servers || a.everyServer.includes(id)) ? [{ list: "everyServer" as const, badge: "Every server", label: "In every server", about: a.servers ? "Start the activity in every server, including servers that are not on your list." : "Start the activity in every server, whatever is limited." }] : []),
-    ...(a.personal ? [{ list: "personal" as const, badge: "Personal chats", label: "In personal chats", about: "Start the activity in direct messages and group calls." }] : []),
-  ];
-}
+type Open = { what: "user"; id: string; name: string; tried: string[] } | { what: "server"; id: string; name: string } | { what: "several" };
 
 export function useAccess(onError: (e: unknown) => void): AccessState {
   const [lists, setLists] = useState<AccessLists | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [ask, setAsk] = useState<{ id: string; name: string; lists: Lists; effects: string[] } | null>(null);
-  const [choosing, setChoosing] = useState<{ id: string; name: string; tried: AccessList[] } | null>(null);
+  const [ask, setAsk] = useState<{ change: Change; name: string; effects: string[] } | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const names = usePlaceNames();
   useEffect(() => { api.access().then(setLists).catch(onError); }, [onError]);
-  const put = useCallback((id: string, name: string, change: Lists, confirmed = false) => {
-    setBusy(id);
-    api.setAccess(id, change, confirmed).then((next) => {
+  const put = useCallback((change: Change, name: string, confirmed = false) => {
+    setBusy(change.id ?? Object.keys(change.serverUsers ?? {})[0] ?? "");
+    api.setAccess(change, confirmed).then((next) => {
       setLists(next);
       setAsk(null);
-      listChanged(id, change);
+      setOpen(null);
+      if (change.id && change.lists) listChanged(change.id, change.lists);
+      if (change.serverUsers) rulesChanged(change.serverUsers, next.serverUsers);
     }).catch((e: unknown) => {
-      if (e instanceof NeedsConfirming) setAsk({ id, name, lists: change, effects: e.effects });
+      if (e instanceof NeedsConfirming) setAsk({ change, name, effects: e.effects });
       else {
         setAsk(null);
+        setOpen(null);
         onError(e);
         // Changed elsewhere since the page was opened: as it is now.
         if (!(e instanceof SignedOut)) api.access().then(setLists).catch(() => {});
       }
-    }).finally(() => { setBusy(null); setChoosing(null); });
+    }).finally(() => setBusy(null));
   }, [onError]);
-  const adds = ask ? Object.values(ask.lists).some(Boolean) : false;
-  const dialog = ask ? (
-    <Ask title={adds ? `Change access for ${ask.name}?` : `Remove access for ${ask.name}?`} effects={ask.effects} busy={busy !== null}
-      yes={adds ? "Change access" : "Remove access"} onYes={() => put(ask.id, ask.name, ask.lists, true)} onNo={() => setAsk(null)} />
-  ) : choosing && lists ? (
-    <Choose {...choosing} lists={lists} busy={busy !== null} onSave={(change) => put(choosing.id, choosing.name, change)} onClose={() => setChoosing(null)} />
-  ) : null;
-  return { lists, set: put, choose: (id, name, tried = []) => setChoosing({ id, name, tried }), busy, dialog };
+  const close = () => setOpen(null);
+  // The question stands over what was being changed, which is there again if the answer is no.
+  const dialog = (
+    <>
+      {!open || !lists ? null
+        : open.what === "user" ? <Choose {...open} lists={lists} busy={busy !== null} onSave={(change) => put(change, open.name)} onClose={close} />
+          : open.what === "server" ? <OneServer server={open.id} name={open.name} rules={rulesOf(lists)} everywhere={!!lists.everyServer?.length} busy={busy !== null} onSave={(serverUsers) => put({ serverUsers }, open.name)} onClose={close} />
+            : <SeveralServers servers={lists.servers ?? [...new Set([...names.guilds(), ...Object.keys(lists.serverUsers)])]} rules={rulesOf(lists)} nameOf={names.guild} apply="Save" busy={busy !== null}
+                onApply={(serverUsers) => put({ serverUsers }, "these servers")} onClose={close} />}
+      {ask && (
+        <Ask title={`Change access for ${ask.name}?`} effects={ask.effects} busy={busy !== null}
+          yes="Change access" onYes={() => put(ask.change, ask.name, true)} onNo={() => setAsk(null)} />
+      )}
+    </>
+  );
+  return { lists, put, choose: (id, name, tried = []) => setOpen({ what: "user", id, name, tried }), manage: (id, name) => setOpen({ what: "server", id, name }),
+    several: () => setOpen({ what: "several" }), busy, dialog };
 }
 
 /** Where one user can start the activity, a box for each place that is limited. */
 function Choose({ id, name, tried, lists, busy, onSave, onClose }: {
-  id: string; name: string; tried: AccessList[]; lists: AccessLists; busy: boolean; onSave: (change: Lists) => void; onClose: () => void;
+  id: string; name: string; tried: string[]; lists: AccessLists; busy: boolean; onSave: (change: Change) => void; onClose: () => void;
 }) {
-  const places = placesFor(lists, id);
-  const now = (list: AccessList) => lists[list]?.includes(id) ?? false;
-  const [on, setOn] = useState<Lists>(() => Object.fromEntries(places.map((p) => [p.list, now(p.list) || tried.includes(p.list)])));
-  const change = Object.fromEntries(places.filter((p) => on[p.list] !== now(p.list)).map((p) => [p.list, on[p.list]!])) as Lists;
+  const names = usePlaceNames();
+  const servers = limitedServers(lists);
+  const has = (place: string) => (place === "everyServer" || place === "personal" ? lists[place]?.includes(id) : lists.serverUsers[place]?.includes(id)) ?? false;
+  const places = [...(lists.everyServer ? ["everyServer"] : []), ...servers, ...(lists.personal ? ["personal"] : [])];
+  const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries(places.map((p) => [p, has(p) || tried.includes(p)])));
+  const changed = places.filter((p) => on[p] !== has(p));
+  const [find, setFind] = useState("");
+  const words = find.trim().toLowerCase();
+  const search = servers.length >= 8 || !!find;
+  const shown = servers.filter((s) => !words || s.includes(words) || (names.guild(s) ?? "").toLowerCase().includes(words));
+  const open = lists.servers ? lists.servers.length - servers.length : 0;
+  const all = shown.length > 0 && shown.every((s) => on[s]);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
+  const save = () => {
+    const inServers = changed.filter((p) => servers.includes(p));
+    const others = changed.filter((p) => !servers.includes(p));
+    onSave({
+      ...(others.length ? { id, lists: Object.fromEntries(others.map((p) => [p, on[p]])) } : {}),
+      ...(inServers.length ? { serverUsers: Object.fromEntries(inServers.map((s) => [s, on[s] ? { add: [id] } : { remove: [id] }])) } : {}),
+    });
+  };
+  const box = (place: string, label: string, about: string | null, implied = false) => (
+    <label key={place} className="choose-place">
+      <input type="checkbox" checked={implied || on[place]} disabled={busy || implied} onChange={(e) => setOn({ ...on, [place]: e.target.checked })} />
+      <span><strong>{label}</strong>{about && <span className="muted small">{about}</span>}</span>
+    </label>
+  );
   return (
     <dialog ref={ref} className="ask" aria-labelledby="choose-title" onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <strong id="choose-title">Access for {name}</strong>
-      <p>Choose where this user can start the activity. They can join it anywhere once someone else has started it.</p>
-      <div className="choose-places">
-        {places.map((p) => {
-          // Allowed in every server, they are in the allowed ones too.
-          const implied = p.list === "users" && !!on.everyServer;
-          return (
-            <label key={p.list} className="choose-place">
-              <input type="checkbox" checked={implied || !!on[p.list]} disabled={busy || implied} onChange={(e) => setOn({ ...on, [p.list]: e.target.checked })} />
-              <span><strong>{p.label}</strong><span className="muted small">{p.about}</span></span>
+      <p>Choose where this user can start the activity. They can join it anywhere once an authorized user has started it.</p>
+      {lists.everyServer && <div className="choose-places">{box("everyServer", "Every server", lists.servers ? "Including servers that are not allowed" : "Including restricted servers")}</div>}
+      {servers.length > 0 && (
+        <>
+          <div className="pick-head">
+            <h5>Restricted servers</h5>
+            {servers.length > 1 && !on.everyServer && (
+              <button type="button" className="link" onClick={() => setOn({ ...on, ...Object.fromEntries(shown.map((s) => [s, !all])) })}>{all ? "Clear selection" : words ? "Select all shown" : "Select all"}</button>
+            )}
+          </div>
+          {search && (
+            <label className="server-find"><Icon name="search" size={15} />
+              <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search servers" aria-label="Search servers" />
             </label>
-          );
-        })}
-      </div>
+          )}
+          {/* Allowed in every server, they are in these too. */}
+          <div className="choose-places scrolls">{shown.map((s) => box(s, names.guild(s) ?? s, null, !!on.everyServer))}{shown.length === 0 && <p className="filter-none">No servers match</p>}</div>
+        </>
+      )}
+      {open > 0 && <p className="small">{open === 1 ? "1 allowed server is" : `${open} allowed servers are`} open to everyone.</p>}
+      {lists.personal && <><h5>Personal chats</h5><div className="choose-places">{box("personal", "Personal chats", "Direct messages and group calls")}</div></>}
       <div className="set-asks-buttons">
         <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" disabled={busy || !Object.keys(change).length} onClick={() => onSave(change)}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" disabled={busy || !changed.length} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </dialog>
   );
@@ -116,36 +159,51 @@ function Ask({ title, effects, yes, busy, onYes, onNo }: { title: string; effect
   );
 }
 
-/** Whether a server is allowed, and the button that changes it. Nothing while servers aren't limited. */
+/** Whether a server is allowed, and who may start the activity in it, with the ways to change both. */
 export function ServerAccess({ access, id, name }: { access: AccessState; id: string; name: string }) {
-  if (!access.lists?.servers) return null;
-  const on = access.lists.servers.includes(id);
+  const a = access.lists;
+  if (!a) return null;
+  const on = a.servers?.includes(id) ?? null;
   const waiting = access.busy === id;
+  const users = a.serverUsers[id];
+  // Those allowed in every server can, on its own list or not.
+  const n = users ? new Set([...users, ...(a.everyServer ?? [])]).size : null;
   return (
     <span className="access-control" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      {on && <span className="badge good"><Icon name="check" size={13} /> Allowed</span>}
-      <button type="button" className={on ? "link access-remove" : "ghost small-button"} disabled={waiting}
-        aria-label={`${on ? "Remove access for" : "Allow"} ${name}`} onClick={() => access.set(id, name, { servers: !on })}>
-        {waiting ? "Saving…" : on ? "Remove" : "Allow"}
-      </button>
+      {on !== null && (on ? <span className="badge good"><Icon name="check" size={13} /> Allowed</span> : <span className="badge muted">Not allowed</span>)}
+      {on !== false && (
+        <span className={`with-icon small ${n === 0 ? "warn-text" : "muted"}`}><Icon name="users" size={14} />{n === null ? "Everyone can start the activity" : n === 0 ? "No one can start the activity" : `${n} ${n === 1 ? "user" : "users"} can start the activity`}</span>
+      )}
+      {on !== false && <button type="button" className="ghost small-button" disabled={waiting} onClick={() => access.manage(id, name)}>Manage access</button>}
+      {on !== null && (
+        <button type="button" className={on ? "link access-remove" : "ghost small-button"} disabled={waiting}
+          aria-label={`${on ? "Remove access for" : "Allow"} ${name}`} onClick={() => access.put({ id, lists: { servers: !on } }, name)}>
+          {waiting ? "Saving…" : on ? "Remove" : "Allow"}
+        </button>
+      )}
     </span>
   );
 }
 
-/** Where a user may start the activity, and the way to change it: at once where only users in servers are limited, which is what Allow says; a choice that names the places otherwise. */
-export function UserAccess({ access, id, name, tried }: { access: AccessState; id: string; name: string; tried?: AccessList[] }) {
-  const places = access.lists ? placesFor(access.lists, id) : [];
-  if (!places.length) return null;
-  const has = places.filter((p) => access.lists![p.list]!.includes(id));
+/** Where a user may start the activity beyond where everyone may, and the way to change it. */
+export function UserAccess({ access, id, name, tried }: { access: AccessState; id: string; name: string; tried?: string[] }) {
+  const names = usePlaceNames();
+  const a = access.lists;
+  if (!a || (!a.everyServer && !a.personal)) return null;
+  const servers = limitedServers(a).filter((s) => a.serverUsers[s].includes(id));
+  const every = a.everyServer?.includes(id);
+  const badges = [
+    ...(every ? [{ key: "every", text: "Every server", title: undefined }] : servers.length ? [{ key: "servers", text: servers.length === 1 ? names.guild(servers[0]) ?? "1 server" : `${servers.length} servers`,
+      title: servers.map((s) => names.guild(s) ?? s).join(", ") }] : []),
+    ...(a.personal?.includes(id) ? [{ key: "personal", text: "Personal chats", title: undefined }] : []),
+  ];
   const waiting = access.busy === id;
-  const only = places.length === 1 && places[0].list === "users" ? places[0].list : null;
   return (
     <span className="access-control" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      {has.map((p) => <span key={p.list} className="badge good" title={p.about}><Icon name="check" size={13} /> {only ? "Allowed" : p.badge}</span>)}
-      <button type="button" className={has.length ? "link access-remove" : "ghost small-button"} disabled={waiting}
-        aria-label={`${has.length ? (only ? "Remove access for" : "Change access for") : "Allow"} ${name}`}
-        onClick={() => (only ? access.set(id, name, { [only]: !has.length }) : access.choose(id, name, tried))}>
-        {waiting ? "Saving…" : has.length ? (only ? "Remove" : "Change") : "Allow"}
+      {badges.map((b) => <span key={b.key} className="badge good" title={b.title}><Icon name="check" size={13} /> {b.text}</span>)}
+      <button type="button" className={badges.length ? "link access-remove" : "ghost small-button"} disabled={waiting}
+        aria-label={`${badges.length ? "Change access for" : "Allow"} ${name}`} onClick={() => access.choose(id, name, tried)}>
+        {waiting ? "Saving…" : badges.length ? "Change" : "Allow"}
       </button>
     </span>
   );
@@ -154,16 +212,16 @@ export function UserAccess({ access, id, name, tried }: { access: AccessState; i
 /** Those who tried to use the activity and weren't allowed, newest first, for allowing from here. */
 export function TurnedAway({ access, kind }: { access: AccessState; kind: "user" | "server" }) {
   const lists = access.lists;
-  const rows = new Map<string, { id: string; name: string | null; lastAt: number; about: Set<string>; tried: Set<AccessList> }>();
+  const rows = new Map<string, { id: string; name: string | null; lastAt: number; about: Set<string>; tried: Set<string> }>();
   for (const t of lists?.turnedAway ?? []) {
     const id = kind === "user" ? t.userId : t.guildId;
     if (!id) continue;
     const listed = !!t.guildId && (lists!.servers?.includes(t.guildId) ?? true);
     // On the servers' page, the servers that aren't allowed: in one that is, it is the user who has no access.
     if (kind === "server" && listed) continue;
-    const row = rows.get(id) ?? { id, name: null, lastAt: 0, about: new Set<string>(), tried: new Set<AccessList>() };
+    const row = rows.get(id) ?? { id, name: null, lastAt: 0, about: new Set<string>(), tried: new Set<string>() };
     if (t.personal) row.tried.add("personal");
-    else if (t.guildId) row.tried.add(listed ? "users" : "everyServer");
+    else if (t.guildId) row.tried.add(listed ? t.guildId : "everyServer");
     row.name ??= kind === "user" ? t.username : t.guildName;
     row.lastAt = Math.max(row.lastAt, t.lastAt);
     if (kind === "server") row.about.add(t.username ?? t.userId);
@@ -179,7 +237,7 @@ export function TurnedAway({ access, kind }: { access: AccessState; kind: "user"
     <section className="card">
       <h3>Waiting for access</h3>
       <p className="muted small set-about">
-        {kind === "user" ? "These users tried to start the activity in the last 30 days and do not have access there." : "The activity was opened in these servers in the last 30 days, and they do not have access."}
+        {kind === "user" ? "These users tried to start the activity in the last 30 days and are not authorized there." : "The activity was opened in these servers in the last 30 days, and they are not authorized."}
       </p>
       <ul className="waiting-list">
         {[...rows.values()].slice(0, 20).map((r) => (
@@ -196,33 +254,37 @@ export function TurnedAway({ access, kind }: { access: AccessState; kind: "user"
   );
 }
 
+/** Users put on several servers' lists at once, from the head of either page. */
+export function SeveralButton({ access }: { access: AccessState }) {
+  if (!access.lists || access.lists.servers?.length === 0) return null;
+  return <button type="button" className="ghost with-icon" onClick={access.several}><Icon name="users" size={15} />Manage users across servers</button>;
+}
+
 /** The page's line on who may start the activity, with the way to where that is decided. */
 export function AccessNote({ access, kind }: { access: AccessState; kind: "user" | "server" }) {
   const a = access.lists;
   if (!a) return null;
   const settings = <a href="#settings/access">Access settings</a>;
+  const limited = limitedServers(a).length;
+  const every = a.everyServer?.length ?? 0;
+  const people = (n: number) => `${n} ${n === 1 ? "user" : "users"}`;
+  const some = limited ? `${limited} ${limited === 1 ? "server is" : "servers are"} restricted to selected users. ` : "";
   if (kind === "server") {
     const n = a.servers?.length ?? 0;
-    const chats = { off: "", everyone: "In personal chats, everyone can start it.", members: "In personal chats, members of the allowed servers can start it.",
-      users: a.personal?.length ? "In personal chats, selected users can start it." : "" }[a.personalChats];
     return (
       <p className="muted small page-note">
-        {!a.servers ? "The activity can be used in every server. "
-          : <>
-            {n === 0 ? "No servers are allowed yet. " : `${n} allowed ${n === 1 ? "server" : "servers"}. `}
-            {n === 0 && !a.everyServer?.length ? "The activity cannot be started in a server. "
-              : `In Discord servers, the activity can only be started ${n === 0 ? "by users allowed in every server" : n === 1 ? "in this one" : "in these"}${n > 0 && a.everyServer?.length ? ", or anywhere by users allowed in every server" : ""}. `}
-            {chats && `${chats} `}
-          </>}
+        {!a.servers ? `The activity is available in every server. ${some}`
+          : n === 0 ? "No servers are allowed. "
+            : `The activity is available in ${n} allowed ${n === 1 ? "server" : "servers"}. ${some}`}
+        {every > 0 && `${people(every)} can start it in any server. `}
         {settings}
       </p>
     );
   }
-  const n = (list: string[]) => `${list.length} ${list.length === 1 ? "user" : "users"}`;
   return (
     <p className="muted small page-note">
-      {a.users ? `${n(a.users)} can start the activity in ${a.servers ? "the allowed servers" : "Discord servers"}. ` : `Everyone in ${a.servers ? "an allowed" : "a"} server can start the activity there. `}
-      {a.everyServer?.length ? `${n(a.everyServer)} can start it in every server. ` : ""}
+      {a.servers?.length === 0 ? "No servers are allowed. " : `Members can start the activity in ${a.servers ? "allowed" : "all"} servers${limited ? ", except where access is restricted" : ""}. ${some}`}
+      {every > 0 && `${people(every)} can start it in any server. `}
       {settings}
     </p>
   );

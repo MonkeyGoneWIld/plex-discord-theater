@@ -48,9 +48,9 @@ The server keeps the films being played, so seeking backwards is instant.
 
 | What is kept | Default | Setting |
 |---|---|---|
-| Direct-play video in memory, all streams together | 6 GB | **Memory for original video** |
+| Direct-play video in memory, all streams together | 6 GB | **Direct streaming memory** |
 | Direct-play video beyond that, on disk until its stream ends | The size of the part watched: about 11 GB per hour for a 25 Mbps film, 36 GB for an 80 Mbps one | The folder is `STREAM_CACHE_DIR` |
-| Transcoded video in memory, all streams together | 2 GB | **Memory for transcoded video** |
+| Transcoded video in memory, all streams together | 2 GB | **Transcoding memory** |
 
 With the FFmpeg engine, each stream's film is also written to
 `STREAM_CACHE_DIR` as it is made. On a server with less memory, lower both
@@ -83,9 +83,9 @@ If your upload is limited:
 
 1. **Lower the limits.** The defaults let nearly every file play unchanged,
    4K remuxes included. If your upload can't carry your largest files, lower
-   **Highest bitrate for original video**: files above it are transcoded at the
+   **Maximum direct streaming bitrate**: files above it are transcoded at the
    **Transcode bitrate**. For example, 10 Mbps for the first, 8 Mbps for the
-   second and 12 Mbps for the **Transcode peak bitrate** keep each stream near
+   second and 12 Mbps for the **Peak transcode bitrate** keep each stream near
    10 Mbps.
    See [Streaming and Quality](Streaming-and-Quality#choosing-your-bitrate-limits).
 2. **Let viewers choose a lower quality.** Each viewer can pick 20, 12, 10, 8

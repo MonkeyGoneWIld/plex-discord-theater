@@ -658,18 +658,44 @@ export interface HistoryQuery {
   limit?: unknown;
   before?: unknown;
   q?: unknown;
+  /** Started at or after, and before: ms since 1970. */
+  since?: unknown;
+  until?: unknown;
+  // Of these, any of several, with commas between.
   /** watching, watched, engaged, sampled, abandoned, or unknown (the title's length isn't known). */
   engagement?: unknown;
   /** direct, transcode, or none (no stream started). */
   stream?: unknown;
-  /** none or some. */
-  buffering?: unknown;
-  /** alone (one viewer) or together (more). */
-  company?: unknown;
+  /** Server ids, or personal for personal chats. */
   guild?: unknown;
-  /** Started at or after, and before: ms since 1970. */
-  since?: unknown;
-  until?: unknown;
+  user?: unknown;
+  /** playing, finished, stopped, next, left, server or other. */
+  ended?: unknown;
+  /** The title's own: 4k, 1440, 1080, 720 or sd. */
+  resolution?: unknown;
+  // Of these, one.
+  /** What the user was in it: host, at its start or its end, or viewer for neither. */
+  role?: unknown;
+  /** movie or episode. */
+  type?: unknown;
+  /** The title's own: hdr or sdr. */
+  range?: unknown;
+  /** some or none; of a session with none recorded, neither. */
+  subtitles?: unknown;
+  errors?: unknown;
+  // Ranges, "from-to", either end left out.
+  /** Seconds played, and the title's length in seconds. */
+  length?: unknown;
+  duration?: unknown;
+  viewers?: unknown;
+  /** Buffering events. */
+  buffering?: unknown;
+  /** Bytes received by everybody in it. */
+  data?: unknown;
+  /** The highest of its streams, in kbps. */
+  bitrate?: unknown;
+  /** How effective Discord's cache was, in %, as the list says it (cacheUse); a session with nothing to share has none. */
+  cache?: unknown;
 }
 
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | null =>
@@ -679,17 +705,55 @@ const msOf = (v: unknown): number | null => {
   return v !== undefined && v !== null && v !== "" && Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
 };
 
+/** "a,b" as a JSON list of the ones there are; null for none of them. */
+const someOf = (v: unknown, known: readonly string[] | RegExp): string | null => {
+  const given = typeof v === "string" ? v.split(",").filter((x) => (known instanceof RegExp ? known.test(x) : known.includes(x))).slice(0, 200) : [];
+  return given.length ? JSON.stringify(given) : null;
+};
+const rangeOf = (v: unknown): [number | null, number | null] => {
+  const m = typeof v === "string" ? /^(\d{1,15}(?:\.\d+)?)?-(\d{1,15}(?:\.\d+)?)?$/.exec(v) : null;
+  return m ? [m[1] === undefined ? null : Number(m[1]), m[2] === undefined ? null : Number(m[2])] : [null, null];
+};
+/** What each range is of, over the rows of `matching`. The cache's isn't in them: see there. */
+const RANGE_SQL = {
+  length: "p.played_s", duration: "p.duration_s", viewers: "p.viewers", buffering: "p.stalls", data: "p.bytes",
+  bitrate: "(SELECT MAX(s.kbps) FROM play_streams s WHERE s.play_id = p.id)",
+} as const;
+const RANGES = Object.keys(RANGE_SQL) as Array<keyof typeof RANGE_SQL>;
 function historyFilters(o: HistoryQuery) {
   return {
-    engagement: oneOf(o.engagement, ["watching", "watched", "engaged", "sampled", "abandoned", "unknown"] as const),
-    stream: oneOf(o.stream, ["direct", "transcode", "none"] as const),
-    buffering: oneOf(o.buffering, ["none", "some"] as const),
-    company: oneOf(o.company, ["alone", "together"] as const),
-    guild: typeof o.guild === "string" && /^\d{5,25}$/.test(o.guild) ? o.guild : null,
+    engagement: someOf(o.engagement, ["watching", "watched", "engaged", "sampled", "abandoned", "unknown"]),
+    stream: someOf(o.stream, ["direct", "transcode", "none"]),
+    guild: someOf(o.guild, /^(\d{1,25}|personal)$/),
+    user: someOf(o.user, /^\d{1,25}$/),
+    ended: someOf(o.ended, ["playing", "finished", "stopped", "next", "left", "server", "other"]),
+    resolution: someOf(o.resolution, ["4k", "1440", "1080", "720", "sd"]),
+    role: oneOf(o.role, ["host", "viewer"] as const),
+    type: oneOf(o.type, ["movie", "episode"] as const),
+    range: oneOf(o.range, ["hdr", "sdr"] as const),
+    subtitles: oneOf(o.subtitles, ["some", "none"] as const),
+    errors: oneOf(o.errors, ["some", "none"] as const),
     since: msOf(o.since),
     until: msOf(o.until),
+    ...Object.fromEntries(RANGES.flatMap((r) => { const [min, max] = rangeOf(o[r]); return [[`${r}Min`, min], [`${r}Max`, max]]; })),
   };
 }
+
+/** A title's picture as its stream's notes have it, "HEVC Main 10 · 10-bit · HDR10 · 3840×2160 · 24 fps": its size, and HDR or not. */
+function pictureOf(notes: unknown): { size: string; range: string } | null {
+  const from = (typeof notes === "string" ? parse(notes) as { videoFrom?: unknown } | null : null)?.videoFrom;
+  const m = typeof from === "string" ? /(\d{3,5})\s*[×x]\s*(\d{3,5})/.exec(from) : null;
+  if (!m) return null;
+  const [w, h] = [Number(m[1]), Number(m[2])];
+  // As the dashboard names them (admin/streams.tsx sizeName): a wide film is still a 1080p one.
+  const size = w >= 3800 || h >= 2000 ? "4k" : w >= 2500 || h >= 1400 ? "1440" : w >= 1800 || h >= 1000 ? "1080" : w >= 1200 || h >= 700 ? "720" : "sd";
+  return { size, range: /HDR|HLG|Dolby Vision/i.test(from as string) ? "hdr" : "sdr" };
+}
+
+/** How it ended, in the history's own words for it (admin/History.tsx endText). */
+const ENDED_SQL = `CASE WHEN p.ended_at IS NULL THEN 'playing' WHEN p.end_reason = 'stopped' AND p.end_cause = 'finished' THEN 'finished'
+  WHEN p.end_reason = 'stopped' THEN 'stopped' WHEN p.end_reason = 'another title' THEN 'next' WHEN p.end_reason = 'room closed' THEN 'left'
+  WHEN p.end_reason LIKE 'server %' THEN 'server' ELSE 'other' END`;
 
 function search(q: unknown): { q: string | null; like: string | null } {
   const text = typeof q === "string" && q.trim() ? q.trim().slice(0, 100) : null;
@@ -733,6 +797,9 @@ export class Recorder {
     fs.mkdirSync(path.dirname(opts.dbPath), { recursive: true });
     this.db = new Database(opts.dbPath);
     this.db.pragma("journal_mode = WAL");
+    // For the history's filters: see pictureOf.
+    this.db.function("picture_size", { deterministic: true }, (notes: unknown) => pictureOf(notes)?.size ?? null);
+    this.db.function("picture_range", { deterministic: true }, (notes: unknown) => pictureOf(notes)?.range ?? null);
     this.db.exec(SCHEMA);
     // Columns added since the tables were first made.
     const has = (table: string, col: string) =>
@@ -1778,8 +1845,9 @@ export class Recorder {
   /** The sessions a search and filters leave, and the values they go by. */
   private matching(opts: HistoryQuery): { from: string; values: Record<string, unknown> } {
     const { q, like } = search(opts.q);
+    const some = (list: string, of: string) => `(@${list} IS NULL OR ${of} IN (SELECT value FROM json_each(@${list})))`;
     return {
-      values: { like, q, ...historyFilters(opts) },
+      values: { like, q, ...historyFilters(opts), ids: this.byCache(opts) },
       from: `FROM (SELECT p.*, ${HOST_NAME}, ${ENGAGEMENT_SQL} AS engagement_sql,
         (SELECT COUNT(*) FROM play_viewers v WHERE v.play_id = p.id) AS viewers,
         (SELECT json_group_array(COALESCE(v.username, v.user_id)) FROM play_viewers v WHERE v.play_id = p.id) AS names,
@@ -1793,20 +1861,63 @@ export class Recorder {
       FROM plays p
       WHERE (@before IS NULL OR p.id < @before)
         AND (@since IS NULL OR p.started_at >= @since) AND (@until IS NULL OR p.started_at < @until)
-        AND (@guild IS NULL OR p.guild_id = @guild)
+        AND (@ids IS NULL OR p.id IN (SELECT value FROM json_each(@ids)))
+        AND ${some("guild", "COALESCE(p.guild_id, 'personal')")}
+        AND (@type IS NULL OR (@type = 'episode') = (p.title GLOB '*— S[0-9?]*E[0-9?]*'))
+        AND (@user IS NULL OR EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id AND v.user_id IN (SELECT value FROM json_each(@user))
+             -- The one it began with, or who had the role last: either is called its host in the dashboard.
+             AND (@role IS NULL OR (@role = 'host') = (v.user_id = COALESCE(p.host_user_id, '') OR COALESCE(v.role, '') = 'host'))))
+        AND ${some("ended", ENDED_SQL)}
+        AND (@resolution IS NULL OR EXISTS (SELECT 1 FROM play_streams s WHERE s.play_id = p.id AND picture_size(s.notes) IN (SELECT value FROM json_each(@resolution))))
+        AND (@range IS NULL OR EXISTS (SELECT 1 FROM play_streams s WHERE s.play_id = p.id AND picture_range(s.notes) = @range))
+        AND (@subtitles IS NULL OR (@subtitles = 'some') = CASE
+             WHEN EXISTS (SELECT 1 FROM play_viewers v, json_each(COALESCE(v.subtitles, '[]')) u WHERE v.play_id = p.id AND json_extract(u.value, '$[0]') > 0) THEN 1
+             -- From before each viewer's were recorded: what their changes of subtitles say.
+             WHEN EXISTS (SELECT 1 FROM events e WHERE e.play_id = p.id AND e.kind = 'subtitles'
+               AND (CAST(json_extract(e.detail, '$.to') AS INTEGER) > 0 OR CAST(json_extract(e.detail, '$.from') AS INTEGER) > 0)) THEN 1
+             -- Nothing recorded of any of them is neither.
+             WHEN EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id AND v.subtitles IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM events e WHERE e.play_id = p.id AND e.kind = 'subtitles') THEN 0 END)
+        AND (@errors IS NULL OR (@errors = 'some') = EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id AND v.errors > 0))
         AND (@like IS NULL OR p.title LIKE @like ESCAPE '\\' OR p.rating_key = @q OR p.guild_id = @q
              OR p.channel_id = @q OR p.end_by LIKE @like ESCAPE '\\'
              OR EXISTS (SELECT 1 FROM places pl WHERE pl.id IN (p.guild_id, p.channel_id) AND pl.name LIKE @like ESCAPE '\\')
              OR EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id
                AND (v.username LIKE @like ESCAPE '\\' OR v.user_id = @q)))
       ) p
-      WHERE (@engagement IS NULL OR COALESCE(p.engagement_sql, 'unknown') = @engagement)
-        AND (@stream IS NULL OR (@stream = 'none' AND p.streams = 0) OR (@stream = 'transcode' AND p.reencoded > 0)
-             OR (@stream = 'direct' AND p.streams > 0 AND p.reencoded = 0))
-        AND (@buffering IS NULL OR (@buffering = 'none' AND p.stalls = 0) OR (@buffering = 'some' AND p.stalls > 0))
-        AND (@company IS NULL OR (@company = 'alone' AND p.viewers <= 1) OR (@company = 'together' AND p.viewers > 1))`,
+      WHERE ${some("engagement", "COALESCE(p.engagement_sql, 'unknown')")}
+        AND ${some("stream", "CASE WHEN p.streams = 0 THEN 'none' WHEN p.reencoded > 0 THEN 'transcode' ELSE 'direct' END")}
+        ${RANGES.map((r) => `AND (@${r}Min IS NULL OR ${RANGE_SQL[r]} >= @${r}Min) AND (@${r}Max IS NULL OR ${RANGE_SQL[r]} <= @${r}Max)`).join("\n        ")}`,
     };
   }
+
+  /**
+   * The sessions whose cache effectiveness is in the range asked for, by id: it
+   * is worked out over each one's segments (cacheUse), not something a row has.
+   * Null when it isn't asked for. The list, its count and its pages ask one
+   * after another, so the last answer is kept for a moment.
+   */
+  private byCache(opts: HistoryQuery): string | null {
+    const [min, max] = rangeOf(opts.cache);
+    if (min === null && max === null) return null;
+    const { limit: _limit, before: _before, cache: _cache, ...rest } = opts;
+    const key = JSON.stringify([rest, min, max]);
+    if (this.cacheRange?.key !== key || Math.abs(this.now() - this.cacheRange.at) > 2_000) {
+      const { from, values } = this.matching(rest);
+      const ids = (this.st(`SELECT p.id ${from}`).all({ ...values, before: null }) as Array<{ id: number }>).map((r) => r.id);
+      const uses = this.cacheUse(ids);
+      const within = ids.filter((id) => {
+        const u = uses.get(id);
+        if (!u || u.cacheableBytes <= 0) return false;
+        // Rounded as it is shown, so that "50% or more" has the ones that say 50%.
+        const pct = Math.round(Math.min(1, u.cachedBytes / u.cacheableBytes) * 100);
+        return (min === null || pct >= min) && (max === null || pct <= max);
+      });
+      this.cacheRange = { key, at: this.now(), ids: JSON.stringify(within) };
+    }
+    return this.cacheRange.ids;
+  }
+  private cacheRange: { key: string; at: number; ids: string } | null = null;
 
   /** How many sessions a search and filters leave: on every page together, or from before the session `before`. */
   historyCount(opts: HistoryQuery = {}, before: number | null = null): number {
@@ -1898,8 +2009,15 @@ export class Recorder {
 
   /** The servers sessions were watched in, most sessions first: the history's server filter. */
   historyServers(): Array<{ guildId: string; plays: number }> {
-    return (this.st(`SELECT guild_id AS g, COUNT(*) AS n FROM plays WHERE guild_id IS NOT NULL GROUP BY guild_id ORDER BY n DESC LIMIT 50`)
+    return (this.st(`SELECT guild_id AS g, COUNT(*) AS n FROM plays WHERE guild_id IS NOT NULL GROUP BY guild_id ORDER BY n DESC LIMIT 2000`)
       .all() as Array<{ g: string; n: number }>).map((r) => ({ guildId: String(r.g), plays: Number(r.n) }));
+  }
+
+  /** Everybody in the history, by how many sessions they were in, for its filter. */
+  historyUsers(): Array<{ userId: string; username: string | null; plays: number }> {
+    return (this.st(`SELECT v.user_id AS u, COALESCE((SELECT pe.username FROM people pe WHERE pe.user_id = v.user_id), MAX(v.username)) AS name, COUNT(*) AS n
+      FROM play_viewers v GROUP BY v.user_id ORDER BY n DESC LIMIT 5000`).all() as Array<{ u: string; name: string | null; n: number }>)
+      .map((r) => ({ userId: String(r.u), username: r.name, plays: Number(r.n) }));
   }
 
   /** One play, whole: its viewers, streams and every line of its history. */

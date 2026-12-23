@@ -6,7 +6,7 @@ import { BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Whe
 import { MiniChart, PersonTrends } from "./lazy";
 import { RequestRows } from "./Requests";
 import { clientName, formatsText } from "./clients";
-import { AccessNote, TurnedAway, useAccess, UserAccess, type AccessState } from "./access";
+import { AccessNote, SeveralButton, TurnedAway, useAccess, UserAccess, type AccessState } from "./access";
 
 const PAGE = 50;
 
@@ -41,9 +41,12 @@ function PeopleList({ onError }: { onError: (e: unknown) => void }) {
   const access = useAccess(onError);
   return (
     <>
-      <div className="page-head">
-        <h1>Users</h1>
-        <AccessNote access={access} kind="user" />
+      <div className="page-head with-action">
+        <div>
+          <h1>Users</h1>
+          <AccessNote access={access} kind="user" />
+        </div>
+        <SeveralButton access={access} />
       </div>
       <TurnedAway access={access} kind="user" />
       {access.dialog}

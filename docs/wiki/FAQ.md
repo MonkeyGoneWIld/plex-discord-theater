@@ -18,14 +18,14 @@ DMs and group DMs. Nobody has to join a voice call. Everyone who opens it in
 the same channel joins the same room, and different channels have separate
 rooms.
 
-The owner can limit it to certain Discord servers, to certain people, or both,
-and decides about personal chats separately. Opened anywhere else, it says that
-it isn't available there. See
+The owner can limit it to certain Discord servers, and each of them to certain
+people, and decides about personal chats separately. Someone who can't start it
+is told why. See
 [Who can start it where](Configuration-Reference#who-can-start-it-where).
 
 ### Can someone use it in a server I haven't allowed?
 
-Yes, if you list them under **Users allowed in every server** in the dashboard.
+Yes, if you list them under **Users with access to every server** in the dashboard.
 They can start the Activity in any server, and everyone there can join. It
 goes on after they leave, until the last person has left. In a server that
 isn't on your list it also ends after 72 hours, with a message that it must be
@@ -178,17 +178,19 @@ so the same image works for everyone. See
 
 ### Can I limit which Discord servers can use it?
 
-Yes. Turn on **Limit servers** under **Settings → Access** in the dashboard,
+Yes. Turn on **Restrict by server** under **Settings → Access** in the dashboard,
 then list your servers there or select **Allow** beside them on the **Discord
 Servers** page. The server checks each person's membership with Discord. See
 [Access](Configuration-Reference#access).
 
 ### Can I limit which people can start it?
 
-Yes. Turn on **Limit users** under **Settings → Access**, then list them there
-or select **Allow** beside them on the **Users** page. It works with or without
-the limit on servers. Personal chats have a setting and a list of their own.
-Everyone else can still join once it has been started.
+Yes, for each server on its own. On the dashboard's **Discord Servers** page,
+select **Manage access** beside the server, then **Selected users**, and add
+them. The same is under **Settings → Access**. Other servers aren't affected. To
+give people access in many servers at once, use **Manage users across servers**.
+Personal chats have a setting and a list of their own. Everyone else can still
+join once it has been started.
 
 ### Do I have to restart it to change a setting?
 

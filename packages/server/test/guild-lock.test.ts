@@ -104,11 +104,11 @@ check("…and a base64 one", checkProxyHeaders(signed({ created_at: nowS(), expi
   // An allowed server, with only some people allowed in it.
   noted.length = 0;
   const there = (path: string) => { const r = checkProxyHeaders(fresh({ guild_id: ALLOWED, user_id: "500000000000000003" }) as never, undefined, Date.now(), path); return [r.ok, r.ok ? null : r.code ?? null]; };
-  saveSettings({ LIMIT_USERS: "on" });
+  saveSettings({ SERVER_USER_IDS: `${ALLOWED}:` });
   check("in an allowed server where nobody is listed: refused, and noted", [there("/"), noted.length], [[false, "user-not-permitted"], 1]);
-  saveSettings({ ALLOWED_USER_IDS: "500000000000000001" });
+  saveSettings({ SERVER_USER_IDS: `${ALLOWED}:500000000000000001` });
   check("  with somebody listed: signing in is let through, for /register to say", there("/api/token"), [true, null]);
-  saveSettings({ LIMIT_USERS: "off", ALLOWED_USER_IDS: "" });
+  saveSettings({ SERVER_USER_IDS: "" });
   setAdminHooks(null);
 }
 

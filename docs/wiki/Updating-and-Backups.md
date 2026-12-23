@@ -42,10 +42,10 @@ Your compose file and `.env` keep working as they are.
   those keeps working. To move, change the mapping to `"3725:3725"` and
   `"3730:3730"`, and point your proxy or tunnel, and plex-qbt-manager's
   `THEATER_URL`, at the new port.
-- **Limiting access** has a switch for servers, **Limit servers**, and one for
-  people, **Limit users**. A server that already has a list of allowed servers
-  has the first one on after the update. Turning it off opens the Activity to
-  every server; emptying the list doesn't.
+- **Restricting access** to certain servers has a switch, **Restrict by server**.
+  It is on after the update where there is a list of allowed servers already.
+  Turning it off opens the Activity to every server; emptying the list doesn't.
+  Each server can now also be restricted to users of its own.
 - **Personal chats** stay off for a server that has a list of allowed servers,
   as before. Choose who can start it there under **Settings → Access**.
 

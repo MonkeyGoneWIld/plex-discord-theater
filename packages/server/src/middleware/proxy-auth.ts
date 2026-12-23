@@ -259,6 +259,13 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
   return { ok: true, payload };
 }
 
+/** Why a request that wasn't from an allowed place was refused: not from Discord at all, or from it and not to be confirmed. */
+function inWords(check: { status: number; reason: string }): { code: string; error: string } {
+  if (check.reason === "not through Discord") return { code: "not-through-discord", error: "This activity can only be opened in Discord. Please start it from a Discord server or chat." };
+  if (check.status === 503) return { code: "unavailable", error: "The server cannot verify requests from Discord at the moment. Please try again in a minute." };
+  return { code: "not-verified", error: "Your connection from Discord could not be verified. Please close the activity and start it again." };
+}
+
 /** For the socket upgrade, which has no Express response: why it's refused, or null. */
 export function proxyAuthRefusal(headers: IncomingHttpHeaders, token?: string): string | null {
   const check = checkProxyHeaders(headers, token);
@@ -324,9 +331,9 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
   }
   if (!check.ok) {
     noteRefusal(check.reason, req.path, req.headers, req.ip);
-    const error = check.error ?? "This activity can only be opened from within Discord. Please launch it from an approved Discord server.";
+    const { code, error } = check.error ? { code: check.code ?? "not-through-discord", error: check.error } : inWords(check);
     if (req.path.startsWith("/api/")) {
-      res.status(check.status).json({ code: check.code ?? "not-through-discord", error });
+      res.status(check.status).json({ code, error });
     } else {
       res.status(check.status).type("text").send(error);
     }

@@ -356,9 +356,7 @@ function grantHolds(session: SessionEntry, g: SessionGrant): boolean {
  */
 function openedAgain(session: SessionEntry, g: SessionGrant): boolean {
   if (!session.userId || instanceState(g.instanceId) === "timeout") return false;
-  const { limitServers, anyServerUsers, users } = accessNow();
-  const there = !g.guildId || (session.guildIds ? session.guildIds.includes(g.guildId)
-    : anyServerUsers.has(session.userId) || (!limitServers && users.has(session.userId)));
+  const there = !g.guildId || (session.guildIds ? session.guildIds.includes(g.guildId) : accessNow().anyServerUsers.has(session.userId));
   const as = there ? mayOpen(session.userId, g.guildId, session.guildIds ?? []) : null;
   if (!as) return false;
   openInstance({ instanceId: g.instanceId, guildId: g.guildId, channelId: instanceLocation(g.instanceId)?.channelId ?? null, openedBy: session.userId, viaGuild: as.viaGuild });

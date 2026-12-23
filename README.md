@@ -208,7 +208,7 @@ Open `http://<your server>:3730`, enter the setup code, and choose a password.
 A short introduction then asks for what is needed: the Application ID and
 Client Secret, your public HTTPS address, and your Plex address and token. For
 Plex on the same machine, the address is `http://host.docker.internal:32400`.
-The information icon beside each one explains where to find it, and each is
+The help icon beside each one explains where to find it, and each is
 tested as you continue. The last step asks who can start the Activity.
 
 Changes take effect as soon as they are saved. Every setting is explained in the

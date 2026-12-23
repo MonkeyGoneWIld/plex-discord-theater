@@ -35,6 +35,8 @@ function ask(within = FRESH_MS): void {
 
 export interface Names {
   guild(id: string | null | undefined): string | null;
+  /** Every server there is a name for. */
+  guilds(): string[];
   channel(id: string | null | undefined): string | null;
   /** A channel's kind, as Discord marks it with an icon; null until an Activity in it has said. */
   channelKind(id: string | null | undefined): ChannelKind | null;
@@ -78,6 +80,7 @@ export function usePlaceNames(): Names {
   };
   return {
     guild: (id) => name(known.guilds, id),
+    guilds: () => Object.keys(known.guilds),
     channel: (id) => name(known.channels, id),
     channelKind: (id) => (id ? channelKindOf(known.channelTypes?.[id]) : null),
   };

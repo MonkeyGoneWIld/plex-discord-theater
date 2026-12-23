@@ -537,21 +537,29 @@ a.fact, .fact a { color: var(--accent); }
   border: 2px solid var(--surface-3); border-top-color: var(--accent); animation: spin .8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.filters-toggle { display: none; align-items: center; gap: 6px; height: 38px; }
+.filters-toggle { display: inline-flex; align-items: center; gap: 7px; height: 38px; }
+.filters-toggle .on-phone { display: none; }
 .filters-toggle.on { border-color: var(--accent); }
 .filters-count {
   display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
   background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 600;
 }
-/* The filters: one bar, a field each with its name over what it is set to, and lines between them. Three to a
-   row, then two, where the bar is narrower: the lines and the rounded corners go with the rows. */
-.filter-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
-.filter { position: relative; min-width: 0; }
-.filter + .filter { border-left: 1px solid var(--border); }
+/* The filters: one bar of three lines, each under a name of its own, with a field for each filter: its name over
+   what it is set to. The second and third lines fold away. Where the bar is narrower the lines' names go over
+   their fields, three to a row and then two. */
+.filter-bar { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.filter-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); }
+.filter-row + .filter-row { border-top: 1px solid var(--border); }
+.filter-row-name { display: flex; align-items: center; padding: 0 0 0 14px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.filter-fields { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.filter-bar:not(.open) .filter-row.more { display: none; }
+.filter { position: relative; min-width: 0; border-left: 1px solid var(--border); }
 .filter-field {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; width: 100%; padding: 8px 12px 8px 14px;
-  border-radius: 9px; background: transparent; color: var(--text); text-align: left; transition: background-color .12s;
+  border-radius: 0; background: transparent; color: var(--text); text-align: left; transition: background-color .12s;
 }
+.filter-row:first-child .filter:last-child .filter-field { border-top-right-radius: 9px; }
+.filter-row:last-child .filter:last-child .filter-field, .filter-bar:not(.open) .filter:last-child .filter-field { border-bottom-right-radius: 9px; }
 .filter-field:hover, .filter.open .filter-field { background: color-mix(in oklab, var(--text) 5%, transparent); }
 .filter-field:focus-visible { outline-offset: -2px; }
 .filter-name { color: var(--muted); font-size: 11.5px; font-weight: 500; line-height: 1.35; }
@@ -568,7 +576,7 @@ a.fact, .fact a { color: var(--accent); }
 }
 .filter-clear:hover { background: color-mix(in oklab, var(--accent) 24%, transparent); color: var(--text); }
 .filter-menu {
-  position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: max(100%, 220px); max-width: min(340px, calc(100vw - 48px)); padding: 5px;
+  position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: max-content; min-width: max(100%, 232px); max-width: min(330px, calc(100vw - 48px)); padding: 5px;
   border: 1px solid var(--border); border-radius: 11px; background: var(--surface); box-shadow: 0 14px 36px rgb(0 0 0 / .38); animation: help-in .12s ease-out;
 }
 /* The last fields' menus open towards the middle of the page. */
@@ -584,13 +592,42 @@ a.fact, .fact a { color: var(--accent); }
 .filter-menu .dot.hollow { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .filter-option { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-check { flex: none; display: grid; width: 15px; }
-.filter-dates { display: grid; gap: 8px; margin-top: 5px; padding: 10px 9px 6px; border-top: 1px solid var(--border); }
+/* A box to tick, where several can be chosen. */
+.filter-box { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--muted); border-radius: 4.5px; }
+.filter-menu [aria-selected="true"] .filter-box { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.filter-search { position: relative; display: flex; align-items: center; margin: 2px 2px 6px; color: var(--muted); }
+.filter-search > .icon { position: absolute; left: 9px; pointer-events: none; }
+.filter-search input { width: 100%; height: 32px; padding: 0 9px 0 29px; color: var(--text); font-size: 13px; }
+.filter-none, .filter-about { margin: 0; padding: 7px 9px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.filter-about { width: 0; min-width: 100%; box-sizing: border-box; padding-top: 2px; }
+/* Under the choices, a range of one's own: two figures, or two days. */
+.filter-ends, .filter-dates { margin-top: 5px; padding: 9px 9px 7px; border-top: 1px solid var(--border); }
+.filter-ends { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13px; }
+.filter-ends-name { flex: 1 0 100%; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.filter-ends input { flex: 1 1 0; width: 0; min-width: 48px; height: 32px; padding: 0 8px; color: var(--text); font-size: 13px; }
+.filter-ends .small-button { height: 32px; }
+.filter-dates { display: grid; gap: 8px; }
 .filter-dates label { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .filter-dates input { height: 32px; color: var(--text); font-size: 13px; }
+.filter-role { display: flex; margin: 6px 4px 3px; padding: 2px; border-radius: 8px; background: var(--surface-2); }
+.filter-role button { flex: 1; padding: 5px 8px; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.filter-role button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
+.filter-role button:disabled { opacity: .55; }
 @media (prefers-reduced-motion: reduce) { .filter-menu { animation: none; } }
 /* What is left of the list, between the bar and the table. */
-.history-count { display: flex; align-items: center; gap: 14px; margin-top: 14px; color: var(--muted); font-size: 13px; }
-.history-count button.link { font-size: 13px; }
+.history-count { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; color: var(--muted); font-size: 13px; }
+/* What is set, one by one. */
+.filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.filter-chips li:not(.filter-chips-all) {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 27px; padding: 0 3px 0 10px; border-radius: 14px;
+  background: color-mix(in oklab, var(--accent) 11%, transparent); color: var(--text); font-size: 12.5px;
+}
+.filter-chip-name { flex: none; color: var(--muted); }
+.filter-chip-text { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.filter-chips li button:not(.link) { flex: none; display: grid; place-items: center; width: 21px; height: 21px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+.filter-chips li button:not(.link):hover { background: color-mix(in oklab, var(--accent) 24%, transparent); color: var(--text); }
+.filter-chips-all { margin-left: 4px; }
+.filter-chips-all button { font-size: 13px; }
 .history-count + .plays { margin-top: 12px; }
 .pager-where { margin-right: auto; }
 /* The two exports beside the search, as one control of its height. */
@@ -600,7 +637,9 @@ a.fact, .fact a { color: var(--accent); }
 .history-tools .downloads .button:last-child { border-radius: 0 7px 7px 0; }
 .history-tools .downloads .button:hover { background: color-mix(in oklab, var(--text) 6%, transparent); text-decoration: none; }
 @media (max-width: 1240px) {
-  .filter-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .filter-row { grid-template-columns: minmax(0, 1fr); }
+  .filter-row-name { padding: 9px 14px 3px; }
+  .filter-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .filter:nth-child(3n + 1) { border-left: 0; }
   .filter:nth-child(n + 4) { border-top: 1px solid var(--border); }
   .filter:nth-child(n) .filter-menu { left: 0; right: auto; }
@@ -745,10 +784,12 @@ a.fact, .fact a { color: var(--accent); }
   .stream-head { flex-direction: column; align-items: flex-start; }
   .sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: calc(100vh - 60px); overflow-y: auto; }
   .signout span { display: none; }
-  /* On a phone the filters fold away behind a button, two to a line when open. */
-  .filters-toggle { display: inline-flex; }
-  .filter-bar { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .filter-bar.open { display: grid; }
+  /* On a phone the filters fold away behind a button, all three lines, two to a line when open. */
+  .filters-toggle .on-wide { display: none; }
+  .filters-toggle .on-phone { display: inline; }
+  .filters-toggle .filters-count.on-phone { display: inline-grid; }
+  .filter-bar:not(.open) { display: none; }
+  .filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter:nth-child(n) { border-left: 0; border-top: 0; }
   .filter:nth-child(2n) { border-left: 1px solid var(--border); }
   .filter:nth-child(n + 3) { border-top: 1px solid var(--border); }
@@ -1202,7 +1243,8 @@ a.fact, .fact a { color: var(--accent); }
 .access-control .badge { gap: 4px; }
 button.access-remove { color: var(--muted); font-size: 12.5px; }
 button.access-remove:hover { color: var(--bad); }
-.page-note { margin: 2px 0 0; }
+.page-note { margin: 2px 0 0; text-wrap: pretty; }
+.page-head.with-action > div:first-child { flex: 1 1 340px; min-width: 0; }
 .waiting-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .waiting-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
 .waiting-list li:last-child { padding-bottom: 0; }
@@ -1211,6 +1253,54 @@ dialog.ask { max-width: min(460px, calc(100vw - 32px)); padding: 18px 20px; colo
 dialog.ask::backdrop { background: rgb(0 0 0 / .5); }
 dialog.ask p { margin: 8px 0 0; color: var(--muted); }
 dialog.ask .set-asks-buttons { margin-top: 16px; }
+dialog.ask.wide { width: 560px; max-width: min(560px, calc(100vw - 32px)); }
+/* The names that drop down from a field open under it, in a dialog or a list that scrolls: over what follows, they were cut off by its edge. */
+dialog.ask .set-add, .server-rules.long .set-add { flex-wrap: wrap; }
+dialog.ask .set-add input, .server-rules.long .set-add input { min-width: 0; }
+dialog.ask .set-offers, .server-rules.long .set-offers { position: static; flex: 1 0 100%; max-height: 190px; box-shadow: none; }
+dialog.ask h5 { margin: 16px 0 7px; font-size: 13px; font-weight: 600; }
+.ask-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ask-who { margin: 14px 0 12px; }
+.ask-note { display: flex; gap: 9px; padding: 9px 12px; border-radius: 8px; background: color-mix(in oklab, var(--warn) 12%, transparent); font-size: 13px; }
+dialog.ask .ask-note { margin-top: 12px; color: var(--text); }
+.ask-note .icon { flex: none; margin-top: 1px; color: var(--warn); }
+.pick-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 16px; }
+dialog.ask .pick-head h5 { margin: 0 0 7px; }
+.pick-head .link { font-size: 13px; }
+dialog.ask .server-find { margin-bottom: 8px; max-width: none; }
+.choose-places.scrolls { max-height: 236px; margin-top: 0; overflow-y: auto; }
+h5 + .choose-places { margin-top: 0; }
+.choose-place > .pick-server { flex: 1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+.pick-server strong { min-width: 0; overflow-wrap: anywhere; }
+.pick-server .muted { flex: none; }
+.warn-text { color: var(--warn); }
+/* One of a few, side by side. */
+.segments { flex: none; display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.segments button { padding: 4px 11px; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.segments button:hover { color: var(--text); }
+.segments button[aria-checked="true"] { background: color-mix(in oklab, var(--accent) 22%, var(--surface)); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
+/* The servers under Settings, each with who can start the activity in it. */
+.server-list { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.server-list > p { margin: 0; }
+.server-find { position: relative; display: flex; align-items: center; width: 100%; max-width: 320px; color: var(--muted); }
+.server-find > .icon { position: absolute; left: 10px; pointer-events: none; }
+.server-find input { width: 100%; height: 34px; padding: 0 10px 0 31px; color: var(--text); font-size: 13.5px; }
+.server-rules { width: 100%; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; list-style: none; }
+.server-rules.long { max-height: 460px; overflow-y: auto; }
+.server-rules > li + li { border-top: 1px solid var(--border); }
+.server-rule { display: flex; align-items: center; gap: 10px 14px; padding: 9px 9px 9px 14px; }
+.server-name { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.server-name > .icon { flex: none; color: var(--muted); }
+.server-name > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+.server-name strong { font-weight: 600; overflow-wrap: anywhere; }
+.server-name .mono { font-size: 12px; }
+.server-remove { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 7px; background: transparent; color: var(--muted); }
+.server-remove:hover { background: var(--surface-3); color: var(--bad); }
+.server-users { padding: 2px 14px 13px 40px; }
+.server-rules .server-none { padding: 11px 14px; }
+.server-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.server-tools .set-ids { flex: 1 1 300px; width: auto; }
+.server-tools > button { display: inline-flex; align-items: center; gap: 7px; }
 .choose-places { display: flex; flex-direction: column; margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; }
 .choose-place { display: flex; align-items: flex-start; gap: 12px; padding: 11px 14px; cursor: pointer; }
 .choose-place + .choose-place { border-top: 1px solid var(--border); }
@@ -1271,8 +1361,10 @@ dialog.ask .set-asks-buttons { margin-top: 16px; }
 }
 .set-about + .set-row { margin-top: 14px; }
 .set-row:last-child { padding-bottom: 0; }
-/* The information icon stands before each name, one under the other; its explanation opens under the name. */
-.set-label { display: flex; align-items: center; gap: 9px; min-width: 0; }
+/* The help icon follows each name; its description opens under the name. */
+/* A switch takes little room: the name has the rest. */
+.set-row.short { grid-template-columns: minmax(0, 1fr) auto; }
+.set-label { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .set-label label { font-weight: 500; }
 .set-label .badge { margin-left: 8px; }
 .set-row.changed .set-label label::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--warn); vertical-align: 1px; }
@@ -1285,7 +1377,7 @@ button.set-info:hover, button.set-info[aria-expanded="true"] { color: var(--acce
 .set-below { grid-column: 1 / -1; margin: 2px 0 0; text-align: right; }
 .set-below .icon { vertical-align: -3px; }
 .set-ok { color: var(--good); }
-.set-help { grid-column: 1 / -1; padding: 0 0 2px 27px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.set-help { grid-column: 1 / -1; padding: 0 0 2px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 /* Opened by its own icon: not each time a page with all of them open is drawn. */
 .set-help.opened { animation: help-in .16s ease-out; }
 .set-help p { margin: 0; max-width: 92ch; text-wrap: pretty; }
@@ -1324,7 +1416,7 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .switch-word { order: -1; min-width: 24px; text-align: right; font-size: 13px; }
 /* A list of servers, users or folders takes the width of the card, under its name. */
 .set-row.wide { grid-template-columns: minmax(0, 1fr); }
-.set-row.wide .set-control { justify-content: flex-start; margin-top: 6px; padding-left: 27px; }
+.set-row.wide .set-control { justify-content: flex-start; margin-top: 6px; }
 .set-row.wide .set-below { text-align: left; }
 .set-row.wide > .set-help { order: 1; }
 .set-row.wide > .set-control { order: 2; }
@@ -1374,8 +1466,11 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   .set-find input { width: 100%; }
   .who-row { grid-template-columns: minmax(0, 1fr); }
   .who-row dd { padding-left: 25px; }
-  .set-row.wide .set-control { padding-left: 0; }
   .set-row.under { margin-left: 0; padding-left: 12px; }
+  .server-rule { flex-wrap: wrap; }
+  .server-rule .server-name { flex: 1 1 calc(100% - 44px); }
+  .server-rule .segments { order: 3; margin-left: 26px; }
+  .server-users { padding-left: 14px; }
   .set-setup { flex-wrap: wrap; }
   .set-setup > div { flex-basis: calc(100% - 30px); }
   .set-setup > button { flex: 1; justify-content: center; }

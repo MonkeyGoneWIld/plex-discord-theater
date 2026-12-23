@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, type HistoryFilters } from "./api";
 import { usePlaceNames } from "./names";
 import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep, SubtitleUse } from "./types";
@@ -19,7 +19,7 @@ import { awayOf, loadTimes, pausesByPerson, pausesOf, type LoadStats } from "./s
 import { PROCESSING_HELP, processingName, stepDetail } from "./processing";
 import { healthSummary, type HealthSummary } from "./lanes";
 import { sessionLogsHref } from "./Logs";
-import { Filter, FilterBar } from "./filters";
+import { chosenText, FilterChips, FilterRow, PickDates, PickMany, PickOne, PickRange, rangeText, type FilterOption, type RangeOf } from "./filters";
 
 const PAGE = 50;
 
@@ -115,66 +115,110 @@ export function History({ id, onError }: { id: string | null; onError: (e: unkno
   return <PlayList onError={onError} />;
 }
 
-/** The history's filters as the page holds them: "" is no filter. */
-interface Filters {
-  engagement: string;
-  stream: string;
-  buffering: string;
-  company: string;
-  guild: string;
-  /** today, 7, 30, 90 (days back), or between (from and to below). */
-  when: string;
-  from: string;
-  to: string;
-}
-const NO_FILTERS: Filters = { engagement: "", stream: "", buffering: "", company: "", guild: "", when: "", from: "", to: "" };
+/**
+ * The history's filters: "" is none of it. All but the dates are kept as the
+ * server takes them (recorder.ts HistoryQuery).
+ */
+const NO_FILTERS = {
+  /** today, yesterday, 7, 30, 90 or 365 (days back), or between (from and to below). */
+  when: "", from: "", to: "",
+  guild: "", user: "", role: "", type: "", engagement: "", ended: "",
+  length: "", duration: "", stream: "", resolution: "", range: "", subtitles: "",
+  viewers: "", buffering: "", errors: "", data: "", bitrate: "", cache: "",
+};
+type Filters = typeof NO_FILTERS;
 
 const DAY_MS = 86_400_000;
 
-/** A yyyy-mm-dd from a date field as local midnight. */
-function localDay(value: string): number | undefined {
+/** A yyyy-mm-dd from a date field as local midnight, or that of so many days after. */
+function localDay(value: string, after = 0): number | undefined {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : undefined;
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + after).getTime() : undefined;
 }
+/** The two days the right way round, whichever was typed where. */
+const inOrder = (from: string, to: string): [string, string] => (from && to && from > to ? [to, from] : [from, to]);
 
 /** The filters as the server takes them, the period worked out as they were chosen. */
-function asQuery(f: Filters): HistoryFilters {
-  const out: HistoryFilters = {
-    engagement: f.engagement || undefined, stream: f.stream || undefined, buffering: f.buffering || undefined,
-    company: f.company || undefined, guild: f.guild || undefined,
-  };
-  if (f.when === "today") {
-    const d = new Date();
-    out.since = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  } else if (f.when === "7" || f.when === "30" || f.when === "90") {
-    out.since = Date.now() - Number(f.when) * DAY_MS;
-  } else if (f.when === "between") {
-    out.since = localDay(f.from);
-    const to = localDay(f.to);
-    out.until = to === undefined ? undefined : to + DAY_MS;
-  }
+function asQuery({ when, from, to, ...rest }: Filters): HistoryFilters {
+  const out: HistoryFilters = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v || undefined]));
+  const day = (back: number) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime(); };
+  if (when === "today") out.since = day(0);
+  else if (when === "yesterday") [out.since, out.until] = [day(1), day(0)];
+  else if (when === "between") {
+    const [first, last] = inOrder(from, to);
+    out.since = localDay(first);
+    // To the next midnight: a day isn't always 24 hours.
+    out.until = localDay(last, 1);
+  } else if (when) out.since = Date.now() - Number(when) * DAY_MS;
   return out;
 }
 
-function activeFilters(f: Filters): number {
-  return [f.engagement, f.stream, f.buffering, f.company, f.guild, f.when].filter(Boolean).length;
+const WHEN: FilterOption[] = [
+  { value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7", label: "Last 7 days" },
+  { value: "30", label: "Last 30 days" }, { value: "90", label: "Last 90 days" }, { value: "365", label: "Last 12 months" },
+];
+/** A range of dates in a few words: "1 Dec to 15 Dec", "From 1 Dec", "Until 15 Dec". */
+function whenText({ when, from, to }: Filters): string {
+  if (when !== "between") return WHEN.find((o) => o.value === when)?.label ?? "";
+  const [a, b] = inOrder(from, to).map((d) => localDay(d)).map((d) => (d === undefined ? null : dayDate(d)));
+  return a && b ? (a === b ? a : `${a} to ${b}`) : a ? `From ${a}` : b ? `Until ${b}` : "";
 }
 
-/** A range of dates in a few words: "1 Dec to 15 Dec", "From 1 Dec", "Until 15 Dec". */
-function rangeText(from: string, to: string): string {
-  const [a, b] = [localDay(from), localDay(to)].map((d) => (d === undefined ? null : dayDate(d)));
-  return a && b ? (a === b ? a : `${a} to ${b}`) : a ? `From ${a}` : b ? `Until ${b}` : "Date range";
-}
+const TYPES: FilterOption[] = [{ value: "movie", label: "Movies" }, { value: "episode", label: "Episodes" }];
+const PROGRESS: FilterOption[] = [
+  ...Object.entries(ENGAGEMENT).map(([value, e]) => ({ value, label: value === "watching" ? "Watching now" : e.label, tone: e.tone })),
+  { value: "unknown", label: "Length unknown", tone: "hollow" },
+];
+/** In the words the list has for them (endText). */
+const ENDED: FilterOption[] = [
+  { value: "playing", label: "In progress" }, { value: "finished", label: "Finished" }, { value: "stopped", label: "Stopped or closed" },
+  { value: "next", label: "Another title started" }, { value: "left", label: "All viewers left" }, { value: "server", label: "Server restarted" },
+];
+const STREAMS: FilterOption[] = [{ value: "direct", label: "Direct", tone: "good" }, { value: "transcode", label: "Transcoded", tone: "warn" }, { value: "none", label: "No stream", tone: "hollow" }];
+const RESOLUTIONS: FilterOption[] = [
+  { value: "4k", label: "4K" }, { value: "1440", label: "1440p" }, { value: "1080", label: "1080p" }, { value: "720", label: "720p" }, { value: "sd", label: "SD" },
+];
+const DYNAMIC: FilterOption[] = [{ value: "hdr", label: "HDR" }, { value: "sdr", label: "SDR" }];
+const SUBTITLES: FilterOption[] = [{ value: "some", label: "Used" }, { value: "none", label: "Not used" }];
+const ERRORS: FilterOption[] = [{ value: "some", label: "With errors", tone: "bad" }, { value: "none", label: "No errors", tone: "good" }];
+const GB = 1024 ** 3;
+const RANGES: Record<"length" | "duration" | "viewers" | "buffering" | "data" | "bitrate" | "cache", RangeOf> = {
+  length: { unit: "minutes", scale: 60, presets: [
+    { value: "-300", label: "Up to 5 minutes" }, { value: "300-1800", label: "5 to 30 minutes" }, { value: "1800-3600", label: "30 to 60 minutes" }, { value: "3600-", label: "1 hour or more" }] },
+  duration: { unit: "minutes", scale: 60, presets: [
+    { value: "-1800", label: "Up to 30 minutes" }, { value: "1800-3600", label: "30 to 60 minutes" }, { value: "3600-7200", label: "1 to 2 hours" }, { value: "7200-", label: "2 hours or more" }] },
+  viewers: { unit: "viewers", presets: [{ value: "1-1", label: "1 viewer" }, { value: "2-2", label: "2 viewers" }, { value: "3-5", label: "3 to 5 viewers" }, { value: "6-", label: "6 or more" }] },
+  buffering: { unit: "events", presets: [{ value: "-0", label: "None", tone: "good" }, { value: "1-5", label: "1 to 5 events", tone: "warn" }, { value: "6-", label: "6 or more", tone: "bad" }] },
+  data: { unit: "GB", scale: GB, presets: [
+    { value: `-${GB}`, label: "Up to 1 GB" }, { value: `${GB}-${5 * GB}`, label: "1 to 5 GB" }, { value: `${5 * GB}-${20 * GB}`, label: "5 to 20 GB" }, { value: `${20 * GB}-`, label: "20 GB or more" }] },
+  bitrate: { unit: "Mbps", scale: 1000, presets: [
+    { value: "-5000", label: "Up to 5 Mbps" }, { value: "5000-15000", label: "5 to 15 Mbps" }, { value: "15000-40000", label: "15 to 40 Mbps" }, { value: "40000-", label: "40 Mbps or more" }] },
+  cache: { unit: "%", max: 100, presets: [
+    { value: "90-", label: "90% or more", tone: "good" }, { value: "50-89", label: "50% to 89%", tone: "warn" }, { value: "-49", label: "Below 50%", tone: "bad" }] },
+};
+const NAMES: Partial<Record<keyof Filters, string>> = {
+  when: "Date", guild: "Server", user: "User", type: "Title type", engagement: "Progress", ended: "Ended",
+  length: "Time played", duration: "Title length", stream: "Stream", resolution: "Source resolution", range: "Source dynamic range", subtitles: "Subtitles",
+  viewers: "Viewers", buffering: "Buffering", errors: "Playback errors", data: "Data received", bitrate: "Bitrate", cache: "Cache effectiveness",
+};
+/** Those of the lines that fold away. */
+const MORE: Array<keyof Filters> = ["length", "duration", "stream", "resolution", "range", "subtitles", "viewers", "buffering", "errors", "data", "bitrate", "cache"];
+
+/** The list as it was left, for coming back to it from one of its sessions. */
+let left: { q: string; filters: Filters; pages: Array<number | undefined> } = { q: "", filters: NO_FILTERS, pages: [undefined] };
+/** Whether every line of the filters shows, kept in this browser. */
+const ALL_FILTERS = "theater-history-filters";
 
 const sessions = (n: number) => `${n.toLocaleString("en")} ${n === 1 ? "session" : "sessions"}`;
 
 function PlayList({ onError }: { onError: (e: unknown) => void }) {
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState(left.q);
+  const [query, setQuery] = useState(left.q);
+  const [filters, setFilters] = useState<Filters>(left.filters);
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(ALL_FILTERS) === "1"; } catch { return false; } });
   // Pages before this one, by the id each started before: to come back.
-  const [pages, setPages] = useState<Array<number | undefined>>([undefined]);
+  const [pages, setPages] = useState<Array<number | undefined>>(left.pages);
+  useEffect(() => { left = { q: query, filters, pages }; }, [query, filters, pages]);
   const before = pages[pages.length - 1];
   const asked = useMemo(() => asQuery(filters), [filters]);
   // The search runs as it's typed, a moment after the last key.
@@ -188,11 +232,33 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
   const names = usePlaceNames();
   const plays = data?.plays ?? [];
   const info = useTitles(plays.map((p) => p.ratingKey));
-  const set = (k: keyof Filters) => (v: string) => { setFilters((f) => ({ ...f, [k]: v })); setPages([undefined]); };
+  const change = (some: Partial<Filters>) => { setFilters((f) => ({ ...f, ...some })); setPages([undefined]); };
+  const set = (k: keyof Filters) => (v: string) => change({ [k]: v });
+  const toggle = () => {
+    try { if (open) localStorage.removeItem(ALL_FILTERS); else localStorage.setItem(ALL_FILTERS, "1"); } catch { /* for this visit */ }
+    setOpen(!open);
+  };
   // Pressed again before the page has come, the last row is still the same: that is one page on, not two.
   const next = (last: number) => setPages((p) => (p[p.length - 1] === last ? p : [...p, last]));
-  const active = activeFilters(filters);
-  const servers = data?.servers ?? [];
+  // Kept from the last answer: the menus are not to empty while the next one is on its way.
+  const known = useRef<{ servers: FilterOption[]; users: FilterOption[] }>({ servers: [], users: [] });
+  if (data) known.current = {
+    servers: [...data.servers.map((g) => ({ value: g.guildId, label: names.guild(g.guildId) ?? g.guildId, note: String(g.plays) })), { value: "personal", label: "Personal chats" }],
+    users: data.users.map((u) => ({ value: u.userId, label: u.username ?? u.userId, note: String(u.plays) })),
+  };
+  const { servers, users } = known.current;
+  const inWords: Record<string, (v: string) => string> = {
+    when: () => whenText(filters), guild: (v) => chosenText(v, servers),
+    user: (v) => `${chosenText(v, users)}${filters.role ? ` as ${filters.role === "host" ? "host" : "viewer"}` : ""}`,
+    type: (v) => chosenText(v, TYPES), engagement: (v) => chosenText(v, PROGRESS), ended: (v) => chosenText(v, ENDED), stream: (v) => chosenText(v, STREAMS),
+    resolution: (v) => chosenText(v, RESOLUTIONS), range: (v) => chosenText(v, DYNAMIC), subtitles: (v) => chosenText(v, SUBTITLES), errors: (v) => chosenText(v, ERRORS),
+    ...Object.fromEntries(Object.entries(RANGES).map(([k, of]) => [k, (v: string) => rangeText(v, of)])),
+  };
+  const clear = (k: keyof Filters) => change(k === "when" ? { when: "", from: "", to: "" } : k === "user" ? { user: "", role: "" } : { [k]: "" });
+  const chips = (Object.keys(NAMES) as Array<keyof Filters>).filter((k) => filters[k])
+    .map((k) => ({ key: k, label: NAMES[k]!, text: inWords[k](filters[k]), onClear: () => clear(k) }));
+  const active = chips.length;
+  const folded = MORE.filter((k) => filters[k]).length;
   const total = data?.total ?? 0;
   // By what came with these rows: another page may be on its way, and sessions start in the meantime.
   const older = data?.older ?? 0;
@@ -218,52 +284,54 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
                 </button>
               )}
             </label>
-            <button type="button" className={`ghost filters-toggle${open ? " on" : ""}`} aria-expanded={open}
-              onClick={() => setOpen(!open)}>
-              <Icon name="filter" size={15} />Filters{active > 0 && <span className="filters-count">{active}</span>}
+            <button type="button" className={`ghost filters-toggle${open ? " on" : ""}`} aria-expanded={open} onClick={toggle}>
+              <Icon name="filter" size={15} />
+              <span className="on-wide">{open ? "Fewer filters" : "More filters"}</span><span className="on-phone">Filters</span>
+              {!open && folded > 0 && <span className="filters-count on-wide">{folded}</span>}
+              {active > 0 && <span className="filters-count on-phone">{active}</span>}
             </button>
             <Downloads kind="history" q={query} filters={asked} />
           </form>
-          <FilterBar open={open}>
-            <Filter label="Started" value={filters.when} onChange={set("when")} staysOpen="between"
-              text={filters.when === "between" ? rangeText(filters.from, filters.to) : undefined}
-              options={[{ value: "", label: "Any time" }, { value: "today", label: "Today" }, { value: "7", label: "Last 7 days" },
-                { value: "30", label: "Last 30 days" }, { value: "90", label: "Last 90 days" }, { value: "between", label: "Date range" }]}>
-              {filters.when === "between" && (
-                <div className="filter-dates">
-                  <label><span>From</span><input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => set("from")(e.target.value)} /></label>
-                  <label><span>To</span><input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => set("to")(e.target.value)} /></label>
+          <div className={`filter-bar${open ? " open" : ""}`}>
+            <FilterRow name="Session">
+              <PickDates label="Date" any="Any date" value={filters.when} text={whenText(filters)} options={WHEN} from={filters.from} to={filters.to}
+                onChange={(when) => change({ when, from: "", to: "" })} onDates={(from, to) => change({ when: from || to ? "between" : "", from, to })} />
+              <PickMany label="Server" any="All servers" value={filters.guild} options={servers} onChange={set("guild")} />
+              <PickMany label="User" any="All users" value={filters.user} options={users} onChange={(user) => change({ user, ...(user ? {} : { role: "" }) })}>
+                <div className="filter-role" role="group" aria-label="Role of the selected users">
+                  {[["", "Any role"], ["host", "Host"], ["viewer", "Viewer"]].map(([value, label]) => (
+                    <button key={value} type="button" aria-pressed={filters.role === value} disabled={!filters.user} title={filters.user ? undefined : "Select a user first"}
+                      onClick={() => change({ role: value })}>{label}</button>
+                  ))}
                 </div>
-              )}
-            </Filter>
-            <Filter label="Progress" value={filters.engagement} onChange={set("engagement")} options={[
-              { value: "", label: "Any progress" },
-              ...(Object.entries(ENGAGEMENT).map(([value, e]) => ({ value, label: value === "watching" ? "Watching now" : e.label, tone: e.tone }))),
-              { value: "unknown", label: "Length unknown", tone: "hollow" },
-            ]} />
-            <Filter label="Stream" value={filters.stream} onChange={set("stream")} options={[
-              { value: "", label: "Any stream" }, { value: "direct", label: "Direct" }, { value: "transcode", label: "Transcoded" }, { value: "none", label: "No stream" },
-            ]} />
-            <Filter label="Buffering" value={filters.buffering} onChange={set("buffering")} options={[
-              { value: "", label: "Any amount" }, { value: "none", label: "No buffering", tone: "good" }, { value: "some", label: "With buffering", tone: "warn" },
-            ]} />
-            <Filter label="Viewers" value={filters.company} onChange={set("company")} options={[
-              { value: "", label: "Any number" }, { value: "alone", label: "One viewer" }, { value: "together", label: "Two or more" },
-            ]} />
-            <Filter label="Server" value={filters.guild} onChange={set("guild")} options={[
-              { value: "", label: "All servers" },
-              ...servers.map((g) => ({ value: g.guildId, label: names.guild(g.guildId) ?? g.guildId, note: String(g.plays) })),
-            ]} />
-          </FilterBar>
+              </PickMany>
+              <PickOne label="Title type" any="Any type" value={filters.type} options={TYPES} onChange={set("type")} />
+              <PickMany label="Progress" any="Any progress" value={filters.engagement} options={PROGRESS} onChange={set("engagement")} />
+              <PickMany label="Ended" any="Any reason" value={filters.ended} options={ENDED} onChange={set("ended")} />
+            </FilterRow>
+            <FilterRow name="Playback" more>
+              <PickRange label="Time played" any="Any time" value={filters.length} of={RANGES.length} onChange={set("length")} />
+              <PickRange label="Title length" any="Any length" value={filters.duration} of={RANGES.duration} onChange={set("duration")} />
+              <PickMany label="Stream" any="Any stream" value={filters.stream} options={STREAMS} onChange={set("stream")} />
+              <PickMany label="Source resolution" any="Any resolution" value={filters.resolution} options={RESOLUTIONS} onChange={set("resolution")} about="Of the original file, before any transcoding." />
+              <PickOne label="Source range" any="HDR or SDR" value={filters.range} options={DYNAMIC} onChange={set("range")} about="Of the original file, before any transcoding." />
+              <PickOne label="Subtitles" any="Any" value={filters.subtitles} options={SUBTITLES} onChange={set("subtitles")} about="Older sessions with nothing recorded are not included." />
+            </FilterRow>
+            <FilterRow name="Delivery" more>
+              <PickRange label="Viewers" any="Any number" value={filters.viewers} of={RANGES.viewers} onChange={set("viewers")} />
+              <PickRange label="Buffering" any="Any amount" value={filters.buffering} of={RANGES.buffering} onChange={set("buffering")} />
+              <PickOne label="Playback errors" any="Any" value={filters.errors} options={ERRORS} onChange={set("errors")} />
+              <PickRange label="Data received" any="Any amount" value={filters.data} of={RANGES.data} about="The total for all viewers." onChange={set("data")} />
+              <PickRange label="Bitrate" any="Any bitrate" value={filters.bitrate} of={RANGES.bitrate} about="The highest of the session's streams." onChange={set("bitrate")} />
+              <PickRange label="Cache effectiveness" any="Any" value={filters.cache} of={RANGES.cache} onChange={set("cache")}
+                about="Sessions in which no viewers could share the cache have no figure, and are not included." />
+            </FilterRow>
+          </div>
         </div>
         {data && (
-          <div className="history-count" role="status">
-            <span>{total === 0 ? "No sessions" : query || active ? `${sessions(total)} found` : sessions(total)}</span>
-            {active > 0 && (
-              <button type="button" className="link" onClick={() => { setFilters(NO_FILTERS); setPages([undefined]); }}>
-                Clear {active === 1 ? "filter" : `${active} filters`}
-              </button>
-            )}
+          <div className="history-count">
+            <span role="status">{total === 0 ? "No sessions" : query || active ? `${sessions(total)} found` : sessions(total)}</span>
+            <FilterChips chips={chips} onClearAll={() => change(NO_FILTERS)} />
           </div>
         )}
         {busy && !data ? <p className="empty">Loading…</p> : plays.length === 0 ? (

@@ -7,7 +7,8 @@
 import { applies, whoCanStart, withChoices } from "../admin/who";
 import type { SettingField } from "../admin/types";
 import { mayOpen, openToAll, readAccess } from "../../server/src/services/guild-access";
-import { SETTINGS, shownSetting } from "../../server/src/services/settings-schema";
+import { changeRules, readRules, rulesText } from "../admin/rules";
+import { SETTINGS, serverUserLists, serverUsersText, shownSetting } from "../../server/src/services/settings-schema";
 
 let pass = 0;
 let fail = 0;
@@ -19,46 +20,72 @@ function check(name: string, actual: unknown, expected: unknown) {
 const [HERE, OTHER] = ["111111111111111111", "222222222222222222"];
 const [A, B, C] = ["500000000000000001", "500000000000000002", "500000000000000003"];
 const given = (v: Record<string, string>) => (n: string) => v[n] ?? "";
-const text = (v: Record<string, string>) => whoCanStart(given(v)).map((r) => `${r.where}: ${r.who}${r.fix ? ` (${r.fix})` : ""}`);
+const names: Record<string, string> = { [HERE]: "Film Club", [OTHER]: "Late Shows" };
+const text = (v: Record<string, string>) => whoCanStart(given(v), (id) => names[id] ?? null).map((r) => `${r.where}: ${r.who}${r.fix ? ` (${r.fix})` : ""}`);
 
-check("nothing limited", text({ LIMIT_SERVERS: "off", LIMIT_USERS: "off", PERSONAL_CHATS: "everyone", ALLOWED_GUILD_IDS: HERE }),
+check("nothing limited", text({ LIMIT_SERVERS: "off", PERSONAL_CHATS: "everyone", ALLOWED_GUILD_IDS: HERE }),
   ["Any Discord server: Everyone in the server", "Personal chats: Everyone"]);
-check("servers limited, one person in every server", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, LIMIT_USERS: "off", ANY_SERVER_USER_IDS: A, PERSONAL_CHATS: "members", PERSONAL_CHAT_USER_IDS: A }),
-  ["The 2 allowed servers: Everyone in the server", "All other servers: 1 user, for up to 72 hours at a time", "Personal chats: Members of the allowed servers, and 1 user"]);
-check("both, somebody on two lists counted once", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, LIMIT_USERS: "on", ALLOWED_USER_IDS: `${A},${B}`, ANY_SERVER_USER_IDS: A, PERSONAL_CHATS: "off", ALLOWED_USER_SESSION_HOURS: "1" }),
-  ["The allowed server: 2 users", "All other servers: 1 user, for up to 1 hour at a time", "Personal chats: Nobody"]);
-check("limits with empty lists: nobody, and what to do about it", text({ LIMIT_SERVERS: "off", LIMIT_USERS: "on", PERSONAL_CHATS: "users" }),
-  ["Any Discord server: Nobody (Add a user, or turn off Limit users.)", "Personal chats: Nobody (Add a user under personal chats.)"]);
+check("servers limited, one person in every server", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, ANY_SERVER_USER_IDS: A, PERSONAL_CHATS: "members", PERSONAL_CHAT_USER_IDS: A }),
+  ["Film Club and Late Shows: Everyone in the server", "All other servers: 1 user, for up to 72 hours at a time", "Personal chats: Members of the allowed servers, and 1 user"]);
+check("each server on its own: one everybody's, one its users', somebody on two lists counted once",
+  text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, SERVER_USER_IDS: `${OTHER}:${A},${B}`, ANY_SERVER_USER_IDS: A, PERSONAL_CHATS: "off", ALLOWED_USER_SESSION_HOURS: "1" }),
+  ["Film Club: Everyone in the server", "Late Shows: 2 users", "All other servers: 1 user, for up to 1 hour at a time", "Personal chats: No one"]);
+check("one limited, with every server allowed", text({ LIMIT_SERVERS: "off", SERVER_USER_IDS: `${OTHER}:${B}`, PERSONAL_CHATS: "everyone" }),
+  ["Late Shows: 1 user", "All other Discord servers: Everyone in the server", "Personal chats: Everyone"]);
+check("limits with empty lists: no one, and what to do about it", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, SERVER_USER_IDS: `${HERE}:`, PERSONAL_CHATS: "users" }),
+  ["Film Club: No one (Add a user to its list, or select Everyone.)", "All other servers: No one", "Personal chats: No one (Add a user to the personal chats list.)"]);
+check("  a server limited to nobody while every server is allowed: there is no Everyone to select", text({ LIMIT_SERVERS: "off", SERVER_USER_IDS: `${OTHER}:`, PERSONAL_CHATS: "everyone" })[0], "Late Shows: No one (Add a user to its list, or remove the restriction.)");
+check("only certain people, wherever they are: said as that, with nothing to put right", text({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: `${A},${B}`, PERSONAL_CHATS: "off" }),
+  ["Any Discord server: 2 users, for up to 72 hours at a time", "Personal chats: No one"]);
+check("  no server allowed", text({ LIMIT_SERVERS: "on", PERSONAL_CHATS: "off" })[0], "Allowed servers: No one (Add a server, or disable the restriction by server.)");
+check("  a server's users stay unsaid while it isn't an allowed one", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, SERVER_USER_IDS: `${OTHER}:${A}`, PERSONAL_CHATS: "off" }),
+  ["Film Club: Everyone in the server", "All other servers: No one", "Personal chats: No one"]);
 
 let wrong: string[] = [];
 let ways = 0;
-for (const servers of ["on", "off"]) for (const guilds of ["", HERE]) for (const users of ["on", "off"]) for (const people of ["", B]) for (const every of ["", A])
+const THIRD = "333333333333333333";
+for (const servers of ["on", "off"]) for (const guilds of ["", HERE, `${HERE},${OTHER}`]) for (const lists of ["", `${HERE}:`, `${HERE}:${B}`, `${HERE}:;${OTHER}:${B}`]) for (const every of ["", A])
   for (const chats of ["off", "everyone", "members", "users"]) for (const inChats of ["", C]) {
-    const v = { LIMIT_SERVERS: servers, ALLOWED_GUILD_IDS: guilds, LIMIT_USERS: users, ALLOWED_USER_IDS: people, ANY_SERVER_USER_IDS: every, PERSONAL_CHATS: chats, PERSONAL_CHAT_USER_IDS: inChats };
+    const v = { LIMIT_SERVERS: servers, ALLOWED_GUILD_IDS: guilds, SERVER_USER_IDS: lists, ANY_SERVER_USER_IDS: every, PERSONAL_CHATS: chats, PERSONAL_CHAT_USER_IDS: inChats };
     const access = readAccess((n) => (v as Record<string, string>)[n]);
-    const said = whoCanStart(given(v));
-    const may = (guild: string | null) => openToAll(guild, access) || [A, B, C].some((id) => mayOpen(id, guild, guilds ? [guilds] : [], access));
-    const is = { server: servers === "on" ? !!guilds && may(HERE) : may(HERE), other: may(OTHER), chat: may(null) };
-    for (const r of said) {
+    const said = whoCanStart(given(v), (id) => names[id] ?? null);
+    const all = (guild: string | null) => openToAll(guild, access);
+    const may = (guild: string | null) => all(guild) || [A, B, C].some((id) => mayOpen(id, guild, guilds ? [guilds.split(",")[0]!] : [], access));
+    // What the summary says of each server: by its name where it is named, or as one of the others.
+    const rowOf = (server: string) => said.find((r) => r.where.split(" and ").includes(names[server]!)) ?? said.find((r) => r.place === "other") ?? said.find((r) => r.place === "open" && /other|Any/.test(r.where))!;
+    for (const server of [HERE, OTHER, THIRD]) {
       ways++;
-      if (!/^(Nobody|No servers)/.test(r.who) !== is[r.place]) wrong.push(`${JSON.stringify(v)} ${r.where}: ${r.who}`);
+      const row = rowOf(server);
+      const is = all(server) ? "everyone" : may(server) ? "some" : "no one";
+      const says = /^Everyone/.test(row.who) ? "everyone" : /^No one/.test(row.who) ? "no one" : "some";
+      if (is !== says) wrong.push(`${JSON.stringify(v)} ${server}: ${says}, is ${is}`);
     }
+    ways++;
+    if (/^No one/.test(said.at(-1)!.who) === may(null)) wrong.push(`${JSON.stringify(v)} chats: ${said.at(-1)!.who}`);
   }
 check(`the same as the server decides, in ${ways} cases`, wrong.slice(0, 3), []);
+
+// The page's own reading of the servers' lists comes to the same as the server's.
+{
+  const value = `${HERE}:${A},${B};${OTHER}:`;
+  check("the servers' lists: read and written as the server does", [rulesText(readRules(value)), serverUsersText(serverUserLists(value))], [value, value]);
+  check("  added to one, taken off another, one opened, one never limited", rulesText(changeRules(readRules(value), { [HERE]: { add: [C, A], remove: [B] }, [OTHER]: { limit: false }, [THIRD]: { remove: [A] } })), `${HERE}:${A},${C}`);
+  check("  the same text in whichever order they were added", [rulesText(readRules(`${OTHER}:;${HERE}:${A}`)), serverUsersText(serverUserLists(`${OTHER}:;${HERE}:${A}`))], [`${HERE}:${A};${OTHER}:`, `${HERE}:${A};${OTHER}:`]);
+}
 
 const fields = SETTINGS.map((s) => ({ ...s, value: shownSetting(s, "") })) as unknown as SettingField[];
 const shown = (v: Record<string, string>) => {
   const valueOf = (n: string) => v[n] ?? fields.find((s) => s.name === n)?.value ?? "";
   return fields.filter((s) => s.group === "access" && s.section !== "Host and security" && applies(s, (n) => fields.find((x) => x.name === n), valueOf)).map((s) => s.name);
 };
-const access = (v: Record<string, string>) => shown(v).filter((n) => /^(LIMIT|ALLOWED|ANY|PERSONAL)/.test(n));
-check("with nothing limited, only the switches are shown", access({}), ["LIMIT_SERVERS", "LIMIT_USERS", "PERSONAL_CHATS"]);
-check("  a limit brings its list; the time limit comes with somebody it is for, and goes with the limit",
+const access = (v: Record<string, string>) => shown(v).filter((n) => /^(LIMIT|ALLOWED|SERVER|ANY|PERSONAL)/.test(n));
+check("with nothing limited, only what limits is shown", access({}), ["LIMIT_SERVERS", "SERVER_USER_IDS", "PERSONAL_CHATS"]);
+check("  the limit brings its list; the time limit comes with somebody it is for, and goes with the limit",
   [access({ LIMIT_SERVERS: "on" }), access({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: A }).includes("ALLOWED_USER_SESSION_HOURS"), access({ ANY_SERVER_USER_IDS: A }).includes("ALLOWED_USER_SESSION_HOURS")],
-  [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "LIMIT_USERS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], true, false]);
-check("  the exceptions come with either limit; the servers' list stays while personal chats go by it",
-  [access({ LIMIT_USERS: "on" }), access({ PERSONAL_CHATS: "members" })],
-  [["LIMIT_SERVERS", "LIMIT_USERS", "ALLOWED_USER_IDS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "LIMIT_USERS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"]]);
+  [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], true, false]);
+check("  the exceptions come with either; the servers' list stays while personal chats go by it",
+  [access({ SERVER_USER_IDS: `${HERE}:` }), access({ PERSONAL_CHATS: "members" })],
+  [["LIMIT_SERVERS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"]]);
 const chats = fields.find((s) => s.name === "PERSONAL_CHATS")!;
 const choices = (v: Record<string, string>) => withChoices(chats, given(v)).choices!.map((c) => c.value);
 check("members of the allowed servers can be chosen where servers are limited, and is shown where it was",

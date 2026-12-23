@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { settingsChanged } from "./live-settings.js";
 import {
-  SETTINGS, SETTING_GROUPS, idList, personalChatsWord, readSetting, settingDef, shownSetting, type SettingDef, type SettingGroup,
+  SETTINGS, SETTING_GROUPS, idList, personalChatsWord, readSetting, serverUserLists, settingDef, shownSetting, type SettingDef, type SettingGroup,
 } from "./settings-schema.js";
 
 const dataDir = process.env.THUMB_CACHE_DIR
@@ -131,12 +131,12 @@ function keepLinkKey(before: ReadonlyMap<string, string>): string | null {
 }
 
 /**
- * Until 22 December a list of who is allowed was in force by being there.
- * Each limit says so for itself from now on, for a server that had a list
+ * Until 22 December the list of allowed servers was in force by being there.
+ * The limit says so for itself from now on, for a server that had a list
  * too, so that taking the last name off it doesn't let everybody in.
  */
 function sayLimits(): void {
-  for (const [limit, list] of LIMITS) if (!values.get(limit) && listed(list)) values.set(limit, "1");
+  if (!values.get("LIMIT_SERVERS") && listed("ALLOWED_GUILD_IDS")) values.set("LIMIT_SERVERS", "1");
   // It was off wherever there was a list, and nothing said so.
   if (!values.get("PERSONAL_CHATS")) {
     if (listed("PERSONAL_CHAT_USER_IDS")) values.set("PERSONAL_CHATS", "users");
@@ -146,48 +146,9 @@ function sayLimits(): void {
   const chats = personalChatsWord(values.get("PERSONAL_CHATS"));
   if (chats) values.set("PERSONAL_CHATS", chats);
 }
-const LIMITS = [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS"], ["LIMIT_USERS", "ALLOWED_USER_IDS"]] as const;
 const listed = (name: string): boolean => idList(values.get(name) ?? "").length > 0;
-const isOn = (name: string, of: ReadonlyMap<string, string>): boolean => shownSetting(settingDef(name)!, of.get(name) ?? "") === "on";
-const anyLimit = (of: ReadonlyMap<string, string>): boolean => LIMITS.some(([limit]) => isOn(limit, of));
-
-/**
- * The settings of who is allowed as they were for a day (guild-access.ts): one
- * switch over both lists, either of which was enough, and people on theirs
- * allowed in personal chats too; for the day before that, no switch either.
- * Said in the settings there are now, so that everybody who could start it
- * still can, where they could, and nobody else. What compose gives by the
- * names there are now is its own word, and stands.
- */
-function fromOneSwitch(saved: Partial<Saved>): void {
-  const kept = (name: string) => (typeof saved.values?.[name] === "string" ? (saved.values[name] as string).trim() : "");
-  const changed = Array.isArray(saved.edited) ? saved.edited as unknown[] : [];
-  // As any other: changed in the dashboard, compose no longer decides it.
-  const old = (name: string) => (changed.includes(name) ? "" : process.env[name]?.trim()) || kept(name);
-  const [lists, personal] = [old("ACCESS_LISTS"), old("ALLOW_PERSONAL_CHATS")];
-  for (const name of ["ACCESS_LISTS", "ALLOW_PERSONAL_CHATS"]) delete process.env[name];
-  // Saved by this version: it always says LIMIT_USERS beside a list of people.
-  if (kept("LIMIT_SERVERS") || kept("PERSONAL_CHATS") || kept("LIMIT_USERS")) return;
-  if (!lists && !personal && !kept("ALLOWED_USER_IDS")) return;
-  const given = (name: string) => compose.has(name) && !edited.has(name);
-  // With LIMIT_USERS beside it, compose's list is the new one, and the people allowed anywhere are the saved ones.
-  const people = given("LIMIT_USERS") ? kept("ALLOWED_USER_IDS") : values.get("ALLOWED_USER_IDS") ?? "";
-  const anybody = idList(people).length > 0;
-  const yes = (v: string) => ["1", "on", "true", "yes"].includes(v.toLowerCase());
-  const limited = lists ? yes(lists) : listed("ALLOWED_GUILD_IDS") || anybody;
-  const chats = personal ? yes(personal) : !limited;
-  const now: Record<string, string> = limited ? {
-    LIMIT_SERVERS: "1", LIMIT_USERS: "0", ALLOWED_USER_IDS: "", ANY_SERVER_USER_IDS: people, PERSONAL_CHAT_USER_IDS: people,
-    PERSONAL_CHATS: chats ? "members" : anybody ? "users" : "off",
-  } : { LIMIT_SERVERS: "0", LIMIT_USERS: "0", PERSONAL_CHATS: chats ? "everyone" : "off" };
-  for (const [name, value] of Object.entries(now)) {
-    if (given(name === "ALLOWED_USER_IDS" ? "LIMIT_USERS" : name)) continue;
-    values.set(name, value);
-    // Compose, which may still give the old ones, no longer decides these.
-    edited.add(name);
-  }
-  notes.push({ warn: false, text: "who can use the activity is now set for servers, users and personal chats separately: the earlier settings were carried over, with the same people allowed in the same places" });
-}
+const anyLimit = (of: ReadonlyMap<string, string>): boolean =>
+  shownSetting(settingDef("LIMIT_SERVERS")!, of.get("LIMIT_SERVERS") ?? "") === "on" || serverUserLists(of.get("SERVER_USER_IDS") ?? "").size > 0;
 
 function load(): void {
   let saved: Partial<Saved> = {};
@@ -253,7 +214,6 @@ function load(): void {
     if (!edited.has(def.name) && given) values.set(def.name, given);
   }
   delete process.env.THUMB_CACHE_MAX_MB;
-  fromOneSwitch(saved);
   sayLimits();
   if (had) keepLinkKey(before);
   for (const def of SETTINGS) put(def.name);
@@ -356,7 +316,7 @@ export function saveSettings(given: Record<string, unknown>, checked = false): S
   // word away turn it off: the dashboard says which it is. And turning one on
   // leaves personal chats as the page showed them, rather than as they are
   // where nothing says (guild-access.ts).
-  for (const [limit, list] of LIMITS) if (listed(list) && !values.get(limit)) values.set(limit, before.get(limit) || "0");
+  if (listed("ALLOWED_GUILD_IDS") && !values.get("LIMIT_SERVERS")) values.set("LIMIT_SERVERS", before.get("LIMIT_SERVERS") || "0");
   if (!values.get("PERSONAL_CHATS") && anyLimit(values)) values.set("PERSONAL_CHATS", before.get("PERSONAL_CHATS") || (anyLimit(before) ? "off" : "everyone"));
   const changed = SETTINGS.map((s) => s.name).filter((n) => (before.get(n) ?? "") !== inForce(n));
   const found = lost && checked;

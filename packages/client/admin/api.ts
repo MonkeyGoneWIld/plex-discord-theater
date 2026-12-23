@@ -1,3 +1,4 @@
+import type { RuleChanges } from "./rules";
 import type {
   AccessList, AccessLists, CachesResult, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlayDetail, PlaySummary,
   ConfigView, SettingsView, TitleInfo, TitleRequest, UsageRow, Graphs, HistorySummary, TrimCounts, PlaceNames, SystemLoad
@@ -61,7 +62,7 @@ export const api = {
   saveConfig: (settings: Record<string, string>, confirmed = false, checked = false) =>
     post<{ changed: string[]; config: ConfigView }>("/api/config", { settings, confirmed, checked }),
   access: () => call<AccessLists>("/api/access"),
-  setAccess: (id: string, lists: Partial<Record<AccessList, boolean>>, confirmed = false) => post<AccessLists>("/api/access", { id, lists, confirmed }),
+  setAccess: (change: { id?: string; lists?: Partial<Record<AccessList, boolean>>; serverUsers?: RuleChanges }, confirmed = false) => post<AccessLists>("/api/access", { ...change, confirmed }),
   checkConfig: (check: string) => post<{ ok: boolean; text: string }>("/api/config/check", { check }),
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST" }),
   overview: () => call<Overview>("/api/overview"),
@@ -74,7 +75,7 @@ export const api = {
   },
   settings: () => call<SettingsView>("/api/settings"),
   history: (q: { q?: string; before?: number; limit?: number } & HistoryFilters) =>
-    call<{ plays: PlaySummary[]; total: number; older: number; servers?: Array<{ guildId: string; plays: number }> }>(`/api/history${qs({ ...q })}`),
+    call<{ plays: PlaySummary[]; total: number; older: number; servers: Array<{ guildId: string; plays: number }>; users: Array<{ userId: string; username: string | null; plays: number }> }>(`/api/history${qs({ ...q })}`),
   play: (id: number) => call<PlayDetail>(`/api/history/${id}`),
   people: (q: { q?: string; offset?: number; limit?: number }) => call<{ people: PersonSummary[] }>(`/api/people${qs(q)}`),
   person: (id: string) => call<PersonDetail>(`/api/people/${encodeURIComponent(id)}`),
@@ -97,16 +98,8 @@ export const api = {
   resetCodecMarks: () => call<{ resetAt: number; told: number }>("/api/codec-marks/reset", { method: "POST" }),
 };
 
-/** The history's filters, as the server takes them: see HistoryQuery there. */
-export interface HistoryFilters {
-  engagement?: string;
-  stream?: string;
-  buffering?: string;
-  company?: string;
-  guild?: string;
-  since?: number;
-  until?: number;
-}
+/** The history's filters, by name, as the server takes them: see HistoryQuery there. */
+export type HistoryFilters = Record<string, string | number | undefined>;
 
 /** A list as a file to download: history, people, usage or requests, as CSV or JSON, honouring a search and the history's filters. */
 export function exportUrl(kind: "history" | "people" | "usage" | "requests", format: "csv" | "json", q?: string, filters: HistoryFilters = {}): string {

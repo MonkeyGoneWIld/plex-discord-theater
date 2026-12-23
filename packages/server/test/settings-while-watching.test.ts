@@ -167,7 +167,7 @@ const seg = async (stream: string) => {
 };
 check("streams started on the first address", [await seg("film"), await seg("gone"), await seg("moved")], ["library-one", "library-one", "library-one"]);
 check("an address that doesn't answer is asked about", await wouldDo({ PLEX_URL: nobody }),
-  ["Plex refused the connection. Check the address and port. Nobody will be able to browse or start a title until this is corrected."]);
+  ["Plex refused the connection. Check the address and port. No one will be able to browse or start a title until this is corrected."]);
 check("the same server at another address isn't", await wouldDo({ PLEX_URL: same.url }), []);
 set({ PLEX_URL: same.url });
 await sleep(150);
@@ -236,37 +236,36 @@ console.log("\n— the lists —");
 const elsewhere = await enter(LATE, HOME);
 const asIs = () => roomsEndedBy(accessNow()).length;
 check("open to everyone: no room would end by itself", asIs(), 0);
-check("the owner adds themselves as the first allowed user: their room goes on, the other would end",
-  await wouldDo({ LIMIT_USERS: "on", ALLOWED_USER_IDS: OWNER }),
-  [`1 session in use by 1 person will end: server ${HOME}. Everyone there will be told that access has ended.`,
-    "After this change, only the users you listed can start the activity in a server. Everyone can start it in personal chats."]);
+check("the owner limits both servers to themselves: their room goes on, the other would end",
+  await wouldDo({ SERVER_USER_IDS: `${AWAY}:${OWNER};${HOME}:${OWNER}` }),
+  [`1 session in use by 1 person will end: server ${HOME}. Everyone in it will be told that access has ended.`]);
 check("allowed in every server, with the other server on the list: nobody's would",
   await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }),
-  ["After this change, the activity can only be started in the servers you listed. The users allowed in every server can also start it, in any server. Everyone can start it in personal chats."]);
-check("a list with its switch left off keeps nobody out, and nothing is asked", await wouldDo({ ALLOWED_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }), []);
-check("a limit turned on with nobody listed: said to keep everybody out, and what to add",
-  [(await wouldDo({ LIMIT_USERS: "on" })).at(-1), (await wouldDo({ LIMIT_SERVERS: "on", LIMIT_USERS: "on", PERSONAL_CHATS: "users" })).at(-1), await wouldDo({ PERSONAL_CHATS: "users" })],
-  ["Nobody will be able to start the activity in Discord servers until you add a user.", "Nobody will be able to start the activity until you add a server and a user.",
-    ["Nobody will be able to start the activity in personal chats until you add a user."]]);
+  ["The activity will only be available in the servers you have allowed. Users with access to every server can still start it in any server. In personal chats, everyone can start it."]);
+check("a list with its switch left off keeps nobody out, and nothing is asked", await wouldDo({ ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }), []);
+check("a limit with nobody listed: said to keep everybody out, and what to add",
+  [(await wouldDo({ SERVER_USER_IDS: `${HOME}:` })).at(-1), (await wouldDo({ LIMIT_SERVERS: "on" })).at(-1), await wouldDo({ PERSONAL_CHATS: "users" })],
+  [`No one will be able to start the activity in server ${HOME} until you add a user to its list.`, "No one will be able to start the activity in Discord servers until you allow a server.",
+    ["No one will be able to start the activity in personal chats until you add a user."]]);
 check("  the exceptions, and who may in personal chats, are said with it",
   [await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, PERSONAL_CHATS: "users", PERSONAL_CHAT_USER_IDS: OWNER }).then((s) => s.at(-1)),
-    await wouldDo({ LIMIT_SERVERS: "on", LIMIT_USERS: "on", ALLOWED_GUILD_IDS: HOME, ALLOWED_USER_IDS: OWNER, PERSONAL_CHATS: "members" }).then((s) => s.at(-1))],
-  ["After this change, only the users allowed in every server can start the activity in a server. The users you selected can start it in personal chats.",
-    "After this change, only the users you listed can start the activity, in the servers you listed. Members of the allowed servers can start it in personal chats."]);
+    await wouldDo({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HOME, PERSONAL_CHATS: "members" }).then((s) => s.at(-1))],
+  ["In Discord servers, only users with access to every server will be able to start the activity. In personal chats, the selected users can start it.",
+    "The activity will only be available in the servers you have allowed. In personal chats, members of the allowed servers can start it."]);
 check("  and personal chats turned off says nothing more: that is what was asked for", await wouldDo({ PERSONAL_CHATS: "off" }), []);
 set({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME });
 check("personal chats stay as the page showed them when a limit is turned on", process.env.PERSONAL_CHATS, "everyone");
 await sleep(120);
 check("  saved: everyone is still in", [host.closed(), guest.closed(), elsewhere.closed(), await library(guest.token), await library(elsewhere.token)], [null, null, null, 200, 200]);
 check("taking the owner off the list again is asked about, by the server's name", await wouldDo({ ANY_SERVER_USER_IDS: "" }),
-  ["1 session in use by 2 people will end: Film Club. Everyone there will be told that access has ended."]);
+  ["1 session in use by 2 people will end: Film Club. Everyone in it will be told that access has ended."]);
 check("a new time limit isn't: neither has been open for an hour", await wouldDo({ ALLOWED_USER_SESSION_HOURS: "1" }), []);
 check("  what is said beforehand is what then happens", roomsEndedBy(readAccess((k) => (k === "ALLOWED_GUILD_IDS" ? HOME : ""))).map((r) => r.guildId), [AWAY]);
 set({ ANY_SERVER_USER_IDS: "" });
 await sleep(120);
 check("  saved: both are told and let go, the other server's go on",
   [host.last("access-ended")?.code, guest.last("access-ended")?.code, host.closed(), guest.closed(), elsewhere.last("access-ended"), elsewhere.closed()],
-  ["guild-not-permitted", "guild-not-permitted", 4403, 4403, null, null]);
+  ["access-ended", "access-ended", 4403, 4403, null, null]);
 
 elsewhere.ws.close();
 await sleep(100);

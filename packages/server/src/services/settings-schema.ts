@@ -15,13 +15,13 @@ export type SettingGroup =
   | "connection" | "access" | "titles" | "streaming" | "engine" | "storage" | "logs" | "advanced";
 
 export const SETTING_GROUPS: ReadonlyArray<{ id: SettingGroup; title: string; about: string }> = [
-  { id: "connection", title: "Connection", about: "How the bot reaches Discord and your Plex server." },
-  { id: "access", title: "Access", about: "Who can use the activity, and where." },
-  { id: "titles", title: "Titles and requests", about: "Services that add details, missing episodes and requests." },
-  { id: "streaming", title: "Streaming", about: "Quality, bitrates and subtitles. Changes apply to streams started afterwards." },
-  { id: "engine", title: "FFmpeg engine", about: "Streams made by this server instead of by Plex. Changes apply to streams started afterwards." },
-  { id: "storage", title: "Caches", about: "Artwork and title pages kept ready." },
-  { id: "logs", title: "Logs", about: "What is written to the log files, and for how long." },
+  { id: "connection", title: "Connection", about: "Connections to Discord and the Plex server." },
+  { id: "access", title: "Access", about: "Controls who can use the activity, and where." },
+  { id: "titles", title: "Titles and requests", about: "External services for title details, missing episodes and requests." },
+  { id: "streaming", title: "Streaming", about: "Quality, bitrates and subtitles. Changes apply to new streams." },
+  { id: "engine", title: "FFmpeg engine", about: "Settings for streams produced by this server instead of Plex. Changes apply to new streams." },
+  { id: "storage", title: "Caches", about: "Storage and preloading of artwork and title pages." },
+  { id: "logs", title: "Logs", about: "Log content and retention." },
   { id: "advanced", title: "Advanced", about: "Integrations and maintenance." },
 ];
 
@@ -57,6 +57,8 @@ export type SettingDef = Common & (
   | { type: "choice"; choices: ReadonlyArray<{ value: string; label: string; only?: Common["only"] }>; standard: string }
   /** Discord IDs, one after another. */
   | { type: "ids"; of: "server" | "user" }
+  /** Servers, and for each the users of its own list: "server:user,user;server:". */
+  | { type: "serverUsers" }
   /** A size with a unit in the environment ("10G"), gigabytes on the page. */
   | { type: "size"; standard: number; min: number; max: number }
   /** Pairs of paths: "from=>to", comma separated. */
@@ -67,8 +69,7 @@ const DAY_MS = 86_400_000;
 const PORTAL = { text: "Discord Developer Portal", url: "https://discord.com/developers/applications" };
 const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
 const serversLimited = { name: "LIMIT_SERVERS", is: "on" };
-const usersLimited = { name: "LIMIT_USERS", is: "on" };
-const COPY_ID = "To copy an ID, turn on Developer Mode in Discord under Settings, Advanced, then right click";
+const COPY_ID = "To obtain an ID, enable Developer Mode in Discord under Settings, Advanced, then right-click";
 
 /** Who may start the activity in a personal chat: a direct message or a group call. */
 export type PersonalChats = "off" | "everyone" | "members" | "users";
@@ -85,183 +86,180 @@ export const SETTINGS: readonly SettingDef[] = [
   {
     name: "DISCORD_CLIENT_ID", group: "connection", label: "Discord application ID", type: "text", required: true, check: "discord",
     pattern: /^\d{17,20}$/, wrong: "An application ID is 17 to 20 digits",
-    help: "Identifies your Discord application. Open your application in the Developer Portal and copy the Application ID from General Information.",
+    help: "Identifies the Discord application. Available in the Developer Portal under General Information, as Application ID.",
     link: PORTAL,
   },
   {
     name: "DISCORD_CLIENT_SECRET", group: "connection", label: "Discord client secret", type: "secret", required: true, check: "discord",
-    help: "Lets the bot sign people in with Discord. Open your application in the Developer Portal, go to OAuth2 and select Reset Secret to receive a new one. Discord shows it once.",
+    help: "Authenticates users with Discord. In the Developer Portal, open OAuth2 and select Reset Secret to generate a new one. Discord displays it only once.",
     link: PORTAL,
   },
   {
     name: "REDIRECT_URI", group: "connection", label: "Public address", type: "url", https: true, required: true,
     placeholder: "https://theater.example.com",
-    help: "The public HTTPS address that leads to this server. It must match the address in URL Mappings and the redirect under OAuth2 in the Developer Portal.",
+    help: "Public HTTPS address of this server. It must match the address in URL Mappings and the OAuth2 redirect in the Developer Portal.",
     link: PORTAL,
   },
   {
-    name: "ALLOWED_ORIGINS", group: "connection", label: "Other allowed addresses", type: "text",
+    name: "ALLOWED_ORIGINS", group: "connection", label: "Additional allowed addresses", type: "text",
     whenEmpty: "The public address only",
-    help: "Addresses whose pages may call this server, separated by commas. The public address is always allowed, so most servers can leave this empty.",
+    help: "Additional addresses permitted to call this server, separated by commas. The public address is always permitted. Not required for most installations.",
   },
   {
     name: "PLEX_URL", group: "connection", label: "Plex address", type: "url", required: true, check: "plex",
     placeholder: "http://192.168.1.10:32400",
-    help: "Your Plex server as this container reaches it. Use its local network address and port 32400. Localhost refers to the container itself and does not work.",
+    help: "Address at which this container reaches the Plex server, typically its local network address on port 32400. Localhost refers to the container itself and is not supported.",
   },
   {
     name: "PLEX_TOKEN", group: "connection", label: "Plex server token", type: "secret", required: true, check: "plex",
-    help: "Gives the bot access to your Plex library. Plex explains how to find it: open any title in Plex Web, choose Get Info, then View XML, and copy the token at the end of the address.",
+    help: "Grants access to the Plex library. In Plex Web, open any title, select Get Info, then View XML, and copy the token at the end of the address.",
     link: { text: "Finding a Plex token", url: "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" },
   },
   {
     name: "PLEX_ACCOUNT_TOKEN", group: "connection", label: "Plex account token", type: "secret", check: "plexAccount",
     whenEmpty: "The server token",
-    help: "The server owner's plex.tv token. It provides descriptions for titles that are not in your library and signs the bot in to Seerr. The server token is rejected by these services.",
+    help: "The server owner's plex.tv token. Required for details of titles outside the library and for signing in to Seerr, neither of which accepts the server token.",
     link: { text: "Finding a Plex token", url: "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" },
   },
 
   // ── Access ────────────────────────────────────────────────────
   {
-    name: "LIMIT_SERVERS", group: "access", section: "In Discord servers", label: "Limit servers", type: "switch", on: "1", off: "0", standard: false,
-    help: "When off, the activity can be used in any Discord server. When on, it can only be used in the servers you list, and in none while the list is empty.",
+    name: "LIMIT_SERVERS", group: "access", section: "Discord servers", label: "Restrict by server", type: "switch", on: "1", off: "0", standard: false,
+    help: "Restricts the activity to the allowed servers. While disabled, it is available in every Discord server. If enabled with no allowed servers, only users with access to every server can start it.",
   },
   {
     // Whose members may start it in personal chats, too: in use for that with the limit off.
     name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server", nested: true,
     only: { any: [serversLimited, { name: "PERSONAL_CHATS", is: "members" }] },
-    whenEmpty: "No servers are listed yet",
-    help: `The Discord servers where the activity can be used. You can also allow a server from the Discord Servers page. ${COPY_ID} the server and select Copy Server ID.`,
+    whenEmpty: "No servers are allowed yet",
+    help: `Discord servers in which the activity is available. Servers can also be allowed from the Discord Servers page. ${COPY_ID} the server and select Copy Server ID.`,
   },
   {
-    name: "LIMIT_USERS", group: "access", label: "Limit users", type: "switch", on: "1", off: "0", standard: false,
-    help: "When off, everyone in a server can start the activity there. When on, only the users you list can start it, and nobody can while the list is empty. Once it has started, everyone in the same place can join.",
+    // Beside the allowed servers on the page, each with its own; on its own there while every server is allowed.
+    name: "SERVER_USER_IDS", group: "access", label: "User restrictions by server", type: "serverUsers",
+    whenEmpty: "Everyone can start the activity in every server",
+    help: `Restricts who can start the activity in individual servers. Each server has its own list of users, and servers without a list are open to all of their members. Once started, the activity is open to everyone in the same channel. ${COPY_ID} the server or user and select Copy ID.`,
   },
   {
-    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user", nested: true, only: usersLimited,
-    whenEmpty: "No users are listed yet",
-    help: `The users who can start the activity in a server. When servers are limited as well, this applies in the allowed servers. You can also allow a user from the Users page. ${COPY_ID} the user and select Copy User ID.`,
-  },
-  {
-    name: "ANY_SERVER_USER_IDS", group: "access", label: "Users allowed in every server", type: "ids", of: "user", only: { any: [serversLimited, usersLimited] },
+    name: "ANY_SERVER_USER_IDS", group: "access", label: "Users with access to every server", type: "ids", of: "user", only: { any: [serversLimited, { name: "SERVER_USER_IDS", filled: true }] },
     whenEmpty: "None",
-    help: "Optional, for exceptions to the limits above. These users can start the activity in every server, including servers that are not listed. Everyone there can join, and the activity continues after the person who started it leaves, until the last person has left.",
+    help: "Optional exceptions to the restrictions above. These users can start the activity in any server, including servers that are not allowed. Others in the channel can join, and the session continues until the last participant leaves.",
   },
   {
-    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Time limit in servers that are not listed", type: "number", unit: "hours", nested: true,
+    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Session limit in other servers", type: "number", unit: "hours", nested: true,
     min: 1, max: 720, whole: true, standard: 72, only: { all: [serversLimited, { name: "ANY_SERVER_USER_IDS", filled: true }] },
-    help: "How long an activity can run in a server that is not listed. When the time is up, everyone is told that the session has timed out and that the activity must be restarted. Allowed servers and personal chats have no limit.",
+    help: "Maximum duration of a session in a server that is not allowed. When the limit is reached, participants are notified that the session has timed out and must be restarted. Allowed servers and personal chats have no limit.",
   },
   {
-    name: "PERSONAL_CHATS", group: "access", section: "In personal chats", label: "Who can start it in personal chats", type: "choice", standard: "everyone",
+    name: "PERSONAL_CHATS", group: "access", section: "Personal chats", label: "Personal chat access", type: "choice", standard: "everyone",
     choices: [
       { value: "everyone", label: "Everyone" },
-      { value: "members", label: "Members of the allowed servers", only: serversLimited },
-      { value: "users", label: "Only selected users" },
-      { value: "off", label: "Nobody" },
+      { value: "members", label: "Members of allowed servers", only: serversLimited },
+      { value: "users", label: "Selected users only" },
+      { value: "off", label: "No one" },
     ],
-    help: "Personal chats are direct messages and group calls. Once the activity has started, everyone in the chat can join. Select Nobody to turn it off in personal chats.",
+    help: "Determines who can start the activity in direct messages and group calls. Once started, it is open to everyone in the chat.",
   },
   {
-    name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Users allowed in personal chats", type: "ids", of: "user", nested: true, only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
-    whenEmpty: "No users are listed yet",
-    help: "These users can start the activity in any direct message or group call. They are separate from the users allowed in servers.",
+    name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Allowed users in personal chats", type: "ids", of: "user", nested: true, only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
+    whenEmpty: "No users are allowed yet",
+    help: "Users permitted to start the activity in direct messages and group calls. This list is independent of the users allowed in servers.",
   },
   {
     name: "HOST_REQUESTS", group: "access", section: "Host and security", label: "Host requests", type: "switch", on: "on", off: "off", standard: true,
-    help: "Lets viewers ask for the host role when the host is away. The host can decline, and the role passes on if there is no answer.",
+    help: "Allows viewers to request the host role while the host is away. The host can decline. If there is no response, the role is transferred.",
   },
   {
-    name: "DISCORD_PROXY_AUTH", group: "access", label: "Require requests through Discord", type: "switch", on: "require", off: "", standard: false,
-    help: "Accepts only requests signed by Discord, so the activity cannot be opened from a browser outside Discord. Turn on Proxy Authentication for your application in the Developer Portal first. Without it, nobody can connect.",
+    name: "DISCORD_PROXY_AUTH", group: "access", label: "Require Discord proxy authentication", type: "switch", on: "require", off: "", standard: false,
+    help: "Accepts only requests signed by Discord, which prevents access from outside Discord. Proxy Authentication must first be enabled for the application in the Developer Portal. Otherwise, no one can connect.",
     link: PORTAL,
   },
   {
     name: "DISCORD_PUBLIC_KEY", group: "access", label: "Discord public key", type: "text",
     pattern: /^[0-9a-f]{64}$/i, wrong: "A public key is 64 characters, 0 to 9 and a to f", whenEmpty: "Read from Discord",
-    help: "Used to check Discord's signature on each request. It is read from Discord automatically. Enter it only if this server cannot reach Discord. It is under General Information in the Developer Portal.",
+    help: "Verifies Discord's signature on each request. It is retrieved from Discord automatically and is required only if this server cannot reach Discord. Available in the Developer Portal under General Information.",
     link: PORTAL,
   },
   {
     name: "DISCORD_BOT_TOKEN", group: "access", label: "Discord bot token", type: "secret", check: "bot",
-    help: "Optional. Lets the server confirm with Discord that an activity is real and that the person joining is in it. Open Bot in the Developer Portal and select Reset Token to receive one.",
+    help: "Optional. Allows the server to verify with Discord that a session is genuine and that the user is a participant. In the Developer Portal, open Bot and select Reset Token to generate one.",
     link: PORTAL,
   },
 
   // ── Titles and requests ───────────────────────────────────────
   {
     name: "TMDB_API_KEY", group: "titles", label: "TMDB API key", type: "secret", check: "tmdb",
-    help: "Adds collections, similar titles and cast pages. Create a free account at TMDB, open Settings, then API, and copy the API Key.",
+    help: "Provides collections, similar titles and cast pages. Available with a free TMDB account under Settings, API.",
     link: { text: "TMDB API settings", url: "https://www.themoviedb.org/settings/api" },
   },
   {
     name: "TVDB_API_KEY", group: "titles", label: "TheTVDB API key", type: "secret", check: "tvdb",
     whenEmpty: "Episode lists from TMDB",
-    help: "Lists the episodes missing from a season with the same numbering Sonarr uses. Request a free project key from TheTVDB.",
+    help: "Identifies missing episodes using the same numbering as Sonarr. A project key is available from TheTVDB at no cost.",
     link: { text: "TheTVDB API information", url: "https://thetvdb.com/api-information" },
   },
   {
     name: "TVDB_PIN", group: "titles", label: "TheTVDB PIN", type: "secret", check: "tvdb",
-    help: "Needed only for a subscriber key. Project keys have no PIN.",
+    help: "Required only for a subscriber key. Project keys do not have a PIN.",
   },
   {
     name: "SEERR_URL", group: "titles", label: "Seerr address", type: "url", check: "seerr", placeholder: "http://192.168.1.10:5055",
     whenEmpty: "Requests are off",
-    help: "Your Overseerr or Jellyseerr address. It adds a Request button to titles that are not in your library. Requests are made with the Plex account token above.",
+    help: "Address of the Overseerr or Jellyseerr server. Enables requests for titles that are not in the library, made with the Plex account token.",
   },
 
   // ── Streaming ─────────────────────────────────────────────────
   {
-    name: "DIRECT_STREAM", group: "streaming", label: "Send the original video", type: "switch", on: "1", off: "0", standard: true,
-    help: "Sends a file's own video, unchanged, to devices that can play it. This gives the best picture with the least work for the server. When off, every title is transcoded.",
+    name: "DIRECT_STREAM", group: "streaming", label: "Direct streaming", type: "switch", on: "1", off: "0", standard: true,
+    help: "Delivers the original video, unmodified, to compatible devices. This provides the highest quality with the lowest server load. While disabled, every title is transcoded.",
   },
   {
-    name: "DIRECT_STREAM_MAX_KBPS", group: "streaming", label: "Highest bitrate for original video", type: "number", unit: "Mbps", scale: 1000,
+    name: "DIRECT_STREAM_MAX_KBPS", group: "streaming", label: "Maximum direct streaming bitrate", type: "number", unit: "Mbps", scale: 1000,
     min: 1, max: 1000, standard: 100,
-    help: "Files with a higher average bitrate are transcoded instead. Each viewer receives the full bitrate, so choose a value your upload speed can carry for the usual number of viewers.",
+    help: "Files with a higher average bitrate are transcoded. Each viewer receives the full bitrate, so the value should reflect the available upload bandwidth and the usual number of viewers.",
   },
   {
     name: "VIDEO_BITRATE_KBPS", group: "streaming", label: "Transcode bitrate", type: "number", unit: "Mbps", scale: 1000, min: 0.3, max: 400, standard: 20,
-    help: "The average bitrate of a transcoded stream. A higher value gives a better picture and uses more upload for each viewer.",
+    help: "Average bitrate of transcoded streams. Higher values improve quality and increase upload bandwidth per viewer.",
   },
   {
-    name: "VIDEO_PEAK_BITRATE_KBPS", group: "streaming", label: "Transcode peak bitrate", type: "number", unit: "Mbps", scale: 1000, min: 0.3, max: 1000, standard: 200,
-    help: "The highest bitrate a transcoded stream may reach in demanding scenes.",
+    name: "VIDEO_PEAK_BITRATE_KBPS", group: "streaming", label: "Peak transcode bitrate", type: "number", unit: "Mbps", scale: 1000, min: 0.3, max: 1000, standard: 200,
+    help: "Maximum bitrate of transcoded streams during demanding scenes.",
   },
   {
     name: "HEVC_TRANSCODE", group: "streaming", label: "Transcode to HEVC", type: "switch", on: "1", off: "0", standard: true,
-    help: "HEVC looks better than H.264 at the same bitrate. It is used only for devices that can play it. With Plex, it needs Plex Pass, a supported GPU and HEVC encoding turned on in Plex's transcoder settings.",
+    help: "Provides higher quality than H.264 at the same bitrate, for compatible devices. With the Plex engine, this requires Plex Pass, a supported GPU and HEVC encoding enabled in the Plex transcoder settings.",
   },
   {
     name: "AV1_TRANSCODE", group: "streaming", label: "Transcode to AV1", type: "switch", on: "1", off: "0", standard: true, only: engine,
-    help: "Used by the FFmpeg engine for devices that play AV1 in hardware, when this server's GPU can encode it.",
+    help: "Applies to the FFmpeg engine, for devices with hardware AV1 decoding, if this server's GPU supports AV1 encoding.",
   },
   {
     name: "STYLED_SUBTITLES", group: "streaming", label: "Styled subtitles", type: "switch", on: "on", off: "off", standard: true,
-    help: "Draws ASS subtitles with their own fonts, colours and positions. When off, they are shown as plain lines in each viewer's chosen style.",
+    help: "Renders ASS subtitles with their original fonts, colours and positions. While disabled, they are displayed as plain text in each viewer's selected style.",
   },
   {
-    name: "SUBTITLE_PREFETCH", group: "streaming", label: "Prepare subtitles in advance", type: "switch", on: "1", off: "0", standard: true,
-    help: "Reads up to three of a title's subtitles before anyone selects them, so switching is immediate. Turn it off if your disks are slow.",
+    name: "SUBTITLE_PREFETCH", group: "streaming", label: "Subtitle preloading", type: "switch", on: "1", off: "0", standard: true,
+    help: "Prepares up to three subtitle tracks per title in advance, so that they are available immediately. Disable this on systems with slow storage.",
   },
   {
-    name: "DIRECT_STREAM_MEMORY_MB", group: "streaming", label: "Memory for original video", type: "number", unit: "MB", min: 64, max: 1_048_576, whole: true, standard: 6144,
-    help: "Memory shared by every stream that sends the original video. The remainder of each stream is kept on disk.",
+    name: "DIRECT_STREAM_MEMORY_MB", group: "streaming", label: "Direct streaming memory", type: "number", unit: "MB", min: 64, max: 1_048_576, whole: true, standard: 6144,
+    help: "Memory shared by all direct streams. Data beyond this limit is stored on disk.",
   },
   {
-    name: "TRANSCODE_CACHE_MB", group: "streaming", label: "Memory for transcoded video", type: "number", unit: "MB", min: 64, max: 1_048_576, whole: true, standard: 2048,
-    help: "Memory shared by every transcoded stream. Plex keeps the remainder on its own disk.",
+    name: "TRANSCODE_CACHE_MB", group: "streaming", label: "Transcoding memory", type: "number", unit: "MB", min: 64, max: 1_048_576, whole: true, standard: 2048,
+    help: "Memory shared by all transcoded streams. Data beyond this limit remains on the Plex server.",
   },
 
   // ── The FFmpeg engine ─────────────────────────────────────────
   {
     name: "PLAYBACK_ENGINE", group: "engine", label: "Playback engine", type: "choice", standard: "plex",
     choices: [{ value: "plex", label: "Plex" }, { value: "ffmpeg", label: "FFmpeg, in this container" }],
-    help: "Plex makes every stream by default and needs nothing extra. FFmpeg makes them here from your files, which gives faster seeking, HDR and seek bar previews. It needs your library mounted in this container, and a GPU mapped in for transcoding.",
+    help: "Determines how streams are produced. Plex requires no additional configuration. FFmpeg processes files directly and provides faster seeking, HDR and seek bar previews. It requires the library to be mounted in this container and a GPU for transcoding.",
   },
   {
     name: "MEDIA_PATH_MAP", group: "engine", label: "Library paths", type: "paths", only: engine, whenEmpty: "The same paths Plex uses",
-    help: "Needed only when your library is mounted here at a different path than in Plex. Give the path Plex uses and the path in this container.",
+    help: "Required only if the library is mounted at a different path than in Plex. Specify the path used by Plex and the corresponding path in this container.",
   },
   {
     name: "FFMPEG_HWACCEL", group: "engine", label: "Hardware encoding", type: "choice", standard: "auto", only: engine,
@@ -269,21 +267,21 @@ export const SETTINGS: readonly SettingDef[] = [
       { value: "auto", label: "Automatic" }, { value: "qsv", label: "Intel Quick Sync" }, { value: "vaapi", label: "VAAPI" },
       { value: "nvenc", label: "NVIDIA NVENC" }, { value: "none", label: "CPU only" },
     ],
-    help: "Automatic tries Intel Quick Sync, then VAAPI, and uses the CPU when neither works. Choose NVENC for an NVIDIA GPU. The hardware is tested again as soon as this is saved.",
+    help: "Automatic selects Intel Quick Sync, then VAAPI, and otherwise uses the CPU. Select NVENC for NVIDIA GPUs. The hardware is verified when the setting is saved.",
   },
   {
     name: "FFMPEG_HWACCEL_DEVICE", group: "engine", label: "GPU device", type: "text", only: engine, whenEmpty: "/dev/dri/renderD128",
     pattern: /^(\/[\w./-]+|\d{1,2})$/, wrong: "Enter a device path, or a GPU number for NVENC",
-    help: "The GPU to use when there is more than one. Enter a render device such as /dev/dri/renderD129, or a GPU number for NVENC.",
+    help: "Specifies the GPU on systems with more than one: a render device such as /dev/dri/renderD129, or a GPU number for NVENC.",
   },
   {
-    name: "FFMPEG_HW_DECODE", group: "engine", label: "Decode on the GPU", type: "switch", on: "on", off: "off", standard: true, only: engine,
-    help: "Turn this off if the GPU fails to read some files. Encoding still uses the GPU.",
+    name: "FFMPEG_HW_DECODE", group: "engine", label: "GPU decoding", type: "switch", on: "on", off: "off", standard: true, only: engine,
+    help: "Disable this if the GPU cannot decode certain files. Encoding continues to use the GPU.",
   },
   {
-    name: "FFMPEG_MAX_ENCODES", group: "engine", label: "Transcodes at once", type: "number", min: 1, max: 64, whole: true, only: engine,
+    name: "FFMPEG_MAX_ENCODES", group: "engine", label: "Maximum concurrent transcodes", type: "number", min: 1, max: 64, whole: true, only: engine,
     whenEmpty: "6 on a GPU, 2 on the CPU",
-    help: "When this many transcodes are running, Plex makes the next one. Streams of the original video are not counted.",
+    help: "When this limit is reached, further transcodes are handled by Plex. Direct streams are not counted.",
   },
   {
     name: "FFMPEG_PRESET", group: "engine", label: "Encoder preset", type: "choice", standard: "", only: engine,
@@ -291,137 +289,137 @@ export const SETTINGS: readonly SettingDef[] = [
       { value: "", label: "Automatic" },
       ...["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"].map((p) => ({ value: p, label: `${p[0]!.toUpperCase()}${p.slice(1)}` })),
     ],
-    help: "A slower preset gives a slightly better picture at the same bitrate and needs more processing power.",
+    help: "Slower presets improve quality at the same bitrate and require more processing power.",
   },
   {
-    name: "FFMPEG_LOOKAHEAD", group: "engine", label: "Prepare ahead", type: "number", unit: "seconds", min: 30, max: 86_400, whole: true, only: engine,
+    name: "FFMPEG_LOOKAHEAD", group: "engine", label: "Stream preparation", type: "number", unit: "seconds", min: 30, max: 86_400, whole: true, only: engine,
     whenEmpty: "The whole title",
-    help: "How far ahead of the room each stream is prepared. The whole title gives immediate seeking. A limit saves disk space and GPU time.",
+    help: "Determines how far ahead of playback each stream is prepared. Preparing the whole title provides immediate seeking. A limit reduces disk space and GPU usage.",
   },
   {
-    name: "FFMPEG_AUDIO_CHANNELS", group: "engine", label: "Converted audio", type: "choice", standard: "6", only: engine,
+    name: "FFMPEG_AUDIO_CHANNELS", group: "engine", label: "Audio conversion", type: "choice", standard: "6", only: engine,
     choices: [{ value: "6", label: "5.1 surround" }, { value: "2", label: "Stereo" }],
-    help: "The format surround sound is converted to for devices that cannot play the original.",
+    help: "Output format of surround audio on devices that do not support the original.",
   },
   {
-    name: "FFMPEG_HDR_REENCODE", group: "engine", label: "HDR in transcodes", type: "choice", standard: "keep", only: engine,
+    name: "FFMPEG_HDR_REENCODE", group: "engine", label: "HDR in transcoded streams", type: "choice", standard: "keep", only: engine,
     choices: [{ value: "keep", label: "Keep HDR" }, { value: "tonemap", label: "Always convert to SDR" }],
-    help: "Keeps HDR for devices that can show it, or converts every transcode to SDR.",
+    help: "Preserves HDR for compatible displays, or converts all transcoded streams to SDR.",
   },
   {
-    name: "FFMPEG_HDR_ON_SDR", group: "engine", label: "HDR on SDR screens", type: "choice", standard: "browser", only: engine,
+    name: "FFMPEG_HDR_ON_SDR", group: "engine", label: "HDR on SDR displays", type: "choice", standard: "browser", only: engine,
     choices: [{ value: "browser", label: "Converted by the player" }, { value: "server", label: "Converted by this server" }],
-    help: "The player can convert HDR for an SDR screen itself, which needs no transcode. The server can also do it, which gives each viewer on an SDR screen their own stream.",
+    help: "HDR can be converted by the player, which requires no transcoding, or by the server, which creates a separate stream for each affected viewer.",
   },
   {
-    name: "FFMPEG_HDR_ON_SDR_NITS", group: "engine", label: "HDR brightness on SDR screens", type: "number", unit: "nits", min: 100, max: 1000, whole: true, standard: 200, only: engine,
-    help: "Used when the player converts HDR. A lower value gives a brighter picture. Values under 200 look the same as 200.",
+    name: "FFMPEG_HDR_ON_SDR_NITS", group: "engine", label: "HDR brightness on SDR displays", type: "number", unit: "nits", min: 100, max: 1000, whole: true, standard: 200, only: engine,
+    help: "Applies when the player converts HDR. Lower values produce a brighter picture. Values below 200 have no further effect.",
   },
   {
     name: "FFMPEG_TONEMAP", group: "engine", label: "Tone mapping", type: "choice", standard: "mobius", only: engine,
     choices: [["mobius", "Mobius"], ["reinhard", "Reinhard"], ["hable", "Hable"], ["bt2390", "BT.2390"], ["linear", "Linear"], ["gamma", "Gamma"], ["clip", "Clip"]]
       .map(([value, label]) => ({ value: value!, label: label! })),
-    help: "The method used when this server converts HDR to SDR. Mobius matches the Plex app for Windows.",
+    help: "Method used by the server to convert HDR to SDR. Mobius corresponds to the Plex app for Windows.",
   },
   {
-    name: "FFMPEG_SUBTITLES", group: "engine", label: "Read subtitles from the file", type: "switch", on: "on", off: "off", standard: true, only: engine,
-    help: "Reads text subtitles directly from your files, which is faster than asking Plex for them.",
+    name: "FFMPEG_SUBTITLES", group: "engine", label: "Direct subtitle extraction", type: "switch", on: "on", off: "off", standard: true, only: engine,
+    help: "Reads text subtitles directly from the media files, which is faster than retrieving them from Plex.",
   },
   {
-    name: "FFMPEG_PGS", group: "engine", label: "Draw picture subtitles in the player", type: "switch", on: "on", off: "off", standard: true, only: engine,
-    help: "Blu-ray and DVD subtitles are drawn by each player, so the original video can still be sent. When off, they are burned in, which needs a transcode.",
+    name: "FFMPEG_PGS", group: "engine", label: "Render image subtitles in the player", type: "switch", on: "on", off: "off", standard: true, only: engine,
+    help: "Blu-ray and DVD subtitles are rendered by the player, which preserves direct streaming. While disabled, they are burned in, which requires transcoding.",
   },
   {
-    name: "FFMPEG_PGS_MAX_GB", group: "engine", label: "Disk for picture subtitles", type: "number", unit: "GB", min: 0.1, max: 10_000, standard: 2, only: engine,
-    help: "The least recently used subtitles are removed when this is full.",
+    name: "FFMPEG_PGS_MAX_GB", group: "engine", label: "Image subtitle storage", type: "number", unit: "GB", min: 0.1, max: 10_000, standard: 2, only: engine,
+    help: "The least recently used subtitles are removed when this limit is reached.",
   },
   {
-    name: "FFMPEG_PREVIEWS", group: "engine", label: "Make seek bar previews", type: "switch", on: "on", off: "off", standard: true, only: engine,
-    help: "Makes preview images for titles that have none in Plex, the first time each title is opened.",
+    name: "FFMPEG_PREVIEWS", group: "engine", label: "Generate seek bar previews", type: "switch", on: "on", off: "off", standard: true, only: engine,
+    help: "Generates preview images for titles without them in Plex, when a title is first opened.",
   },
   {
-    name: "FFMPEG_PREVIEWS_MAX_GB", group: "engine", label: "Disk for previews", type: "number", unit: "GB", min: 0.1, max: 10_000, standard: 20, only: engine,
-    help: "The least recently used previews are removed when this is full.",
+    name: "FFMPEG_PREVIEWS_MAX_GB", group: "engine", label: "Preview storage", type: "number", unit: "GB", min: 0.1, max: 10_000, standard: 20, only: engine,
+    help: "The least recently used previews are removed when this limit is reached.",
   },
   {
-    name: "FFMPEG_SEGMENT_MEMORY_MB", group: "engine", label: "Memory for current segments", type: "number", unit: "MB", min: 0, max: 1_048_576, whole: true, standard: 512, only: engine,
-    help: "Keeps the video that rooms are loading now in memory, so it is read from disk once for everyone. Zero turns it off.",
+    name: "FFMPEG_SEGMENT_MEMORY_MB", group: "engine", label: "Segment memory", type: "number", unit: "MB", min: 0, max: 1_048_576, whole: true, standard: 512, only: engine,
+    help: "Keeps the segments currently in use in memory, so that each is read from disk only once. A value of 0 disables this.",
   },
   {
-    name: "FFMPEG_REPORT_TO_PLEX", group: "engine", label: "Show streams in Plex", type: "switch", on: "1", off: "0", standard: true, only: engine,
-    help: "Reports this server's streams to Plex, so they appear in its dashboard and in Tautulli, and watch progress is saved.",
+    name: "FFMPEG_REPORT_TO_PLEX", group: "engine", label: "Report streams to Plex", type: "switch", on: "1", off: "0", standard: true, only: engine,
+    help: "Displays streams in the Plex dashboard and in Tautulli, and saves watch progress.",
   },
   {
-    name: "FFMPEG_FALLBACK_TO_PLEX", group: "engine", label: "Use Plex when FFmpeg cannot", type: "switch", on: "on", off: "off", standard: true, only: engine,
-    help: "Leaves a stream to Plex when FFmpeg cannot make it. Turn it off only for testing.",
+    name: "FFMPEG_FALLBACK_TO_PLEX", group: "engine", label: "Fall back to Plex", type: "switch", on: "on", off: "off", standard: true, only: engine,
+    help: "Uses Plex if FFmpeg cannot produce a stream. Disabling this is recommended only for testing.",
   },
 
   // ── Caches ────────────────────────────────────────────────────
   {
     name: "THUMB_CACHE_MAX_SIZE", group: "storage", label: "Artwork cache size", type: "size", standard: 10, min: 0.1, max: 100_000,
-    help: "Disk space for posters and other artwork. The oldest images are removed when it is full.",
+    help: "Disk space for posters and other artwork. The oldest images are removed when this limit is reached.",
   },
   {
-    name: "THUMB_CACHE_TTL_MS", group: "storage", label: "Keep artwork for", type: "number", unit: "days", scale: DAY_MS, min: 1, max: 3650, standard: 90,
-    help: "Images older than this are loaded from Plex again.",
+    name: "THUMB_CACHE_TTL_MS", group: "storage", label: "Artwork retention", type: "number", unit: "days", scale: DAY_MS, min: 1, max: 3650, standard: 90,
+    help: "Older images are retrieved from Plex again.",
   },
   {
-    name: "WARM_CACHE", group: "storage", label: "Prepare title pages in the background", type: "switch", on: "1", off: "0", standard: true,
-    help: "Loads details, artwork and episode lists before anyone opens a title. It pauses while a room is playing.",
+    name: "WARM_CACHE", group: "storage", label: "Preload title pages", type: "switch", on: "1", off: "0", standard: true,
+    help: "Loads details, artwork and episode lists in advance. Preloading is paused during playback.",
   },
   {
-    name: "WARM_CACHE_MAX_ITEMS", group: "storage", label: "Titles to prepare", type: "number", min: 1, max: 1_000_000, whole: true, standard: 600, words: { all: "All titles" },
+    name: "WARM_CACHE_MAX_ITEMS", group: "storage", label: "Titles to preload", type: "number", min: 1, max: 1_000_000, whole: true, standard: 600, words: { all: "All titles" },
     only: { name: "WARM_CACHE", is: "on" },
-    help: "The newest titles are prepared first. Enter All to prepare the whole library, which can take several hours the first time.",
+    help: "The most recent titles are preloaded first. Select All to preload the entire library, which may take several hours initially.",
   },
   {
-    name: "WARM_CACHE_ARTWORK", group: "storage", label: "Prepare artwork", type: "switch", on: "1", off: "0", standard: true, only: { name: "WARM_CACHE", is: "on" },
+    name: "WARM_CACHE_ARTWORK", group: "storage", label: "Preload artwork", type: "switch", on: "1", off: "0", standard: true, only: { name: "WARM_CACHE", is: "on" },
     help: "Includes posters, backdrops, cast photos and episode images.",
   },
   {
-    name: "WARM_CACHE_EPISODES", group: "storage", label: "Prepare seasons and episodes", type: "switch", on: "1", off: "0", standard: true, only: { name: "WARM_CACHE", is: "on" },
-    help: "Includes every season and episode of the shows that are prepared.",
+    name: "WARM_CACHE_EPISODES", group: "storage", label: "Preload seasons and episodes", type: "switch", on: "1", off: "0", standard: true, only: { name: "WARM_CACHE", is: "on" },
+    help: "Includes every season and episode of preloaded shows.",
   },
   {
-    name: "WARM_CACHE_INTERVAL_MIN", group: "storage", label: "Refresh every", type: "number", unit: "hours", scale: 60, min: 0.5, max: 500, standard: 4, only: { name: "WARM_CACHE", is: "on" },
-    help: "How often the prepared titles are checked for changes.",
+    name: "WARM_CACHE_INTERVAL_MIN", group: "storage", label: "Refresh interval", type: "number", unit: "hours", scale: 60, min: 0.5, max: 500, standard: 4, only: { name: "WARM_CACHE", is: "on" },
+    help: "Determines how often preloaded titles are checked for changes.",
   },
   {
-    name: "WARM_CACHE_DELAY_MS", group: "storage", label: "Pause between requests", type: "number", unit: "ms", min: 0, max: 60_000, whole: true, standard: 250, only: { name: "WARM_CACHE", is: "on" },
-    help: "A longer pause places less load on Plex.",
+    name: "WARM_CACHE_DELAY_MS", group: "storage", label: "Delay between requests", type: "number", unit: "ms", min: 0, max: 60_000, whole: true, standard: 250, only: { name: "WARM_CACHE", is: "on" },
+    help: "Longer delays reduce the load on Plex.",
   },
 
   // ── Logs ──────────────────────────────────────────────────────
   {
     name: "LOG_TO_FILE", group: "logs", label: "Write log files", type: "switch", on: "1", off: "0", standard: true,
-    help: "Keeps a log file for each day in the data folder. The Logs page needs it. Passwords and tokens are never written.",
+    help: "Stores a daily log file in the data folder. Required by the Logs page. Passwords and tokens are never logged.",
   },
   {
-    name: "LOG_RETENTION_DAYS", group: "logs", label: "Keep logs for", type: "number", unit: "days", min: 1, max: 3650, whole: true, standard: 7,
+    name: "LOG_RETENTION_DAYS", group: "logs", label: "Log retention", type: "number", unit: "days", min: 1, max: 3650, whole: true, standard: 7,
     help: "Older log files are deleted.",
   },
   {
-    name: "LOG_MAX_FILE_MB", group: "logs", label: "Largest log file", type: "number", unit: "MB", min: 1, max: 10_000, whole: true, standard: 64,
-    help: "The day's log continues in a new file when it reaches this size.",
+    name: "LOG_MAX_FILE_MB", group: "logs", label: "Maximum log file size", type: "number", unit: "MB", min: 1, max: 10_000, whole: true, standard: 64,
+    help: "When this size is reached, logging continues in a new file.",
   },
   {
     name: "DEBUG", group: "logs", label: "Detailed logging", type: "switch", on: "1", off: "0", standard: false,
-    help: "Records every video request. Logs become about five times larger, so use it only while looking into a problem.",
+    help: "Logs every video request. This increases log size approximately fivefold and is intended for troubleshooting.",
   },
 
   // ── Advanced ──────────────────────────────────────────────────
   {
     name: "QBT_MANAGER_API_KEY", group: "advanced", label: "qBittorrent manager key", type: "secret",
-    help: "Lets plex-qbt-manager read how much upload the current streams need. Use the same value as its THEATER_API_KEY.",
+    help: "Allows plex-qbt-manager to read the upload bandwidth required by active streams. The value must match its THEATER_API_KEY.",
   },
   {
     name: "ADMIN_SECRET", group: "advanced", label: "Maintenance password", type: "secret",
-    help: "Accepted by one maintenance command that stops every stream on Plex. Most servers can leave it empty.",
+    help: "Authorizes a maintenance command that stops all Plex streams. Not required for most installations.",
   },
   {
     name: "PLEX_LINK_SECRET", group: "advanced", label: "Account link key", type: "secret",
     whenEmpty: "The Discord client secret",
-    help: "Encrypts the Plex accounts people have linked. Changing it here keeps those links. Keep a copy if you move the data folder to another server.",
+    help: "Encrypts linked Plex accounts. Existing links are preserved if it is changed here. Retain a copy when moving the data folder to another server.",
   },
 ];
 
@@ -478,9 +476,22 @@ export function shownSetting(def: SettingDef, value: string): string {
       return m ? tidy(Number(m[1]) * GIGS[(m[2] ?? "M").toUpperCase()]!) : "";
     }
     case "ids": return idList(v).join(",");
+    case "serverUsers": return serverUsersText(serverUserLists(v));
     default: return v;
   }
 }
+
+/** Each server's own list of users, from "server:user,user;server:". One with nobody after it is limited to nobody. */
+export function serverUserLists(value: string): Map<string, string[]> {
+  const lists = new Map<string, string[]>();
+  for (const part of value.split(";")) {
+    const [server, users = ""] = part.split(":").map((x) => x.trim());
+    if (server) lists.set(server, [...new Set([...(lists.get(server) ?? []), ...idList(users)])]);
+  }
+  return lists;
+}
+/** In one order, whichever a server was added in: the same lists are the same text. */
+export const serverUsersText = (lists: ReadonlyMap<string, readonly string[]>): string => [...lists].sort(([a], [b]) => (a < b ? -1 : 1)).map(([server, users]) => `${server}:${users.join(",")}`).join(";");
 
 export function idList(value: string): string[] {
   return [...new Set(value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
@@ -492,7 +503,7 @@ export type SettingCheck = { value: string } | { error: string };
 export function readSetting(def: SettingDef, given: unknown): SettingCheck {
   if (typeof given !== "string") return { error: "This value is not valid" };
   const v = given.trim();
-  if (v.length > (def.type === "ids" ? 16_000 : 4000) || /[\r\n\0]/.test(v)) return { error: "This value is too long" };
+  if (v.length > (def.type === "ids" ? 16_000 : def.type === "serverUsers" ? 200_000 : 4000) || /[\r\n\0]/.test(v)) return { error: "This value is too long" };
   if (!v) return def.required ? { error: "This setting is required" } : { value: "" };
   switch (def.type) {
     case "switch":
@@ -520,6 +531,14 @@ export function readSetting(def: SettingDef, given: unknown): SettingCheck {
       if (wrong) return { error: `${wrong.slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };
       if (ids.length > 500) return { error: "Up to 500 IDs can be listed" };
       return { value: ids.join(",") };
+    }
+    case "serverUsers": {
+      if (v.split(";").some((part) => part.trim() && part.split(":").length !== 2)) return { error: "Give each server as its ID, a colon, and its user IDs" };
+      const lists = serverUserLists(v);
+      const wrong = [...lists].flat(2).find((id) => !/^\d{17,20}$/.test(id));
+      if (wrong) return { error: `${wrong.slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };
+      if (lists.size > 500 || [...lists.values()].some((users) => users.length > 500)) return { error: "Up to 500 servers, with 500 users each, can be listed" };
+      return { value: serverUsersText(lists) };
     }
     case "url": {
       let url: URL;

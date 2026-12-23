@@ -301,7 +301,8 @@ while.
 | **The media library has changed. Please choose a title to continue watching.** | The owner connected another Plex server. Choose a title from the library. |
 | **Host requests have been turned off** | The owner turned them off while a request was open. |
 | **Session timed out** | The Activity was open in a server that isn't on the owner's list for as long as is allowed there, 72 hours by default. Someone with access must restart it. |
-| **Server not authorized**, **Not available in this chat** | The Activity can't be used here until someone with access has started it, or the owner has withdrawn access. |
+| **Server not authorized**, **Access required**, **Not available in personal chats** | You can't start the Activity here. The message says why, and whether you can join once someone else has started it. **Try again** checks whether they have. |
+| **Access ended**, **Session ended** | The owner changed who has access, or everyone had left. Someone with access must start it again. |
 | **Session expired** | Your sign-in is older than 24 hours. Close the Activity and open it again. |
 | **Unknown instance** | Discord's record of this Activity window is out of date. Close the Activity and open it again. |
 

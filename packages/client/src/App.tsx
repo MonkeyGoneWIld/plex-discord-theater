@@ -25,7 +25,7 @@ import { useMediaQuery, MOBILE_LANDSCAPE_QUERY, NARROW_QUERY, PHONE_QUERY } from
 import type { PlexItem } from "./lib/api";
 import type { QueueItem, SuggestionItem } from "./hooks/useSync";
 import { HEADER_PILL, QUIET_SURFACE } from "./lib/surface";
-import { endedHeading, refusalHeading } from "./lib/refusals";
+import { canTryAgain, endedHeading, refusalHeading } from "./lib/refusals";
 import { notePlayCause } from "./lib/commandCause";
 
 /**
@@ -104,7 +104,7 @@ function isFlatView(v: View): boolean {
 }
 
 export function App() {
-  const { isReady, isHost, userId, username, instanceId, error, errorCode, canInvite, smallInDiscord, openInvite, openExternalLink, setPresence } =
+  const { isReady, isHost, userId, username, instanceId, error, errorCode, canInvite, smallInDiscord, openInvite, openExternalLink, setPresence, retry, retrying } =
     useDiscord();
   const [viewStack, setViewStack] = useState<View[]>([{ kind: "library" }]);
   const view = viewStack[viewStack.length - 1];
@@ -956,6 +956,13 @@ export function App() {
       <div style={styles.center} role="alert">
         <p style={styles.refusalTitle}>{refusal}</p>
         <p style={styles.refusalText}>{refused.message}</p>
+        {canTryAgain(refused.code) && (
+          <button type="button" className="btn" style={{ ...styles.refusalAgain, ...(retrying ? { opacity: 0.6, cursor: "default" } : {}) }} disabled={retrying}
+            // Ended while they were in it, the page starts over; kept out of it, it only asks again.
+            onClick={() => (syncState.accessEnded ? window.location.reload() : retry())}>
+            {retrying ? "Checking…" : "Try again"}
+          </button>
+        )}
       </div>
     );
   }
@@ -963,7 +970,7 @@ export function App() {
     return (
       <div style={styles.center}>
         <p style={styles.error}>Unable to connect: {error}</p>
-        <p style={styles.hint}>Please make sure the activity was launched from within Discord.</p>
+        <p style={styles.hint}>Please make sure the activity was started from Discord.</p>
       </div>
     );
   }
@@ -1550,6 +1557,18 @@ const styles: Record<string, React.CSSProperties> = {
     margin: 0,
     // Lines of about one length: no single word left over on the last.
     textWrap: "balance",
+  },
+  refusalAgain: {
+    marginTop: "8px",
+    padding: "9px 20px",
+    border: "1px solid rgba(255,255,255,0.16)",
+    borderRadius: "8px",
+    background: "rgba(255,255,255,0.08)",
+    color: "#fff",
+    fontSize: "14px",
+    fontWeight: 600,
+    fontFamily: "inherit",
+    cursor: "pointer",
   },
   spinner: {
     width: "32px",

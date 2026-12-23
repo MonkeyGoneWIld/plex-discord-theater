@@ -17,6 +17,9 @@ interface DiscordState {
    *  "not-through-discord"): the error screen explains these rather than
    *  suggesting a connection problem. */
   errorCode: string | null;
+  /** Ask to be let in once more, on the sign-in already made: somebody may have started it since. */
+  retry: () => void;
+  retrying: boolean;
   /** Whether this launch context has a channel to invite into — false in a DM
    *  call, where there is no channel invite to create. */
   canInvite: boolean;
@@ -121,7 +124,7 @@ async function proxyTicket(sdk: DiscordSDK): Promise<string | null> {
 
 export function useDiscord(): DiscordState {
   const [state, setState] = useState<
-    Omit<DiscordState, "openInvite" | "openExternalLink" | "setPresence" | "canInvite"> & { canInvite: boolean }
+    Omit<DiscordState, "openInvite" | "openExternalLink" | "setPresence" | "canInvite" | "retry"> & { canInvite: boolean }
   >({
     isReady: false,
     isHost: false,
@@ -130,10 +133,13 @@ export function useDiscord(): DiscordState {
     instanceId: null,
     error: null,
     errorCode: null,
+    retrying: false,
     canInvite: false,
     smallInDiscord: false,
   });
   const initRef = useRef(false);
+  /** Signed in, and asking to be let in; null until then. */
+  const enterRef = useRef<(() => Promise<void>) | null>(null);
   // Held so the invite command can be issued long after init — the SDK is
   // otherwise scoped to the effect below.
   const sdkRef = useRef<DiscordSDK | null>(null);
@@ -185,6 +191,24 @@ export function useDiscord(): DiscordState {
       return false;
     }
   }, []);
+
+  const failed = useCallback((err: unknown): void => {
+    if (!mountedRef.current) return;
+    console.error("Discord SDK init failed:", JSON.stringify(err, null, 2), err);
+    const message = err instanceof Error ? err.message : JSON.stringify(err);
+    setState((prev) => ({ ...prev, error: message, errorCode: err instanceof ApiError ? err.code : null, retrying: false }));
+  }, []);
+  // The page isn't loaded again for it: that signs in anew each time, which
+  // the server allows only so often.
+  const retry = useCallback((): void => {
+    const enter = enterRef.current;
+    if (!enter) {
+      window.location.reload();
+      return;
+    }
+    setState((prev) => ({ ...prev, retrying: true }));
+    enter().catch(failed);
+  }, [failed]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -285,81 +309,79 @@ export function useDiscord(): DiscordState {
         const auth = await sdk.commands.authenticate({ access_token });
         const user = auth.user;
 
-        const { isHost } = await apiPost<{ isHost: boolean; hostId: string }>(
-          "/api/register",
-          {
-            instanceId: sdk.instanceId,
+        const enter = async () => {
+          const { isHost } = await apiPost<{ isHost: boolean; hostId: string }>(
+            "/api/register",
+            {
+              instanceId: sdk.instanceId,
+              userId: user.id,
+              // null in a DM/group-DM voice call — there's no guild there.
+              guildId: sdk.guildId ?? null,
+              // Scopes "one active party" to this specific voice/DM channel
+              // instead of the whole server, so multiple voice channels in
+              // the same server can run independent watch parties.
+              channelId: sdk.channelId ?? null,
+            },
+          );
+
+          // Identity for every later log line — one file holds the whole room, so
+          // without this there's no way to tell whose client made a call.
+          logEvent("Discord", "joined", {
             userId: user.id,
-            // null in a DM/group-DM voice call — there's no guild there.
-            guildId: sdk.guildId ?? null,
-            // Scopes "one active party" to this specific voice/DM channel
-            // instead of the whole server, so multiple voice channels in
-            // the same server can run independent watch parties.
-            channelId: sdk.channelId ?? null,
-          },
-        );
+            username: user.username,
+            isHost,
+            instanceId: sdk.instanceId,
+            channelId: sdk.channelId ?? "none",
+          });
+          // The voice channel's name, for the Theater Dashboard: Discord tells the
+          // bot only its id. Nothing waits on it, and it may not be given.
+          const channelId = sdk.channelId;
+          if (channelId) {
+            sdk.commands.getChannel({ channel_id: channelId }).then((ch) => {
+              // Its type too (0 text, 2 voice, 13 stage): the dashboard shows Discord's icon for it.
+              if (ch?.name) logEvent("Discord", "channel", { channelId, guildId: sdk.guildId ?? null, name: ch.name, type: ch.type });
+            }).catch(() => {});
+          }
 
-        // Identity for every later log line — one file holds the whole room, so
-        // without this there's no way to tell whose client made a call.
-        logEvent("Discord", "joined", {
-          userId: user.id,
-          username: user.username,
-          isHost,
-          instanceId: sdk.instanceId,
-          channelId: sdk.channelId ?? "none",
-        });
-        // The voice channel's name, for the Theater Dashboard: Discord tells the
-        // bot only its id. Nothing waits on it, and it may not be given.
-        const channelId = sdk.channelId;
-        if (channelId) {
-          sdk.commands.getChannel({ channel_id: channelId }).then((ch) => {
-            // Its type too (0 text, 2 voice, 13 stage): the dashboard shows Discord's icon for it.
-            if (ch?.name) logEvent("Discord", "channel", { channelId, guildId: sdk.guildId ?? null, name: ch.name, type: ch.type });
-          }).catch(() => {});
-        }
-
-        // Presence remains optional; a missing scope cannot prevent joining.
-        presenceReadyRef.current = true;
-        startPresence();
-        if (!mountedRef.current) return;
-
-        setState({
-          isReady: true,
-          isHost,
-          userId: user.id,
-          username: user.username,
-          instanceId: sdk.instanceId,
-          error: null,
-          errorCode: null,
-          // guildId, not channelId. A (G)DM call *has* a channel id, so that
-          // test passed there and offered a button that could only fail — the
-          // SDK documents openInviteDialog as throwing INVALID_CHANNEL without
-          // a guild. Hidden is better than present and broken.
-          canInvite: sdk.guildId != null,
-          smallInDiscord: false,
-        });
-
-        // Where Discord shows the Activity: whole, in its own picture-in-picture,
-        // or as a tile in a call's grid. Nothing waits on it, and a client that
-        // doesn't say leaves the Activity taken as shown whole.
-        const layouts: Record<number, string> = { [-1]: "unhandled", 0: "focused", 1: "pip", 2: "grid" };
-        sdk.subscribe("ACTIVITY_LAYOUT_MODE_UPDATE", ({ layout_mode }) => {
-          logEvent("Discord", "layout", { mode: layouts[layout_mode] ?? String(layout_mode) });
+          // Presence remains optional; a missing scope cannot prevent joining.
+          presenceReadyRef.current = true;
+          startPresence();
           if (!mountedRef.current) return;
-          const small = layout_mode === Common.LayoutModeTypeObject.PIP || layout_mode === Common.LayoutModeTypeObject.GRID;
-          setState((prev) => (prev.smallInDiscord === small ? prev : { ...prev, smallInDiscord: small }));
-        }).catch((err) => {
-          logEvent("Discord", "layout unknown", { reason: err instanceof Error ? err.message : String(err) });
-        });
+
+          setState({
+            isReady: true,
+            isHost,
+            userId: user.id,
+            username: user.username,
+            instanceId: sdk.instanceId,
+            error: null,
+            errorCode: null,
+            retrying: false,
+            // guildId, not channelId. A (G)DM call *has* a channel id, so that
+            // test passed there and offered a button that could only fail — the
+            // SDK documents openInviteDialog as throwing INVALID_CHANNEL without
+            // a guild. Hidden is better than present and broken.
+            canInvite: sdk.guildId != null,
+            smallInDiscord: false,
+          });
+
+          // Where Discord shows the Activity: whole, in its own picture-in-picture,
+          // or as a tile in a call's grid. Nothing waits on it, and a client that
+          // doesn't say leaves the Activity taken as shown whole.
+          const layouts: Record<number, string> = { [-1]: "unhandled", 0: "focused", 1: "pip", 2: "grid" };
+          sdk.subscribe("ACTIVITY_LAYOUT_MODE_UPDATE", ({ layout_mode }) => {
+            logEvent("Discord", "layout", { mode: layouts[layout_mode] ?? String(layout_mode) });
+            if (!mountedRef.current) return;
+            const small = layout_mode === Common.LayoutModeTypeObject.PIP || layout_mode === Common.LayoutModeTypeObject.GRID;
+            setState((prev) => (prev.smallInDiscord === small ? prev : { ...prev, smallInDiscord: small }));
+          }).catch((err) => {
+            logEvent("Discord", "layout unknown", { reason: err instanceof Error ? err.message : String(err) });
+          });
+        };
+        enterRef.current = enter;
+        await enter();
       } catch (err) {
-        if (!mountedRef.current) return;
-        console.error("Discord SDK init failed:", JSON.stringify(err, null, 2), err);
-        const message = err instanceof Error ? err.message : JSON.stringify(err);
-        setState((prev) => ({
-          ...prev,
-          error: message,
-          errorCode: err instanceof ApiError ? err.code : null,
-        }));
+        failed(err);
       }
     };
 
@@ -367,5 +389,5 @@ export function useDiscord(): DiscordState {
     return cleanup;
   }, []);
 
-  return { ...state, openInvite, openExternalLink, setPresence };
+  return { ...state, openInvite, openExternalLink, setPresence, retry };
 }

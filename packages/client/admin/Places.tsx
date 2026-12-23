@@ -5,7 +5,7 @@ import { dayTime, hoursMinutes } from "./format";
 import { Downloads, PlaceName, useLoad, Who } from "./parts";
 import { MiniChart } from "./lazy";
 import { Avatar } from "./viz";
-import { AccessNote, ServerAccess, TurnedAway, useAccess, type AccessState } from "./access";
+import { AccessNote, SeveralButton, ServerAccess, TurnedAway, useAccess, type AccessState } from "./access";
 import { usePlaceNames } from "./names";
 
 const PAGE = 50;
@@ -17,9 +17,12 @@ export function Places({ onError }: { onError: (e: unknown) => void }) {
   const access = useAccess(onError);
   return (
     <>
-      <div className="page-head">
-        <h1>Discord Servers</h1>
-        <AccessNote access={access} kind="server" />
+      <div className="page-head with-action">
+        <div>
+          <h1>Discord Servers</h1>
+          <AccessNote access={access} kind="server" />
+        </div>
+        <SeveralButton access={access} />
       </div>
       <TurnedAway access={access} kind="server" />
       {access.dialog}

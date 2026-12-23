@@ -65,9 +65,9 @@ check("  cleared there it stays cleared, whatever compose has",
   [start(dir, { LOG_RETENTION_DAYS: "21" }, "return s.saveSettings({ LOG_RETENTION_DAYS: '' })"),
     start(dir, { LOG_RETENTION_DAYS: "21" }, "return process.env.LOG_RETENTION_DAYS ?? null")], [{ ok: true, changed: ["LOG_RETENTION_DAYS"] }, null]);
 check("  one of them wrong: none is saved, and each says what is",
-  start(dir, {}, "return [s.saveSettings({ PLEX_URL: 'plex', ALLOWED_USER_IDS: '123', REDIRECT_URI: 'http://a.example', TMDB_API_KEY: 'k' }), process.env.TMDB_API_KEY ?? null]"),
+  start(dir, {}, "return [s.saveSettings({ PLEX_URL: 'plex', ANY_SERVER_USER_IDS: '123', SERVER_USER_IDS: '123456789012345678:7', REDIRECT_URI: 'http://a.example', TMDB_API_KEY: 'k' }), process.env.TMDB_API_KEY ?? null]"),
   [{ ok: false, errors: { PLEX_URL: "Enter a full address, such as http://192.168.1.10:32400",
-    ALLOWED_USER_IDS: "123 is not a Discord ID. An ID is 17 to 20 digits", REDIRECT_URI: "The address must start with https" } }, null]);
+    ANY_SERVER_USER_IDS: "123 is not a Discord ID. An ID is 17 to 20 digits", SERVER_USER_IDS: "7 is not a Discord ID. An ID is 17 to 20 digits", REDIRECT_URI: "The address must start with https" } }, null]);
 check("  a required one can't be emptied", start(dir, {}, "return s.saveSettings({ PLEX_URL: ' ' })"), { ok: false, errors: { PLEX_URL: "This setting is required" } });
 check("a key is shown as it is, for the admin to check which one is used",
   start(dir, { PLEX_TOKEN: "the-token" }, "return [view('PLEX_TOKEN').value, view('PLEX_TOKEN').set]"), ["the-token", true]);
@@ -110,40 +110,9 @@ check("  and stays open with names put on a list, till its switch is turned on, 
   [start(later, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}" }); ${access}`), start(later, {}, access)], [["0", LIST, null], ["0", LIST, null]]);
 check("  a limit turned on leaves personal chats as the page had them", start(later, {}, `s.saveSettings({ LIMIT_SERVERS: "on" }); ${access}`), ["1", LIST, "everyone"]);
 check("compose may give each of them, in its own words for off",
-  start(folder(), { ALLOWED_USER_IDS: LIST, PERSONAL_CHATS: "false" }, "return [process.env.LIMIT_SERVERS ?? null, process.env.LIMIT_USERS, process.env.PERSONAL_CHATS, s.settingsPage().groups.find((g) => g.id === 'access').settings.find((x) => x.name === 'PERSONAL_CHATS').value]"),
-  [null, "1", "off", "off"]);
-
-console.log("\n— the one switch for both lists there was for a day —");
-{
-  const [GUILD, PERSON] = ["100000000000000001", "500000000000000001"];
-  const NAMES = ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "ANY_SERVER_USER_IDS", "LIMIT_USERS", "ALLOWED_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"];
-  const now = `return [${NAMES.map((n) => `process.env.${n} ?? null`).join(", ")}, process.env.ACCESS_LISTS ?? null]`;
-  const from = (values: Record<string, string>, env: Record<string, string> = {}, edited: string[] = []) => {
-    const dir = folder();
-    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ version: 1, values, edited }));
-    const first = start(dir, env, now);
-    return [first, JSON.stringify(start(dir, env, now)) === JSON.stringify(first)];
-  };
-  check("on, with both lists and personal chats: the people in every server and in chats, members in chats, nobody else limited",
-    from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "1" }, {}, ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS"]),
-    [["1", GUILD, PERSON, "0", null, "members", PERSON, null], true]);
-  check("  personal chats off: only for the people listed, as it was", from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "0" })[0], ["1", GUILD, PERSON, "0", null, "users", PERSON, null]);
-  check("  nobody listed: off", from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD })[0], ["1", GUILD, null, "0", null, "off", null, null]);
-  check("  off: open to everyone, the lists kept", from({ ACCESS_LISTS: "0", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON })[0], ["0", GUILD, null, "0", PERSON, "everyone", null, null]);
-  check("  from the day before that, with no switch in it: the same", from({ ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON }), [["1", GUILD, PERSON, "0", null, "users", PERSON, null], true]);
-  const both = { ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON };
-  check("  what was changed in the dashboard goes before what compose gives by the old names",
-    [from({ ...both, ALLOW_PERSONAL_CHATS: "0" }, { ACCESS_LISTS: "0", ALLOW_PERSONAL_CHATS: "1" }, ["ACCESS_LISTS", "ALLOW_PERSONAL_CHATS"])[0],
-      from({ ...both, ACCESS_LISTS: "0" }, { ACCESS_LISTS: "1" }, ["ACCESS_LISTS"])[0]],
-    [["1", GUILD, PERSON, "0", null, "users", PERSON, null], ["0", GUILD, null, "0", PERSON, "everyone", null, null]]);
-  check("  what compose gives by the new names stands",
-    [from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD }, { LIMIT_USERS: "1", ALLOWED_USER_IDS: PERSON })[0],
-      from(both, { LIMIT_SERVERS: "1" })[0], from({ ...both, ACCESS_LISTS: "0" }, { PERSONAL_CHATS: "everyone" })[0]],
-    [["1", GUILD, null, "1", PERSON, "off", null, null], ["1", GUILD, PERSON, "0", null, "users", PERSON, null], ["0", GUILD, null, "0", PERSON, "everyone", null, null]]);
-  check("  a compose file that still gives the old names changes nothing back",
-    from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "1" }, { ALLOW_PERSONAL_CHATS: "1", ALLOWED_USER_IDS: PERSON }),
-    [["1", GUILD, PERSON, "0", null, "members", PERSON, null], true]);
-}
+  start(folder(), { SERVER_USER_IDS: `${LIST}: 500000000000000001 , 500000000000000002; 100000000000000002:`, PERSONAL_CHATS: "false" }, "return [process.env.LIMIT_SERVERS ?? null, view('SERVER_USER_IDS').value, process.env.PERSONAL_CHATS, view('PERSONAL_CHATS').value]"),
+  [null, `${LIST}:500000000000000001,500000000000000002;100000000000000002:`, "off", "off"]);
+check("a server limited to its users: personal chats off with it where nothing says, as with any limit", start(folder(), { SERVER_USER_IDS: `${LIST}:` }, access), [null, null, "off"]);
 
 console.log("\n— a file that can't be read —");
 const broken = folder();

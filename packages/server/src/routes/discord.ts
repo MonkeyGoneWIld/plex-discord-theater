@@ -15,7 +15,7 @@ import {
   someMayOpen,
   unknownMembershipRefusal,
 } from "../services/guild-access.js";
-import { openInstance, refusalFor, seenInstance, waitUntilOpen } from "../services/open-instances.js";
+import { forgetEnded, instanceOpen, openInstance, refusalFor, seenInstance, waitUntilOpen } from "../services/open-instances.js";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
@@ -26,7 +26,11 @@ const router = Router();
 
 const INSTANCE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 /** How long somebody's page may be ahead of the page of the one who opened the activity. */
-const OPENING_WAIT_MS = 5_000;
+let OPENING_WAIT_MS = 5_000;
+/** For tests: they are refused some thirty times. */
+export function setOpeningWaitForTests(ms: number): void {
+  OPENING_WAIT_MS = ms;
+}
 const MAX_INSTANCES = 10_000;
 export const instanceHosts = new Map<
   string,
@@ -250,7 +254,7 @@ router.post("/token", async (req: Request, res: Response) => {
         : typeof guildId === "string" && verifiedGuildIds.includes(guildId) ? guildId
         : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
       if (discordUserId) noteTurnedAway(discordUserId, from);
-      res.status(403).json(from === null ? personalChatRefusal() : serverRefusal(null));
+      res.status(403).json(from === null ? personalChatRefusal() : from ? placeRefusal(from) : serverRefusal(null));
       return;
     }
 
@@ -463,26 +467,27 @@ router.post("/register", async (req: Request, res: Response) => {
       || (!!registered && (registered.guildId ?? null) !== where)
       || (signedAs("guild_id") !== null && signedAs("guild_id") !== where)
       || (signedAs("channel_id") !== null && normalizedChannelId !== null && signedAs("channel_id") !== normalizedChannelId);
+    // Where Discord doesn't show them to be: with nothing else in their way, that is what they are told.
+    const nowhere = () => placeRefusal(where, instanceOpen(instanceId) || !!mayOpen(userId, where, verifiedGuildIds ?? []));
     if (misplaced) {
-      refuse("instance isn't where it was claimed", placeRefusal(where));
+      refuse("instance isn't where it was claimed", nowhere());
       return;
     }
     // Being in the server: Discord's word, not theirs. Where servers aren't
     // limited and everybody in one may start it, it decides nothing and isn't
     // asked. And Discord not answering doesn't keep out somebody who may start
     // it in any server: which one this is changes nothing for them.
-    const { limitServers, anyServerUsers, users } = accessNow();
+    const { limitServers, anyServerUsers } = accessNow();
     const asked = !!where && (limitServers || !openToAll(where));
-    const inAnyServer = anyServerUsers.has(userId) || (!limitServers && users.has(userId));
-    if (asked && !guildIsVerified && !(verifiedGuildIds === null && inAnyServer)) {
+    if (asked && !guildIsVerified && !(verifiedGuildIds === null && anyServerUsers.has(userId))) {
       refuse(verifiedGuildIds === null ? "guild membership couldn't be looked up" : "not a member of this server",
-        verifiedGuildIds === null ? unknownMembershipRefusal() : placeRefusal(where));
+        verifiedGuildIds === null ? unknownMembershipRefusal() : nowhere());
       return;
     }
     // With a bot token, Discord itself says whether the instance is real, where
     // it is and who is in it.
     if (await confirmInstance(instanceId, where, userId) === false) {
-      refuse("Discord doesn't know this instance with this user in it", placeRefusal(where));
+      refuse("Discord doesn't know this instance with this user in it", nowhere());
       return;
     }
     const place = { instanceId, guildId: where, channelId: normalizedChannelId, openedBy: userId };
@@ -504,6 +509,7 @@ router.post("/register", async (req: Request, res: Response) => {
       }
     }
   }
+  if (openToAll(normalizedGuildId || null)) forgetEnded(instanceId);
 
   // One active instance per CHANNEL, not per guild — this is what allows
   // multiple independent watch parties in different voice channels of the

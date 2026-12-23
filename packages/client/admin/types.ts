@@ -180,7 +180,7 @@ export interface SettingField {
   /** The heading it stands under within its group; one without goes on under the last. */
   section?: string;
   check?: string;
-  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "size" | "paths";
+  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "serverUsers" | "size" | "paths";
   placeholder?: string;
   unit?: string;
   min?: number;
@@ -199,8 +199,8 @@ export interface SettingField {
 /** The lists of who may start the activity (Settings, Access), and who tried and couldn't. A list whose limit is off is null. */
 export interface AccessLists {
   servers: string[] | null;
-  /** In a server: in the allowed ones, where servers are limited. */
-  users: string[] | null;
+  /** The servers limited to users of their own, and who they are. */
+  serverUsers: Record<string, string[]>;
   /** In every server, whatever is limited: there while anything is. */
   everyServer: string[] | null;
   personal: string[] | null;
@@ -208,7 +208,7 @@ export interface AccessLists {
   /** `personal`: in a personal chat. With neither that nor a server, it isn't known where. */
   turnedAway: Array<{ userId: string; username: string | null; guildId: string | null; guildName: string | null; personal: boolean; times: number; lastAt: number }>;
 }
-export type AccessList = "servers" | "users" | "everyServer" | "personal";
+export type AccessList = "servers" | "everyServer" | "personal";
 export interface ConfigView {
   groups: Array<{ id: string; title: string; about: string; settings: SettingField[] }>;
   /** Required and still empty: the Activity waits for them. */

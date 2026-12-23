@@ -7,6 +7,9 @@ import { Icon } from "./icons";
 import { intoStrip } from "./strip";
 import { NewPassword } from "./SignIn";
 import { applies, whoCanStart, withChoices } from "./who";
+import { Ids } from "./ids";
+import { changeRules, readRules, rulesText, type RuleChanges } from "./rules";
+import { ServerList } from "./servers";
 
 /** The page's own group, beside the server's: what concerns the dashboard itself. */
 const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, and the history this dashboard keeps." };
@@ -17,7 +20,7 @@ const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, 
  */
 let unsaved: Record<string, string> = {};
 
-const ACCESS_LIST: Record<AccessList, string> = { servers: "ALLOWED_GUILD_IDS", users: "ALLOWED_USER_IDS", everyServer: "ANY_SERVER_USER_IDS", personal: "PERSONAL_CHAT_USER_IDS" };
+const ACCESS_LIST: Record<AccessList, string> = { servers: "ALLOWED_GUILD_IDS", everyServer: "ANY_SERVER_USER_IDS", personal: "PERSONAL_CHAT_USER_IDS" };
 
 /** A user or server allowed, or not any more, from another page: so in a list being changed here and not yet saved. */
 export function listChanged(id: string, lists: Partial<Record<AccessList, boolean>>): void {
@@ -28,6 +31,19 @@ export function listChanged(id: string, lists: Partial<Record<AccessList, boolea
     unsaved = { ...unsaved, [name]: (allow ? [...others, id] : others).join(",") };
   }
 }
+
+/** The same of the servers' own lists of users. `saved`: as they are now, for a server the draft had opened to everyone. */
+export function rulesChanged(changes: RuleChanges, saved: Record<string, string[]>): void {
+  if (unsaved.SERVER_USER_IDS === undefined) return;
+  const draft = new Map(readRules(unsaved.SERVER_USER_IDS));
+  for (const server of Object.keys(changes)) if (!draft.has(server) && saved[server]) draft.set(server, saved[server]);
+  unsaved = { ...unsaved, SERVER_USER_IDS: rulesText(changeRules(draft, changes)) };
+}
+
+/** The servers' own users are shown with the allowed servers, where only those are: not on a line of their own then. */
+export const shownElsewhere = (s: SettingField, valueOf: (name: string) => string) => s.name === "SERVER_USER_IDS" && valueOf("LIMIT_SERVERS") === "on";
+/** For the allowed servers: each one's own users, changed in the same place. */
+export interface Beside { value: string; saved: string; everywhere: boolean; draft: string | undefined; error: string | undefined; onChange: (value: string) => void }
 
 /** Every setting's explanation shown at once, kept in this browser. */
 const HELP = "theater-settings-help";
@@ -41,7 +57,7 @@ export function useAllHelp(): [boolean, (on: boolean) => void] {
 export function AllHelp({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
     <button type="button" className={`ghost help-all${on ? " on" : ""}`} aria-pressed={on} onClick={() => onChange(!on)}>
-      <Icon name="info" size={16} />{on ? "Hide all help" : "Show all help"}
+      <Icon name="help" size={16} />{on ? "Hide descriptions" : "Show descriptions"}
     </button>
   );
 }
@@ -75,7 +91,15 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
     setDraftState(next);
     setEffects(null);
   }, []);
-  useEffect(() => { api.config().then(setConfig).catch(onError); }, [onError]);
+  useEffect(() => {
+    api.config().then((c) => {
+      setConfig(c);
+      // Changed here and since then saved the same from another page: nothing is left to save.
+      const saved = new Map(c.groups.flatMap((g) => g.settings).map((s) => [s.name, s.value]));
+      const left = Object.entries(unsaved).filter(([name, value]) => saved.get(name) !== value);
+      if (left.length !== Object.keys(unsaved).length) setDraft(Object.fromEntries(left));
+    }).catch(onError);
+  }, [onError, setDraft]);
   const all = useMemo(() => config?.groups.flatMap((g) => g.settings) ?? [], [config]);
   const valueOf = (name: string) => draft[name] ?? all.find((s) => s.name === name)?.value ?? "";
   const field = (name: string) => all.find((s) => s.name === name);
@@ -159,15 +183,20 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const groups = [...config.groups.map(({ id, title, about }) => ({ id, title, about })), DASHBOARD];
   const group = groups.find((g) => g.id === route)?.id ?? groups[0].id;
   const words = find.trim().toLowerCase();
-  const matches = (s: SettingField) => `${s.label} ${s.name} ${s.help}`.toLowerCase().includes(words);
+  const users = field("SERVER_USER_IDS");
+  const besideFor = (s: SettingField): Beside | undefined => (s.name === "ALLOWED_GUILD_IDS" && users && shownElsewhere(users, valueOf)
+    ? { value: valueOf(users.name), saved: users.value, everywhere: valueOf("ANY_SERVER_USER_IDS") !== "", draft: draft[users.name], error: errors[users.name], onChange: (v) => change(users, v) } : undefined);
+  const visible = (s: SettingField) => inUse(s) && !shownElsewhere(s, valueOf);
+  // The servers' own users are found by their name too, where they are shown with the allowed servers.
+  const matches = (s: SettingField) => [s, ...(besideFor(s) ? [users!] : [])].some((x) => `${x.label} ${x.name} ${x.help}`.toLowerCase().includes(words));
   const row = (s: SettingField) => (
-    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
+    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} beside={besideFor(s)} everywhere={valueOf("ANY_SERVER_USER_IDS") !== ""} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
       test={s.check && checkAt.get(s.check) === s.name && all.some((o) => o.check === s.check && o.set)
         ? { result: tried[s.check], waiting: all.some((o) => o.check === s.check && draft[o.name] !== undefined), run: () => tryOut(s.check!) } : undefined} />
   );
-  const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => inUse(s) && matches(s)) })).filter((g) => g.settings.length)
-    : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(inUse) }));
+  const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => visible(s) && matches(s)) })).filter((g) => g.settings.length)
+    : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(visible) }));
   const pending = (id: string) => config.groups.find((g) => g.id === id)?.settings.filter((s) => toSave[s.name] !== undefined).length ?? 0;
   const wrong = (id: string) => config.groups.find((g) => g.id === id)?.settings.some((s) => inTheWay(s.name)) ?? false;
 
@@ -273,11 +302,12 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
 
 /** Who can start the activity with the settings as they stand on the page, saved or not. */
 export function WhoCanStart({ valueOf }: { valueOf: (name: string) => string }) {
+  const names = usePlaceNames();
   return (
     <div className="who" role="status">
-      <h4>Who can start the activity</h4>
+      <h4>Access summary</h4>
       <dl>
-        {whoCanStart(valueOf).map((r) => (
+        {whoCanStart(valueOf, names.guild).map((r) => (
           <div key={r.place} className={r.fix ? "who-row nobody" : "who-row"}>
             <dt><Icon name={r.place === "chat" ? "chat" : r.place === "other" ? "globe" : "places"} size={16} />{r.where}</dt>
             <dd>{r.who}{r.fix && <span className="who-fix"> · {r.fix}</span>}</dd>
@@ -289,12 +319,15 @@ export function WhoCanStart({ valueOf }: { valueOf: (name: string) => string }) 
   );
 }
 
-export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, test }: {
+export function Row({ s, help, under, beside, everywhere = false, draft, error, onChange, onUndo, onEnter, test }: {
   s: SettingField;
   /** Every explanation is shown; this one's own button still closes it. */
   help: boolean;
   /** Belongs to the switch over it, and stands in under it. */
   under?: boolean;
+  beside?: Beside;
+  /** Somebody has access to every server. */
+  everywhere?: boolean;
   draft: string | undefined;
   error: string | undefined;
   onChange: (value: string) => void;
@@ -313,19 +346,20 @@ export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, t
   const info = own ?? help;
   const id = `set-${s.name}`;
   const standard = standardOf(s);
-  const wide = s.type === "ids" || s.type === "paths";
+  const wide = s.type === "ids" || s.type === "paths" || s.type === "serverUsers";
+  const wrong = error ?? beside?.error;
   const result = test?.result;
   return (
-    <div className={`set-row${wide ? " wide" : s.type === "switch" ? " short" : ""}${under ? " under" : ""}${draft !== undefined ? " changed" : ""}`}>
+    <div className={`set-row${wide ? " wide" : s.type === "switch" ? " short" : ""}${under ? " under" : ""}${draft !== undefined || beside?.draft !== undefined ? " changed" : ""}`}>
       <div className="set-label">
-        <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} aria-label={`About ${s.label}`}
-          title={info ? "Hide the explanation" : "What this does"} onClick={() => setOwn(!info)}>
-          <Icon name="info" size={17} />
-        </button>
         <label htmlFor={id}>{s.label}{s.required && !s.set && draft === undefined && <span className="badge warn">Required</span>}</label>
+        <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} aria-label={`Description of ${s.label}`}
+          title={info ? "Hide description" : "Show description"} onClick={() => setOwn(!info)}>
+          <Icon name="help" size={16} />
+        </button>
       </div>
       <div className="set-control">
-        <Control id={id} s={s} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
+        <Control id={id} s={s} beside={beside} everywhere={everywhere} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
         {test?.run && (
           <button type="button" className="ghost small-button" disabled={test.waiting || (result?.busy ?? false)} onClick={test.run}
             title={test.waiting ? "Save the changes first" : undefined}>{result?.busy ? "Testing…" : "Test"}</button>
@@ -335,15 +369,15 @@ export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, t
         <div className={`set-help${own ? " opened" : ""}`} id={`${id}-info`}>
           <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
           <p className="set-help-more">
-            {standard && !s.required && s.type !== "ids" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
-            Compose variable: <span className="mono">{s.name}</span>.
+            {standard && !s.required && s.type !== "ids" && s.type !== "serverUsers" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
+            Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">SERVER_USER_IDS</span> for the users of each server</>}.
             {s.compose === "used" && " Your compose file also sets this. Once it is changed here, the value saved here is used, and the line can be removed."}
             {s.compose === "overridden" && " Your compose file sets a different value, which is no longer used. The line can be removed."}
           </p>
         </div>
       )}
-      {error && <p className="error small set-below" role="alert">{error}</p>}
-      {!error && result && !result.busy && !test?.waiting && (
+      {wrong && <p className="error small set-below" role="alert">{wrong}</p>}
+      {!wrong && result && !result.busy && !test?.waiting && (
         <p className={`small set-below ${result.ok ? "set-ok" : "error"}`} role="status">
           <Icon name={result.ok ? "check" : "alert"} size={15} /> {result.text}
         </p>
@@ -352,8 +386,8 @@ export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, t
   );
 }
 
-function Control({ id, s, value, draft, onChange, onUndo, onEnter }: {
-  id: string; s: SettingField; value: string; draft: string | undefined;
+function Control({ id, s, beside, everywhere, value, draft, onChange, onUndo, onEnter }: {
+  id: string; s: SettingField; beside?: Beside; everywhere: boolean; value: string; draft: string | undefined;
   onChange: (value: string) => void; onUndo: () => void; onEnter: () => void;
 }) {
   const enter = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } };
@@ -372,7 +406,25 @@ function Control({ id, s, value, draft, onChange, onUndo, onEnter }: {
         <input id={id} className="set-text mono" value={value} placeholder={s.whenEmpty ?? "Not set"} spellCheck={false} autoComplete="off"
           autoCapitalize="off" onChange={(e) => onChange(e.target.value)} onKeyDown={enter} />
       );
+    case "serverUsers": {
+      const rules = readRules(value);
+      return <ServerList id={id} servers={[...rules.keys()]} limited={false} rules={rules} everywhere={everywhere} empty={s.whenEmpty} onServers={() => {}} onRules={(r) => onChange(rulesText(r))} />;
+    }
     case "ids":
+      if (beside) {
+        const [servers, rules, saved] = [value.split(",").filter(Boolean), readRules(beside.value), readRules(beside.saved)];
+        return <ServerList id={id} servers={servers} limited rules={rules} everywhere={beside.everywhere} empty={s.whenEmpty} onRules={(r) => beside.onChange(rulesText(r))}
+          onServers={(ids) => {
+            onChange(ids.join(","));
+            // Taken off, what was changed of its own users goes with it: nothing the page doesn't show is left to be saved.
+            const next = new Map(rules);
+            for (const gone of servers.filter((x) => !ids.includes(x))) {
+              const was = saved.get(gone);
+              if (was) next.set(gone, was); else next.delete(gone);
+            }
+            if (rulesText(next) !== rulesText(rules)) beside.onChange(rulesText(next));
+          }} />;
+      }
       return <Ids id={id} of={s.of ?? "server"} value={value} empty={s.whenEmpty} onChange={onChange} />;
     case "paths":
       return <Paths id={id} value={value} empty={s.whenEmpty} onChange={onChange} />;
@@ -404,73 +456,6 @@ export function Switch({ id, on, onChange }: { id?: string; on: boolean; onChang
       <span className="switch-knob" /><span className="switch-word">{on ? "On" : "Off"}</span>
     </button>
   );
-}
-
-const DISCORD_ID = /^\d{17,20}$/;
-
-/** Discord servers or users, each shown by the name the history knows it by. */
-function Ids({ id, of, value, empty, onChange }: { id: string; of: "server" | "user"; value: string; empty?: string; onChange: (v: string) => void }) {
-  const [text, setText] = useState("");
-  const [open, setOpen] = useState(false);
-  const known = useKnown(of);
-  const ids = value.split(",").filter(Boolean);
-  const nameOf = (v: string) => known.find((k) => k.id === v)?.name ?? null;
-  const given = text.split(/[\s,]+/).filter(Boolean);
-  const ready = given.length > 0 && given.every((g) => DISCORD_ID.test(g));
-  const add = (more: string[]) => {
-    onChange([...new Set([...ids, ...more])].join(","));
-    setText("");
-  };
-  const q = text.trim().toLowerCase();
-  const offers = known.filter((k) => !ids.includes(k.id) && (!q || k.name.toLowerCase().includes(q) || k.id.startsWith(q))).slice(0, 8);
-  return (
-    <div className="set-ids">
-      {ids.length === 0 ? <p className="muted small">{empty ?? "None"}</p> : (
-        <ul className="set-chips">
-          {ids.map((v) => (
-            <li key={v}>
-              <span className="set-chip-name">{nameOf(v) ?? (of === "server" ? "Unknown server" : "Unknown user")}</span>
-              <span className="mono muted">{v}</span>
-              <button type="button" aria-label={`Remove ${nameOf(v) ?? v}`} title="Remove" onClick={() => onChange(ids.filter((x) => x !== v).join(","))}><Icon name="close" size={13} /></button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="set-add" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-        <input id={id} value={text} spellCheck={false} autoComplete="off" placeholder={of === "server" ? "Server ID, or a name to search" : "User ID, or a name to search"}
-          onFocus={() => setOpen(true)} onChange={(e) => { setText(e.target.value); setOpen(true); }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setOpen(false);
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            if (ready) add(given);
-          }} />
-        <button type="button" className="ghost" disabled={!ready} onClick={() => add(given)}>Add</button>
-        {open && offers.length > 0 && (
-          <ul className="set-offers" aria-label={of === "server" ? "Servers seen before" : "Users seen before"}>
-            {offers.map((k) => (
-              <li key={k.id}><button type="button" onClick={() => { add([k.id]); setOpen(false); }}><span>{k.name}</span><span className="mono muted">{k.id}</span></button></li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** The servers or users the history has met, by name. */
-function useKnown(of: "server" | "user"): Array<{ id: string; name: string }> {
-  const [list, setList] = useState<Array<{ id: string; name: string }>>([]);
-  useEffect(() => {
-    let gone = false;
-    // Without a history there are no names; IDs work all the same.
-    (of === "server"
-      ? api.names().then((n) => Object.entries(n.guilds).map(([id, name]) => ({ id, name })))
-      : api.people({ limit: 200 }).then((p) => p.people.map((x) => ({ id: x.userId, name: x.username ?? x.userId }))))
-      .then((l) => { if (!gone) setList(l.filter((x) => DISCORD_ID.test(x.id))); }).catch(() => {});
-    return () => { gone = true; };
-  }, [of]);
-  return list;
 }
 
 /** Where Plex has the library, and where this container has it, folder by folder. */

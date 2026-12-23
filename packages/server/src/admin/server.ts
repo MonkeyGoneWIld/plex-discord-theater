@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -570,7 +572,10 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     res.setHeader("Content-Type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${exportName(m[1], format)}"`);
     const { q: _q, limit: _l, before: _b, ...filters } = req.query;
-    res.send(exportFile(recorder!, m[1] as ExportKind, format, req.query.q, filters));
+    // Closed before it was all sent, or a part that couldn't be read: ended there, never as a whole file.
+    pipeline(Readable.from(exportFile(recorder!, m[1] as ExportKind, format, req.query.q, filters)), res).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ERR_STREAM_PREMATURE_CLOSE") console.error("[Admin] The export ended early:", err);
+    });
   });
   // What each cache holds. Without the history, titles are named only where
   // the details cache knows them, and Discord's cache isn't known.

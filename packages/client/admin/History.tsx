@@ -14,7 +14,7 @@ import { clientName, clientsOf, formatsText, rolesOf } from "./clients";
 import { MiniChart } from "./lazy";
 import { Icon } from "./icons";
 import { Poster, titleLine, useTitles } from "./titles";
-import { Avatar, pct, ShareList, SplitBar } from "./viz";
+import { Avatar, DetailsCell, pct, ShareList, SplitBar } from "./viz";
 import { awayOf, loadTimes, pausesByPerson, pausesOf, type LoadStats } from "./session";
 import { PROCESSING_HELP, processingName, stepDetail } from "./processing";
 import { healthSummary, type HealthSummary } from "./lanes";
@@ -698,7 +698,7 @@ function SessionViewers({ viewers, events, lead, streams: all, ctx, end, health 
                     {loads.seek && <span className="pause-at">Seeks {duration(loads.seek.avgMs)} avg · {loads.seek.count}×</span>}
                   </> : <span className="muted">—</span>}</td>
                   <td className="num nowrap">{awayMs > 0 ? duration(awayMs) : <span className="muted">—</span>}</td>
-                  <td className="chev-cell"><span className={`chev${shown ? " open" : ""}`}><Icon name="chevron" size={16} /></span></td>
+                  <DetailsCell name={v.username ?? v.userId} open={shown} toggle={() => setOpen(shown ? null : v.userId)} />
                 </tr>
                 {shown && (
                   <tr className="detail-row">

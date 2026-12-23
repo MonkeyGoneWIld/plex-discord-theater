@@ -668,11 +668,13 @@ export function App() {
     hostPlayerClosingRef.current = false;
     setMinimizedPlayer(null);
     notePlayCause("picked", item.ratingKey);
-    pushView({
+    const playerView: View = {
       kind: "player", item, subtitles, resumePosition, mediaIndex,
       audioStreamId, subtitleStreamId,
-    });
-  }, [pushView]);
+    };
+    // Never two of them, one over the other: Back left a dead one behind.
+    showPlayer(playerView);
+  }, [showPlayer]);
 
   const handleShowSeason = useCallback((season: PlexItem, show: PlexItem) => {
     pushView({ kind: "season", item: season, show });

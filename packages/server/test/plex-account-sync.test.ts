@@ -320,8 +320,21 @@ check("Plex Watchlist titles resolve to the playable local copy", watchlist[0]?.
 check("Watchlist reads use the linked account token", plexCalls.some((call) =>
   call.url.hostname === "discover.provider.plex.tv" && call.token === "personal-token-11"
 ), true);
-check("a title reports its current Plex Watchlist state", await accounts.getPlexWatchlistState("discord-b", "303"), true);
+const watchlistReads = () => plexCalls.filter((call) => call.url.pathname === "/library/sections/watchlist/all").length;
+const lookUps = () => plexCalls.filter((call) => call.url.pathname === "/library/all").length;
+check("a title reports its current Plex Watchlist state", await accounts.getPlexWatchlistState("discord-b", { ratingKey: "303" }), true);
+{
+  const before = [watchlistReads(), lookUps()];
+  check("  one that isn't in the library, by Plex's own id for it", [
+    await accounts.getPlexWatchlistState("discord-b", { guid: "plex://movie/provider-303" }),
+    await accounts.getPlexWatchlistState("discord-b", { guid: "plex://movie/provider-999" }),
+  ], [true, false]);
+  check("  without reading the list again, or looking any of it up in the library", [watchlistReads(), lookUps()], before);
+}
+const readsBefore = watchlistReads();
 await accounts.setPlexWatchlistState("discord-b", { ratingKey: "303" }, false);
+await accounts.getPlexWatchlistState("discord-b", { ratingKey: "303" });
+check("  a change made here is read again", watchlistReads(), readsBefore + 1);
 check("Watchlist updates use the linked account token", plexCalls.some((call) =>
   call.url.pathname === "/actions/removeFromWatchlist" && call.token === "personal-token-11"
 ), true);

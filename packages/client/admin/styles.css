@@ -501,6 +501,8 @@ a.fact, .fact a { color: var(--accent); }
 .chev { display: inline-grid; color: var(--muted); transition: transform .15s; }
 .chev.open { transform: rotate(90deg); }
 .chev-cell { width: 28px; text-align: right; }
+.chev-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.chev-btn:focus-visible { outline: 2px solid var(--accent); }
 
 .stream { border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: 10px; background: var(--surface); }
 .stream.tone-good { border-left-color: var(--good); }

@@ -1228,9 +1228,10 @@ export function fetchContinueWatching(limit?: number): Promise<{ items: HistoryE
 }
 
 export function fetchHistory(
-  options?: { limit?: number; offset?: number },
+  options?: { limit?: number; offset?: number; q?: string },
 ): Promise<{ items: HistoryEntry[]; total: number }> {
   const params = new URLSearchParams();
+  if (options?.q) params.set("q", options.q);
   if (options?.limit != null) params.set("limit", String(options.limit));
   if (options?.offset != null) params.set("offset", String(options.offset));
   const qs = params.toString();
@@ -1268,10 +1269,17 @@ export function pickLucky(): Promise<{ item: PlexItem; positionMs: number }> {
 
 /** Progress for several items in one request, keyed by rating key. Items never
  *  played are absent from the map rather than null. */
-export function fetchProgressMany(
+export async function fetchProgressMany(
   ratingKeys: string[],
 ): Promise<{ entries: Record<string, HistoryEntry> }> {
-  return apiGet(`/api/history/progress?keys=${encodeURIComponent(ratingKeys.join(","))}`);
+  // The server takes this many at a time (routes/history.ts): a daily show, or
+  // an anime in one long season, has more.
+  const AT_A_TIME = 200;
+  const groups: string[][] = [];
+  for (let i = 0; i < ratingKeys.length; i += AT_A_TIME) groups.push(ratingKeys.slice(i, i + AT_A_TIME));
+  const answers = await Promise.all(groups.map((keys) =>
+    apiGet<{ entries: Record<string, HistoryEntry> }>(`/api/history/progress?keys=${encodeURIComponent(keys.join(","))}`)));
+  return { entries: Object.assign({}, ...answers.map((a) => a.entries)) };
 }
 
 /** Forget an item outright — it leaves both History and Continue Watching. */
@@ -1285,8 +1293,9 @@ export function dismissFromContinueWatching(ratingKey: string): Promise<void> {
   return apiDelete(`/api/history/continue/${encodeURIComponent(ratingKey)}`);
 }
 
-export function clearHistory(): Promise<void> {
-  return apiDelete("/api/history");
+/** All of it, or with `q` only what a search of it finds (fetchHistory). */
+export function clearHistory(q?: string): Promise<void> {
+  return apiDelete(`/api/history${q ? `?q=${encodeURIComponent(q)}` : ""}`);
 }
 
 export interface PlexAccountStatus {
@@ -1331,8 +1340,12 @@ export function fetchPlexWatchlist(): Promise<{ items: PlexItem[] }> {
   return apiGet("/api/plex-account/watchlist");
 }
 
-export function fetchPlexWatchlistState(ratingKey: string): Promise<{ watchlisted: boolean }> {
-  return apiGet(`/api/plex-account/watchlist/${encodeURIComponent(ratingKey)}`);
+/** Whether a title is on it: by its plex:// id when it isn't in the library. */
+export function fetchPlexWatchlistState(
+  item: Pick<PlexItem, "ratingKey" | "guid" | "inLibrary">,
+): Promise<{ watchlisted: boolean }> {
+  if (item.inLibrary === false && item.guid) return apiGet(`/api/plex-account/watchlist/state?guid=${encodeURIComponent(item.guid)}`);
+  return apiGet(`/api/plex-account/watchlist/${encodeURIComponent(item.ratingKey)}`);
 }
 
 export function setPlexWatchlistState(

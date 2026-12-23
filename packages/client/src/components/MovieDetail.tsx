@@ -329,8 +329,21 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
     return () => { cancelled = true; };
   }, [item.ratingKey]);
 
+  // Pressed once: the tracks are set in Plex first, and nothing changed on the
+  // button meanwhile. A second press opened a second player over the first; and
+  // one still on its way as they went back started the film without them.
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const onPageRef = useRef(true);
+  useEffect(() => {
+    onPageRef.current = true;
+    return () => { onPageRef.current = false; };
+  }, []);
+
   const handlePlay = useCallback(async (resumeFromMs?: number) => {
-    if (!partId) return;
+    if (!partId || startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
     try {
       setError(null);
       /**
@@ -366,6 +379,7 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
         // The cached meta now reports stale selected-track flags — drop it.
         invalidateMeta(item.ratingKey);
       }
+      if (!onPageRef.current) return;
       // The player works in seconds; history stores milliseconds.
       onPlay(
         item,
@@ -378,6 +392,9 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
     } catch (err) {
       console.error("Failed to set streams:", err);
       setError("Failed to configure playback. Please try again.");
+    } finally {
+      startingRef.current = false;
+      if (onPageRef.current) setStarting(false);
     }
   }, [partId, resolved, selectedAudio, selectedSubtitle, audioTracks, subtitleTracks, item, onPlay, selectedVersion]);
 
@@ -744,7 +761,7 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
                       <>
                         <button className="btn"
                           onClick={() => handlePlay(resumeMs)}
-                          disabled={!meta}
+                          disabled={!meta || starting}
                           style={{ ...styles.playBtn, ...(narrow ? styles.playBtnNarrow : {}), ...(meta ? {} : styles.btnPending) }}
                         >
                           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" style={{ marginRight: 8 }}>
@@ -754,7 +771,7 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
                         </button>
                         <button className="btn"
                           onClick={() => handlePlay()}
-                          disabled={!meta}
+                          disabled={!meta || starting}
                           style={{ ...styles.startOverBtn, ...(narrow ? styles.startOverBtnNarrow : {}), ...(meta ? {} : styles.btnPending) }}
                         >
                           Start Over
@@ -763,7 +780,7 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
                     ) : (
                       <button className="btn"
                         onClick={() => handlePlay()}
-                        disabled={!meta}
+                        disabled={!meta || starting}
                         style={{ ...styles.playBtn, ...(narrow ? styles.playBtnNarrow : {}), ...(meta ? {} : styles.btnPending) }}
                       >
                         <svg width="22" height="22" viewBox="0 0 22 22" fill="none" style={{ marginRight: 8 }}>

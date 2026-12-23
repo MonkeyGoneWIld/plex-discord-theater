@@ -65,6 +65,10 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
   // moment later offers an action that was never really there, and a mis-aimed
   // click in that window fires a request for something already owned.
   const [statusLoaded, setStatusLoaded] = useState(false);
+  // It didn't answer: said, with another try, where the button goes. Left out
+  // instead, as when requests aren't set up, the title couldn't be requested.
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [statusNonce, setStatusNonce] = useState(0);
   const [requesting, setRequesting] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   // Reveal gate — see `pageReady`.
@@ -110,12 +114,13 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
     if (tmdbId == null || mediaType !== "movie") return;
     let cancelled = false;
     setStatusLoaded(false);
+    setStatusFailed(false);
     fetchSeerrStatus(tmdbId, mediaType)
       .then((s) => { if (!cancelled) { setSeerrConfigured(s.configured); setStatus(s.status); } })
-      .catch(() => { if (!cancelled) setSeerrConfigured(false); })
+      .catch(() => { if (!cancelled) setStatusFailed(true); })
       .finally(() => { if (!cancelled) setStatusLoaded(true); });
     return () => { cancelled = true; };
-  }, [tmdbId, mediaType]);
+  }, [tmdbId, mediaType, statusNonce]);
 
   // TV: the full season list with per-season status, for the request grid.
   const [seerrTv, setSeerrTv] = useState<SeerrTv | null>(null);
@@ -165,7 +170,7 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
       (posterLoaded || !poster) &&
       ratingsReady &&
       (!wantsStatus || statusLoaded) &&
-      (!wantsSeasons || seerrTv != null)) ||
+      (!wantsSeasons || seerrTv != null || tvFailed)) ||
     revealTimedOut;
 
   return (
@@ -227,6 +232,11 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
                 // Same footprint as the real button, so nothing shifts when it
                 // lands — 44px and a pill, which is what it became.
                 <SkeletonBlock width={140} height={44} borderRadius={999} />
+              ) : statusFailed ? (
+                <div style={styles.summaryMuted} role="alert">
+                  Couldn't check requests for this title.{" "}
+                  <button className="btn" onClick={() => setStatusNonce((n) => n + 1)}>Retry</button>
+                </div>
               ) : statusLabel ? (
                 <button className="btn" disabled style={{ ...styles.requestBtn, ...styles.requestBtnDone }}>
                   {statusLabel}
@@ -252,7 +262,12 @@ export function ExternalDetail({ item, onBack, onSelectPerson }: ExternalDetailP
       {tmdbId != null && mediaType === "tv" && seerrTv?.configured !== false && (
         <div style={{ ...styles.seasonsWrap, ...(narrow ? styles.seasonsWrapNarrow : {}) }}>
           {seerrTv == null ? (
-            <div style={styles.summaryMuted}>{tvFailed ? "Couldn't load the seasons. Try again later." : "Loading seasons…"}</div>
+            tvFailed ? (
+              <div style={styles.summaryMuted} role="alert">
+                Couldn't load the seasons.{" "}
+                <button className="btn" onClick={() => setTvNonce((n) => n + 1)}>Retry</button>
+              </div>
+            ) : <div style={styles.summaryMuted}>Loading seasons…</div>
           ) : seerrTv.seasons.length > 0 ? (
             <SeasonRequestGrid
               tmdbId={tmdbId}

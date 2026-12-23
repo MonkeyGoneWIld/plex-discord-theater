@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { bytes, clock, timeOfDay } from "./format";
+import { Icon } from "./icons";
 
 /**
  * The dashboard's small visuals, drawn by hand so the live page needs no
@@ -81,6 +82,18 @@ export function Progress({ positionS, durationS, state }: { positionS: number; d
         {share !== null && <span className="muted">{Math.round(share)}%{left !== null ? ` · ${clock(left)} remaining` : ""}</span>}
       </div>
     </div>
+  );
+}
+
+/** The last cell of a row that opens: a button, so the keyboard and a screen reader have it too. The row's own click stays for the mouse. */
+export function DetailsCell({ name, open, toggle }: { name: string; open: boolean; toggle: () => void }) {
+  return (
+    <td className="chev-cell">
+      <button type="button" className="chev-btn" aria-expanded={open} aria-label={`Details of ${name}`}
+        onClick={(e) => { e.stopPropagation(); toggle(); }}>
+        <span className={`chev${open ? " open" : ""}`}><Icon name="chevron" size={16} /></span>
+      </button>
+    </td>
   );
 }
 

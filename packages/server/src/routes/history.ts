@@ -206,9 +206,12 @@ router.delete("/entry/:ratingKey", async (req: Request, res: Response) => {
   }
 });
 
+/** What was typed into the History tab's search, or none. */
+const searchOf = (raw: unknown) => (typeof raw === "string" ? raw.trim().slice(0, 200) : "");
+
 /**
- * GET /api/history?limit=100&offset=0
- * Full history for the caller, most recent first.
+ * GET /api/history?limit=100&offset=0&q=dark
+ * Full history for the caller, most recent first; with `q`, the titles and shows that have it.
  */
 router.get("/", (req: Request, res: Response) => {
   const userId = requireUserId(req, res);
@@ -216,18 +219,18 @@ router.get("/", (req: Request, res: Response) => {
   const limit = parseLimit(req.query.limit, 100, 200);
   const rawOffset = typeof req.query.offset === "string" ? parseInt(req.query.offset, 10) : 0;
   const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? rawOffset : 0;
-  res.json(getHistory(userId, limit, offset));
+  res.json(getHistory(userId, limit, offset, searchOf(req.query.q)));
 });
 
 /**
- * DELETE /api/history
- * Clear the caller's history entirely.
+ * DELETE /api/history?q=dark
+ * Clear the caller's history entirely; with `q`, only what GET finds for it.
  */
 router.delete("/", async (req: Request, res: Response) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
   try {
-    const result = await clearPlexHistory(userId);
+    const result = await clearPlexHistory(userId, searchOf(req.query.q));
     res.json({ ok: true, ...result });
   } catch (err) {
     console.error("History clear error:", err);

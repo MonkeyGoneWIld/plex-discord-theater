@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   fetchPlexAccountStatus,
   fetchPlexItemWatchedState,
-  fetchPlexWatchlist,
   fetchPlexWatchlistState,
   setPlexItemWatched,
   setPlexWatchlistState,
@@ -49,7 +48,10 @@ export function PlexMediaActions({
   const [watchedBusy, setWatchedBusy] = useState(false);
   const [watchedState, setWatchedState] = useState(watched ?? progress?.watched ?? false);
   const [error, setError] = useState<string | null>(null);
-  const supportsWatchlist = item.type === "movie" || item.type === "show";
+  // Plex keeps the list by its own id for a title: one known only from TMDB
+  // ("More Like This", a person's films) has none to add it under.
+  const supportsWatchlist = (item.type === "movie" || item.type === "show")
+    && (item.inLibrary !== false || !!item.guid?.startsWith("plex://"));
   const supportsWatched = item.inLibrary !== false
     && (item.type === "movie" || item.type === "episode" || item.type === "season" || item.type === "show");
   /**
@@ -112,15 +114,8 @@ export function PlexMediaActions({
         setLinked(status.linked);
         if (!status.linked || !supportsWatchlist) return;
         try {
-          if (item.inLibrary === false) {
-            const list = await fetchPlexWatchlist();
-            if (!cancelled) {
-              setWatchlisted(list.items.some((entry) => !!item.guid && entry.guid === item.guid));
-            }
-          } else {
-            const state = await fetchPlexWatchlistState(item.ratingKey);
-            if (!cancelled) setWatchlisted(state.watchlisted);
-          }
+          const state = await fetchPlexWatchlistState(item);
+          if (!cancelled) setWatchlisted(state.watchlisted);
         } catch {
           // The action can still be attempted; don't hide every other control
           // because Plex couldn't answer the initial watchlist lookup.

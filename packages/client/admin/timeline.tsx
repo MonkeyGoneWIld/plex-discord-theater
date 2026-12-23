@@ -12,7 +12,7 @@ import { Avatar, bps, SOURCES } from "./viz";
 import { clientName, clientsOf, rolesOf, type RoleSpan } from "./clients";
 import { deliveryParts, requiredOf, streamAt, type DeliveryPart } from "./session";
 import {
-  deliveryOf, fits, labelWidth, offsetText, placeLabels, playbackOf, roleSummary, sampleAt, seriesOf, timeTicks, viewerStatusOf,
+  deliveryOf, fits, labelWidth, offsetText, placeLabels, playbackOf, roleSummary, sampleAt, seriesOf, SYNC_TOLERANCE_S, timeTicks, viewerStatusOf,
   type PlaybackSeg, type StatusSeg,
 } from "./lanes";
 import { processingName } from "./processing";
@@ -152,7 +152,7 @@ const BUFFER_LEVELS = [0, 30, 60, 90, 120, 150];
 function niceTop(v: number): number {
   if (!(v > 0)) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
-  return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v) ?? 10) * p;
+  return Number((([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v) ?? 10) * p).toPrecision(12));
 }
 
 interface Hover {
@@ -528,8 +528,8 @@ export function SessionTimeline({ data, durationS, ctx, live = false }: {
   };
 
   const healthRows = [
-    syncLines.length > 0 && metricRow("sync", "Sync offset", "Tolerance ±2 s", syncLines,
-      { symmetric: true, band: 2, floor: 3, cap: 30, fmt: (v) => `${v} s` }),
+    syncLines.length > 0 && metricRow("sync", "Sync offset", `Tolerance ±${SYNC_TOLERANCE_S} s`, syncLines,
+      { symmetric: true, band: SYNC_TOLERANCE_S, floor: 0.4, cap: 30, fmt: (v) => `${v} s` }),
     bufferLines.length > 0 && metricRow("buffer", "Buffer", "Low below 10 s", bufferLines,
       { threshold: 10, floor: 30, top: BUFFER_TOP_S, levels: BUFFER_LEVELS, height: narrow ? 92 : 110, fmt: seconds }),
     dropLines.length > 0 && metricRow("frames", "Dropped frames",

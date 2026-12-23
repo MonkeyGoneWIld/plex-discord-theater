@@ -1247,6 +1247,7 @@ export class Recorder {
     more: { cause?: string | null; next?: string | null; askedBy?: string | null } = {}): void {
     const play = this.open.get(roomId);
     if (!play) return;
+    this.endWaits(play, roomId, at);
     this.flushViewers(play);
     if (play.fetchesDirty) this.flushCache(play);
     this.st("UPDATE play_streams SET ended_at = ? WHERE play_id = ? AND ended_at IS NULL").run(at, play.id);
@@ -1392,6 +1393,8 @@ export class Recorder {
       const play = this.ensurePlay(e.roomId, e.ratingKey, e.title, e.toS, e.at, undefined,
         { by: e.username ?? e.userId, cause: e.cause, askedBy: e.askedBy });
       if (e.type === "play") play.playAt = e.at;
+      // Out of data as it was paused: that is as long as it held anybody up.
+      if (e.type === "pause") this.endWaits(play, e.roomId, e.at);
       if (e.type === "seek") {
         play.seekAt = e.at;
         this.position(play, null, e.at, e.fromS, true);
@@ -1555,24 +1558,36 @@ export class Recorder {
 
   private playing(key: string, userId: string, entry: ClientLogEntry): void {
     const p = this.player(key, entry.t);
-    const start = p.waitingSince;
-    p.waitingSince = null;
-    if (start === null) {
-      p.played = true;
-      return;
+    if (p.waitingSince !== null) this.waited(p, userId, entry.t, num(entry.data.posS));
+    p.played = true;
+  }
+
+  /**
+   * A room paused, or its title over: whoever had run out of data has waited
+   * till then, and no longer. Left to run till their picture was next seen
+   * moving, a pause of twenty minutes was twenty minutes of buffering.
+   */
+  private endWaits(play: OpenPlay, roomId: string, at: number): void {
+    for (const [key, p] of this.players) {
+      const userId = key.slice(0, key.indexOf("|"));
+      if (p.waitingSince !== null && this.userRoom.get(userId) === roomId && play.viewers.has(userId)) this.waited(p, userId, at, NaN);
     }
-    const ms = Math.max(0, entry.t - start);
+  }
+
+  /** A player's picture has stopped waiting, at `at`: written down as what it was. */
+  private waited(p: PlayerState, userId: string, at: number, posS: number): void {
+    const start = p.waitingSince ?? at;
+    p.waitingSince = null;
+    const ms = Math.max(0, at - start);
     const now = this.viewerNow(userId);
     const kind = now ? this.stallKind(p, start, userId, now.play) : "buffering";
-    p.played = true;
     if (ms < MIN_BUFFERING_MS || !now) return;
     if (kind === "buffering") {
       now.v.stalls++;
       now.v.stalledMs += ms;
       now.v.dirty = true;
     }
-    const posS = num(entry.data.posS);
-    this.event(now.play, now.roomId, entry.t, kind === "seek" ? "loaded after seek" : kind === "start" ? "loaded at start" : kind === "device" ? "device busy" : "buffering",
+    this.event(now.play, now.roomId, at, kind === "seek" ? "loaded after seek" : kind === "start" ? "loaded at start" : kind === "device" ? "device busy" : "buffering",
       userId, this.nameOf(userId), Number.isFinite(posS) ? posS : null, { ms });
   }
 
@@ -2020,13 +2035,11 @@ export class Recorder {
       .map((r) => ({ userId: String(r.u), username: r.name, plays: Number(r.n) }));
   }
 
-  /** One play, whole: its viewers, streams and every line of its history. */
-  play(id: number) {
-    const r = this.st(`SELECT p.*, ${HOST_NAME} FROM plays p WHERE p.id = ?`).get(id) as Record<string, unknown> | undefined;
-    if (!r) return null;
+  /** A play's viewers, streams and lines of history: three look-ups, where play() reads its tracks and health too. */
+  playLists(id: number, hostUserId: string | null) {
     // The host the session started with first, then everyone else as they joined.
     const viewers = (this.st("SELECT * FROM play_viewers WHERE play_id = ? ORDER BY user_id IS ? DESC, first_seen")
-      .all(id, (r.host_user_id as string | null) ?? null) as Array<Record<string, unknown>>)
+      .all(id, hostUserId) as Array<Record<string, unknown>>)
       .map((v) => ({
         userId: String(v.user_id), username: (v.username as string | null) ?? null, role: (v.role as string | null) ?? null,
         firstSeen: Number(v.first_seen), lastSeen: Number(v.last_seen),
@@ -2055,6 +2068,14 @@ export class Recorder {
         id: Number(e.id), at: Number(e.at), kind: String(e.kind), userId: (e.user_id as string | null) ?? null,
         username: (e.username as string | null) ?? null, posS: (e.pos_s as number | null) ?? null, detail: parse(e.detail),
       }));
+    return { viewers, streams, events };
+  }
+
+  /** One play, whole: its viewers, streams and every line of its history. */
+  play(id: number) {
+    const r = this.st(`SELECT p.*, ${HOST_NAME} FROM plays p WHERE p.id = ?`).get(id) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    const { viewers, streams, events } = this.playLists(id, (r.host_user_id as string | null) ?? null);
     const play = playOf(r);
     const room: Track = [];
     const byViewer = new Map<string, Track>();
@@ -2705,6 +2726,7 @@ export class Recorder {
       this.st(`DELETE FROM play_cache_groups WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_cache WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_health WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
+      this.st(`DELETE FROM play_shares WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st("DELETE FROM processing WHERE at < @before").run({ before });
       this.st("DELETE FROM turned_away WHERE last_at < @before").run({ before });
       this.st("DELETE FROM traffic WHERE minute < @minute").run({ minute: Math.floor(before / 60_000) });

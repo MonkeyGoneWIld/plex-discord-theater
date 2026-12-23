@@ -32,6 +32,8 @@ const LEAVES_CACHE_TTL_MS = 10 * 60 * 1000;
 /** How many history rows to consider when assembling the Continue Watching row.
  *  Bounds the Plex lookups a single request can trigger (one per distinct show). */
 const CANDIDATE_SCAN_LIMIT = 100;
+/** Finished shows asked about at a time. */
+const NEXT_UPS_AT_ONCE = 6;
 
 // Same data directory as the session/instance/thumb databases.
 const dbDir = process.env.THUMB_CACHE_DIR
@@ -178,13 +180,21 @@ const selectOneStmt = db.prepare(
 // Rows that can put something in the Continue Watching row: anything still
 // worth resuming, plus finished episodes, which contribute their successor
 // rather than themselves. Both exclude anything dismissed by hand.
+// The newest line of each show, and each film: a show marked as watched whole
+// is a line for every episode of it, and a hundred of those left no room for
+// anything else in the row.
 const selectContinueCandidatesStmt = db.prepare(`
-  SELECT ${SELECT_COLUMNS} FROM watch_history
-  WHERE user_id = ? AND dismissed = 0
-    AND (
-      (watched = 0 AND position_ms >= ?)
-      OR (watched = 1 AND type = 'episode')
-    )
+  SELECT ${SELECT_COLUMNS} FROM (
+    SELECT ${SELECT_COLUMNS}, ROW_NUMBER() OVER (
+      PARTITION BY CASE WHEN type = 'episode' THEN COALESCE(grandparent_rating_key, rating_key) ELSE rating_key END
+      ORDER BY updated_at DESC, rowid DESC
+    ) AS nth FROM watch_history
+    WHERE user_id = ? AND dismissed = 0
+      AND (
+        (watched = 0 AND position_ms >= ?)
+        OR (watched = 1 AND type = 'episode')
+      )
+  ) WHERE nth = 1
   ORDER BY updated_at DESC LIMIT ?
 `);
 // A row at position 0 that's been dismissed was never actually watched — it's
@@ -198,6 +208,20 @@ const selectHistoryStmt = db.prepare(`
   WHERE user_id = ? AND ${NOT_A_DISMISSAL_MARKER}
   ORDER BY updated_at DESC LIMIT ? OFFSET ?
 `);
+// A search of it: what was typed, anywhere in the title or the show's name.
+// In JavaScript rather than LIKE, which tells capitals from small letters
+// outside English.
+db.function("has_text", { deterministic: true }, (text, wanted) =>
+  typeof text === "string" && typeof wanted === "string" && text.toLowerCase().includes(wanted) ? 1 : 0);
+const MATCHES_SEARCH = "(has_text(title, @wanted) OR has_text(show_title, @wanted))";
+const searchHistoryStmt = db.prepare(`
+  SELECT ${SELECT_COLUMNS} FROM watch_history
+  WHERE user_id = @user AND ${NOT_A_DISMISSAL_MARKER} AND ${MATCHES_SEARCH}
+  ORDER BY updated_at DESC LIMIT @limit OFFSET @offset
+`);
+const countSearchStmt = db.prepare(
+  `SELECT COUNT(*) AS count FROM watch_history WHERE user_id = @user AND ${NOT_A_DISMISSAL_MARKER} AND ${MATCHES_SEARCH}`,
+);
 const selectAllHistoryStmt = db.prepare(`
   SELECT ${SELECT_COLUMNS} FROM watch_history
   WHERE user_id = ? AND ${NOT_A_DISMISSAL_MARKER}
@@ -643,54 +667,42 @@ export async function getContinueWatching(userId: string, limit = 20): Promise<H
     CANDIDATE_SCAN_LIMIT,
   ) as HistoryRow[];
 
-  const out: HistoryEntry[] = [];
-  const seenShows = new Set<string>();
-
-  for (const row of rows) {
-    if (out.length >= limit) break;
+  // A finished episode gives way to what comes after it, or to nothing if the
+  // show is done. A Plex failure there drops one show from the row rather than
+  // failing the whole request.
+  const cardFor = async (row: HistoryRow): Promise<HistoryEntry | null> => {
     const entry = toEntry(row);
-
-    if (entry.type !== "episode") {
-      // The candidate query already excluded finished films; this is belt and
-      // braces for a row whose type was recorded before that filter existed.
-      if (!entry.watched) out.push(entry);
-      continue;
-    }
-
-    // Fall back to the episode's own key for a show whose ancestry Plex didn't
-    // report, so it still gets deduped against itself rather than every other
-    // orphan episode.
-    const showKey = entry.grandparentRatingKey ?? entry.ratingKey;
-    // Rows are newest-first, so the first one seen for a show is the current
-    // one; older episodes of the same show are already superseded.
-    if (seenShows.has(showKey)) continue;
-    seenShows.add(showKey);
-
-    if (!entry.watched) {
-      out.push(entry);
-      continue;
-    }
-
-    // Finished: offer what comes after it, or nothing if the show is done.
-    // A Plex failure here drops one show from the row rather than failing the
-    // whole request — the rest of someone's Continue Watching still renders.
+    if (!entry.watched) return entry;
+    // Belt and braces: the query already leaves out finished films.
+    if (entry.type !== "episode") return null;
     try {
-      const next = await resolveNextUp(userId, entry);
-      if (next) out.push(next);
+      return await resolveNextUp(userId, entry);
     } catch (err) {
       console.error("[History] Failed to resolve next episode after", entry.ratingKey, err);
+      return null;
     }
+  };
+  // Several at a time: each finished show can be a full episode list from Plex.
+  const out: HistoryEntry[] = [];
+  for (let i = 0; i < rows.length && out.length < limit; i += NEXT_UPS_AT_ONCE) {
+    const cards = await Promise.all(rows.slice(i, i + NEXT_UPS_AT_ONCE).map(cardFor));
+    out.push(...cards.filter((c): c is HistoryEntry => c !== null));
   }
-
-  return out;
+  return out.slice(0, limit);
 }
 
-/** Everything a user has watched or part-watched, most recent first. */
+/** Everything a user has watched or part-watched, most recent first; `search`, those whose title or show has it. */
 export function getHistory(
   userId: string,
   limit = 100,
   offset = 0,
+  search = "",
 ): { items: HistoryEntry[]; total: number } {
+  const wanted = search.trim().toLowerCase();
+  if (wanted) {
+    const found = searchHistoryStmt.all({ user: userId, wanted, limit, offset }) as HistoryRow[];
+    return { items: found.map(toEntry), total: (countSearchStmt.get({ user: userId, wanted }) as { count: number }).count };
+  }
   const rows = selectHistoryStmt.all(userId, limit, offset) as HistoryRow[];
   const { count } = countStmt.get(userId) as { count: number };
   return { items: rows.map(toEntry), total: count };

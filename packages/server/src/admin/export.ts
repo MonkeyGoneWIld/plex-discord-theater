@@ -9,13 +9,17 @@ export const EXPORTS = ["history", "people", "usage", "requests"] as const;
 export type ExportKind = (typeof EXPORTS)[number];
 
 const PAGE = 500;
+/** Sessions are heavier: read fewer at a time, for the rooms playing meanwhile. */
+const PLAYS_PAGE = 100;
+/** Rows written before everything else has a turn. */
+const ROWS_AT_ONCE = 25;
 /** Past this many rows a file stops: it says so in its last line (CSV) or `truncated` (JSON). */
 export const MAX_EXPORT_ROWS = 200_000;
 
 const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
 
 /** Every row of a list kept in pages by id, newest first. */
-function* byId<T extends { id: number }>(get: (before: number | undefined) => T[]): Generator<T> {
+function* byId<T extends { id: number }>(get: (before: number | undefined) => T[], page = PAGE): Generator<T> {
   let before: number | undefined;
   let n = 0;
   for (;;) {
@@ -24,7 +28,7 @@ function* byId<T extends { id: number }>(get: (before: number | undefined) => T[
       if (n++ >= MAX_EXPORT_ROWS) return;
       yield r;
     }
-    if (rows.length < PAGE) return;
+    if (rows.length < page) return;
     before = rows[rows.length - 1].id;
   }
 }
@@ -49,36 +53,56 @@ function cell(v: unknown): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+const pause = () => new Promise<void>((go) => setImmediate(go));
+
 /** A CSV file: a byte-order mark, so a spreadsheet reads it as UTF-8, then the rows. */
-export function toCsv(header: string[], rows: Iterable<unknown[]>): string {
-  const lines = [header.map(cell).join(",")];
+async function* csv(header: string[], rows: Iterable<unknown[]>): AsyncGenerator<string> {
+  yield `\ufeff${header.map(cell).join(",")}\r\n`;
   let n = 0;
+  let part = "";
   for (const r of rows) {
-    lines.push(r.map(cell).join(","));
-    n++;
+    part += `${r.map(cell).join(",")}\r\n`;
+    if (++n % ROWS_AT_ONCE === 0) {
+      yield part;
+      part = "";
+      await pause();
+    }
   }
-  if (n >= MAX_EXPORT_ROWS) lines.push(cell(`Stopped at ${MAX_EXPORT_ROWS} rows`));
-  return `﻿${lines.join("\r\n")}\r\n`;
+  if (n >= MAX_EXPORT_ROWS) part += `${cell(`Stopped at ${MAX_EXPORT_ROWS} rows`)}\r\n`;
+  if (part) yield part;
+}
+
+async function* json(key: string, rows: Iterable<unknown>, q: string | null): AsyncGenerator<string> {
+  yield `{\n "exportedAt": ${JSON.stringify(new Date().toISOString())},\n "search": ${JSON.stringify(q)},\n ${JSON.stringify(key)}: [`;
+  let n = 0;
+  let part = "";
+  for (const r of rows) {
+    part += `${n ? "," : ""}\n${JSON.stringify(r, null, 1)}`;
+    if (++n % ROWS_AT_ONCE === 0) {
+      yield part;
+      part = "";
+      await pause();
+    }
+  }
+  yield `${part}\n ],\n "truncated": ${n >= MAX_EXPORT_ROWS}\n}\n`;
 }
 
 function* map<T, U>(it: Iterable<T>, f: (t: T) => U): Generator<U> {
   for (const t of it) yield f(t);
 }
 
+/**
+ * The file, in parts, everything else having a turn between them: made in one
+ * go, a thousand sessions held up every room's video for seven seconds.
+ */
 export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" | "json", q: unknown,
-  filters: Omit<HistoryQuery, "q" | "before" | "limit"> = {}): string {
+  filters: Omit<HistoryQuery, "q" | "before" | "limit"> = {}): AsyncGenerator<string> {
   const query = typeof q === "string" && q.trim() ? q.trim() : null;
   switch (kind) {
     case "history": {
-      const plays = byId((before) => recorder.history({ ...filters, q: query, before, limit: PAGE }));
-      if (format === "json") {
-        const all = [...map(plays, (p) => {
-          const d = recorder.play(p.id);
-          return { ...p, viewers: d?.viewers ?? [], streams: d?.streams ?? [], events: d?.events ?? [] };
-        })];
-        return json("plays", all, query);
-      }
-      return toCsv(
+      const plays = byId((before) => recorder.history({ ...filters, q: query, before, limit: PLAYS_PAGE }), PLAYS_PAGE);
+      if (format === "json") return json("plays", map(plays, (p) => ({ ...p, ...recorder.playLists(p.id, p.hostUserId) })), query);
+      return csv(
         ["id", "started_utc", "ended_utc", "title", "plex_item", "server_id", "channel_id", "room", "host_id", "host_name",
           "viewers", "viewer_names", "played_s", "from_s", "to_s", "most_watching", "streams", "reencoded", "bytes",
           "stalls", "end_reason", "ended_by", "title_length_s", "progress_pct", "engagement"],
@@ -90,8 +114,8 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
     }
     case "people": {
       const people = byOffset((offset) => recorder.people({ q: query, offset, limit: PAGE }));
-      if (format === "json") return json("people", [...people], query);
-      return toCsv(
+      if (format === "json") return json("people", people, query);
+      return csv(
         ["user_id", "username", "first_seen_utc", "last_seen_utc", "plays", "hosted", "launches", "requests", "watched_s",
           "bytes", "from_bot_bytes", "discord_cache_bytes", "stalls", "stalled_ms", "player_errors",
           "last_title"],
@@ -102,22 +126,18 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
     }
     case "usage": {
       const usage = byId((before) => recorder.usage({ before, limit: PAGE }));
-      if (format === "json") return json("usage", [...usage], null);
-      return toCsv(["id", "at_utc", "what", "user_id", "username", "server_id", "channel_id", "room"],
+      if (format === "json") return json("usage", usage, null);
+      return csv(["id", "at_utc", "what", "user_id", "username", "server_id", "channel_id", "room"],
         map(usage, (u) => [u.id, iso(u.at), u.kind, u.userId, u.username, u.guildId, u.channelId, u.roomId]));
     }
     case "requests": {
       const requests = byId((before) => recorder.requests({ q: query, before, limit: PAGE }));
-      if (format === "json") return json("requests", [...requests], query);
-      return toCsv(["id", "at_utc", "user_id", "username", "type", "tmdb_id", "title", "seasons", "outcome", "status", "error"],
+      if (format === "json") return json("requests", requests, query);
+      return csv(["id", "at_utc", "user_id", "username", "type", "tmdb_id", "title", "seasons", "outcome", "status", "error"],
         map(requests, (r) => [r.id, iso(r.at), r.userId, r.username, r.mediaType, r.tmdbId, r.title,
           Array.isArray(r.seasons) ? r.seasons.join(" ") : r.seasons, r.outcome, r.status, r.error]));
     }
   }
-}
-
-function json(key: string, rows: unknown[], q: string | null): string {
-  return JSON.stringify({ exportedAt: new Date().toISOString(), search: q, truncated: rows.length >= MAX_EXPORT_ROWS, [key]: rows }, null, 1);
 }
 
 /** `theater-history-20261110-1405.csv`: what, and when (UTC). */

@@ -51,15 +51,23 @@ export function SeasonDetail({ season, show, onSelectEpisode, onBack, onShowClic
   const [watchedBusy, setWatchedBusy] = useState<string | null>(null);
   const [watchedError, setWatchedError] = useState<string | null>(null);
 
+  // Plex didn't answer: not the same as a season without episodes.
+  const [failed, setFailed] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setFailed(false);
     fetchChildren(season.ratingKey)
       .then((res) => { if (!cancelled) setEpisodes(res.items); })
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled) setFailed(true);
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [season.ratingKey]);
+  }, [season.ratingKey, retryNonce]);
 
   // One request for the whole season, once the episode keys are known. This
   // component remounts on every visit, so backing out of an episode refreshes
@@ -229,7 +237,12 @@ export function SeasonDetail({ season, show, onSelectEpisode, onBack, onShowClic
           display: "flex", flexDirection: "column" as const, alignItems: "center",
           padding: "48px 24px", gap: "12px",
         }}>
-          <p style={{ color: "#666", fontSize: "14px" }}>No episodes available</p>
+          {failed ? (
+            <>
+              <p role="alert" style={{ color: "#999", fontSize: "14px" }}>Couldn't load the episodes. Plex may be busy.</p>
+              <button className="btn" onClick={() => setRetryNonce((n) => n + 1)}>Retry</button>
+            </>
+          ) : <p style={{ color: "#666", fontSize: "14px" }}>No episodes available</p>}
         </div>
       ) : (
         <div style={styles.list}>

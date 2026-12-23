@@ -111,6 +111,9 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
   // sets searchResults and swaps to the dedicated search view), this only
   // narrows the History grid — the tabs, "Clear history" and layout all stay.
   const [historyQuery, setHistoryQuery] = useState("");
+  /** What the server finds for it in the whole history; until then, and if it can't, the pages loaded are searched. */
+  const [historyFound, setHistoryFound] = useState<{ q: string; items: HistoryEntry[]; total: number } | null>(null);
+  const [historySearchFailed, setHistorySearchFailed] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -135,6 +138,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
   // library page loads and — on the Home tab — never reaches the screen during
   // a search, because the hubs branch renders ahead of it.
   const [searchBusy, setSearchBusy] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   // Cast and crew matching the search. Only surfaced on Home (and on History
   // when there's no history to filter) — the Movies and TV Shows tabs are
   // filtered views of one library section, where a person isn't a valid result.
@@ -266,6 +270,23 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
     // it the tab still shows pre-playback positions on the way back.
   }, [visible, isHistoryTab, retryNonce, historyNonce]);
 
+  useEffect(() => {
+    const q = historyQuery.trim().toLowerCase();
+    setHistorySearchFailed(false);
+    if (!visible || !isHistoryTab || !q) {
+      setHistoryFound(null);
+      return;
+    }
+    let cancelled = false;
+    fetchHistory({ limit: HISTORY_PAGE_SIZE, q })
+      .then((res) => { if (!cancelled) setHistoryFound({ q, ...res }); })
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled) setHistorySearchFailed(true);
+      });
+    return () => { cancelled = true; };
+  }, [visible, isHistoryTab, historyQuery, historyNonce, retryNonce]);
+
   // Watchlist is an opt-in account surface, so the tab itself only exists for
   // a linked user. Re-check after an account sync/link and when the Library
   // returns to screen so connecting in the header is reflected immediately.
@@ -309,20 +330,28 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
    */
   const handleLoadMoreHistory = useCallback(() => {
     if (historyLoadingMore) return;
+    const q = historyQuery.trim().toLowerCase();
+    const found = q && historyFound?.q === q ? historyFound : null;
+    if (q && !found) return;
     setHistoryLoadingMore(true);
-    fetchHistory({ limit: HISTORY_PAGE_SIZE, offset: historyItems.length })
+    // Concatenating pages can duplicate a row if something was watched
+    // between requests and reordered by updated_at, so dedupe on the way in.
+    const joined = (prev: HistoryEntry[], more: HistoryEntry[]) => {
+      const seen = new Set(prev.map((e) => e.ratingKey));
+      return [...prev, ...more.filter((e) => !seen.has(e.ratingKey))];
+    };
+    fetchHistory({ limit: HISTORY_PAGE_SIZE, offset: (found?.items ?? historyItems).length, ...(found ? { q } : {}) })
       .then((res) => {
-        // Concatenating pages can duplicate a row if something was watched
-        // between requests and reordered by updated_at, so dedupe on the way in.
-        setHistoryItems((prev) => {
-          const seen = new Set(prev.map((e) => e.ratingKey));
-          return [...prev, ...res.items.filter((e) => !seen.has(e.ratingKey))];
-        });
+        if (found) {
+          setHistoryFound((prev) => prev?.q === q ? { q, items: joined(prev.items, res.items), total: res.total } : prev);
+          return;
+        }
+        setHistoryItems((prev) => joined(prev, res.items));
         setHistoryTotal(res.total);
       })
       .catch(console.error)
       .finally(() => setHistoryLoadingMore(false));
-  }, [historyItems.length, historyLoadingMore]);
+  }, [historyItems, historyLoadingMore, historyQuery, historyFound]);
 
   // Leave Continue Watching but stay in history. Only the row is affected, so
   // the History tab's copy of the item is deliberately left alone.
@@ -339,24 +368,23 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
   const handleForgetFromHistory = useCallback((item: PlexItem) => {
     setContinueItems((prev) => prev.filter((e) => e.ratingKey !== item.ratingKey));
     setHistoryItems((prev) => prev.filter((e) => e.ratingKey !== item.ratingKey));
+    setHistoryFound((prev) => prev && { ...prev, items: prev.items.filter((e) => e.ratingKey !== item.ratingKey), total: Math.max(0, prev.total - 1) });
     setHistoryTotal((n) => Math.max(0, n - 1));
     deleteHistoryEntry(item.ratingKey).catch(console.error);
   }, []);
 
   const handleClearHistory = useCallback(() => {
     const q = historyQuery.trim().toLowerCase();
-    // Filter active: clear only the items currently visible under the filter,
-    // leaving the rest of the history intact. Same optimistic pattern as the
-    // per-card remove — a single entry delete covers Continue Watching too.
+    // Filter active: clear what it finds, in the whole history rather than the
+    // part of it loaded here, leaving the rest intact.
     if (q) {
-      const keys = new Set(
-        historyItems.filter((e) => historyMatches(e, q)).map((e) => e.ratingKey),
-      );
-      if (keys.size === 0) return;
-      setContinueItems((prev) => prev.filter((e) => !keys.has(e.ratingKey)));
-      setHistoryItems((prev) => prev.filter((e) => !keys.has(e.ratingKey)));
-      setHistoryTotal((n) => Math.max(0, n - keys.size));
-      for (const key of keys) deleteHistoryEntry(key).catch(console.error);
+      const gone = (e: HistoryEntry) => historyMatches(e, q);
+      const count = historyFound?.q === q ? historyFound.total : historyItems.filter(gone).length;
+      if (count === 0) return;
+      setContinueItems((prev) => prev.filter((e) => !gone(e)));
+      setHistoryItems((prev) => prev.filter((e) => !gone(e)));
+      setHistoryTotal((n) => Math.max(0, n - count));
+      clearHistory(q).catch(console.error);
       // Drop the filter and empty the search box, returning to the full history
       // (now minus what was just cleared).
       setHistoryQuery("");
@@ -368,7 +396,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
     setHistoryItems([]);
     setHistoryTotal(0);
     clearHistory().catch(console.error);
-  }, [historyItems, historyQuery]);
+  }, [historyItems, historyQuery, historyFound]);
 
   // Fetch genres when section changes
   useEffect(() => {
@@ -481,6 +509,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
 
     setLoading(true);
     setSearchBusy(true);
+    setSearchError(null);
     try {
       const { items: results, people: peopleResults } = await searchPlex(query, {
         signal: controller.signal,
@@ -498,6 +527,12 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
     } catch (err) {
       if (reqId !== searchReqId.current) return;
       console.error("Search failed:", err);
+      // Said where the results go, in place of those of the words before.
+      rawSearchResults.current = [];
+      setSearchResults([]);
+      setPeople([]);
+      setSearchError(err instanceof DOMException && err.name === "AbortError"
+        ? "The search took too long. The server may be busy." : describeError(err));
     } finally {
       // A superseded request can return after a newer query or a clear. Keep
       // the newer request's spinner alive, but always clean up the request
@@ -558,6 +593,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
     searchAbortRef.current = null;
     rawSearchResults.current = null;
     setSearchResults(null);
+    setSearchError(null);
     setPeople([]);
     setLoading(false);
     setSearchBusy(false);
@@ -656,9 +692,13 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
   // History tab in-place filter (see handleSearch). Matches title or, for
   // episodes, the show title. Empty query => the full history grid.
   const historyQ = historyQuery.trim().toLowerCase();
-  const filteredHistoryItems = historyQ
-    ? historyItems.filter((e) => historyMatches(e, historyQ))
-    : historyItems;
+  const historyAnswer = historyQ && historyFound?.q === historyQ ? historyFound : null;
+  const filteredHistoryItems = historyAnswer?.items
+    ?? (historyQ ? historyItems.filter((e) => historyMatches(e, historyQ)) : historyItems);
+  /** Everything it stands for, loaded or not. */
+  const historyCount = historyAnswer?.total ?? (historyQ ? filteredHistoryItems.length : historyTotal);
+  /** All of it is loaded here, so there is nothing further to look through. */
+  const historyAllHere = historyItems.length >= historyTotal;
   const displayItems = searchResults ?? items;
   const hasMore = !searchResults && items.length < totalSize;
   // While searching, online (Discover) results are shown in a separate section
@@ -959,9 +999,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
               <span style={styles.historyCount}>
                 {/* Reflects the filtered set while searching, the full total
                     otherwise — the header itself never leaves. */}
-                {historyQ
-                  ? `${filteredHistoryItems.length} ${filteredHistoryItems.length === 1 ? "title" : "titles"}`
-                  : `${historyTotal} ${historyTotal === 1 ? "title" : "titles"}`}
+                {`${historyCount} ${historyCount === 1 ? "title" : "titles"}`}
               </span>
               <div style={styles.historyActions}>
                 {historySettingsButton}
@@ -983,8 +1021,13 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
                   </svg>
                 </div>
                 <p style={styles.emptyText}>
-                  No history matches &ldquo;{historyQuery.trim()}&rdquo;
+                  {historyAnswer || historyAllHere ? <>No history matches &ldquo;{historyQuery.trim()}&rdquo;</>
+                    : historySearchFailed ? "Couldn't search your watch history. Check your connection, then retry."
+                      : "Searching your watch history\u2026"}
                 </p>
+                {historySearchFailed && !historyAllHere && (
+                  <button className="btn" onClick={() => setRetryNonce((n) => n + 1)} style={styles.retryBtn}>Retry</button>
+                )}
               </div>
             ) : (
               <div style={gridStyle}>
@@ -1004,9 +1047,8 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
                 ))}
               </div>
             )}
-            {/* Only without a filter: the filter narrows what has been loaded,
-                so paging under it would be answering a different question. */}
-            {!historyQ && historyItems.length < historyTotal && (
+            {/* With a filter, once the server has said how much there is of it. */}
+            {(!historyQ || historyAnswer) && filteredHistoryItems.length < historyCount && (
               <div style={styles.loadMoreWrap}>
                 <button className="btn"
                   onClick={handleLoadMoreHistory}
@@ -1021,7 +1063,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
                 >
                   {historyLoadingMore
                     ? "Loading..."
-                    : `Load More (${historyItems.length} of ${historyTotal})`}
+                    : `Load More (${filteredHistoryItems.length} of ${historyCount})`}
                 </button>
               </div>
             )}
@@ -1097,6 +1139,18 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
         )
       ) : loading || itemsLoading ? (
         <SkeletonGrid />
+      ) : searchError && searchResults ? (
+        <div style={styles.emptyState} role="alert">
+          <div style={styles.emptyIcon}>
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" />
+            </svg>
+          </div>
+          <p style={styles.emptyText}>{searchError}</p>
+          <button className="btn" onClick={() => void handleSearch(searchQueryRef.current)} style={styles.retryBtn}>
+            Retry
+          </button>
+        </div>
       ) : itemsError && !searchResults ? (
         <div style={styles.emptyState}>
           <div style={styles.emptyIcon}>

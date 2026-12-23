@@ -93,6 +93,23 @@ router.get("/watchlist", async (req, res) => {
   }
 });
 
+/** GET /api/plex-account/watchlist/state?guid=plex://movie/<id> — for a title that isn't in the library. */
+router.get("/watchlist/state", async (req, res) => {
+  const userId = requireUserId(req, res);
+  if (!userId) return;
+  const guid = typeof req.query.guid === "string" ? req.query.guid : "";
+  if (!/^plex:\/\/(movie|show)\/[\w-]+$/.test(guid)) {
+    res.status(400).json({ error: "Invalid guid" });
+    return;
+  }
+  try {
+    res.json({ watchlisted: await getPlexWatchlistState(userId, { guid }) });
+  } catch (err) {
+    console.error("[Plex Account] Watchlist state failed for", userId.substring(0, 8), err);
+    failed(res, err, "Could not read Plex Watchlist state");
+  }
+});
+
 router.get("/watchlist/:ratingKey", async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
@@ -102,7 +119,7 @@ router.get("/watchlist/:ratingKey", async (req, res) => {
     return;
   }
   try {
-    res.json({ watchlisted: await getPlexWatchlistState(userId, ratingKey) });
+    res.json({ watchlisted: await getPlexWatchlistState(userId, { ratingKey }) });
   } catch (err) {
     console.error("[Plex Account] Watchlist state failed for", userId.substring(0, 8), err);
     failed(res, err, "Could not read Plex Watchlist state");

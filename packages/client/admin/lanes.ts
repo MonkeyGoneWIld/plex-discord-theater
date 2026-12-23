@@ -229,7 +229,10 @@ export function roleSummary(roles: RoleSpan[]): string {
   return names.length ? names.join(" → ") : "Viewer";
 }
 
-/** "+1.2 s", "−0.8 s", "0.0 s": a player's offset from the room. */
+/** How near the room every player is kept (client lib IN_STEP_S). */
+export const SYNC_TOLERANCE_S = 0.15;
+
+/** "+1.20 s", "−0.08 s", "0.00 s": a player's offset from the room. */
 export const offsetText = (s: number) => `${s >= 0.005 ? "+" : s <= -0.005 ? "−" : ""}${Math.abs(s).toFixed(2)} s`;
 
 /**

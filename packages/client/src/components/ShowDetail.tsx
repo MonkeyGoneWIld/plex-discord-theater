@@ -193,20 +193,28 @@ export function ShowDetail({
     return () => { cancelled = true; };
   }, [item.ratingKey, metaRetry]);
 
+  // Plex didn't answer: not the same as a show without seasons, and every
+  // season it has would be offered for request as missing.
+  const [seasonsFailed, setSeasonsFailed] = useState(false);
+  const [seasonsRetry, setSeasonsRetry] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setSeasons([]);
+    setSeasonsFailed(false);
     fetchChildren(item.ratingKey)
       .then((c) => { if (!cancelled) setSeasons(c.items); })
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled) setSeasonsFailed(true);
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [item.ratingKey]);
+  }, [item.ratingKey, seasonsRetry]);
 
   // Once meta is in, ask Seerr which seasons exist that we don't have.
   useEffect(() => {
-    if (loading || !meta || meta.ratingKey !== item.ratingKey) return;
+    if (loading || seasonsFailed || !meta || meta.ratingKey !== item.ratingKey) return;
     if (meta.tmdbId == null) {
       setMissingError("Could not identify this show to check missing seasons.");
       return;
@@ -239,7 +247,7 @@ export function ShowDetail({
       clearTimeout(retryTimer);
       setMissingLoading(false);
     };
-  }, [item.ratingKey, loading, meta, seasons, reloadNonce]);
+  }, [item.ratingKey, loading, seasonsFailed, meta, seasons, reloadNonce]);
 
   const retryMissingSeasons = () => {
     if (meta?.tmdbId == null) {
@@ -515,7 +523,13 @@ export function ShowDetail({
               <button className="btn" onClick={retryMissingSeasons}>Retry</button>
             </p>
           )}
-          {seasons.length === 0 && missingSeasons.length === 0 && !loading && !missingLoading && !missingError ? (
+          {seasonsFailed && (
+            <p role="alert">
+              Couldn't load the seasons. Plex may be busy.{" "}
+              <button className="btn" onClick={() => setSeasonsRetry((n) => n + 1)}>Retry</button>
+            </p>
+          )}
+          {seasons.length === 0 && missingSeasons.length === 0 && !loading && !missingLoading && !missingError && !seasonsFailed ? (
             <div style={{
               display: "flex", flexDirection: "column" as const, alignItems: "center",
               padding: "48px 24px", gap: "12px",

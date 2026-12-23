@@ -9,7 +9,8 @@ import { clientName, formatsText } from "./clients";
 import { StreamCard, type StreamInfo } from "./streams";
 import { Icon } from "./icons";
 import { Poster, titleLine, useTitles } from "./titles";
-import { Avatar, bps, pct, Progress, Spark, SplitBar, Stat, type FlowPoint } from "./viz";
+import { SYNC_TOLERANCE_S } from "./lanes";
+import { Avatar, bps, DetailsCell, pct, Progress, Spark, SplitBar, Stat, type FlowPoint } from "./viz";
 
 
 type State = "playing" | "paused" | "waiting" | "idle";
@@ -116,14 +117,14 @@ function status(c: Client, idle = false): { text: string; tone: string } {
   return { text: "Browsing the library", tone: "muted" };
 }
 
-/** Past this far from the room a player corrects itself (client Player.tsx DRIFT_THRESHOLD_S): out of sync. */
+/** Past this far from the room a player goes to its place at once (client Player.tsx DRIFT_THRESHOLD_S): out of sync. */
 const OUT_OF_SYNC_S = 2;
 
 function SyncCell({ c }: { c: Client }) {
   const p = c.player;
   if (c.role === "host") return <span className="muted">Host</span>;
   if (typeof p?.driftS !== "number") return <span className="muted">—</span>;
-  const off = Math.abs(p.driftS) > OUT_OF_SYNC_S;
+  const off = Math.abs(p.driftS) > SYNC_TOLERANCE_S;
   return <span className={off ? "warn-text" : ""}>{drift(p.driftS)}</span>;
 }
 
@@ -215,7 +216,7 @@ function Viewers({ room, tracks }: { room: Room; tracks: Record<string, string> 
                     ? <><td className="nowrap">{clock(c.data.watchedS)}</td><td><DataCell d={c.data} /></td>
                       <td><BufferingCell d={c.data} /></td></>
                     : <><td>—</td><td>—</td><td>—</td></>)}
-                  <td className="chev-cell"><span className={`chev${shown ? " open" : ""}`}><Icon name="chevron" size={16} /></span></td>
+                  <DetailsCell name={c.username ?? c.userId} open={shown} toggle={() => setOpen(shown ? null : c.userId)} />
                 </tr>
                 {shown && (
                   <tr className="detail-row">

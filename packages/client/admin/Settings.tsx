@@ -153,11 +153,16 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const save = (confirmed = false) => {
     setBusy(true);
     setDone(null);
-    api.saveConfig(toSave, confirmed).then((r) => {
+    const [sent, before] = [toSave, unsaved];
+    api.saveConfig(sent, confirmed).then((r) => {
       setConfig(r.config);
-      setDraft({});
+      // What was changed while it was being saved is still to be saved: set
+      // to something else, or put back to what it had been.
+      const left = Object.fromEntries(Object.entries(unsaved).filter(([name, value]) => before[name] !== value));
+      for (const name of Object.keys(sent)) if (!(name in unsaved)) left[name] = field(name)?.value ?? "";
+      setDraft(left);
       setErrors({});
-      setDone("Saved. The changes are in effect.");
+      setDone(Object.keys(left).length ? "Saved. What you changed since is still to be saved." : "Saved. The changes are in effect.");
       // Whatever can be tried is, with its new value.
       const now = r.config.groups.flatMap((g) => g.settings);
       for (const check of new Set(now.filter((s) => r.changed.includes(s.name) && s.check && s.set).map((s) => s.check!))) tryOut(check);
@@ -577,16 +582,19 @@ const MAX_DAYS = 3650;
 /** Removing history that is old: looked at first, then done. */
 function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
   const [summary, setSummary] = useState<HistorySummary | null>(null);
+  /** No history is kept here (503), so there is none to delete. */
   const [none, setNone] = useState(false);
+  const [wrong, setWrong] = useState<string | null>(null);
   const [days, setDays] = useState("365");
   const [preview, setPreview] = useState<TrimCounts | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOut) onError(e);
-    else setNone(true);
+    else setWrong(e instanceof Error ? e.message : String(e));
   }, [onError]);
-  const load = useCallback(() => api.historyFile().then((f) => setSummary(f.summary)).catch(fail), [fail]);
+  const load = useCallback(() => api.historyFile().then((f) => setSummary(f.summary))
+    .catch((e: unknown) => (e instanceof SignedOut ? onError(e) : setNone(true))), [onError]);
   useEffect(() => { load(); }, [load]);
 
   if (none) return null;
@@ -603,6 +611,7 @@ function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
       <form className="toolbar set-facts" onSubmit={(e) => {
         e.preventDefault();
         setDone(null);
+        setWrong(null);
         setBusy(true);
         api.historyFile(n).then((f) => { setSummary(f.summary); setPreview(f.trim); }).catch(fail).finally(() => setBusy(false));
       }}>
@@ -613,6 +622,7 @@ function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
         <button type="submit" className="ghost" disabled={!valid || busy}>Preview deletion</button>
       </form>
       {!valid && <p className="error small">A whole number of days, 1 to {MAX_DAYS}.</p>}
+      {wrong && <p className="error small" role="alert">{wrong}</p>}
       {preview && (
         <div className="confirm" role="alert">
           {nothing ? <p>No history is older than {n} {n === 1 ? "day" : "days"} ({dateTime(preview.before)}). Nothing would be deleted.</p> : (
@@ -626,6 +636,7 @@ function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
               <div className="confirm-actions">
                 <button className="danger" disabled={busy} onClick={() => {
                   setBusy(true);
+                  setWrong(null);
                   api.trim(n).then((r) => {
                     setPreview(null);
                     setDone(`Deleted ${r.plays} sessions, ${r.events} timeline events, ${r.usage} launches and joins, ${r.requests} requests `

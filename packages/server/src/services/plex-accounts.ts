@@ -15,6 +15,7 @@ import {
   clearHistory,
   deleteHistoryEntry,
   getAllHistory,
+  getHistory,
   getProgress,
   mergeExternalProgress,
   type HistoryEntry,
@@ -602,6 +603,26 @@ async function localMatchForGuid(guid: string, serverToken: string): Promise<Acc
   }
 }
 
+/**
+ * An account's watchlist as last read, for a minute: whether one title is on it
+ * is asked with every title's page opened, and reading it is a request to
+ * plex.tv for each hundred titles on it. A change made here forgets it.
+ */
+const WATCHLIST_FRESH_MS = 60_000;
+const watchlists = new Map<string, { token: string; at: number; ids: Promise<Set<string>> }>();
+
+function watchlistIds(userId: string, accountToken: string): Promise<Set<string>> {
+  const kept = watchlists.get(userId);
+  if (kept && kept.token === accountToken && Date.now() - kept.at < WATCHLIST_FRESH_MS) return kept.ids;
+  for (const [id, w] of watchlists) if (Date.now() - w.at >= WATCHLIST_FRESH_MS) watchlists.delete(id);
+  const ids = readWatchlist(userId, accountToken).then((items) =>
+    new Set(items.map((item) => providerId(item.guid)).filter((id): id is string => id !== null)));
+  const entry = { token: accountToken, at: Date.now(), ids };
+  watchlists.set(userId, entry);
+  ids.catch(() => { if (watchlists.get(userId) === entry) watchlists.delete(userId); });
+  return ids;
+}
+
 /** The linked account's Universal Watchlist, mapped back to playable local items where possible. */
 export async function getPlexWatchlist(userId: string): Promise<PlexWatchlistItem[]> {
   const linked = requireAccessToken(userId);
@@ -640,12 +661,11 @@ async function watchlistGuid(
   return item.guid!;
 }
 
-export async function getPlexWatchlistState(userId: string, ratingKey: string): Promise<boolean> {
+/** Whether a title is on it: one in the library by its rating key, one that isn't by its plex:// id. */
+export async function getPlexWatchlistState(userId: string, input: { ratingKey?: string; guid?: string }): Promise<boolean> {
   const linked = requireAccessToken(userId);
-  const guid = await watchlistGuid(linked, { ratingKey });
-  const id = providerId(guid)!;
-  const watchlist = await readWatchlist(userId, linked.accountToken);
-  return watchlist.some((item) => providerId(item.guid) === id);
+  const id = providerId(await watchlistGuid(linked, input))!;
+  return (await watchlistIds(userId, linked.accountToken)).has(id);
 }
 
 export async function setPlexWatchlistState(
@@ -657,6 +677,7 @@ export async function setPlexWatchlistState(
   const guid = await watchlistGuid(linked, input);
   const id = providerId(guid)!;
   const action = watchlisted ? "addToWatchlist" : "removeFromWatchlist";
+  watchlists.delete(userId);
   const url = new URL(`${PLEX_DISCOVER}/actions/${action}`);
   url.searchParams.set("ratingKey", id);
   const response = await plexCloudFetch(url, {
@@ -665,6 +686,8 @@ export async function setPlexWatchlistState(
   });
   if (response.status === 401) throw signedOut(userId);
   if (!response.ok) throw new Error(`Could not update your Plex Watchlist (${response.status})`);
+  // And again: a page opened meanwhile had it read as it was.
+  watchlists.delete(userId);
 }
 
 async function watchedMembers(
@@ -922,14 +945,19 @@ export async function removePlexHistoryEntry(
   return { syncedToPlex: true, deletedRemoteEvents: historyPaths.size };
 }
 
-/** Clear every visible Activity history row from the linked Plex account too. */
+/** Clear every visible Activity history row from the linked Plex account too; `search`, only those it finds. */
 export async function clearPlexHistory(
   userId: string,
+  search = "",
 ): Promise<{ syncedToPlex: boolean; removed: number; deletedRemoteEvents: number }> {
-  const entries = getAllHistory(userId);
+  const entries = search ? getHistory(userId, Number.MAX_SAFE_INTEGER, 0, search).items : getAllHistory(userId);
+  const clearLocal = () => {
+    if (search) for (const entry of entries) deleteHistoryEntry(userId, entry.ratingKey);
+    else clearHistory(userId);
+  };
   const linked = accessToken(userId);
   if (!linked) {
-    clearHistory(userId);
+    clearLocal();
     return { syncedToPlex: false, removed: entries.length, deletedRemoteEvents: 0 };
   }
 
@@ -943,7 +971,7 @@ export async function clearPlexHistory(
   for (const ratingKey of ratingKeys) lastLivePush.delete(`${userId}:${ratingKey}`);
   // This also removes hidden Continue Watching dismissal markers, which are
   // local UI state and deliberately absent from getAllHistory().
-  clearHistory(userId);
+  clearLocal();
   return {
     syncedToPlex: true,
     removed: entries.length,

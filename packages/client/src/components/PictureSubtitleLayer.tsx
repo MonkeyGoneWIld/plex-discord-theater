@@ -106,14 +106,20 @@ function usePicture(videoRef: React.RefObject<HTMLVideoElement | null>) {
   return box;
 }
 
-/** Each object as a picture, made when it is first up. */
-const pictures = new WeakMap<PgsObject, ImageData | null>();
+/**
+ * Each object as a picture, made when it is up, and only the last few kept.
+ * The film's objects are all held while the subtitle is on, so kept for as
+ * long as they were, every line drawn stayed a picture of its own: some
+ * hundreds of megabytes by the end of a film, in a page Discord ends past 3 GB.
+ */
+const PICTURES_KEPT = 24;
+const pictures = new Map<PgsObject, ImageData | null>();
 function pictureOf(o: PgsObject): ImageData | null {
   let p = pictures.get(o);
-  if (p === undefined) {
-    p = o.width > 0 && o.height > 0 ? new ImageData(decodeRle(o), o.width, o.height) : null;
-    pictures.set(o, p);
-  }
+  if (p === undefined) p = o.width > 0 && o.height > 0 ? new ImageData(decodeRle(o), o.width, o.height) : null;
+  else pictures.delete(o);
+  pictures.set(o, p);
+  if (pictures.size > PICTURES_KEPT) pictures.delete(pictures.keys().next().value!);
   return p;
 }
 
@@ -254,7 +260,7 @@ export function PictureSubtitleLayer({
           reading.add(k);
           let bytes: Uint8Array;
           try {
-            bytes = await fetchPgsBytes(streamId, ratingKey, mediaIndex, p.id, from, whole, undefined, (n) => { fromBot += n; });
+            bytes = await fetchPgsBytes(streamId, ratingKey, mediaIndex, p.id, from, whole, quit.signal, (n) => { fromBot += n; });
           } finally {
             reading.delete(k);
           }

@@ -96,13 +96,12 @@ function usePictureBox(videoRef: React.RefObject<HTMLVideoElement | null>) {
       if (!v || !v.videoWidth || !v.videoHeight || !v.clientHeight) return;
       const scale = Math.min(v.clientWidth / v.videoWidth, v.clientHeight / v.videoHeight);
       const height = v.videoHeight * scale;
+      // Contain centres what it letterboxes, so the bar below the picture is
+      // half of what was left over. It changes on its own where the width is
+      // what limits the picture: a wide film in a window made taller.
+      const bottomInset = (v.clientHeight - height) / 2;
       setBox((prev) =>
-        prev && Math.abs(prev.height - height) < 0.5 ? prev : {
-          // Contain centres what it letterboxes, so the bar below the picture is
-          // half of what was left over.
-          bottomInset: (v.clientHeight - height) / 2,
-          height,
-        });
+        prev && Math.abs(prev.height - height) < 0.5 && Math.abs(prev.bottomInset - bottomInset) < 0.5 ? prev : { bottomInset, height });
     };
 
     measure();

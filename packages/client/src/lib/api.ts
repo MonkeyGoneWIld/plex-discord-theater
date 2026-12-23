@@ -1155,7 +1155,14 @@ export async function pingSession(
  * be traced back to the branch of Player.tsx that asked for it, instead of just
  * showing that a DELETE arrived.
  */
+/** The same account's other page has the streams now (useSync, "opened-elsewhere"): this one's closing ends none of them. */
+let streamsAreAnothers = false;
+export function leaveStreamsRunning(): void {
+  streamsAreAnothers = true;
+}
+
 export function stopSession(sessionId: string, reason?: string): Promise<void> {
+  if (streamsAreAnothers) return Promise.resolve();
   const qs = reason ? `?reason=${encodeURIComponent(reason)}` : "";
   return apiDelete(`/api/plex/hls/session/${encodeURIComponent(sessionId)}${qs}`);
 }

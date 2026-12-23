@@ -20,9 +20,10 @@ const HEADINGS: Record<string, string> = {
   "unavailable": "Temporarily unavailable",
   "too-many-attempts": "Too many attempts",
   "not-set-up": "Setup required",
+  "opened-elsewhere": "Open on another device",
 };
 /** Where trying again can go another way: somebody may have started it since, or Discord may answer now. */
-const AGAIN = ["guild-not-permitted", "user-not-permitted", "session-timed-out", "session-ended", "access-ended", "membership-unverified", "not-verified", "unavailable", "too-many-attempts", "not-set-up"];
+const AGAIN = ["guild-not-permitted", "user-not-permitted", "session-timed-out", "session-ended", "access-ended", "membership-unverified", "not-verified", "unavailable", "too-many-attempts", "not-set-up", "opened-elsewhere"];
 
 export interface Refused {
   code: string;

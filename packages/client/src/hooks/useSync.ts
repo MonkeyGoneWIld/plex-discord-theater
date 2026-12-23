@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { recentSeeksMs, usualFindMs } from "../lib/roomWait";
-import { apiGet, getSessionToken } from "../lib/api";
+import { apiGet, getSessionToken, leaveStreamsRunning } from "../lib/api";
 import { endedBy, type Refused } from "../lib/refusals";
 import { START_AHEAD_MAX_MS, localStartOf, localTimeOf, localTimeOfStart, messageTooOld, noteRoundTrip, noteServerTime, serverClockKnown, serverNow, shortestRoundTripMs } from "../lib/serverClock";
 import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
@@ -643,6 +643,8 @@ const RESTART_HOLD_MS = 60_000;
 
 /** The server's close code for an activity that may no longer be used where it is (services/sync.ts). */
 const ACCESS_ENDED_CLOSE = 4403;
+/** The server's, for a connection the same account has opened another in place of (sync.ts REPLACED_CLOSE). */
+const REPLACED_CLOSE = 4001;
 
 export function useSync({ instanceId, userId, username, enabled }: UseSyncOptions): {
   state: SyncState;
@@ -1628,6 +1630,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
 
       ws.addEventListener("close", (event) => {
         if (!active) return;
+        // An old one of this page's, closing after the next was opened.
+        if (wsRef.current && wsRef.current !== ws) return;
         wsRef.current = null;
         // Nobody to ease off the bot for, as far as this player can know.
         setState((prev) => ({ ...prev, connected: false, othersLoading: false, hostLoading: false, trail: null, othersLeastS: undefined }));
@@ -1641,6 +1645,14 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         }
 
         if (event.code === ACCESS_ENDED_CLOSE) return;
+
+        // Dialling again would put the newer one out, which would dial again.
+        if (event.code === REPLACED_CLOSE) {
+          logEvent("Sync", "the same account has the activity open somewhere else, which has taken over");
+          leaveStreamsRunning();
+          accessEnded({ code: "opened-elsewhere", message: "You opened this activity on another device or in another window. Select Try again to continue here instead." });
+          return;
+        }
 
         // Turned away before it opened: a socket can't say why, so the server
         // is asked. It ended while this page was away, perhaps, and dialling

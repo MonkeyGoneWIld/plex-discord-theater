@@ -51,6 +51,17 @@ const HOST_RECONNECT_GRACE_MS = 15_000;
 const lastHostOut = new Map<string, { userId: string; at: number }>();
 
 /**
+ * The close code for a connection the same account has opened another in place
+ * of. A page told this stays closed (the client's useSync): with an ordinary
+ * one it dialled again at once and put the newer one out, which did the same,
+ * and two devices swapped places every second, the room moving between them.
+ */
+export const REPLACED_CLOSE = 4001;
+
+/** How long a room with people in it goes without a host before one of them is: the time a host has to be back after a restart. */
+const HOSTLESS_FOR_MS = Number(process.env.PDT_HOSTLESS_MS) || 90_000;
+
+/**
  * How long a viewer's own stream — their own audio, a subtitle burned in, their
  * own quality — is kept for them once their connection has closed, for them to
  * come back to rather than to the host's. A network blip, or Discord reloading
@@ -614,6 +625,8 @@ interface Room {
   lastForcedPersistAt: number;
   /** Everybody has left, and the room is kept for them — see holdEmptyRoom. */
   emptyHold?: ReturnType<typeof setTimeout>;
+  /** Since when it has had people in it and no host, and nobody on the way back to being it: see HOSTLESS_FOR_MS. */
+  hostlessSince?: number;
   /**
    * Whose Activity the held room was, and where: noted when it is held,
    * because opening the Activity again registers the new instance by
@@ -1979,18 +1992,57 @@ function announceVariant(room: Room, v: Variant): void {
 }
 
 /**
- * Make sure a stream still has someone driving it.
+ * Make sure a stream has someone driving it, who can.
  *
- * Ownership is not a role anyone asked for, so it goes to whoever has been in
- * the room longest — the same tie-break succession uses, and for the same
+ * Only a player that is open restarts a stream, for a skip past what it has:
+ * one whose driver was in the library stayed as it was, and everybody else on
+ * it waited for a place that never came. And the host's stream is the host's
+ * to drive while they watch it, as when the role is handed over (transferHost):
+ * back from a pop-out they were host again with a viewer still driving, and a
+ * restart of the server, which the one who is both carries the room over,
+ * ended the party. Otherwise it stays whose it is, or goes to whoever has been
+ * in the room longest — the same tie-break succession uses, and for the same
  * reason: it has to be predictable rather than whatever the Set happens to yield.
  */
 function ensureVariantOwner(room: Room, v: Variant): void {
   const members = membersOf(room, v.key);
-  if (v.ownerUserId && members.some((c) => c.userId === v.ownerUserId)) return;
-  let next: RoomClient | null = null;
-  for (const c of members) if (!next || c.joinedAt < next.joinedAt) next = c;
+  const watching = members.filter((c) => c.isWatching);
+  const host = v.key === room.state.hostVariantKey ? watching.find((c) => c.isHost) : undefined;
+  const from = watching.length ? watching : members;
+  if (!host && v.ownerUserId && from.some((c) => c.userId === v.ownerUserId)) return;
+  let next = host ?? null;
+  if (!next) for (const c of from) if (!next || c.joinedAt < next.joinedAt) next = c;
   v.ownerUserId = next?.userId ?? null;
+}
+
+/** The same as somebody opens or leaves the player, told to everybody on it when it changes hands. */
+function settleDriver(room: Room, roomId: string, key: string): void {
+  const v = room.state.variants.get(key);
+  if (!v) return;
+  const before = v.ownerUserId;
+  ensureVariantOwner(room, v);
+  if (v.ownerUserId === before) return;
+  logEvent("Sync", "a stream's driver changed", {
+    room: roomId.substring(0, 8), variant: key, from: before ?? "none", to: v.ownerUserId ?? "none",
+  });
+  announceVariant(room, v);
+}
+
+/**
+ * End a stream's transcode and keep the stream itself, for the people still on
+ * it: they are out of the player, and whoever drives it starts it again when
+ * they come back. Forgotten altogether, with nothing said to them, they came
+ * back to a stream that no longer was, and to "Stream lost" at every try.
+ */
+function restVariant(room: Room, v: Variant): void {
+  const session = v.hlsSessionId;
+  if (!session) return;
+  v.hlsSessionId = null;
+  stopSessionPing(session);
+  releaseSession(session);
+  killPlexTranscode(session).catch(() => {});
+  if (room.state.hlsSessionId === session) room.state.hlsSessionId = null;
+  announceVariant(room, v);
 }
 
 /** Tear a stream down: stop pinging it, stop protecting it, kill the transcode. */
@@ -2589,6 +2641,11 @@ function holdEmptyRoom(room: Room, roomId: string, leftName: string): void {
       return;
     }
     endRoomStream(room, roomId, "nobody came back, killing transcode", leftName);
+    // Whoever comes in next is host, as after a host who left with nothing
+    // playing: named still, with nobody to say they had gone, the old one kept
+    // the next person from starting anything, or from asking to.
+    const host = instanceHosts.get(roomId)?.hostUserId ?? room.heldFor?.hostUserId;
+    if (host) lastHostOut.set(roomId, { userId: host, at: Date.now() });
     closeGather(room);
     clearAway(room);
     destroyAllVariants(room);
@@ -2634,6 +2691,24 @@ function endRoomStream(room: Room, roomId: string, why: string, leftName: string
   killPlexTranscode(disconnectedSessionId).catch(() => {});
 }
 
+/**
+ * A room nobody hosts, for a minute and a half with people in it, is handed to
+ * one of them, as when a host leaves. Its host was away as the server started
+ * again, say, and never came back: the record names them, everyone waits for
+ * them, and a role nobody has can't be asked for.
+ */
+function giveRoomAHost(room: Room, roomId: string, now = Date.now()): void {
+  if (room.emptyHold || room.hostReconnect || [...room.clients].some((c) => c.isHost)) {
+    room.hostlessSince = undefined;
+    return;
+  }
+  room.hostlessSince ??= now;
+  if (now - room.hostlessSince < HOSTLESS_FOR_MS) return;
+  room.hostlessSince = undefined;
+  handOverRoom(room, roomId, room.state.hostVariantKey, "nobody, in time");
+  broadcastParticipants(room);
+}
+
 /** How often each room is asked whether it may carry on where it is. */
 const ACCESS_CHECK_MS = 10_000;
 
@@ -2651,6 +2726,7 @@ export function checkRoomsAccess(): void {
       // In use, so not stale: a party of more than a day nobody new had come
       // into lost its registration, and whoever reconnected was refused.
       touchInstance(roomId);
+      giveRoomAHost(room, roomId);
     }
     const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
     if (instancePermitted(roomId, guildId)) continue;
@@ -2897,6 +2973,12 @@ export function attachWebSocketServer(server: Server): void {
 
       // First message must be join
       if (type === "join") {
+        // Once: a second one left the first behind in its room for good, a
+        // host or a viewer nobody was at the other end of.
+        if (client) {
+          ws.close(1008, "Already joined");
+          return;
+        }
         // Typed rather than asserted: everything below indexes maps and slices
         // strings with these, and a non-string that happened to survive the
         // truthiness check would throw inside the handler rather than be
@@ -3055,7 +3137,7 @@ export function attachWebSocketServer(server: Server): void {
             choice = ownChoiceOf(room, existing) ?? hostChoiceOf(room, existing);
             existing.isHost = false; // prevent close handler from triggering host-left logic
             room.clients.delete(existing);
-            existing.ws.close(1000, "Replaced by new connection");
+            existing.ws.close(REPLACED_CLOSE, "Replaced by new connection");
             break;
           }
         }
@@ -3293,6 +3375,7 @@ export function attachWebSocketServer(server: Server): void {
           const v = room.state.variants.get(client.variantKey);
           if (v) v.idleSince = null;
         }
+        if (client.variantKey) settleDriver(room, roomId, client.variantKey);
         return;
       }
 
@@ -4527,7 +4610,8 @@ export function attachWebSocketServer(server: Server): void {
         const members = membersOf(room, key);
         const watching = members.some((c) => c.isWatching);
         const waitedFor = kept.has(key) || (members.length === 0 && key === room.state.hostVariantKey);
-        if (watching || waitedFor) {
+        // Or at rest already, for the people on it: see restVariant.
+        if (watching || waitedFor || (members.length > 0 && !variant.hlsSessionId)) {
           variant.idleSince = null;
           continue;
         }
@@ -4541,8 +4625,8 @@ export function attachWebSocketServer(server: Server): void {
           variant: key,
           idleMinutes: Math.round((now - variant.idleSince) / 60000),
         });
-        for (const c of members) c.variantKey = null;
-        destroyVariant(room, key);
+        if (members.length) restVariant(room, variant);
+        else destroyVariant(room, key);
       }
     }
     for (const [instanceId, room] of rooms) {

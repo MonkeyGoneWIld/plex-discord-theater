@@ -355,7 +355,11 @@ export function App() {
     const newKey = syncState.ratingKey;
     prevRatingKeyRef.current = newKey; // always update, even for host
 
-    if (effectiveIsHost) return;
+    // The host is in the player it opened, and leaves it by itself — except
+    // when the room's title was ended for it: another Plex server set in the
+    // dashboard, or a restart of the server nothing carried on from. Left in
+    // it, Play did nothing, over the last picture.
+    if (effectiveIsHost && (newKey || !prevKey || hostPlayerClosingRef.current)) return;
 
     // Host started playing — push player onto stack
     if (newKey && newKey !== prevKey) {

@@ -3687,6 +3687,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       }
     } else if (!variant.isOwner && wasOwner) {
       logEvent("Player", "no longer driving this stream", { variant: variant.variantKey });
+      // Still on it, though: a rebuild from here on is of this stream. Nothing
+      // said so for one who had started it here, and the first fatal error,
+      // or a move to a screen in HDR, left them on the loading screen for good.
+      if (sessionIdRef.current) carriedOnToRef.current = sessionIdRef.current;
       if (pingIntervalRef.current !== null) {
         clearInterval(pingIntervalRef.current);
         pingIntervalRef.current = null;
@@ -3933,7 +3937,10 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Snapshot before awaiting the new episode's metadata. Its own metadata
     // effect may finish during that wait and replace the ref with the new pair.
     const observedBeforeAdvance = watchedTrackPrefsRef.current;
-    let cancelled = false;
+    // Dropped only for another title, or with the player: another assignment
+    // for this one can land meanwhile, and dropped for that, with the title
+    // claimed above, the look-up was never made again.
+    const over = () => !videoRef.current || itemRef.current.ratingKey !== item.ratingKey || isHostRef.current;
     (async () => {
       let outcome = "no source";
       let want = { audioStreamId: v.audioStreamId, subtitleStreamId: v.subtitleStreamId };
@@ -3997,20 +4004,21 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       } catch {
         outcome = "lookup failed";
       }
-      if (cancelled) return;
+      if (over()) return;
+      const on = variantRef.current?.ratingKey === item.ratingKey ? variantRef.current : v;
 
       // Already what the room put us on — our tracks and the host's agree, or
       // this episode carries neither. Forking would buy a second transcode of
       // the same two tracks.
-      const same = want.audioStreamId === v.audioStreamId
-        && want.subtitleStreamId === v.subtitleStreamId;
+      const same = want.audioStreamId === on.audioStreamId
+        && want.subtitleStreamId === on.subtitleStreamId;
       // Logged either way. Silence here is what made the last round of this
       // guesswork rather than diagnosis: "nothing happened" and "nothing needed
       // to happen" looked identical from the outside.
       logEvent("Player", same ? "keeping the room's tracks" : "restoring own tracks on the new episode", {
         ratingKey: item.ratingKey,
         was: was ? `${was.audioStreamId}:${was.subtitleStreamId}@${was.ratingKey}` : "none",
-        from: v.variantKey,
+        from: on.variantKey,
         to: `${want.audioStreamId}:${want.subtitleStreamId}`,
         source: outcome,
       });
@@ -4021,7 +4029,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
       askedForTracksRef.current = true;
       syncActionsRef.current?.sendSetTracks(want.audioStreamId, want.subtitleStreamId, wantDrawn);
     })();
-    return () => { cancelled = true; };
   }, [item.ratingKey, variant?.seq, isHost]);
 
   // Handle promotion: start heartbeat when a viewer becomes host mid-playback.
@@ -6015,7 +6022,9 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     } else {
       didAdoptRef.current = false;
       // A follower's: the one it went on into under its picture, if it did (carriedOnToRef).
-      sessionId = sessionOwner ? crypto.randomUUID() : carriedOnToRef.current ?? followSessionId;
+      // Else the one it follows, or is assigned: never none while the room has one.
+      const assigned = variantRef.current?.ratingKey === item.ratingKey ? variantRef.current.hlsSessionId : null;
+      sessionId = sessionOwner ? crypto.randomUUID() : carriedOnToRef.current ?? followSessionId ?? assigned;
     }
 
     // A host coming onto a stream it didn't start, in a room already playing

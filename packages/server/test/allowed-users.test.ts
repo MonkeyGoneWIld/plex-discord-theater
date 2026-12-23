@@ -278,6 +278,8 @@ console.log("\n— only some people, in a server —");
   await sleep(100);
   check("turned on while people watch: a room with a listed user in it goes on, one without ends",
     [w1.closed(), w2.closed(), w3.closed(), w3.ended()?.code], [null, null, 4403, "user-not-permitted"]);
+  check("  told that their access has ended, not that they can't start it", w3.ended()?.message,
+    "Access to this activity has ended. It can be used here once someone with access has started it. Please contact the owner to request access.");
   for (const w of [w1, w2, w3]) w.ws.terminate();
 
   // Users only.

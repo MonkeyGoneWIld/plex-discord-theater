@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
 import { countAsSigned, isValidSession, getSessionGuildIds, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
-import { ACCESS_SETTINGS, instanceLocation, mayOpen, type Access } from "./guild-access.js";
+import { ACCESS_SETTINGS, endedInWords, instanceLocation, mayOpen, type Access } from "./guild-access.js";
 import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
 import { endEmptyInstances, instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
@@ -2647,7 +2647,7 @@ export function checkRoomsAccess(): void {
     const clients = [...room.clients];
     const host = clients.find((c) => c.isHost && c.isWatching);
     if (host) persistProgress(room, host, "always");
-    sendToAll(room, { type: "access-ended", code: refusal.code, message: refusal.error });
+    sendToAll(room, { type: "access-ended", code: refusal.code, message: endedInWords(refusal) });
     if (room.emptyHold) clearTimeout(room.emptyHold);
     room.emptyHold = undefined;
     endRoomStream(room, roomId, "access ended, killing transcode", host?.username ?? "everyone");

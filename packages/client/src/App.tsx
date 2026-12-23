@@ -25,7 +25,7 @@ import { useMediaQuery, MOBILE_LANDSCAPE_QUERY, NARROW_QUERY, PHONE_QUERY } from
 import type { PlexItem } from "./lib/api";
 import type { QueueItem, SuggestionItem } from "./hooks/useSync";
 import { HEADER_PILL, QUIET_SURFACE } from "./lib/surface";
-import { refusalHeading } from "./lib/refusals";
+import { endedHeading, refusalHeading } from "./lib/refusals";
 import { notePlayCause } from "./lib/commandCause";
 
 /**
@@ -950,7 +950,7 @@ export function App() {
   // Refused on purpose, or ended while watching (lib/refusals): said plainly,
   // not as a connection that failed. The player goes with the page it was on.
   const refused = syncState.accessEnded ?? (error && errorCode ? { code: errorCode, message: error } : null);
-  const refusal = syncState.accessEnded ? refusalHeading(syncState.accessEnded.code) ?? "Session ended" : refusalHeading(errorCode);
+  const refusal = syncState.accessEnded ? endedHeading(syncState.accessEnded.code) : refusalHeading(errorCode);
   if (refused && refusal) {
     return (
       <div style={styles.center} role="alert">

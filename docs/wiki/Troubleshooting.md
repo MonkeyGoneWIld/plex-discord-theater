@@ -77,6 +77,7 @@ Check these in order, in the
 | **Setup required** | The required settings haven't been entered yet. Open the [dashboard](Dashboard#open-it-the-first-time) and fill in **Settings → Connection**. |
 | **Server not authorized** | **Limit servers** is on, this Discord server isn't under **Allowed servers**, and nobody allowed in every server has started the Activity in this channel. |
 | **Access required** | **Limit users** is on, this person isn't under **Allowed users**, and nobody who is has started the Activity in this channel. If the list is empty, nobody can start it. |
+| **Access ended** | The owner took the server, or the person who started the Activity, off a list while it was in use, or turned a limit on. |
 | **Not available in this chat** | The Activity was opened in a personal chat by someone who can't start it there. See **Who can start it in personal chats** under **Settings → Access**. |
 | **Session timed out** | Someone allowed in every server started it in a server that isn't on the list, and the time limit has passed. They can start it again at once. |
 | **Membership not confirmed** | Discord didn't answer when the server asked which servers this person is in. Close the Activity and open it again. |

@@ -26,6 +26,11 @@ export function refusalHeading(code: string | null | undefined): string | null {
   return code && Object.hasOwn(HEADINGS, code) ? HEADINGS[code]! : null;
 }
 
+/** The same over somebody who was in it: for the lists, that their access ended, not that they need some to start it. */
+export function endedHeading(code: string): string {
+  return ["guild-not-permitted", "user-not-permitted", "dm-not-permitted"].includes(code) ? "Access ended" : refusalHeading(code) ?? "Session ended";
+}
+
 /** What an error says, when it is the server keeping this viewer out of the activity they were in. */
 export function endedBy(err: unknown): Refused | null {
   const e = err as { status?: unknown; code?: unknown; message?: unknown } | null;

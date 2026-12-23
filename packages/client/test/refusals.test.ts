@@ -1,6 +1,6 @@
 /** Being kept out on purpose, said as that and not as a connection that failed (lib/refusals.ts). */
 import { ApiError } from "../src/lib/api";
-import { endedBy, refusalHeading } from "../src/lib/refusals";
+import { endedBy, endedHeading, refusalHeading } from "../src/lib/refusals";
 
 let pass = 0;
 let fail = 0;
@@ -13,6 +13,9 @@ function check(name: string, actual: unknown, expected: unknown) {
 
 check("each has a heading of its own", ["guild-not-permitted", "dm-not-permitted", "session-timed-out", "not-set-up"].map(refusalHeading),
   ["Server not authorized", "Not available in this chat", "Session timed out", "Setup required"]);
+check("ended while they were in it: that it ended, and of a time-out that it was that",
+  ["user-not-permitted", "guild-not-permitted", "dm-not-permitted", "session-timed-out", "membership-unverified", "something new"].map(endedHeading),
+  ["Access ended", "Access ended", "Access ended", "Session timed out", "Membership not confirmed", "Session ended"]);
 check("anything else is a connection that failed", [refusalHeading("constructor"), refusalHeading(null), refusalHeading("rate-limited")], [null, null, null]);
 check("a page that was away learns why from the server's answer",
   endedBy(new ApiError("This session has timed out after 72 hours.", 403, "session-timed-out")), { code: "session-timed-out", message: "This session has timed out after 72 hours." });

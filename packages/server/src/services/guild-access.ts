@@ -186,6 +186,12 @@ export function placeRefusal(guildId: string | null): Refusal {
   return { code: "membership-unverified", error: `Discord could not confirm that you are in this ${guildId ? "server" : "chat"}. Close the activity and start it again.` };
 }
 
+/** For whoever is in one as it ends: first that their access has ended, and only then what there is to do about it. */
+export function endedInWords(r: Refusal): string {
+  if (r.code === "session-timed-out") return r.error;
+  return `Access to this activity has ended. ${r.error.replace(/^You do not have access to start this activity\. /, "")}`;
+}
+
 export function timedOutRefusal(): Refusal {
   const hours = Math.round(access.limitMs / 3_600_000);
   return {

@@ -163,11 +163,11 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
             style={{ ...styles.luckyBtn, ...(lucky.busy ? styles.luckyBtnBusy : {}) }}
           >
             {lucky.busy ? <span style={styles.luckySpinner} /> : (
-              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <rect x="2.75" y="2.75" width="14.5" height="14.5" rx="3.5" stroke="currentColor" strokeWidth="1.6" />
-                <circle cx="6.9" cy="6.9" r="1.35" fill="currentColor" />
-                <circle cx="10" cy="10" r="1.35" fill="currentColor" />
-                <circle cx="13.1" cy="13.1" r="1.35" fill="currentColor" />
+              // Two arrows crossing, as for shuffle: a die this small was a box with a line through it.
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2.5 5.5h2.6c1.5 0 2.5.7 3.3 1.9l3.2 5.2c.8 1.2 1.8 1.9 3.3 1.9h2.4" />
+                <path d="M2.5 14.5h2.6c1.5 0 2.5-.7 3.3-1.9M11.6 7.4c.8-1.2 1.8-1.9 3.3-1.9h2.4" />
+                <path d="M15 3l2.5 2.5L15 8M15 12l2.5 2.5L15 17" />
               </svg>
             )}
             {lucky.busy ? "Choosing a title…" : "I'm Feeling Lucky"}

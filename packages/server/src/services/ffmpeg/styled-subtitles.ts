@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { logEvent } from "../logger.js";
 import { dumpFonts, fontAttachments } from "./burn-files.js";
 import type { Probed } from "./probe.js";
 
@@ -98,34 +99,53 @@ const filmFonts = new Map<string, Promise<SubtitleFont[]>>();
 export function fontsOfFilm(fingerprint: string, input: string[], probed: Probed | null): Promise<SubtitleFont[]> {
   let got = filmFonts.get(fingerprint);
   if (!got) {
-    got = takeFonts(fingerprint, input, probed).catch(() => []);
+    const mine = takeFonts(fingerprint, input, probed).catch(() => ({ fonts: [] as SubtitleFont[], all: false })).then(({ fonts, all }) => {
+      // Not all of them out: taken again the next time they are asked for,
+      // if a little later, as each go is a read of the film.
+      if (!all) setTimeout(() => { if (filmFonts.get(fingerprint) === mine) filmFonts.delete(fingerprint); }, FONTS_AGAIN_MS).unref();
+      return fonts;
+    });
+    got = mine;
     filmFonts.set(fingerprint, got);
   }
   return got;
 }
 
-async function takeFonts(fingerprint: string, input: string[], probed: Probed | null): Promise<SubtitleFont[]> {
+/** How long a film whose fonts didn't all come out is left before they are asked of it again. */
+const FONTS_AGAIN_MS = 60_000;
+
+/** `all`: every font it carries, so the list is kept for good. */
+async function takeFonts(fingerprint: string, input: string[], probed: Probed | null): Promise<{ fonts: SubtitleFont[]; all: boolean }> {
+  const attached = probed ? fontAttachments(probed) : null;
   const dir = fontsDir();
   const listFile = path.join(dir, "films", `${createHash("sha1").update(fingerprint).digest("hex")}.json`);
   try {
     const listed = JSON.parse(fs.readFileSync(listFile, "utf8")) as SubtitleFont[];
-    if (listed.every((f) => fontFile(f.id))) return listed;
+    // None listed for a film that has some: from before this kept only whole
+    // lists, when the disk or Plex failed the one time they were taken out.
+    if (listed.every((f) => fontFile(f.id)) && (listed.length > 0 || !attached?.length)) return { fonts: listed, all: true };
   } catch {
     // Not taken out yet.
   }
-  if (!probed) return [];
-  const attached = fontAttachments(probed);
+  if (!probed || !attached) return { fonts: [], all: false };
   const fonts: SubtitleFont[] = [];
+  let missed = 0;
+  let whole = true;
   if (attached.length) {
     fs.mkdirSync(dir, { recursive: true });
     const tmp = fs.mkdtempSync(path.join(dir, "taking-"));
     try {
-      await dumpFonts(input, probed, tmp);
+      whole = (await dumpFonts(input, probed, tmp)).whole;
+      const names = fs.readdirSync(tmp).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+      // Stopped part way, the last one written may be cut short.
+      const usable = whole ? names : names.slice(0, -1);
       for (const [i, s] of attached.entries()) {
-        const file = fs.readdirSync(tmp).find((f) => f.startsWith(`${i}.`));
-        if (!file) continue;
-        const bytes = fs.readFileSync(path.join(tmp, file));
-        if (bytes.length === 0) continue;
+        const file = usable.find((f) => f.startsWith(`${i}.`));
+        const bytes = file ? fs.readFileSync(path.join(tmp, file)) : null;
+        if (!file || !bytes?.length) {
+          missed++;
+          continue;
+        }
         const id = `${createHash("sha1").update(bytes).digest("hex")}${path.extname(file)}`;
         const kept = path.join(dir, id);
         if (!fs.existsSync(kept)) fs.renameSync(path.join(tmp, file), kept);
@@ -135,9 +155,14 @@ async function takeFonts(fingerprint: string, input: string[], probed: Probed | 
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }
+  if (missed || !whole) {
+    logEvent("Subtitles", "a film's fonts didn't all come out, to be taken again", { of: attached.length, missed, finished: whole });
+    // A font ffmpeg itself can't write out is no reason to read the film again each time.
+    if (!whole || fonts.length === 0) return { fonts, all: false };
+  }
   fs.mkdirSync(path.dirname(listFile), { recursive: true });
   fs.writeFileSync(listFile, JSON.stringify(fonts));
-  return fonts;
+  return { fonts, all: true };
 }
 
 /** Where a kept font is, by its id; null for one that isn't. */

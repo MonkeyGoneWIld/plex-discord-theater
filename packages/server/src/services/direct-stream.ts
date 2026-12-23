@@ -211,7 +211,13 @@ const byPlexKey = new Map<string, CopySession>();
  * from a stream that stops growing, and restarting into the same copy would
  * only fail the same way.
  */
-const refused = new Set<string>();
+const refused = new Map<string, number>();
+/**
+ * How long a title is refused for when Plex only stopped answering: that says
+ * nothing of the file. A restart of Plex, or a session ended by its owner,
+ * had every start of the film re-encoded until the bot was restarted too.
+ */
+const REFUSED_FOR_MS = 15 * 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -334,9 +340,9 @@ function notifyReady(s: CopySession): void {
   for (const resolve of s.readyWaiters.splice(0)) resolve();
 }
 
-function fail(s: CopySession, reason: string, detail: Record<string, unknown> = {}): void {
+function fail(s: CopySession, reason: string, detail: Record<string, unknown> = {}, forGood = true): void {
   s.failed = true;
-  refused.add(s.ratingKey);
+  refused.set(s.ratingKey, forGood ? Infinity : Math.max(refused.get(s.ratingKey) ?? 0, Date.now() + REFUSED_FOR_MS));
   logEvent("DirectStream", "giving up on copying this title; it will be re-encoded from its next start", {
     session: s.sessionId.substring(0, 8),
     ratingKey: s.ratingKey,
@@ -403,7 +409,7 @@ async function pump(s: CopySession): Promise<void> {
       // having stopped.
       missingSince ??= Date.now();
       if (Date.now() - missingSince > STUCK_MS) {
-        fail(s, "Plex stopped producing segments", { index: s.nextIndex, status: res.status });
+        fail(s, "Plex stopped producing segments", { index: s.nextIndex, status: res.status, forMin: REFUSED_FOR_MS / 60_000 }, false);
         return;
       }
       // Nudge it again while waiting, in case the first ask was too early.
@@ -492,7 +498,7 @@ async function pump(s: CopySession): Promise<void> {
     // up on now, and the player starts over on the re-encode.
     if (!s.openGop && firstKeyframe(data) === "not-idr") {
       s.openGop = true;
-      refused.add(s.ratingKey);
+      refused.set(s.ratingKey, Infinity);
       logEvent("DirectStream", "this copy's keyframes aren't IDR frames; it will be re-encoded from its next start", {
         session: s.sessionId.substring(0, 8),
         ratingKey: s.ratingKey,
@@ -631,7 +637,11 @@ export function isDirectStreamKey(plexKey: string): boolean {
 
 /** Whether a title should be re-encoded rather than copied — see `refused`. */
 export function directStreamRefused(ratingKey: string): boolean {
-  return refused.has(ratingKey);
+  const until = refused.get(ratingKey);
+  if (until === undefined) return false;
+  if (Date.now() < until) return true;
+  refused.delete(ratingKey);
+  return false;
 }
 
 /** Where the driver is watching, from its keep-alive ping. */

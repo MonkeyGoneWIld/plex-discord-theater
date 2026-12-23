@@ -789,7 +789,11 @@ function next(job: Job): void {
     key: job.key, piece: id, fromS: Math.round(piece.fromS), toS: toS === null ? "end" : Math.round(toS),
     for: here ? "where the player is" : "what is left", by: job.source.indexed ? "index" : "ffmpeg",
   });
-  void cut(job, piece).then(() => {
+  void cut(job, piece).catch((err: unknown) => {
+    // The disk refused it. Nobody heard, and everyone who picked the subtitle
+    // waited for lines that never came, with nothing to say it had failed.
+    piece.failed ??= `couldn't be written: ${err instanceof Error ? err.message : String(err)}`;
+  }).then(() => {
     if (job.cutting === piece) job.cutting = null;
     if (piece.failed) {
       job.failed = piece.failed;

@@ -8133,6 +8133,24 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         // server look up something it has never seen.
         sessionRegisteredRef.current = true;
         hls.loadSource(url);
+        /**
+         * A place given to the element before the last stream had shown
+         * anything is still its place: with nothing loaded, setting it says
+         * where whatever loads next is to begin. Next pressed while a skip was
+         * loading left 4112 s on it for an episode starting at 0, past the end
+         * of what its playlist listed yet, which hls.js takes for a live
+         * stream fallen behind and jumps to near the end of: four episodes
+         * running began 31 s in, 11 to 31 s after they were asked for (live,
+         * 22 December). Where this one begins is decided as its manifest comes.
+         */
+        if (video.readyState === HTMLMediaElement.HAVE_NOTHING && video.currentTime > 0) {
+          logEvent("HLS", "letting go of the last stream's place, which nothing was shown of", {
+            session: sessionId?.substring(0, 8),
+            wasS: Number(video.currentTime.toFixed(2)),
+            startOffsetS: startOffset,
+          });
+          video.currentTime = 0;
+        }
         hls.attachMedia(video);
 
         // Buffering indicator events

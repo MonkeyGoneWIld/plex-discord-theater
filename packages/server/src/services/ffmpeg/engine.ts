@@ -160,6 +160,8 @@ interface Run {
   codec: string;
   /** A re-encode, not a copy: holds one of FFMPEG_MAX_ENCODES. */
   encode: boolean;
+  /** Its caller has another way of making it, to try next: failing before a segment says nothing of the title. */
+  firstTry: boolean;
   /** Segments in fragmented MP4 (plan.ts fmp4SegmentArgs), not MPEG-TS. */
   fmp4: boolean;
   /** HDR labelled for each screen: the peak a screen in SDR's init says, nits (hdr-init.ts). */
@@ -348,8 +350,13 @@ function fail(run: Run, why: string): void {
   if (run.failed || run.stopped) return;
   run.failed = why;
   const times = (crashes.get(run.ratingKey) ?? []).filter((t) => Date.now() - t < CRASH_WINDOW_MS);
-  times.push(Date.now());
-  crashes.set(run.ratingKey, times);
+  // One tried first, with another way of making the same stream after it,
+  // hasn't failed the title: counted, a film whose codec the GPU can't decode
+  // played off the CPU and went to Plex from its second start on.
+  if (!(run.firstTry && run.segments.length === 0)) {
+    times.push(Date.now());
+    crashes.set(run.ratingKey, times);
+  }
   logEvent("FFmpeg", "run failed", {
     session: short(run.sessionId), ratingKey: run.ratingKey, why, segments: run.segments.length,
     fromS: run.offsetS, stderr: run.stderrTail.slice(-6).join(" | ") || "none",
@@ -848,6 +855,8 @@ export async function startFfmpegRun(o: {
   fromStart?: (toS: number) => string[];
   /** The sessions of the streams its driver has, which this one replaces: see takeOver. */
   replaces?: string[];
+  /** See Run.firstTry. */
+  firstTry?: boolean;
 }): Promise<{ ok: true; key: string } | { ok: false; why: string }> {
   const previous = bySession.get(o.sessionId);
   const same = o.fromStart ? o.fromStart(0).join("\n") : null;
@@ -863,7 +872,7 @@ export async function startFfmpegRun(o: {
     return { ok: false, why: `couldn't make ${dir}: ${err instanceof Error ? err.message : String(err)}` };
   }
   const run: Run = {
-    key, sessionId: o.sessionId, ratingKey: o.ratingKey, codec: o.codec, encode: !!o.encode,
+    key, sessionId: o.sessionId, ratingKey: o.ratingKey, codec: o.codec, encode: !!o.encode, firstTry: !!o.firstTry,
     fmp4: !!o.fmp4, sdrPeakNits: o.fmp4 && o.sdrPeakNits ? o.sdrPeakNits : null, hdrMeta: o.hdrMeta ?? null, init: null, seen: new Set(),
     targetKbps: o.targetKbps && o.targetKbps > 0 ? o.targetKbps : null, averageKbps: null, dir,
     baseDir: `/video/:/transcode/universal/session/${key}/base/`,

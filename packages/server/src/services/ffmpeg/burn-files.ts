@@ -126,10 +126,10 @@ export function fontAttachments(probed: Probed): Probed["streams"] {
   return probed.streams.filter((s) => s.codecType === "attachment" && isFont(s));
 }
 
-/** The film's fonts, written into `dir` as 0.ttf, 1.otf…; how many came. */
-export function dumpFonts(input: string[], probed: Probed, dir: string): Promise<number> {
+/** The film's fonts, written into `dir` as 0.ttf, 1.otf…: how many came, and whether ffmpeg got to the end of them by itself. */
+export function dumpFonts(input: string[], probed: Probed, dir: string): Promise<{ came: number; whole: boolean }> {
   const fonts = fontAttachments(probed);
-  if (!fonts.length) return Promise.resolve(0);
+  if (!fonts.length) return Promise.resolve({ came: 0, whole: true });
   fs.mkdirSync(dir, { recursive: true });
   const dumps = fonts.flatMap((s, i) => {
     const ext = /\.otf$/i.test(s.filename ?? "") || /opentype/i.test(s.mimetype ?? "") ? "otf"
@@ -142,20 +142,20 @@ export function dumpFonts(input: string[], probed: Probed, dir: string): Promise
       child = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-v", "error", "-y", ...dumps, ...input, "-t", "0", "-f", "null", "-"],
         { stdio: ["ignore", "ignore", "ignore"] });
     } catch {
-      resolve(0);
+      resolve({ came: 0, whole: false });
       return;
     }
     const timer = setTimeout(() => child.kill("SIGKILL"), FONTS_TIMEOUT_MS);
-    const done = () => {
+    const done = (whole: boolean) => {
       clearTimeout(timer);
       try {
-        resolve(fs.readdirSync(dir).length);
+        resolve({ came: fs.readdirSync(dir).length, whole });
       } catch {
-        resolve(0);
+        resolve({ came: 0, whole: false });
       }
     };
-    child.on("error", done);
-    child.on("close", done);
+    child.on("error", () => done(false));
+    child.on("close", (code) => done(code !== null));
   });
 }
 
@@ -189,7 +189,10 @@ const made = new Map<string, Promise<BurnFiles>>();
 export function prepareBurn(key: string, o: BurnSource): Promise<BurnFiles> {
   let hit = made.get(key);
   if (!hit) {
-    hit = prepare(key, o).then((r) => {
+    // A full disk throws: said like anything else it can't be made from, so
+    // the stream is left to Plex and the next start tries again. Kept as it
+    // was, every start with that subtitle failed until the bot restarted.
+    hit = prepare(key, o).catch((err: unknown): BurnFiles => ({ ok: false, why: `the subtitle's files couldn't be written (${err instanceof Error ? err.message : String(err)})` })).then((r) => {
       // What failed is tried again next time: a read may have finished since.
       if (!r.ok) made.delete(key);
       return r;
@@ -225,7 +228,7 @@ async function prepare(key: string, o: BurnSource): Promise<BurnFiles> {
   // An ASS track's fonts; SRT is drawn in the image's own.
   const fontsDir = path.join(dir, "fonts");
   const fonts = textExtension(text) === "ass" && !o.sub.key && o.probed
-    ? await dumpFonts(o.input, o.probed, fontsDir)
+    ? (await dumpFonts(o.input, o.probed, fontsDir)).came
     : 0;
   return { ok: true, file, fonts: fonts > 0 ? fontsDir : null, fileStartS: null, from };
 }

@@ -46,6 +46,19 @@ export function withSequence(playlist: string, seq: number): string {
 }
 
 /**
+ * A playlist with the token of whoever asked for it on each of its addresses,
+ * for a player that can only say who it is there (Safari's own). Put on as it
+ * is sent: the master is kept for everyone on a stream, and kept with its
+ * starter's token it handed that to all of them, and one started without gave
+ * such a player addresses it was refused at.
+ */
+export function withToken(playlist: string, token: string): string {
+  // Wherever one stands: on a line of its own, or in a tag (EXT-X-MAP's init segment).
+  return playlist.replace(/\/api\/plex\/hls\/seg(?:\.mp4)?\?([^\s"]+)/g, (uri, query: string) =>
+    /(?:^|&)token=/.test(query) ? uri : `/api/plex/hls/seg?${query}&token=${encodeURIComponent(token)}`);
+}
+
+/**
  * Send an HLS playlist, gzipped for a player that takes it.
  *
  * A growing playlist lists every segment since the start or the last seek, each
@@ -63,7 +76,10 @@ export async function sendPlaylist(req: Request, res: Response, playlist: string
   // master's from what its route remembers for the session, a stream's own
   // from its URL, which that master put there.
   const seq = sequenceOf(res.locals?.pdtSeq ?? req.query.seq);
-  const text = seq ? withSequence(typeof playlist === "string" ? playlist : playlist.toString("utf8"), seq) : playlist;
+  const token = typeof req.query.token === "string" && req.query.token ? req.query.token : null;
+  let text = playlist;
+  if (seq) text = withSequence(text.toString(), seq);
+  if (token) text = withToken(text.toString(), token);
   const body = typeof text === "string" ? Buffer.from(text, "utf8") : text;
   if (body.length < GZIP_FROM_BYTES || !/\bgzip\b/i.test(String(req.headers["accept-encoding"] ?? ""))) {
     res.send(body);

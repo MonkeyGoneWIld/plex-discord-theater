@@ -1538,6 +1538,14 @@ export function roomPositionForSession(sessionId: string, ratingKey: string): nu
   return null;
 }
 
+/** Whether any room has this stream: the host's, or anybody's of their own. */
+export function roomHasStream(sessionId: string): boolean {
+  for (const { state: s } of rooms.values()) {
+    if (s.hlsSessionId === sessionId || [...s.variants.values()].some((v) => v.hlsSessionId === sessionId)) return true;
+  }
+  return false;
+}
+
 export function sessionHostUserId(sessionId: string): string | null {
   for (const room of rooms.values()) {
     // Whoever drives this particular stream. With one transcode per set of

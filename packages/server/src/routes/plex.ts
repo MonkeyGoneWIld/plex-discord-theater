@@ -26,7 +26,7 @@ import * as thumbCache from "../services/thumb-cache.js";
 import { logEvent } from "../services/logger.js";
 import { adminHooks } from "../services/admin-hooks.js";
 import { fileKeyframes } from "../services/keyframes.js";
-import { sessionHostUserId, sessionHasOtherWatchers, mayStart, mayStartTranscode, roomPositionForSession, streamsDrivenBy } from "../services/sync.js";
+import { sessionHostUserId, sessionHasOtherWatchers, mayStart, mayStartTranscode, roomHasStream, roomPositionForSession, streamsDrivenBy } from "../services/sync.js";
 import { getSessionUserId } from "../middleware/auth.js";
 import { LruMap } from "../services/lru.js";
 import { rememberStreamNotes } from "../services/stream-notes.js";
@@ -92,7 +92,7 @@ import {
   updateFfmpegPosition,
 } from "../services/ffmpeg/engine.js";
 import { reportAllStopped } from "../services/ffmpeg/plex-report.js";
-import { liveSettings } from "../services/live-settings.js";
+import { liveSettings, onSettings } from "../services/live-settings.js";
 
 const router = Router();
 
@@ -3710,8 +3710,9 @@ async function assFonts(ratingKey: string, mediaIndex: number, fingerprint: stri
  */
 router.get("/ass/:streamId", async (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
-  const t = await assTrack(req);
-  const script = t ? await assScript(t, true) : null;
+  const read = await assFor(req, res, true);
+  if (!read) return;
+  const { t, script } = read;
   if (!t || script === null) {
     res.status(404).json({ error: "No such ASS subtitle" });
     return;
@@ -3745,11 +3746,24 @@ router.get("/ass/:streamId", async (req: Request, res: Response) => {
   });
 });
 
+/** The track asked for and its script; null once Plex couldn't be asked, which is answered here as /subtitles answers it: the player asks again. */
+async function assFor(req: Request, res: Response, ...how: [boolean?]) {
+  try {
+    const t = await assTrack(req);
+    return { t, script: t ? await assScript(t, ...how) : null };
+  } catch (err) {
+    console.error("[Subtitles] ASS subtitle error:", err);
+    res.status(502).json({ error: "The subtitle could not be read. Please try again." });
+    return null;
+  }
+}
+
 /** GET /api/plex/ass/:streamId/script?ratingKey=&mediaIndex=&v= — the script,
  *  gzipped where that is taken; kept by the browser when `v` is its own. */
 router.get("/ass/:streamId/script", async (req: Request, res: Response) => {
-  const t = await assTrack(req);
-  const script = t ? await assScript(t) : null;
+  const read = await assFor(req, res);
+  if (!read) return;
+  const { t, script } = read;
   if (!t || script === null || script === "reading") {
     res.status(404).json({ error: "No such ASS subtitle" });
     return;
@@ -4514,8 +4528,19 @@ function noteHeadAdvance(key: string, segPath: string): void {
   }
 }
 
+/**
+ * Sessions stopped while they were still being started. Plex takes seconds to
+ * answer a start, and a player that leaves, skips or changes track in them
+ * asks for the stop at once: there was nothing to stop yet, so nothing was,
+ * and the start went on to a stream nobody had, read into memory for as long
+ * as the server ran. The start looks here as it finishes (see manifestInFlight).
+ */
+const stoppedWhileStarting = new Set<string>();
+
 /** Mark a Plex transcode key as stopped — segment requests will be rejected. */
 export function markTranscodeStopped(sessionId: string): void {
+  if (manifestInFlight.has(sessionId)) stoppedWhileStarting.add(sessionId);
+  sessionAskedAt.delete(sessionId);
   stopPrefetch(sessionId);
   stopDirectStream(sessionId);
   stopFfmpegSession(sessionId);
@@ -4672,6 +4697,18 @@ export async function stopTranscodeSession(
   return transcodeControl("stop", sessionId, clientId);
 }
 
+/** Stop a transcode Plex lists, by its own key (the last part of the path it gives), and by our id for it only where that isn't known. */
+async function stopOnPlex(key: string, ourId?: string): Promise<{ ok: boolean; status: number }> {
+  let last = { ok: false, status: 0 };
+  for (const id of [key.split("/").pop() || key, ourId]) {
+    if (!id) continue;
+    const res = await plexTranscodeControl("stop", id);
+    last = { ok: res.ok, status: res.status };
+    if (res.status !== 404) break;
+  }
+  return last;
+}
+
 /** Stop a single Plex HLS transcode, identified the way `stop` expects. */
 async function stopTranscodeKey(sessionIdentifier: string): Promise<void> {
   const res = await plexTranscodeControl("stop", sessionIdentifier);
@@ -4724,6 +4761,9 @@ async function postTimeline(
   );
 }
 
+/** How long after it started a key of ours is still taken for one of ours when it isn't on Plex's list: a player can still ask for its segments. */
+const GONE_AFTER_MS = 30 * 60_000;
+
 /**
  * Reap orphaned transcodes: ones we started (in allKnownPlexKeys) and have
  * already marked stopped (no longer in activeTranscodeKeys) but that Plex still
@@ -4733,13 +4773,19 @@ async function postTimeline(
  * accumulating zombie encoders (which eventually overloads it).
  */
 async function reapOrphanTranscodes(): Promise<void> {
-  // Nothing has ever been played, so there is nothing of ours to reap and no
-  // reason to ask Plex about it every minute for the life of the process.
-  if (plexTranscodeKeys.size === 0 && activeTranscodeKeys.size === 0) return;
+  // Nothing of ours could be left on Plex: no reason to ask it every minute.
+  // One that has ended stays in the list until a look finds Plex has let it go
+  // too. This went by what is running now, so with one room it stopped looking
+  // as soon as the room closed, which is when there is something to find.
+  if (allKnownPlexKeys.size === 0) return;
   try {
     const data = await plexJSON<{
       MediaContainer: { TranscodeSession?: Array<{ key?: string; protocol?: string }> };
     }>("/transcode/sessions");
+    const there = new Set((data.MediaContainer.TranscodeSession ?? []).map((t) => t.key?.split("/").pop()));
+    for (const [key, seenAt] of allKnownPlexKeys) {
+      if (!there.has(key) && !activeTranscodeKeys.has(key) && Date.now() - seenAt > GONE_AFTER_MS) allKnownPlexKeys.delete(key);
+    }
     for (const t of data.MediaContainer.TranscodeSession ?? []) {
       const keyUuid = t.key?.split("/").pop();
       if (!keyUuid || t.protocol !== "hls") continue;
@@ -4756,6 +4802,45 @@ async function reapOrphanTranscodes(): Promise<void> {
   }
 }
 setInterval(() => { reapOrphanTranscodes(); }, 60_000).unref();
+
+/** When each session's player last asked for its master, its playlist or a ping. */
+const sessionAskedAt = new Map<string, number>();
+/** A stream in no room that nobody has asked for in this long is nobody's. */
+const NOBODYS_AFTER_MS = 3 * 60_000;
+
+/** Take a stream down that nobody is watching: Plex told, and everything held of it let go. */
+async function abandonStream(sessionId: string, ratingKey: string | null): Promise<void> {
+  const plexKey = plexTranscodeKeys.get(sessionId);
+  if (plexKey) await transcodeControl("stop", sessionId).catch(() => {});
+  markTranscodeStopped(sessionId);
+  if (!plexKey) return;
+  await notifyPlexStopped(ratingKey, sessionId).catch(() => {});
+  await terminatePlexSession(plexKey).catch(() => {});
+}
+
+/**
+ * Streams whose player went before the room had taken them up: its page
+ * closed, or its connection lost, while Plex was still starting it. No stop
+ * comes for those, and a copied film's was kept being read into memory.
+ */
+async function sweepNobodysStreams(now = Date.now()): Promise<void> {
+  for (const sessionId of [...plexTranscodeKeys.keys()]) {
+    if (roomHasStream(sessionId) || manifestInFlight.has(sessionId) || stoppingSessions.has(sessionId)) continue;
+    const asked = Math.max(sessionAskedAt.get(sessionId) ?? 0, hostPingInfo.get(sessionId)?.at ?? 0);
+    if (!asked) {
+      sessionAskedAt.set(sessionId, now);
+      continue;
+    }
+    if (now - asked < NOBODYS_AFTER_MS) continue;
+    logEvent("HLS", "a stream no room has, and nobody has asked for: taken down", {
+      session: sessionId.substring(0, 8), ratingKey: sessionRatingKeys.get(sessionId) ?? "unknown", quietS: Math.round((now - asked) / 1000),
+    });
+    await abandonStream(sessionId, sessionRatingKeys.get(sessionId) ?? null);
+  }
+}
+setInterval(() => { void sweepNobodysStreams().catch((err) => console.warn("[HLS] couldn't sweep streams:", err)); }, 60_000).unref();
+/** For the tests: the sweep, at a time of theirs. */
+export const sweepStreamsForTests = sweepNobodysStreams;
 
 /**
  * Notify Plex that playback has stopped via the timeline endpoint.
@@ -4994,10 +5079,8 @@ async function flushStaleTranscodes(ratingKey?: string, exceptKey?: string): Pro
       }
 
       const key = s.TranscodeSession?.key;
-      // Session.id is the identifier we handed Plex when the transcode started,
-      // and it is what `stop` matches on — the TranscodeSession key is Plex's own
-      // GUID and gets a 400. Prefer the former for the call, keep the latter for
-      // the exceptKey check, which really is comparing transcode GUIDs.
+      // Session.id is the identifier we handed Plex when the transcode started;
+      // the TranscodeSession key is Plex's own, and what `stop` goes by.
       const sessionKey = s.Session?.id;
       // Live for someone else in the room — a different audio or subtitle
       // track of the same title. See protectedSessions.
@@ -5006,16 +5089,14 @@ async function flushStaleTranscodes(ratingKey?: string, exceptKey?: string): Pro
         // Never stop the transcode we're currently bringing up.
         if (exceptKey && key.split("/").pop() === exceptKey) continue;
         try {
-          await plexTranscodeControl("stop", sessionKey ?? key);
-          stopped++;
+          if ((await stopOnPlex(key, sessionKey)).ok) stopped++;
         } catch {}
       } else if (sessionKey) {
         // Direct stream session (no TranscodeSession). These can still block new
         // transcodes on the same client identifier.
         if (DEBUG) console.log("[HLS] Stopping direct-stream session:", sessionKey);
         try {
-          await plexTranscodeControl("stop", sessionKey);
-          stopped++;
+          if ((await plexTranscodeControl("stop", sessionKey)).ok) stopped++;
         } catch {}
       }
     }
@@ -5047,19 +5128,12 @@ async function flushStaleTranscodes(ratingKey?: string, exceptKey?: string): Pro
       if (keyUuid && activeTranscodeKeys.has(keyUuid)) continue;
       if (t.key && t.protocol === "hls" && keyUuid && allKnownPlexKeys.has(keyUuid)) {
         if (DEBUG) console.log("[HLS] Killing orphaned HLS transcode:", t.key);
-        // /transcode/sessions reports only Plex's own GUID, so `stop` can only
-        // be addressed properly while we still hold the reverse mapping — and by
-        // the time something is an orphan we usually don't. The call is kept as
-        // a cheap best effort (it will 400 without a session id); the mechanism
-        // that actually reaps these is terminatePlexSession below.
-        const orphanSessionId = sessionIdForPlexKey(keyUuid);
+        let ok = false;
         try {
-          await plexTranscodeControl("stop", orphanSessionId ?? keyUuid);
-          stopped++;
+          ok = (await stopOnPlex(keyUuid, sessionIdForPlexKey(keyUuid))).ok;
+          if (ok) stopped++;
         } catch {}
-        if (!orphanSessionId) {
-          await terminatePlexSession(keyUuid).catch(() => {});
-        }
+        if (!ok) await terminatePlexSession(keyUuid).catch(() => {});
       }
     }
   } catch {}
@@ -5400,7 +5474,6 @@ async function startWithFfmpeg(o: {
   quality: number;
   fileKbps: number | null;
   audioTracks: SourceAudio[];
-  authToken?: string;
   /** Whether the file may be copied, and why not. */
   copy: boolean;
   notCopied: string | null;
@@ -5617,16 +5690,17 @@ async function startWithFfmpeg(o: {
         session, ratingKey: o.ratingKey, subtitle: sub.id, kind: picked.kind, from: ready.from, fonts: ready.fonts ? "yes" : "no",
       });
     }
+    const thisFile = `${source.partId ?? o.ratingKey}:${source.fileSize ?? "?"}`;
     const ask: EncodeRequest = {
       audioStreamId: o.audioStreamID || null, hevcOk: o.hevcEncode && gpuEncodesHevc(), hardware,
       // Not for a stream whose copy was held back: that one is H.264 and AAC,
       // everyone else who can on a copy (sync.ts seatOf).
-      av1Ok: AV1_TRANSCODE && o.caps.av1Encode && gpuEncodesAv1() && sessionWithheld(o.sessionId).length === 0,
+      av1Ok: AV1_TRANSCODE && o.caps.av1Encode && gpuEncodesAv1() && !gpuCantMakeAv1.has(thisFile) && sessionWithheld(o.sessionId).length === 0,
       av1LowPower: lowPowerVaapiAv1(),
       kbps: o.transcodeKbps, peakKbps: o.peakKbps, maxWidth, maxHeight, keepHdr: keepHdrOnReencode(),
       hdrOk: o.caps.hdr, tenBitOk: o.caps.tenBit, sdrPeakNits: hdrOnSdrNits(), tonemapper: tonemapper(), tonemapAlgo: tonemapAlgo(), burn: o.burnSubtitleId ?? null,
       audioChannels: audioChannels(), opusOk: o.caps.opus, surroundOk: o.caps.surround !== false, preset: encodePreset(), lowPower: lowPowerVaapi(),
-      gpuDecode: gpuDecodeOn() ? undefined : false, ...burnFiles,
+      gpuDecode: gpuDecodeOn() && !gpuCantDecode.has(thisFile) ? undefined : false, ...burnFiles,
     };
     let plan = planEncode(source, ask);
     if (!plan.ok) return toPlex(plan.why, "can't make it", { why: plan.why, notCopied: reason });
@@ -5635,22 +5709,23 @@ async function startWithFfmpeg(o: {
     // The same track whatever the retry, so the same fill.
     const padSoundToS = await padSoundTo(plan.audio, plan.audioCopy);
     const fromStart = (p: typeof plan) => p.ok ? (toS: number) => encodeArgs({ ...p, padSoundToS }, input, 0, durationS, hwDevice(), toS) : undefined;
-    const run = (p: Extract<typeof plan, { ok: true }>) => startFfmpegRun({
-      sessionId: o.sessionId, ratingKey: o.ratingKey, codec: p.codec, encode: true,
+    const run = (p: Extract<typeof plan, { ok: true }>, firstTry = false) => startFfmpegRun({
+      firstTry, sessionId: o.sessionId, ratingKey: o.ratingKey, codec: p.codec, encode: true,
       // AV1 is made in fragmented MP4, as an AV1 copy is; so is Opus sound.
       fmp4: p.fmp4, sdrPeakNits: p.sdrPeakNits, hdrMeta: filmHdr(p.sdrPeakNits),
       targetKbps: encodeTargetKbps(p), offsetS: o.offsetS,
       args: encodeArgs({ ...p, padSoundToS }, input, o.offsetS, durationS, hwDevice()),
       fromStart: fromStart(p), replaces: o.replaces,
     });
-    let started = await run(plan);
+    let started = await run(plan, plan.gpuDecode || plan.codec === "av1");
     // The GPU decodes the codec but not this file: decoded on the CPU instead.
     if (!started.ok && plan.gpuDecode) {
       logEvent("FFmpeg", "GPU decode didn't start; decoding on the CPU", { session, ratingKey: o.ratingKey, why: started.why });
       const retry = planEncode(source, { ...ask, gpuDecode: false });
       if (retry.ok) {
         plan = retry;
-        started = await run(plan);
+        started = await run(plan, plan.codec === "av1");
+        if (started.ok) keepRefusal(gpuCantDecode, thisFile);
       }
     }
     // The GPU's AV1 encoder wouldn't make this one: H.264 or HEVC, as before.
@@ -5660,6 +5735,7 @@ async function startWithFfmpeg(o: {
       if (retry.ok) {
         plan = retry;
         started = await run(plan);
+        if (started.ok) keepRefusal(gpuCantMakeAv1, thisFile);
       }
     }
     if (!started.ok) return toPlex(`ffmpeg didn't start: ${started.why}`, "run didn't start", { why: started.why });
@@ -5740,7 +5816,7 @@ async function startWithFfmpeg(o: {
     perScreen: perScreen ? 1 : null,
     ...audioNotes(decided, o.audioTracks, video.audioWhy),
   });
-  const playlist = segProxyUrl(`${TRANSCODE_PREFIX}session/${key}/base/index.m3u8`, o.authToken);
+  const playlist = segProxyUrl(`${TRANSCODE_PREFIX}session/${key}/base/index.m3u8`);
   // One variant, no CODECS: hls.js reads the codecs out of the segments, as it
   // does for Plex's playlists, which don't declare them either.
   const bandwidth = Math.round((video.kbps ?? 8000) * 1000);
@@ -5754,6 +5830,19 @@ async function startWithFfmpeg(o: {
   ].join("\n");
   manifestCache.set(o.sessionId, { manifest, createdAt: Date.now() });
   return { manifest };
+}
+
+/**
+ * Files the GPU was tried on and couldn't decode, or make AV1 of, where another
+ * way worked: each start of one waited for the same attempt to fail first.
+ * Forgotten with the GPU's own settings, and with the server.
+ */
+const gpuCantDecode = new Set<string>();
+const gpuCantMakeAv1 = new Set<string>();
+onSettings(["FFMPEG_HWACCEL", "FFMPEG_HWACCEL_DEVICE"], () => { gpuCantDecode.clear(); gpuCantMakeAv1.clear(); });
+function keepRefusal(of: Set<string>, file: string): void {
+  of.add(file);
+  if (of.size > 2_000) of.delete(of.values().next().value!);
 }
 
 /** A plan's sound, for the log. */
@@ -5823,6 +5912,7 @@ router.get(
 
     // A stream carrying on from another, numbered on from its segments: see
     // sessionSequences. Its master, and so its playlist, says so to everybody.
+    sessionAskedAt.set(sessionId, Date.now());
     const askedSeq = sequenceOf(req.query.seq);
     if (askedSeq) sessionSequences.set(sessionId, askedSeq);
     const seq = askedSeq ?? sessionSequences.get(sessionId) ?? null;
@@ -5837,6 +5927,13 @@ router.get(
     // 675, and everybody went on from 674.98.
     const offsetSec = Math.floor(parseFloat(req.query.offset as string));
     let offset = Number.isFinite(offsetSec) && offsetSec > 0 ? String(offsetSec) : undefined;
+    // Only its driver starts a running stream over somewhere else: everybody
+    // on it is given its id, and any of them could have ended it for the rest.
+    const drivenBy = offset ? sessionHostUserId(sessionId) : null;
+    if (drivenBy && drivenBy !== userId && (plexTranscodeKeys.has(sessionId) || isFfmpegSession(sessionId))) {
+      logEvent("HLS", "a place asked for by somebody not driving the stream, which goes on as it is", { session: sessionId.substring(0, 8), ratingKey, user: userId ?? "none" });
+      offset = undefined;
+    }
 
     // Which of the item's files to play, in order of who knows best: the client
     // that chose it (the host's detail page, on its first request), then this
@@ -6198,6 +6295,15 @@ router.get(
       // (e.g. "session/ce1be0e5-.../base/index.m3u8" → "ce1be0e5-...")
       const plexKeyMatch = m3u8.match(PLEX_SESSION_KEY_RE);
       if (plexKeyMatch) {
+        // Started again under the same session: the one before is over, and
+        // was left counted as running, to be neither stopped nor reaped.
+        const before = plexTranscodeKeys.get(sessionId);
+        if (before && before !== plexKeyMatch[1]) {
+          activeTranscodeKeys.delete(before);
+          transcodeHead.delete(before);
+          transcodeControlKey.delete(sessionId);
+          void stopTranscodeKey(before).catch(() => {});
+        }
         plexTranscodeKeys.set(sessionId, plexKeyMatch[1]);
         sessionRatingKeys.set(sessionId, ratingKey);
         activeTranscodeKeys.add(plexKeyMatch[1]);
@@ -6241,7 +6347,6 @@ router.get(
       postTimeline(sessionId, ratingKey, offset ? parseFloat(offset) * 1000 : 0, OUR_CLIENT_ID)
         .catch(() => {}); // fire-and-forget
 
-      const authToken = req.query.token as string | undefined;
       const reason = videoCopied ? null : notCopied ?? (copy ? refused(askedKbps) : null);
       if (reason && copy) {
         logEvent("DirectStream", "Plex re-encoded a title it was asked to copy", {
@@ -6266,7 +6371,9 @@ router.get(
           : picture?.hdr ? `SDR (tone-mapped from ${picture.hdr})` : picture ? "SDR" : null,
         ...audioNotes(audioDecided, audioTracks),
       });
-      const rewritten = rewriteManifestUrls(m3u8, authToken)
+      // With nobody's token: it is kept for everyone on the stream, and handed
+      // to them as it is. Each one's own goes on as it is sent (sendPlaylist).
+      const rewritten = rewriteManifestUrls(m3u8)
         .replace(/^#EXTM3U[^\n]*\n/, (head) => `${head}${notes.map((n) => `${n}\n`).join("")}`);
       // Cache for viewer session sharing
       manifestCache.set(sessionId, { manifest: rewritten, createdAt: Date.now() });
@@ -6276,6 +6383,7 @@ router.get(
     // Store promise in in-flight map so concurrent requests wait on it.
     // The item lock wraps the pair below it: the track selection this variant
     // needs, and the decision + start that captures it.
+    stoppedWhileStarting.delete(sessionId);
     const promise = withItemLock(ratingKey, async () => {
       // Never a subtitle Plex can't read: the film plays without it rather than
       // not at all — see isUnreadableSubtitle.
@@ -6359,7 +6467,6 @@ router.get(
               sessionId, ratingKey, mediaIndex, offsetS: offset ? Number(offset) : 0, audioStreamID, caps,
               burnSubtitleId: subtitleMode === "burn" && subtitleId ? subtitleId : null,
               quality, fileKbps: kbps, audioTracks: version?.audioTracks ?? [],
-              authToken: req.query.token as string | undefined,
               copy, notCopied, openGop, transcodeKbps, peakKbps, frame, hevcEncode: roomHevc && HEVC_TRANSCODE,
               picture: version?.picture ?? null,
               replaces: replacedStreams(userId, ratingKey).filter((id) => id !== sessionId),
@@ -6438,6 +6545,11 @@ router.get(
         picture: version?.picture ?? null,
         fallback,
       });
+    }).then(async (manifest) => {
+      if (!stoppedWhileStarting.has(sessionId)) return manifest;
+      logEvent("HLS", "stopped while it was starting: taken down again", { session: sessionId.substring(0, 8), ratingKey });
+      await abandonStream(sessionId, ratingKey);
+      throw new Error("stopped while it was starting");
     });
     manifestInFlight.set(sessionId, promise);
 
@@ -6451,6 +6563,7 @@ router.get(
       res.status(502).json({ error: "Failed to start HLS session" });
     } finally {
       manifestInFlight.delete(sessionId);
+      stoppedWhileStarting.delete(sessionId);
     }
   },
 );
@@ -6546,11 +6659,10 @@ async function serveMeasured(
   },
 ): Promise<void> {
   if (segPath.endsWith(".m3u8")) {
-    const authToken = req.query.token as string | undefined;
     // Each segment's size rides on its URL, for the player to fetch it in
     // parts — see segmentPart.
     const playlist = await stream.playlist((path, bytes) => {
-      const url = segProxyUrl(path, authToken);
+      const url = segProxyUrl(path);
       return url.startsWith("/api/") ? `${url}&n=${bytes}` : url;
     });
     if (playlist === null) {
@@ -6580,9 +6692,14 @@ async function serveMeasured(
     res.status(404).end();
     return;
   }
-  setSegmentCacheHeaders(res, segPath);
   // The ffmpeg engine's fragmented MP4 (an init segment, then .m4s), or MPEG-TS.
-  res.setHeader("Content-Type", /\.(?:m4s|mp4)$/.test(segPath) ? "video/mp4" : "video/MP2T");
+  // Kept by caches only once it has been read, and all of it: an answer that
+  // it couldn't be is nobody's to keep.
+  const isSegment = (whole = true) => {
+    if (whole) setSegmentCacheHeaders(res, segPath);
+    else res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", /\.(?:m4s|mp4)$/.test(segPath) ? "video/mp4" : "video/MP2T");
+  };
   // One of the parts the player asked for at once. Its own URL, so a cache
   // between here and the player keeps each part apart.
   // From memory, or from disk once memory was full; a file gone from under a
@@ -6591,6 +6708,7 @@ async function serveMeasured(
     try {
       const got = await segment.read(start, end);
       // Fewer bytes than its size says: the player throws the part away and asks again.
+      isSegment(got.length === end - start);
       if (got.length !== end - start) noteUnserved(segPath, "its file is shorter than it was", { asked: end - start, got: got.length, bytes: segment.bytes });
       return got;
     } catch (err) {
@@ -6781,14 +6899,16 @@ router.get(["/hls/seg", "/hls/seg.mp4"], async (req: Request, res: Response) => 
     // If this is a sub-manifest, rewrite all URLs (including bare filenames like 00000.ts)
     if (segPath.endsWith(".m3u8")) {
       const m3u8 = await plexRes.text();
-      const authToken = req.query.token as string | undefined;
       const baseDir = segPath.substring(0, segPath.lastIndexOf("/") + 1);
-      await sendPlaylist(req, res, rewriteManifestUrls(m3u8, authToken, true, baseDir));
+      await sendPlaylist(req, res, rewriteManifestUrls(m3u8, true, baseDir));
       return;
     }
 
     // DIAGNOSTIC: a live .ts came back from Plex — the head reached this segment.
     if (segKeyMatch) noteHeadAdvance(segKeyMatch[1], segPath);
+    // Its size, where Plex says it and nothing was unzipped on the way.
+    const size = plexRes.headers.get("content-length");
+    if (size && /^\d+$/.test(size) && !plexRes.headers.get("content-encoding")) res.setHeader("Content-Length", size);
     await pipeBody(plexRes.body, res);
   } catch (err) {
     console.error("HLS segment proxy error:", err);
@@ -7117,6 +7237,9 @@ router.delete(
           await notifyPlexStopped(ratingKey, sessionId);
           if (plexKey) await terminatePlexSession(plexKey);
         }
+      } else if (manifestInFlight.has(sessionId)) {
+        // Still starting: taken down as soon as there is something to stop.
+        stoppedWhileStarting.add(sessionId);
       } else {
         sessionRatingKeys.delete(sessionId);
         if (DEBUG) console.log("[HLS] Stop session", sessionId.substring(0, 8),
@@ -7179,14 +7302,11 @@ router.delete("/hls/sessions", async (req: Request, res: Response) => {
       if (!s.Player?.machineIdentifier?.startsWith("plex-discord-theater")) continue;
 
       const key = s.TranscodeSession?.key;
-      // Same identifier rule as the reaper — `stop` matches on the session id we
-      // supplied, not on Plex's transcode GUID.
-      const stopId = s.Session?.id ?? key;
-      if (key && stopId) {
+      if (key) {
         try {
-          const stopRes = await plexTranscodeControl("stop", stopId);
-          if (DEBUG) console.log("[HLS] Killed session", key, "→", stopRes.status);
-          stopped++;
+          const { ok, status } = await stopOnPlex(key, s.Session?.id);
+          if (DEBUG) console.log("[HLS] Killed session", key, "→", status);
+          if (ok) stopped++;
         } catch (err) {
           console.error("[HLS] Failed to kill session", key, err);
         }
@@ -7357,8 +7477,8 @@ async function fetchExternalImage(url: string): Promise<globalThis.Response> {
  * Sub-manifests contain bare filenames like "00000.ts" which hls.js
  * resolves relative to the sub-manifest URL — these are left untouched.
  *
- * When authToken is provided (Safari native HLS), it is appended to segment URLs
- * so that the auth middleware can validate requests made by the native player.
+ * Nobody's token is in them: Safari's native player, which can only say who it
+ * is in the address, has its own put on as they are sent (sendPlaylist).
  */
 const TRANSCODE_PREFIX = "/video/:/transcode/universal/";
 
@@ -7379,15 +7499,12 @@ const TRANSCODE_PREFIX = "/video/:/transcode/universal/";
  */
 const EDGE_SEGMENT_ROUTE = "/api/plex/hls/seg.mp4";
 
-function segProxyUrl(plexPath: string, authToken?: string): string {
+function segProxyUrl(plexPath: string): string {
   // A segment at EDGE_SEGMENT_ROUTE, for Discord's cache to keep (see there).
-  if (!plexPath.endsWith(".m3u8") && !authToken) return `${EDGE_SEGMENT_ROUTE}?p=${encodeURIComponent(plexPath)}`;
-  let url = `/api/plex/hls/seg?p=${encodeURIComponent(plexPath)}`;
-  if (authToken) url += `&token=${encodeURIComponent(authToken)}`;
-  return url;
+  return `${plexPath.endsWith(".m3u8") ? "/api/plex/hls/seg" : EDGE_SEGMENT_ROUTE}?p=${encodeURIComponent(plexPath)}`;
 }
 
-function rewriteManifestUrls(m3u8: string, authToken?: string, isSubManifest = false, baseDir = ""): string {
+function rewriteManifestUrls(m3u8: string, isSubManifest = false, baseDir = ""): string {
   let result = m3u8;
 
   const cleanPlexToken = (path: string) => path.replace(PLEX_TOKEN_REGEX, "");
@@ -7395,7 +7512,7 @@ function rewriteManifestUrls(m3u8: string, authToken?: string, isSubManifest = f
   // Rewrite absolute Plex URLs (e.g. http://localhost:32400/video/...)
   PLEX_URL_REGEX.lastIndex = 0;
   result = result.replace(PLEX_URL_REGEX, (_match: string, path: string) =>
-    segProxyUrl(cleanPlexToken(path), authToken),
+    segProxyUrl(cleanPlexToken(path)),
   );
 
   // Rewrite relative paths in the manifest.
@@ -7404,7 +7521,7 @@ function rewriteManifestUrls(m3u8: string, authToken?: string, isSubManifest = f
   RELATIVE_URL_REGEX.lastIndex = 0;
   const prefix = isSubManifest ? baseDir : TRANSCODE_PREFIX;
   result = result.replace(RELATIVE_URL_REGEX, (_match: string, path: string) =>
-    segProxyUrl(`${prefix}${cleanPlexToken(path)}`, authToken),
+    segProxyUrl(`${prefix}${cleanPlexToken(path)}`),
   );
 
   return result;
@@ -7449,7 +7566,9 @@ export async function pipeBody(
   } catch (err) {
     console.error("Stream pipe error:", err);
     await reader.cancel().catch(() => {});
-    if (!res.writableEnded) res.end();
+    // Broken off, not ended: ended, a segment half here was a whole one to the
+    // player and to Discord's cache, which gave it to everybody for five minutes.
+    if (!res.writableEnded) res.destroy();
   }
 }
 
@@ -7462,9 +7581,8 @@ export async function stopAllActiveSessions(): Promise<void> {
   for (const [sessionId, plexKey] of entries) {
     const ratingKey = sessionRatingKeys.get(sessionId) || null;
     try {
-      // Our session id — the mapping is still intact here, which is what makes a
-      // clean shutdown stop actually land.
-      const res = await plexTranscodeControl("stop", sessionId);
+      // By Plex's own key, which the mapping still has here: see transcodeControl.
+      const res = await transcodeControl("stop", sessionId);
       console.log("[Shutdown] Stopped transcode:", plexKey.substring(0, 8), "→", res.status);
     } catch {}
     markTranscodeStopped(sessionId);

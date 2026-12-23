@@ -1349,6 +1349,47 @@ function Runner() {
   }
 
   /**
+   * Next pressed while a skip is still loading: the title after it starts at
+   * its beginning, for both, and as soon as any. The host's element kept the
+   * place skipped to, past what the new title's playlist listed yet, and four
+   * episodes running began 31 s in (live, 22 December).
+   */
+  async function runNextDuringSkip() {
+    setRunning(true);
+    const out: string[] = ["— the next title while a skip is loading —"];
+    const say = (line: string) => { out.push(line); setLines([...out]); };
+    setLines([...out]);
+    try {
+      await startOnce("stream=copy&event=1", {}, 60_000);
+      await pause(3_000);
+      await fetch("/api/test/flow?user=u-host&kbps=3000&latencyMs=700", { method: "POST" });
+      const before = Date.now();
+      for (let i = 0; i < 6; i++) hostKey("ArrowRight");
+      const landing = (e: { t: number; tag: string; msg: string }) => e.t > before && e.tag === "Sync" && /landing on the room clock after a rebuild/.test(e.msg);
+      await waitFor(() => !!events.get("u-host")?.some(landing), 15_000, "the skip's stream");
+      const shown = latest.get("u-host")!.ready;
+      const at = Date.now();
+      (hostFrame.current?.contentWindow as unknown as { fixture?: { playTitle?: (k: string) => void } } | null)?.fixture?.playTitle?.("4343");
+      const first = (user: string) => events.get(user)?.find((e) => e.t > at + 300 && e.tag === "Video" && e.msg === "playing");
+      await waitFor(() => !!first("u-host") && !!first("u-viewer"), 45_000, "both playing the next title");
+      const [h, v] = [first("u-host")!, first("u-viewer")!];
+      say(`${shown < 2 ? "PASS" : "FAIL"} pressed before the skip's picture was in (readyState ${shown})`);
+      say(`${Number(h.data.posS) < 1 && Number(v.data.posS) < 1 ? "PASS" : "FAIL"} the next title starts at its beginning (host at ${h.data.posS}s, viewer at ${v.data.posS}s)`);
+      say(`${h.t - at < 12_000 ? "PASS" : "FAIL"} and as soon as any (${((h.t - at) / 1000).toFixed(1)}s)`);
+      await pause(3_000);
+      const [h2, v2] = [latest.get("u-host")!, latest.get("u-viewer")!];
+      say(`${Math.abs(h2.pos - v2.pos) < 0.5 && !h2.paused && !v2.paused ? "PASS" : "FAIL"} and they play on together (${Math.abs(h2.pos - v2.pos).toFixed(2)}s apart)`);
+    } catch (err) {
+      say(`FAIL ${String(err)}`);
+    } finally {
+      await fetch("/api/test/flow?user=u-host&kbps=0&latencyMs=0", { method: "POST" }).catch(() => {});
+      (window as unknown as { results?: string[]; events?: typeof events }).results = out;
+      (window as unknown as { events?: typeof events }).events = events;
+      setRunning(false);
+    }
+  }
+
+  /**
    * A copied film with a four-second keyframe interval resumed 0.6s before the
    * end of its first segment: everybody lands on the next keyframe, so one
    * segment is enough to start on (Player's skipLanding, 21 October) — as soon
@@ -3978,6 +4019,7 @@ function Runner() {
         <button disabled={running} onClick={() => void runPreviewAhead()}>Preview frames from the title's page</button>
         <button disabled={running} onClick={() => void runPausedJoinPreviews()}>Joining a paused room: preview frames</button>
         <button disabled={running} onClick={() => void runSkipThenPause()}>Skip then pause</button>
+        <button disabled={running} onClick={() => void runNextDuringSkip()}>Next during a skip</button>
         <button disabled={running} onClick={() => void runKeyframeStart()}>Keyframe start</button>
         <button disabled={running} onClick={() => void runBufferedSkip()}>Skip in the buffer</button>
         <button disabled={running} onClick={() => void runRewind()}>Rewind</button>

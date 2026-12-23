@@ -434,7 +434,7 @@ export const SETTINGS: readonly SettingDef[] = [
   },
   {
     name: "LOG_RETENTION_DAYS", group: "logs", label: "Log retention", type: "number", unit: "days", min: 1, max: 3650, whole: true, standard: 7,
-    help: "Older log files are deleted.",
+    help: "Older log files are deleted. If the files together exceed 20 times the maximum file size (at least 1.25 GB), the oldest are deleted sooner.",
   },
   {
     name: "LOG_MAX_FILE_MB", group: "logs", label: "Maximum log file size", type: "number", unit: "MB", min: 1, max: 10_000, whole: true, standard: 64,

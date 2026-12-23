@@ -94,8 +94,9 @@ let rooms: unknown[] = [room];
 const rec = new Recorder({ dbPath: path.join(dir, "admin.sqlite"), now: () => t, source: () => ({ at: t, totals: {}, rooms }) as unknown as Overview, instances: () => new Map() });
 const says = (type: string, o: Record<string, unknown> = {}) => rec.transport({ at: t, roomId: "R1", type, userId: "111", username: "111", role: "host",
   fromS: 0, toS: 0, ratingKey: "1", title: "Film 1", ...o } as never);
-const player = (msg: string) => rec.clientLog({ at: t, userId: "222", clientId: "page", entries: [
-  { t, level: "LOG", tag: "Video", msg, data: { posS: 100, paused: false, seeking: false, readyState: 2 } }] } as never);
+/** `agoS`: said that long before it was heard, as a batch of lines is. */
+const player = (msg: string, clientId = "page", agoS = 0) => rec.clientLog({ at: t, userId: "222", clientId, entries: [
+  { t: t - agoS * 1000, level: "LOG", tag: "Video", msg, data: { posS: 100, paused: false, seeking: false, readyState: 2 } }] } as never);
 const step = (ms: number) => { t += ms; rec.tick(t); };
 const stalls = (id: number) => { const v = rec.play(id)!.viewers.find((x) => x.userId === "222")!; return [v.stalls, v.stalledMs]; };
 
@@ -125,6 +126,25 @@ player("playing");
 step(2_000);
 const second = rec.history()[0].id;
 check("  out of data as the title is stopped: that title's, not the next one's", [stalls(first), stalls(second)], [[2, 5000], [0, 0]]);
+step(60_000);
+player("waiting (buffer starved)");
+step(4_000);
+player("playing", "page after a reload");
+for (let i = 0; i < 9 * 6; i++) { step(10_000); player("playing", "page after a reload"); }
+says("pause", { ratingKey: "2", title: "Film 2" });
+says("resume", { ratingKey: "2", title: "Film 2" });
+check("  a page reloaded while it waited isn't waited for till the next pause", stalls(second), [0, 0]);
+step(60_000);
+says("pause", { ratingKey: "2", title: "Film 2" });
+room.playing = false;
+step(2_000);
+player("waiting (buffer starved)", "page after a reload", 4);
+step(20 * 60_000);
+says("resume", { ratingKey: "2", title: "Film 2" });
+room.playing = true;
+player("playing", "page after a reload");
+step(2_000);
+check("  heard of only after the pause, it is what it was before it", stalls(second), [1, 2000]);
 says("stop");
 rooms = [];
 step(2_000);

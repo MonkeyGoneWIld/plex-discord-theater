@@ -115,6 +115,8 @@ export function App() {
   // socket round trip. Keep the host auto-rejoin effect from reopening the old
   // stream during that short gap.
   const hostPlayerClosingRef = useRef(false);
+  /** SyncState.titleEndedSeq as last seen with a change of title. */
+  const titleEndedRef = useRef(0);
   const [sharePresenceDetails, setSharePresenceDetails] = useState(() => {
     try { return localStorage.getItem("plex-presence-details") !== "false"; }
     catch { return true; }
@@ -358,8 +360,11 @@ export function App() {
     // The host is in the player it opened, and leaves it by itself — except
     // when the room's title was ended for it: another Plex server set in the
     // dashboard, or a restart of the server nothing carried on from. Left in
-    // it, Play did nothing, over the last picture.
-    if (effectiveIsHost && (newKey || !prevKey || hostPlayerClosingRef.current)) return;
+    // it, Play did nothing, over the last picture. A room made again while it
+    // was away has no title either: its player plays on and says it again.
+    const ended = syncState.titleEndedSeq !== titleEndedRef.current;
+    titleEndedRef.current = syncState.titleEndedSeq;
+    if (effectiveIsHost && (newKey || !prevKey || !ended || hostPlayerClosingRef.current)) return;
 
     // Host started playing — push player onto stack
     if (newKey && newKey !== prevKey) {

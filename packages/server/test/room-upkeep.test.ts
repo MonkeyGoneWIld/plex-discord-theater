@@ -102,7 +102,12 @@ console.log("— the host back from a pop-out —");
   check("away: Ann drives the host's stream", ann.drives(), true);
   const back = await new Client("u-host").connect("up-2");
   await back.watching(true);
-  check("  back and watching: the host drives it again", [back.hosts(), back.drives(), ann.drives()], [true, true, false]);
+  check("  back and watching, its picture still to come: Ann goes on driving", [back.hosts(), back.drives(), ann.drives()], [true, false, true]);
+  const says = async (o: Msg) => { back.send({ type: "heartbeat", position: 1, playing: true, waiting: false, transportRevision: back.last("state")?.transportRevision ?? 0, ...o }); await sleep(40); };
+  await says({ catchingUp: true });
+  check("  catching up with the room: still Ann", [back.drives(), ann.drives()], [false, true]);
+  await says({});
+  check("  caught up: the host drives it again", [back.drives(), ann.drives()], [true, false]);
   for (const c of [back, ann]) c.ws.terminate();
   await sleep(500);
 }

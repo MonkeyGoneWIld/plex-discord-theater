@@ -857,7 +857,7 @@ export async function startFfmpegRun(o: {
   replaces?: string[];
   /** See Run.firstTry. */
   firstTry?: boolean;
-}): Promise<{ ok: true; key: string } | { ok: false; why: string }> {
+}): Promise<{ ok: true; key: string } | { ok: false; why: string; gaveUp?: boolean }> {
   const previous = bySession.get(o.sessionId);
   const same = o.fromStart ? o.fromStart(0).join("\n") : null;
   if (previous && servesFrom(previous, same, o.offsetS)) return { ok: true, key: rekey(previous, o.offsetS) };
@@ -941,7 +941,7 @@ export async function startFfmpegRun(o: {
   if (run.segments.length === 0) {
     const why = run.failed ?? (run.ended ? "ffmpeg wrote nothing" : `no segment in ${FIRST_SEGMENT_TIMEOUT_MS / 1000} s`);
     if (!run.stopped) stopRun(run, "never started");
-    return { ok: false, why: `${why}${run.stderrTail.length ? ` (${run.stderrTail.slice(-2).join(" | ")})` : ""}` };
+    return { ok: false, gaveUp: run.failed !== null, why: `${why}${run.stderrTail.length ? ` (${run.stderrTail.slice(-2).join(" | ")})` : ""}` };
   }
   return { ok: true, key };
 }

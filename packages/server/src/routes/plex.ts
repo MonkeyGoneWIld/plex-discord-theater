@@ -5695,12 +5695,12 @@ async function startWithFfmpeg(o: {
       audioStreamId: o.audioStreamID || null, hevcOk: o.hevcEncode && gpuEncodesHevc(), hardware,
       // Not for a stream whose copy was held back: that one is H.264 and AAC,
       // everyone else who can on a copy (sync.ts seatOf).
-      av1Ok: AV1_TRANSCODE && o.caps.av1Encode && gpuEncodesAv1() && !gpuCantMakeAv1.has(thisFile) && sessionWithheld(o.sessionId).length === 0,
+      av1Ok: AV1_TRANSCODE && o.caps.av1Encode && gpuEncodesAv1() && !refuses(gpuCantMakeAv1, thisFile) && sessionWithheld(o.sessionId).length === 0,
       av1LowPower: lowPowerVaapiAv1(),
       kbps: o.transcodeKbps, peakKbps: o.peakKbps, maxWidth, maxHeight, keepHdr: keepHdrOnReencode(),
       hdrOk: o.caps.hdr, tenBitOk: o.caps.tenBit, sdrPeakNits: hdrOnSdrNits(), tonemapper: tonemapper(), tonemapAlgo: tonemapAlgo(), burn: o.burnSubtitleId ?? null,
       audioChannels: audioChannels(), opusOk: o.caps.opus, surroundOk: o.caps.surround !== false, preset: encodePreset(), lowPower: lowPowerVaapi(),
-      gpuDecode: gpuDecodeOn() && !gpuCantDecode.has(thisFile) ? undefined : false, ...burnFiles,
+      gpuDecode: gpuDecodeOn() && !refuses(gpuCantDecode, thisFile) ? undefined : false, ...burnFiles,
     };
     let plan = planEncode(source, ask);
     if (!plan.ok) return toPlex(plan.why, "can't make it", { why: plan.why, notCopied: reason });
@@ -5717,26 +5717,28 @@ async function startWithFfmpeg(o: {
       args: encodeArgs({ ...p, padSoundToS }, input, o.offsetS, durationS, hwDevice()),
       fromStart: fromStart(p), replaces: o.replaces,
     });
-    let started = await run(plan, plan.gpuDecode || plan.codec === "av1");
+    // What it falls back on, known before it starts: a try with nothing after
+    // it that fails is the title's failure, and counted as one (engine fail()).
+    const without = (o: Partial<EncodeRequest>) => { const p = planEncode(source, { ...ask, ...o }); return p.ok ? p : null; };
+    const onCpu = plan.gpuDecode ? without({ gpuDecode: false }) : null;
+    let notAv1 = plan.codec === "av1" ? without({ av1Ok: false }) : null;
+    let started = await run(plan, !!(onCpu || notAv1));
     // The GPU decodes the codec but not this file: decoded on the CPU instead.
-    if (!started.ok && plan.gpuDecode) {
+    if (!started.ok && onCpu) {
       logEvent("FFmpeg", "GPU decode didn't start; decoding on the CPU", { session, ratingKey: o.ratingKey, why: started.why });
-      const retry = planEncode(source, { ...ask, gpuDecode: false });
-      if (retry.ok) {
-        plan = retry;
-        started = await run(plan, plan.codec === "av1");
-        if (started.ok) keepRefusal(gpuCantDecode, thisFile);
-      }
+      const gaveUp = started.gaveUp;
+      plan = onCpu;
+      notAv1 = plan.codec === "av1" ? without({ av1Ok: false, gpuDecode: false }) : null;
+      started = await run(plan, !!notAv1);
+      if (started.ok && gaveUp) keepRefusal(gpuCantDecode, thisFile);
     }
     // The GPU's AV1 encoder wouldn't make this one: H.264 or HEVC, as before.
-    if (!started.ok && plan.codec === "av1") {
+    if (!started.ok && notAv1) {
       logEvent("FFmpeg", "AV1 encode didn't start; re-encoding without it", { session, ratingKey: o.ratingKey, why: started.why });
-      const retry = planEncode(source, { ...ask, av1Ok: false, gpuDecode: plan.gpuDecode ? ask.gpuDecode : false });
-      if (retry.ok) {
-        plan = retry;
-        started = await run(plan);
-        if (started.ok) keepRefusal(gpuCantMakeAv1, thisFile);
-      }
+      const gaveUp = started.gaveUp;
+      plan = notAv1;
+      started = await run(plan);
+      if (started.ok && gaveUp) keepRefusal(gpuCantMakeAv1, thisFile);
     }
     if (!started.ok) return toPlex(`ffmpeg didn't start: ${started.why}`, "run didn't start", { why: started.why });
     key = started.key;
@@ -5835,14 +5837,18 @@ async function startWithFfmpeg(o: {
 /**
  * Files the GPU was tried on and couldn't decode, or make AV1 of, where another
  * way worked: each start of one waited for the same attempt to fail first.
- * Forgotten with the GPU's own settings, and with the server.
+ * Tried again after an hour — a GPU that was busy or out of memory gave up as
+ * well — and forgotten with its settings, and with the server.
  */
-const gpuCantDecode = new Set<string>();
-const gpuCantMakeAv1 = new Set<string>();
+const GPU_REFUSAL_MS = 60 * 60_000;
+const gpuCantDecode = new Map<string, number>();
+const gpuCantMakeAv1 = new Map<string, number>();
 onSettings(["FFMPEG_HWACCEL", "FFMPEG_HWACCEL_DEVICE"], () => { gpuCantDecode.clear(); gpuCantMakeAv1.clear(); });
-function keepRefusal(of: Set<string>, file: string): void {
-  of.add(file);
-  if (of.size > 2_000) of.delete(of.values().next().value!);
+const refuses = (of: Map<string, number>, file: string) => Date.now() - (of.get(file) ?? 0) < GPU_REFUSAL_MS;
+function keepRefusal(of: Map<string, number>, file: string): void {
+  of.delete(file);
+  of.set(file, Date.now());
+  if (of.size > 2_000) of.delete(of.keys().next().value!);
 }
 
 /** A plan's sound, for the log. */

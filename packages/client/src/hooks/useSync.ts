@@ -270,6 +270,12 @@ export interface SyncState {
    */
   serverRestartedAt: number | null;
   /**
+   * Counts the times the room's title was ended here by the room: a stop, or
+   * a restart of the server nothing carried on from. Not a title missing from
+   * what a room made again says, which a host's player has it play again.
+   */
+  titleEndedSeq: number;
+  /**
    * The host's last "play" carries on from the stream before it under the
    * host's picture (the server's play, `continues`): whoever is on the old
    * stream goes on into the new one without a rebuild — Player, carrying on.
@@ -494,7 +500,8 @@ export interface SyncActions {
   /** `waiting`: the host's picture isn't ready — SyncState.hostWaiting.
    *  `switching`: what it is rebuilt for, while it waits — hostSwitching. */
   /** `moving`: the picture is playing as this is read, so the server may count on from when it was sent. */
-  sendHeartbeat: (position: number, playing: boolean, waiting?: boolean, switching?: Switching | null, moving?: boolean) => void;
+  /** `catchingUp`: the room's place, said by a host that isn't there yet — its stream isn't its to drive till it is. */
+  sendHeartbeat: (position: number, playing: boolean, waiting?: boolean, switching?: Switching | null, moving?: boolean, catchingUp?: boolean) => void;
   acknowledgeTransport: (revision: number) => void;
   sendBrowse: (context: string) => void;
   sendQueueAdd: (item: QueueItem) => void;
@@ -616,6 +623,7 @@ const INITIAL_STATE: SyncState = {
   hostLoading: false,
   trail: null,
   serverRestartedAt: null,
+  titleEndedSeq: 0,
   continues: false,
   authFailed: false,
   accessEnded: null,
@@ -899,12 +907,13 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
         }));
       },
       acknowledgeTransport: (revision: number) => { appliedTransportRevision.current = revision; },
-      sendHeartbeat: (position: number, playing: boolean, waiting = false, switching: Switching | null = null, moving = false) => {
+      sendHeartbeat: (position: number, playing: boolean, waiting = false, switching: Switching | null = null, moving = false, catchingUp = false) => {
         send({
           type: "heartbeat", position, playing, waiting, transportRevision: appliedTransportRevision.current,
           // Whether its picture is moving: not while a seek of its own is
           // still on the way (SyncState.hostMovedSinceSkip).
           moving: moving && !waiting,
+          ...(catchingUp ? { catchingUp: true } : {}),
           ...(waiting && switching ? { switching } : {}),
           // When it was read, by the server's clock: one that is a while
           // arriving is counted on from then rather than taken for now.
@@ -1180,6 +1189,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
                   sessionOffset: 0,
                   variant: null,
                   commandSeq: prev.commandSeq + 1,
+                  titleEndedSeq: prev.titleEndedSeq + 1,
                   serverRestartedAt: null,
                   continues: false,
                 }));
@@ -1458,6 +1468,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             setState((prev) => ({
               ...prev,
               serverRestartedAt: null,
+              titleEndedSeq: prev.titleEndedSeq + 1,
               continues: false,
               ratingKey: null,
               title: null,

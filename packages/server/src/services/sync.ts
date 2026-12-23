@@ -338,6 +338,12 @@ interface RoomClient {
    * library, while people are mid-film, stops the film for all of them.
    */
   isWatching: boolean;
+  /**
+   * The host's, once its picture is where the room's is: started here by it,
+   * or caught up with a room that played on without it (a heartbeat that
+   * isn't `catchingUp`). Only then is the room's stream its to drive.
+   */
+  drivesRoom?: boolean;
   /** When this connection joined — the last tie-break in succession, so the
    *  successor is at least predictable rather than whatever the Set yields. */
   joinedAt: number;
@@ -2000,14 +2006,16 @@ function announceVariant(room: Room, v: Variant): void {
  * to drive while they watch it, as when the role is handed over (transferHost):
  * back from a pop-out they were host again with a viewer still driving, and a
  * restart of the server, which the one who is both carries the room over,
- * ended the party. Otherwise it stays whose it is, or goes to whoever has been
+ * ended the party. But not before they have caught up (drivesRoom): a driver
+ * whose picture runs dry on the way has the room wait for it at its last one,
+ * as on 16 December, when a viewer stood 25.7 s for that. Otherwise it stays whose it is, or goes to whoever has been
  * in the room longest — the same tie-break succession uses, and for the same
  * reason: it has to be predictable rather than whatever the Set happens to yield.
  */
 function ensureVariantOwner(room: Room, v: Variant): void {
   const members = membersOf(room, v.key);
   const watching = members.filter((c) => c.isWatching);
-  const host = v.key === room.state.hostVariantKey ? watching.find((c) => c.isHost) : undefined;
+  const host = v.key === room.state.hostVariantKey ? watching.find((c) => c.isHost && c.drivesRoom) : undefined;
   const from = watching.length ? watching : members;
   if (!host && v.ownerUserId && from.some((c) => c.userId === v.ownerUserId)) return;
   let next = host ?? null;
@@ -3796,6 +3804,7 @@ export function attachWebSocketServer(server: Server): void {
 
       switch (type) {
         case "play": {
+          client.drivesRoom = true;
           // The transcode may start at an offset — resuming from watch history,
           // or a seek that needed a restart. Carrying it here means viewers
           // joining on this announcement land at the right place immediately
@@ -4228,6 +4237,10 @@ export function attachWebSocketServer(server: Server): void {
             break;
           }
           room.state.awaitingHostTransport = false;
+          if (!client.drivesRoom && msg.waiting !== true && msg.catchingUp !== true) {
+            client.drivesRoom = true;
+            if (client.variantKey) settleDriver(room, roomId, client.variantKey);
+          }
           /**
            * The room's position is the host's playhead, in both directions.
            *

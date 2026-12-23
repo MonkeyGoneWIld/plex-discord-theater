@@ -135,6 +135,8 @@ interface OpenPlay {
   /** The last play and seek the room acted on. */
   playAt: number;
   seekAt: number;
+  /** Since when the room has been paused, or null. */
+  pausedAt: number | null;
   /** When the room's position was last written down, and whether it was playing then. */
   posAt: number;
   posPlaying: boolean | null;
@@ -1227,7 +1229,7 @@ export class Recorder {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(roomId, ratingKey, title, guildId, channelId, hostUserId, at, at, posS, posS).lastInsertRowid);
     const play: OpenPlay = {
-      id, ratingKey, events: 0, errorEvents: 0, playedS: 0, peak: 0, lastTick: at, startedAt: at, playAt: 0, seekAt: 0,
+      id, ratingKey, events: 0, errorEvents: 0, playedS: 0, peak: 0, lastTick: at, startedAt: at, playAt: 0, seekAt: 0, pausedAt: null,
       posAt: 0, posPlaying: null, streams: new Map(), viewers: new Map(), flow: [], reachedEnd: false,
       issues: new Set(), where: new Map(), fetches: new Map(), fetchesDirty: false, fetchesAt: at,
     };
@@ -1395,6 +1397,7 @@ export class Recorder {
       if (e.type === "play") play.playAt = e.at;
       // Out of data as it was paused: that is as long as it held anybody up.
       if (e.type === "pause") this.endWaits(play, e.roomId, e.at);
+      if (e.type !== "seek") play.pausedAt = e.type === "pause" ? e.at : null;
       if (e.type === "seek") {
         play.seekAt = e.at;
         this.position(play, null, e.at, e.fromS, true);
@@ -1417,8 +1420,8 @@ export class Recorder {
     this.db.transaction(() => {
       for (const entry of e.entries) {
         if (entry.tag === "Health" && entry.msg === "sample") this.sample(key, userId, entry);
-        else if (entry.tag === "Video" && entry.msg === "waiting (buffer starved)") this.waiting(key, entry);
-        else if (entry.tag === "Video" && entry.msg === "held up by this device, with the video loaded") this.waiting(key, entry);
+        else if (entry.tag === "Video" && entry.msg === "waiting (buffer starved)") this.waiting(key, userId, entry);
+        else if (entry.tag === "Video" && entry.msg === "held up by this device, with the video loaded") this.waiting(key, userId, entry);
         else if (entry.tag === "Video" && entry.msg === "playing") this.playing(key, userId, entry);
         else if (entry.tag === "Discord" && entry.msg === "channel") this.channelName(entry);
         else if ((entry.tag === "Video" && entry.msg === "ended")
@@ -1529,7 +1532,7 @@ export class Recorder {
       entry.tag === "HLS" ? { early: true, ...(Number.isFinite(breakAtS) ? { breakAtS } : {}) } : null);
   }
 
-  private waiting(key: string, entry: ClientLogEntry): void {
+  private waiting(key: string, userId: string, entry: ClientLogEntry): void {
     if (entry.data.paused === true) return;
     const p = this.player(key, entry.t);
     if (p.waitingSince !== null) return;
@@ -1538,6 +1541,9 @@ export class Recorder {
     const ready = num(entry.data.readyState);
     p.waitingReady = Number.isFinite(ready) ? ready : null;
     p.waitingLoaded = num(entry.data.bufAheadS) >= LOADED_AHEAD_S && num(entry.data.ranges) === 1;
+    // The room paused before this was heard: players say what they do every few seconds.
+    const pausedAt = this.viewerNow(userId)?.play.pausedAt ?? null;
+    if (pausedAt !== null && entry.t < pausedAt) this.waited(p, userId, pausedAt, num(entry.data.posS));
   }
 
   /**
@@ -1565,12 +1571,23 @@ export class Recorder {
   /**
    * A room paused, or its title over: whoever had run out of data has waited
    * till then, and no longer. Left to run till their picture was next seen
-   * moving, a pause of twenty minutes was twenty minutes of buffering.
+   * moving, a pause of twenty minutes was twenty minutes of buffering. Only the
+   * player each of them has now: one that was reloaded or closed while it
+   * waited has nothing more to say, and its wait isn't anybody's.
    */
   private endWaits(play: OpenPlay, roomId: string, at: number): void {
+    const now = new Map<string, PlayerState>();
     for (const [key, p] of this.players) {
       const userId = key.slice(0, key.indexOf("|"));
-      if (p.waitingSince !== null && this.userRoom.get(userId) === roomId && play.viewers.has(userId)) this.waited(p, userId, at, NaN);
+      const had = now.get(userId);
+      if (!had || p.lastAt > had.lastAt) now.set(userId, p);
+    }
+    for (const [key, p] of this.players) {
+      const userId = key.slice(0, key.indexOf("|"));
+      if (p.waitingSince === null || this.userRoom.get(userId) !== roomId || !play.viewers.has(userId)) continue;
+      const here = this.snaps.get(roomId)?.clients.get(userId)?.connected;
+      if (here && now.get(userId) === p && at - p.lastAt <= PLAYER_QUIET_MS) this.waited(p, userId, at, NaN);
+      else p.waitingSince = null;
     }
   }
 

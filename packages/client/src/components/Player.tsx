@@ -3305,7 +3305,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     if (hostCatchUpRef.current) {
       const sync = syncStateRef.current;
       if (sync?.playing && !sync.hostWaiting && sync.ratingKey) {
-        syncActionsRef.current?.sendHeartbeat(roomPositionNow(sync, Infinity), true, false);
+        syncActionsRef.current?.sendHeartbeat(roomPositionNow(sync, Infinity), true, false, null, false, true);
       }
       return;
     }

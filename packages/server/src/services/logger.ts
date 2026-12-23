@@ -33,7 +33,7 @@ export const LOG_DIR = process.env.LOG_DIR
 let ENABLED!: boolean;
 let MAX_FILE_BYTES!: number;
 let RETENTION_DAYS!: number;
-/** All the files together, whatever their age: this many full ones. */
+/** All the files together, whatever their age: twenty full ones, or 1.25 GB where files are kept small. */
 let MAX_TOTAL_BYTES!: number;
 liveSettings(["LOG_TO_FILE", "LOG_MAX_FILE_MB", "LOG_RETENTION_DAYS"], () => {
   // Being turned off: what was said up to now is still written.
@@ -41,7 +41,7 @@ liveSettings(["LOG_TO_FILE", "LOG_MAX_FILE_MB", "LOG_RETENTION_DAYS"], () => {
   ENABLED = process.env.LOG_TO_FILE !== "0";
   MAX_FILE_BYTES = Math.max(1, Number(process.env.LOG_MAX_FILE_MB) || 64) * 1024 * 1024;
   RETENTION_DAYS = Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 7);
-  MAX_TOTAL_BYTES = 20 * MAX_FILE_BYTES;
+  MAX_TOTAL_BYTES = Math.max(20 * MAX_FILE_BYTES, 1280 * 1024 * 1024);
 });
 // Flush cadence. Lines are batched so the HLS segment firehose doesn't turn
 // into one syscall per fetch, but the window stays short enough that a crash

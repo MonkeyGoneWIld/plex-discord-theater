@@ -1,6 +1,6 @@
 # Two ways to run this, from one file:
-#   docker compose up -d            builds from this checkout
-#   docker compose pull && up -d    uses the published image
+#   docker compose up -d --build                     builds from this checkout
+#   docker compose pull && docker compose up -d      uses the published image
 #
 # Discord, Plex and every other setting are entered in the dashboard, on port
 # 3730, and can be changed while people watch. The first time you open it, it
@@ -8,7 +8,7 @@
 services:
   app:
     container_name: plex-discord-theater
-    image: ghcr.io/monkeygonewild/plex-discord-theater:latest # Pin a release tag, such as :2.4.0, for deliberate updates.
+    image: ghcr.io/monkeygonewild/plex-discord-theater:latest # Pin a release tag, such as :2.4.1, for deliberate updates.
     build:
       context: .
     restart: unless-stopped

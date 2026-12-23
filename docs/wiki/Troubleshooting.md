@@ -1,452 +1,447 @@
 # Troubleshooting
 
-Find the section for where the problem appears. Two commands answer most
-questions:
+Find where the problem shows up, then the message or the symptom.
 
-```bash
-docker compose ps
-docker compose logs | grep '\[Config\]'
-```
-
-The first shows whether the container is running and healthy. The second shows
-the startup summary: which features are on, and why any are off.
-
-| Section | Covers |
+| Where | Sections |
 |---|---|
-| [Setup and startup](#setup-and-startup) | The container, its health check and Plex connection |
-| [Discord](#discord) | The App Launcher, blank pages, presence |
-| [Library and title pages](#library-and-title-pages) | Empty library, missing descriptions, ratings, requests |
-| [Playback](#playback) | Titles that don't play, buffering, direct play and transcodes, subtitles |
-| [Rooms and connection](#rooms-and-connection) | Reconnecting, expired sessions, sync |
-| [FFmpeg engine](#ffmpeg-engine) | The GPU, library paths, previews, Plex's dashboard |
-| [Dashboard](#dashboard) | Signing in, and reaching the page |
-| [Logs](#logs) | Collecting logs, and reporting a problem |
+| [Starting the container](#starting-the-container) | It doesn't start, or is unhealthy |
+| [The dashboard](#the-dashboard) | It doesn't open, setup code, password |
+| [Opening the Activity](#opening-the-activity) | It isn't listed, a blank page, no access |
+| [Library and title pages](#library-and-title-pages) | Nothing listed, missing details |
+| [Playing a title](#playing-a-title) | It doesn't play, buffering, transcodes, black picture |
+| [Subtitles and sound](#subtitles-and-sound) | Out of step, missing, too quiet |
+| [In a room](#in-a-room) | Reconnecting, out of sync, no controls |
+| [FFmpeg engine](#ffmpeg-engine) | The GPU, library paths, previews |
+| [Get help](#get-help) | Logs, and reporting a problem |
 
-## Setup and startup
+## Start here
 
-### The container does not start
+Three checks find most problems:
 
-Read its last log lines:
+1. **Is the container healthy?** `docker compose ps` should say `healthy`.
+2. **Does the address work?** Open `https://<your address>/api/health`. It should show
+   `"status":"ok"` and `"plex":"reachable"`. If it shows `"status":"setup"`, the address works,
+   but the setup in the dashboard isn't complete.
+3. **Do the connections work?** In the dashboard, open **Settings**, **Connection**, and
+   select **Test** for Discord and Plex.
+
+---
+
+## Starting the container
+
+### The container doesn't start
 
 ```bash
 docker compose logs --tail 50
 ```
 
-| The log or Docker says | Fix |
+| What you see | What to do |
 |---|---|
-| Port 3725 (or 3730) is already allocated | Another program uses that port. Change the left side of the port mapping, for example `8080:3725`, and point your proxy or tunnel at the new port. |
-| A build error in `better-sqlite3` (building from source) | Give Docker more memory, and build again. |
+| `port is already allocated` | Another program uses the port. Change the left side of the mapping, for example `"8080:3725"`, and send your tunnel or proxy there. |
+| `no matching manifest for linux/arm64` | The image is for Intel and AMD processors only |
+| `gathering device information … /dev/dri: no such file` | There is no GPU to mount. Remove the `devices` lines. |
+| `extra_hosts` or `env_file` is invalid | Docker Compose is too old. You need version 2.24 or newer. |
 
-### The container is unhealthy or keeps restarting
+### The container is unhealthy
 
-The health check asks the server whether it can reach Plex. `unhealthy` almost
-always means the Plex address is wrong from inside the container, or hasn't
-been entered yet. In the dashboard, under **Settings → Connection**, select
-**Test** beside **Plex server token**. The result says whether Plex answered,
-and why not if it didn't.
+The health check asks whether Theater reaches Plex. A new container is
+`healthy` while it waits to be set up. If it is `unhealthy` after that, the Plex address is wrong or Plex is off.
 
-Inside a container, `localhost` is the container itself, not your server. See
-[Choose the Plex address](Plex-Setup#choose-the-plex-address).
+Select **Test** beside **Plex server token** in the dashboard. It says what went wrong.
+Remember that `localhost` is the container itself. See
+[Find your Plex address](Plex-Setup#3-find-your-plex-address).
 
-A container that keeps restarting is stopping at startup: see
-[The container does not start](#the-container-does-not-start).
+### `host.docker.internal` can't be reached
 
-## Discord
+- The compose file needs the `extra_hosts` line from [Installation](Installation#1-create-the-compose-file).
+- A firewall on the server may block Docker's network. Allow port 32400 from
+  `172.16.0.0/12`, or use the server's address in your home network.
 
-### The Activity does not appear in the App Launcher
+---
 
-Check these in order, in the
-[Discord Developer Portal](https://discord.com/developers/applications):
+## The dashboard
 
-1. **Activities are enabled** under **Activities → Settings**. See
-   [Enable Activities](Discord-Application-Setup#3-enable-activities).
-2. **The URL mapping is set**, from `/` to your address. See
-   [Map the URL](Discord-Application-Setup#4-map-the-url).
-3. **You are on the team or an app tester.** While the application is
-   unverified, only they can launch it, and a tester has to accept the
-   invitation first. See
-   [Add your viewers as app testers](Discord-Application-Setup#6-add-your-viewers-as-app-testers).
-4. **The server has fewer than 25 members.** An unverified application can't
-   be launched in larger servers. See
-   [Limits of an unverified application](Discord-Application-Setup#limits-of-an-unverified-application).
+### The dashboard doesn't open
 
-### The Activity says it is not available here
+- Use `http://`, not `https://`, and the port on the left of the mapping:
+  `http://<your server>:3730`.
+- The compose file must publish it: `"3730:3730"`.
+- With `ADMIN_PORT=off` there is no dashboard. The log then says `dashboard off`.
+- It isn't available at your public address. That is on purpose.
 
-| Message | Cause |
+### I can't find the setup code
+
+```bash
+docker compose logs | grep Admin
+```
+
+It is written each time the container starts without a password. If it isn't there any
+more, restart the container.
+
+### The password is refused
+
+After 10 wrong attempts, wait 15 minutes. If you have forgotten it, see
+[Forgotten password](Dashboard#forgotten-password).
+
+### A value in the compose file has no effect
+
+You have changed that setting in the dashboard, and the dashboard's value counts. Change
+it there.
+
+### It says that the saved settings couldn't be read
+
+The settings file was damaged, for example by a power cut. The Activity stays closed so
+that nobody gets in who shouldn't. Check the settings, then select **Confirm settings**.
+
+### It says Reconnecting
+
+The server is restarting or can't be reached. The page connects again by itself.
+
+---
+
+## Opening the Activity
+
+### The Activity isn't in the App Launcher
+
+Check these in the [Discord Developer Portal](https://discord.com/developers/applications),
+in this order:
+
+1. **Activities**, **Settings**: **Enable Activities** is on, and your platform is
+   selected under **Supported Platforms**.
+2. **Activities**, **URL Mappings**: `/` leads to your host name.
+3. **App Testers**: the person is listed and has accepted the invitation. You, as the
+   owner, don't need one.
+4. The Discord server has **fewer than 25 members**, unless the application is verified.
+5. In Discord's own settings under **Advanced**, turn on **Developer Mode**. Some clients
+   show an unverified Activity only then.
+
+Search for its name in the App Launcher if the list is long.
+
+### The Activity says it isn't available
+
+| Heading | Why, and what to do |
 |---|---|
-| **Setup required** | The required settings haven't been entered yet. Open the [dashboard](Dashboard#open-it-the-first-time) and fill in **Settings → Connection**. |
-| **Server not authorized** | **Restrict by server** is on, and this Discord server isn't under **Allowed servers**. If somebody has access to every server, the message says that others can join once they have started it. |
-| **Access required** | In a server: it is set to **Selected users**, and this person isn't on its list. In a personal chat: **Personal chat access** is limited to certain people, and this person isn't one of them. The message says which, and whether anybody is authorized yet. |
-| **Not available in personal chats** | **Personal chat access** is set to **No one**. |
-| **Session ended** | Everyone had left for more than 10 minutes, and this person can't start it again. Someone with access can. |
-| **Access ended** | Access was withdrawn while it was in use: the server is no longer allowed, the person who started it was taken off a list, or a restriction was added. The message says which. |
-| **Session timed out** | Someone with access to every server started it in a server that isn't allowed, and the time limit has passed. They can start it again at once. |
-| **Membership not confirmed** | Discord didn't confirm which servers this person is in, or that they are where the Activity was opened. Close the Activity and open it again. |
-| **Discord required** | **Require Discord proxy authentication** is on, and the page was opened outside Discord, or **Proxy Authentication** is off in the Developer Portal |
+| **Setup required** | The owner hasn't entered the Discord application and Plex server yet. See [Installation](Installation#4-follow-the-introduction). If it worked before, the settings file may be damaged: open the dashboard, check the settings and select **Confirm settings**. |
+| **Server not authorized** | The Activity is limited to certain Discord servers, and this isn't one of them. The owner can allow it. |
+| **Access required** | Only selected people can start it here, and you aren't on the list. You can join once one of them has started it. |
+| **Not available in personal chats** | The owner has turned it off in direct messages and group chats |
+| **Session ended** | Everybody had left. Somebody with access has to start it again. |
+| **Session timed out** | The time limit in a server that isn't on the owner's list has passed. Whoever started it can start it again. |
+| **Access ended** | The owner changed who has access while you were watching |
+| **Membership not confirmed** | Discord didn't say which servers you are in. Close the Activity and open it again. |
+| **Discord required** | The page was opened outside Discord. If it happens in Discord too, **Require Discord proxy authentication** is on in the dashboard, but **Proxy Authentication** is off in the Developer Portal. |
+| **Connection not verified** | Discord's signature didn't match. Open the Activity again. If it stays, check the clock of your server, and the **Discord public key**. |
+| **Temporarily unavailable** | Discord can't be asked at the moment. Try again in a minute. |
+| **Too many attempts** | Wait a few minutes |
+| **Open on another device** | You opened it somewhere else. **Try again** continues here. |
 
-Who can start it where is explained under
-[Access](Configuration-Reference#access).
+The owner's side of this is explained in [Access Control](Access-Control).
 
-### Failed to connect
+### Unable to connect
 
-**Failed to connect:** followed by an error means the Activity couldn't sign
-in with Discord.
+The reason follows the message. **Token exchange failed** means that Discord didn't accept the sign in.
 
-| Error | Cause |
-|---|---|
-| Any other error, when the address was opened in a web browser | The Activity only works when it is launched from Discord |
+Discord didn't complete the sign in. Check in the Developer Portal:
 
-### The Activity shows a blank page
+- **OAuth2**, **Redirects**: your public address is there, exactly as under **Public
+  address** in the dashboard, with `https://` and without a slash at the end.
+- **OAuth2**, **Client Secret**: if it was reset, enter the new one in the dashboard.
+- In the dashboard, **Test** beside the client secret.
 
-**Public address** in the dashboard and the URL mapping in the Developer Portal
-must be the same host.
+If you opened the address in a browser, that is normal. The Activity works only from
+within Discord.
 
-To see the error, open Discord in a web browser, launch the Activity, and open
-the browser's developer tools (`F12`). Look for errors that mention CORS or
-Content Security Policy.
+### A blank page
 
-### It worked before and has stopped working
+- The URL mapping in the Developer Portal and **Public address** in the dashboard have to
+  be the same host.
+- Open `https://<your address>/api/health`. If that doesn't work, the tunnel or proxy is
+  the problem.
+- A login page in front of the address, such as Cloudflare Access, keeps Discord out.
+- To see the exact error, open Discord in a browser, start the Activity, press `F12` and
+  look at the **Console**.
 
-If you use a Cloudflare quick tunnel, its address changes every time it
-starts. Update the URL mapping and **Public address** in the dashboard, or use a
-[named tunnel](HTTPS-and-Reverse-Proxy#named-tunnel), whose address stays the
-same.
+### It worked yesterday
 
-### Discord profiles show no artwork or progress
+A Cloudflare quick tunnel gets a new address each time it starts. Use a
+[named tunnel](HTTPS-and-Reverse-Proxy#named-tunnel).
 
-| What you see | Cause |
-|---|---|
-| No artwork | Discord fetches the poster from your public address, at `/api/presence/artwork/…`, through its own image proxy. That path must be reachable without signing in: exempt it from Cloudflare Access or a password prompt in front of the site. The link serves only that one poster, and expires within 24 hours. |
-| No progress bar | Discord shows one only while the room is playing and the title's length is known. Pausing removes it, and resuming brings it back. |
-| A watching status without the title | That viewer turned off **Show media details on Discord** in **People**. The setting is saved on their device. |
-| Nothing from the Activity | That viewer didn't allow the Activity to set their status, or Discord refused it. The server log has `authorize without presence scope` or `presence delivery stopped`. Playback is unaffected. |
+### Session expired
 
-Discord decides how each card is laid out; the Activity can't change it.
+You haven't used the Activity for 24 hours, have been signed in for a week, or a new
+Activity was started in the same channel. Close it and open it again.
+
+### You're sending requests too quickly
+
+A page asked for too much in a short time. Wait a few minutes, then select **Retry**. If
+it happens to everybody at once, your proxy may hide who is who. See
+[Use one proxy, not two](HTTPS-and-Reverse-Proxy#use-one-proxy-not-two).
+
+---
 
 ## Library and title pages
 
 ### The library is empty
 
-1. In the dashboard, under **Settings → Connection**, select **Test** beside
-   **Plex server token**.
-2. Check that it is the server owner's token. See
-   [Get the server token](Plex-Setup#get-the-server-token).
+1. In the dashboard, select **Test** beside **Plex server token**.
+2. The token has to belong to the owner of the Plex server. See
+   [Get the server token](Plex-Setup#1-get-the-server-token).
 
-### Discover pages have no description
+### The home page is empty
 
-Pages for titles that aren't in your library come from Plex Discover, which
-refuses the server token. Enter the Plex account token; see
-[Get the account token](Plex-Setup#get-the-account-token). Without it, the
-startup summary says `online search detail may 401`.
+It shows the rows Plex promotes to Home. In Plex, open a library's **Manage
+Recommendations** and turn rows on for **Home**.
 
-### Other missing information
+### Couldn't load…, with Retry
 
-| Missing | Fix |
+Plex didn't answer in time. It may be scanning the library or busy with something else.
+Select **Retry**. If it happens often, look at the load of your Plex server.
+
+### Something is missing on a page
+
+| Missing | What to do |
 |---|---|
-| Ratings | Ratings come from Plex's metadata. For titles not in your library, set the Plex account token. Not every title has every rating. |
-| Titles you don't have in **Also in this collection** | Set the TMDB API key. See [TMDB](Optional-Integrations#tmdb). |
-| The **More Like This** row | Set the TMDB API key |
-| Sonarr's numbering for missing episodes | Set the TheTVDB API key. See [TVDB](Optional-Integrations#tvdb). |
-| The **Request** button | Set the Seerr address. See [Requesting Titles](Requesting-Titles#when-requests-do-not-work). |
+| Description and cast of a title you don't have | Enter the [Plex account token](Plex-Setup#2-get-the-account-token-recommended) |
+| **More Like This**, pages for actors | Enter a [TMDB key](Optional-Integrations#tmdb) |
+| The **Request** button | Connect [Seerr](Optional-Integrations#seerr) |
+| The **Watchlist** button | Link your Plex account. Some titles outside the library can't be on a watchlist. |
+| Episodes are numbered differently than in Sonarr | Enter a [TheTVDB key](Optional-Integrations#thetvdb) |
+| Ratings | Plex has none for this title |
+| The **I'm Feeling Lucky** button | It is for the host, appears when you select the search bar, and has to be turned on under **Settings**, **Features** |
 
-## Playback
+### A Discord profile shows no picture or no progress
 
-### A title does not play
+| Missing | Why |
+|---|---|
+| The poster | Discord fetches it from your public address, under `/api/presence/artwork/`. A login in front of the address blocks it. |
+| The progress | Discord shows it only while something plays |
+| The title | That person turned off **Show media details on Discord** |
+| Everything | They didn't allow the Activity to set their status. They can remove it under **Settings**, **Authorized Apps** in Discord and open it again. |
 
-1. **Look at the message in the player.** [Messages you may
-   see](Using-the-Activity#messages-you-may-see) explains each one.
-2. **Try the title in Plex.** Play it in Plex Web at a lower quality, which
-   makes Plex transcode it. If Plex can't play it, the Activity can't either
-   with the Plex engine.
-3. **Check the server's load.** A CPU at 100% during a transcode means the
-   hardware can't keep up. See [Requirements](Requirements#server-hardware).
-4. **Read the log** from around that time. The players' own log lines are in
-   the same file:
+---
 
-   ```bash
-   docker compose logs --since 10m | grep -iE "error|warn"
-   ```
+## Playing a title
 
-5. With the FFmpeg engine, see [FFmpeg engine](#ffmpeg-engine).
+### A title doesn't play
 
-### Playback stutters or buffers often
+1. Read the message in the player. They are explained under
+   [Messages you may see](Using-the-Activity#messages-you-may-see).
+2. Try another title. If that one plays, the file is the problem.
+3. Play the same title in Plex Web, at a lower quality so that Plex has to convert it. If
+   Plex can't, the Activity can't either with the Plex engine.
+4. Look at the processor. At 100% it can't convert fast enough. See
+   [Server hardware](Requirements#server-hardware).
+5. Open the session in the dashboard's **History**. **Key moments** and **Logs for this
+   session** show what went wrong.
 
-Usually the cause is bandwidth: the viewer's download, or your upload. A
-stream needs the file's own bitrate when its video is sent unchanged, or up to
-the transcode bitrate for a transcode. In **Stats for nerds** (press `I`), the
-**Connection** row turns amber, then red, as a viewer's connection falls
-behind. The [Dashboard](Dashboard) shows each viewer's buffering, and how much
-of the room's data your server is sending.
+### It stops to load
+
+| Who has it | Why | What helps |
+|---|---|---|
+| One person | Their connection is slower than the video | They choose a lower **Quality** in the player |
+| Everybody | Your upload is full | Lower the [bitrate limits](Streaming-and-Quality#choosing-your-bitrate-limits), or use [plex-qbt-manager](qBittorrent-Manager-API) if qBittorrent shares the line |
+| Everybody, with transcodes only | The server can't convert fast enough | Set up a GPU, or raise the limit so that more is sent unchanged |
+
+The dashboard's **Activity** page shows who is short of video. In the player, press `I`
+and look at **Connection**.
 
 ![Stats for nerds, with the buffer and connection graphs](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/stats.png)
 
-- **One viewer struggles:** they choose a lower **Quality**, which gives them a
-  stream of their own. After repeated buffering the player suggests one.
-- **Everyone struggles:** your upload is the limit. Lower the bitrate limits
-  as described in
-  [Choosing your bitrate limits](Streaming-and-Quality#choosing-your-bitrate-limits).
+### It is transcoded, but shouldn't be
 
-### 10-bit titles stutter on one device
+Press `I` in the player and select **Playback**. It opens and gives the reason. The common ones are explained under
+[When a title is transcoded](Streaming-and-Quality#when-a-title-is-transcoded).
 
-Some devices decode 10-bit video too slowly. When the player is certain that
-this is why frames are missing, it asks whether to switch to a transcoded
-stream. Nothing changes unless the viewer selects **Switch**, and after **Not
-now** it doesn't ask again for a week. The choice can be changed at any time
-under **Settings → 10-bit video** on the Activity's home page. See
-[10-bit video](Streaming-and-Quality#10-bit-video).
+![Stats for nerds on a transcode, with the reason](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/stats-reencoded.png)
 
-### The loading screen never goes away, though the video has loaded
+The one that is easily missed is Plex taking Theater for a remote player. See
+[LAN Networks](Plex-Setup#let-plex-treat-theater-as-local).
 
-The video has downloaded (**Stats for nerds** shows a full buffer), but the
-device's video decoder has stopped giving pictures. Once it stops, nothing
-plays in that Discord until Discord restarts, even films that played before.
-After 10 seconds the player moves the viewer off AV1 or HEVC. If the picture
-is still stuck, it shows **The picture has stopped on this device**. Quit
-Discord fully (right-click its icon by the clock, then **Quit Discord**) and
-open it again. Closing and reopening the Activity isn't enough.
+### The picture stutters on one device
 
-### A stream is transcoded when it could be sent unchanged
+The device drops frames, although the video arrives.
 
-The **Playback** row in **Stats for nerds** says why. Every reason is listed in
-[When video is transcoded](Streaming-and-Quality#when-video-is-transcoded).
+- With 10-bit video, the player asks whether to convert it. Select **Switch**.
+- Close other programs that use the graphics card, and turn on **Hardware Acceleration**
+  in Discord under **Settings**, **Advanced**.
+- Choose a lower quality.
 
-![Stats for nerds on a transcoded stream, with the reason under Playback](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/stats-reencoded.png)
+### The picture is stuck, but the sound goes on, or the loading screen stays
 
-Two reasons are easy to miss:
+The video decoder of that device has stopped, and nothing plays in Discord until Discord
+itself is restarted. Quit it completely: right click its icon beside the clock and select
+**Quit Discord**. Closing the Activity isn't enough.
 
-- **Plex treats the server as remote**, and applies your remote streaming
-  limits. Plex's log shows `(WAN)` beside the server's requests. See
-  [LAN Networks](Plex-Setup#lan-networks).
-- **The device can't play HEVC.** Discord in Firefox can't, so that viewer
-  receives H.264 of their own. The Discord app can.
-- **The file is 10-bit H.264.** Discord's player doesn't play it, so it is
-  always transcoded.
+### Colours look washed out or too dark
 
-### Buffering when the host changes
+HDR is shown on an ordinary screen. With the FFmpeg engine, raise **HDR brightness on SDR
+displays** if the picture is too bright. The default, 200, is already the brightest. If
+it is too dark, set **HDR on SDR displays** to **Converted by this server**. See
+[HDR](FFmpeg-Engine#hdr). With the Plex engine, choose a version of the film without
+HDR.
 
-A change of host doesn't restart anybody's stream: someone else on the same
-stream takes it over. A player that had little buffered may pause briefly.
-If a player stays stuck, it notices and restarts its loading by itself. If
-it keeps happening, report it with the logs.
+### The next episode doesn't start by itself
 
-### Coming back from a pop-out takes several seconds
+That is how it is meant. The host or a co-host selects **Play Next** on the **Next Episode** card.
 
-Discord reloads the Activity when it is popped out or back in. The player
-normally resumes within a second or two, from what it had already downloaded.
-It takes longer:
+### An episode ends a little early
 
-- In Discord in Firefox, which doesn't let the Activity keep anything
-- The first time the Activity opens on a device
-- When the stream started just before, and nothing had been downloaded yet
+In some files, the picture is shorter than Plex says, usually during the credits. The
+player ends there and offers the next episode.
 
-The rest of the room keeps playing meanwhile. See
-[Pop-out windows](Using-the-Activity#pop-out-windows).
+### No Skip Intro, Skip Credits or preview pictures
 
-### The server uses more memory while a film plays
+With the FFmpeg engine, preview pictures that Plex lacks are made when you open the
+title, which can take a minute or two. They need the [library
+mounted](FFmpeg-Engine#1-mount-the-library-and-the-gpu) and **Generate seek bar
+previews** on. Otherwise, Plex hasn't made them yet, or isn't set to. See [Skip Intro
+and Skip Credits](Plex-Setup#skip-intro-and-skip-credits) and [Preview
+pictures](Plex-Setup#preview-pictures-on-the-seek-bar).
 
-This is expected, up to a limit. Recent parts of each stream are kept in
-memory so that skipping back plays at once: up to 6 GB for video sent
-unchanged and 2 GB for transcodes, for all streams together. On a small server,
-lower both under **Settings → Streaming**; see
-[Memory and disk for video](Configuration-Reference#memory-and-disk-for-video).
+In a very long film, preview pictures load little by little so that they don't slow down
+the video.
 
-### An episode ends before its timeline does
+---
 
-In some files the picture stops shortly before the length Plex reports,
-usually by about a minute, during the end credits. When the player reaches the
-end of the picture, it shortens the timeline to match and ends the episode
-there, offering the next one. Only a better copy of the file restores the
-missing seconds.
+## Subtitles and sound
 
-### No Skip Intro, Skip Credits or seek-bar previews
+### Subtitles are early or late
 
-Plex hasn't created the data yet. See
-[Intro and credits markers](Plex-Setup#intro-and-credits-markers) and
-[Preview thumbnails](Plex-Setup#preview-thumbnails). With the FFmpeg engine,
-see also [No seek-bar previews](#no-seek-bar-previews).
+Open the subtitle button in the player bar and move them in steps of 50 ms. The button
+is missing while subtitles are off, or burned into the picture. In that case, choose a
+text subtitle.
 
-### Seek-bar previews fill in slowly on a very long film
+![Subtitle timing and look](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/subtitle-timing.png)
 
-This is expected. A few preview pictures load at once, so the seek bar shows
-pictures straight away; the rest load while the video plays, and pause when
-the video's buffer runs low. Until they arrive, a preview may show a nearby
-frame.
+### Subtitles don't appear at once
 
-### Subtitles are out of sync
+The first time, they are read out of the film. The player says so. This takes longest for
+large files on slow disks. The [FFmpeg engine](FFmpeg-Engine) is faster at it.
 
-Open the subtitle button in the player bar. **Earlier** and **later** move the
-subtitles by 50 ms at a time, and the reset button restores their timing.
+### Choosing a subtitle starts the video again
 
-![Subtitle timing](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/subtitle-timing.png)
+It is a Blu-ray or DVD subtitle, which Plex has to burn into the picture. The FFmpeg engine
+lets the player draw it, except for DVD subtitles in separate `.idx` and `.sub` files.
 
-## Rooms and connection
+### There is no sound
+
+- Check the volume in the player, and the volume of Discord in your system's mixer.
+- A browser may start without sound until you click the picture.
+- On a phone, check the volume while the film plays, and turn silent mode off.
+
+### The sound is too quiet
+
+The player's volume goes up to 200% on most devices. If yours stops at 100%, turn up the
+volume of Discord or of the device.
+
+---
+
+## In a room
+
+### I can't pause or skip
+
+Only the host and co-hosts can. Use the raised hand to ask for a pause, or **Request host**
+in the people list if the host is away. See
+[Roles and Permissions](Roles-and-Permissions).
 
 ### Stuck on Reconnecting
 
-**Reconnecting to the watch party…** means the connection to the room dropped.
-The video keeps playing while it reconnects.
+If it never connects again, your proxy doesn't allow WebSockets. See
+[HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy#nginx). In Nginx Proxy Manager, the
+option is called **Websockets Support**.
 
-If it never reconnects, your reverse proxy probably doesn't pass WebSocket
-connections. It must for `/ws`. See
-[HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy#nginx).
+### Somebody is behind the others
 
-### Session expired
+Players correct this by themselves within seconds. If somebody stays behind, they are short
+of video. See [It stops to load](#it-stops-to-load).
 
-**Session expired — close and reopen the activity to continue** means your
-sign-in is older than 24 hours. Close the Activity and open it again. A server
-restart doesn't cause this: sign-ins are stored.
+### Two people are in the same channel but in different rooms
 
-### Unknown instance
+One of them has an older window open. Both close the Activity, and open it again from the
+channel.
 
-The server no longer has this Activity window's registration. This happens
-when a new Activity was started in the same channel, or when the window went
-unused for 24 hours. Close the Activity and open it again.
+### Coming back from a pop-out takes long
 
-### People see different positions
+It should take two seconds. It takes longer in Firefox, and the first time on a device.
 
-Small differences correct themselves. A large one usually means one viewer's
-connection can't keep up: see
-[Playback stutters or buffers often](#playback-stutters-or-buffers-often).
+---
 
 ## FFmpeg engine
-
-The startup summary says what the [FFmpeg engine](FFmpeg-Engine) found:
 
 ```bash
 docker compose logs | grep 'playback engine'
 ```
 
-### Every stream is still made by Plex
+### Plex still makes every stream
 
-| The startup line or player says | Cause |
+| What you see | What to do |
 |---|---|
-| `playback engine: Plex` | **Playback engine** isn't set to FFmpeg under **Settings → FFmpeg engine** |
-| `ffmpeg wanted (PLAYBACK_ENGINE=ffmpeg) but not found` | The image has no ffmpeg at `FFMPEG_PATH`. Pull the current image, and remove `FFMPEG_PATH`. |
-| **Stats for nerds** shows **Engine: Plex (ffmpeg fallback)** for one stream | The engine left that stream to Plex. The log has an `[FFmpeg] … left to Plex` line with the reason; see [When a stream goes to Plex](FFmpeg-Engine#when-a-stream-goes-to-plex). |
+| `playback engine: Plex` | Set **Playback engine** to **FFmpeg, in this container** |
+| `ffmpeg wanted … but not found` | Pull the current image, and remove `FFMPEG_PATH` |
+| Only some streams | See [When Plex makes a stream after all](FFmpeg-Engine#when-plex-makes-a-stream-after-all) |
 
-### Transcodes run on the CPU
+### Transcodes run on the processor
 
-The startup line says `re-encodes on CPU (…)`, with the reason in brackets:
+The line gives the reason in brackets:
 
-| Reason | Fix |
+| Reason | What to do |
 |---|---|
-| `no /dev/dri/renderD128; /dev/dri has: …` | The GPU isn't mapped into the container. Add `/dev/dri:/dev/dri` under `devices:`. If Docker runs in a Proxmox LXC or a virtual machine, pass the GPU through to it first. The server looks for the GPU again before each transcode, so no restart is needed. |
-| `Intel QSV didn't encode: …`, `VAAPI didn't encode: …` or `NVENC didn't encode: …` | The GPU is there, but a test encode failed. Run the GPU check below, which tests each step separately. |
-| An NVIDIA GPU that isn't found | Install the NVIDIA Container Toolkit on the host, and start the container with `runtime: nvidia` and `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`. See [Set it up](FFmpeg-Engine#1-mount-the-library-and-the-gpu). |
+| `no /dev/dri/renderD128` | Mount the GPU: `/dev/dri:/dev/dri` under `devices`. In a virtual machine or a Proxmox container, pass it through first. Then run `docker compose up -d`. |
+| `Intel QSV didn't encode`, `VAAPI didn't encode` | Run the check below |
+| `NVENC didn't encode`, or an NVIDIA GPU isn't found | Install the NVIDIA Container Toolkit, use the [lines for NVIDIA](FFmpeg-Engine#1-mount-the-library-and-the-gpu), and set **Hardware encoding** to **NVIDIA NVENC**. **Automatic** doesn't look for NVIDIA. |
 
 ```bash
 docker exec -it plex-discord-theater node scripts/diagnose-ffmpeg.mjs gpu
 ```
 
-### Some files fail to transcode on the GPU
+### Some files fail on the GPU
 
-A GPU's decoder can fail on files its encoder handles. Turn
-**GPU decoding** off under **Settings → FFmpeg engine** to decode on the CPU
-and keep encoding on the GPU.
+Turn **GPU decoding** off. The processor then decodes, and the GPU still encodes.
 
-### The stream cache disk fills up
+### Skipping is slow, or the log says `source=plex`
 
-The engine writes each stream to `STREAM_CACHE_DIR` as it makes it, and
-deletes it when the stream ends. Give that folder room for the streams that
-play at once, or set **Stream preparation** under **Settings → FFmpeg engine** to
-keep each stream only a few minutes ahead of its room.
-
-### No seek-bar previews
-
-Plex's previews are used when Plex has them. For other files, the engine makes
-previews the first time the title is opened, which takes a minute or two for a
-film. The log has a `[Preview] previews made by ffmpeg` line when they are
-ready. None are made when the file can't be read from the library mount, or
-with **Generate seek bar previews** off.
-
-### intel_gpu_top shows nothing during a transcode
-
-`intel_gpu_top` can show the GPU idle while it encodes. Read the `gpu=` field
-on the transcode's `[FFmpeg] run stopped` line instead, which comes from the
-kernel's record of the process's GPU time: for example
-`gpu=video 34%, render 12% over 95.2 s (…)`, or
-`gpu=none: ffmpeg had no GPU open, so the CPU did the work`.
-
-### Seeks are slow, or the log says source=plex
-
-The engine couldn't read the file from the library mount, and read it from
-Plex over the network instead. The `[Config] library on the mount:` line at
-startup says which libraries it can read. Mount the library, or correct
-[**Library paths**](FFmpeg-Engine#2-map-the-library-paths). To check every
-library:
+Theater can't read the files directly and gets them through Plex. Mount the library, or
+correct **Library paths**. To check:
 
 ```bash
 docker exec -it plex-discord-theater node scripts/diagnose-ffmpeg.mjs paths
 ```
 
-### The stream is not in the Plex dashboard or Tautulli
+### The disk fills up
 
-Streams are reported to Plex unless **Report streams to Plex** is off. They appear
-under the account of the Plex server token, as the player **Plex Discord Theater**, and
-Plex lists them as Direct Play. Plex can't stop them: stop them from the
-Activity. See
-[Plex dashboard, Tautulli and Tracearr](FFmpeg-Engine#plex-dashboard-tautulli-and-tracearr).
+Films are kept while they play. Move `STREAM_CACHE_DIR` to a larger disk, or enter a number
+of seconds under **Stream preparation**.
 
-## Dashboard
+### A stream isn't in Plex's dashboard or in Tautulli
 
-### The dashboard refuses the password
+**Report streams to Plex** has to be on. Look for the player **Plex Discord Theater** under
+the server owner's account.
 
-After 10 wrong attempts from one address, sign-in is refused for 15 minutes.
-If you have forgotten the password, choose a new one with a recovery code: see
-[Forgotten password](Dashboard#forgotten-password).
+---
 
-### I can't find the setup code
+## Get help
 
-It is in the container's log, on a line that starts with `[Admin]`:
+### Collect the logs
 
-```bash
-docker compose logs plex-discord-theater | grep Admin
-```
-
-A code is written each time the server starts without a password. If the log
-no longer has it, restart the container.
-
-### The dashboard does not open
-
-- Its port must be published in the compose file. The dashboard listens on
-  3730 inside the container: `"3730:3730"` publishes it on the same port of
-  the server.
-- With `ADMIN_PORT=off` it is turned off, and the log says `dashboard off`.
-- Open it with `http://`, not `https://`, at the port on the left of the
-  mapping.
-
-### A value in the compose file has no effect
-
-Once a setting has been changed in the dashboard, the dashboard's value is
-used. Change it there. See
-[Settings in the compose file](Configuration-Reference#settings-in-the-compose-file).
-
-### Posters or running times are missing
-
-They come from Plex. A title that has since been removed from Plex shows a
-plain tile and no running time.
-
-## Logs
-
-The server writes its logs to `/data/logs`, with Plex and session tokens
-removed. Events from the players are written to the same files, so a problem
-can be traced after the container's own output has rolled over.
+The dashboard's **Logs** page shows them, and **Logs for this session** in the history opens
+the right moment. To copy the files:
 
 ```bash
 docker cp plex-discord-theater:/data/logs ./logs
 ```
 
-For a playback problem, set `DEBUG=1`, reproduce the problem, and then remove
-the setting again. It logs about five times as much.
+What each viewer's player reported is in the same files. If a problem can be repeated, turn on
+**Detailed logging** under **Settings**, **Logs** before you do, and turn it off afterwards.
 
 ### Report a problem
 
 Open an issue on
 [GitHub](https://github.com/MonkeyGoneWIld/plex-discord-theater/issues) with:
 
-- What you expected, and what happened instead
-- The relevant log lines, and the `[Config]` lines from startup
-- Where you watched: the Discord app, Discord in which browser, or a phone
+- what you did, what you expected and what happened,
+- the version, from the dashboard's **System** page,
+- where it happened: the Discord app, which browser, or which phone, and
+- the lines of the log from that time, with the `[Config]` lines from the start.
 
-Remove anything that looks like a token or key before posting, even though the
-logs remove the ones the server knows about.
+Theater removes tokens from its logs. Still, look through them before you post, and take out
+anything private.

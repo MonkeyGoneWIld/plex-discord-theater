@@ -1,12 +1,11 @@
 # Local Development
 
-How to run the project from source, how it is organised, and how to test it.
-You don't need any of this to run the Activity: see
+For people who want to run Theater from source or change its code. To simply use it, see
 [Installation](Installation).
 
-## Run it locally
+## Run it
 
-You need Node.js 24 or later, and an HTTPS address for Discord (below).
+You need Node.js 24 or newer.
 
 ```bash
 git clone https://github.com/MonkeyGoneWIld/plex-discord-theater.git
@@ -14,156 +13,137 @@ cd plex-discord-theater
 npm install
 ```
 
-The client needs the Discord application ID at build time in development.
-Create `packages/client/.env` with:
+In development, the client gets the Discord application ID from a file. Create `.env` in the
+project folder, beside `package.json`:
 
 ```bash
-VITE_DISCORD_CLIENT_ID=your_discord_client_id
+VITE_DISCORD_CLIENT_ID=your_application_id
 ```
 
-In production the server adds the ID to the page when it serves it, so the
-published image works with any application.
-
-Start both parts:
+Then start the server and the client:
 
 ```bash
 npm run dev
 ```
 
-The server runs on port 3725 and its dashboard on 3730. Open the dashboard,
-enter the setup code from the server's output, and fill in **Settings →
-Connection** as in [Installation](Installation#4-fill-in-the-connection). The
-values are saved in `packages/server/data`. You can give them in a `.env` file
-in the project folder instead, by the names in the
-[Configuration Reference](Configuration-Reference). The server reloads when its code changes. The Vite
-client runs on port 5173 with hot reload, and passes API and WebSocket requests
-to the server.
+| Part | Address |
+|---|---|
+| Client, reloading as you change it | `http://localhost:5173` |
+| Server, reloading as you change it | `http://localhost:3725` |
+| Dashboard | `http://localhost:3730` |
 
-The development scripts use POSIX shell syntax. On Windows, run them in WSL.
+The dashboard has to be built once: run `npm run build -w packages/client`, then start `npm run dev`
+again. Open the dashboard, enter the setup code from the server's output, and follow the introduction.
+Its data is kept in `packages/server/data`.
 
-### Give Discord an HTTPS address
+The scripts use POSIX shell syntax. On Windows, run them in WSL.
 
-Discord only loads an Activity over HTTPS. A Cloudflare quick tunnel to the
-Vite client is the simplest way:
+### An address for Discord
+
+Discord needs HTTPS. The easiest way is a quick tunnel to the client:
 
 ```bash
 cloudflared tunnel --url http://localhost:5173
 ```
 
-Map the address it prints in the Discord Developer Portal, as in
-[Discord Application Setup](Discord-Application-Setup#4-map-the-url), and set
-**Public address** in the dashboard to it. A quick tunnel's address changes
-each time it starts; for longer work, use a named tunnel as described in
-[HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy).
+Enter its address in the Developer Portal (URL mapping and redirect) and as **Public address** in the
+dashboard. It changes each time the tunnel starts.
+
+### Without Docker, for good
+
+```bash
+npm run build
+npm start
+```
+
+The FFmpeg engine then uses the `ffmpeg` on your `PATH`, or the one in `FFMPEG_PATH`. Jellyfin's build is
+the one that is tested.
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `npm run dev` | Server and client, with reloading |
-| `npm run build` | Builds the client and the dashboard, then the server |
-| `npm run dev:admin` | The dashboard on 3730 with made-up rooms, recording a history as they play, after six made-up weeks of it for the graphs, with a few requests and cached files (build it first); password `admin-fixture` unless `ADMIN_PASSWORD` is set |
-| `npm run dev:admin -w packages/client` | The dashboard on 5174, reloading as you change it, against the server on 3730 |
-| `npm start` | Runs the built server |
-| `npm test` | Runs the test suite |
-| `npx tsc --noEmit -p packages/server` | Type-checks the server |
-| `npx tsc --noEmit -p packages/client` | Type-checks the client |
+| `npm run dev` | Server and client, reloading |
+| `npm run build` | Builds the client, the dashboard and the server |
+| `npm start` | Runs what was built |
+| `npm test` | Runs all tests |
+| `npm run dev:admin` | A dashboard on 3730 with made up sessions, to work on its look. The password is `admin-fixture`. Build first. |
+| `npm run dev:admin -w packages/client` | The dashboard's page on 5174, reloading, against the server on 3730 |
+| `npx tsc --noEmit -p packages/server` | Checks the server's types |
+| `npx tsc --noEmit -p packages/client` | Checks the client's types |
 
-## Project layout
+## Where things are
 
 ```text
 packages/
-  client/            The React app Discord shows
-    src/components/  Player, controls, library and title pages, panels
-    src/hooks/       Discord sign-in (useDiscord) and the room connection (useSync)
-    src/lib/         Playback helpers: quality, subtitles, previews, segment loading, settings
-    test/            Tests, and browser fixtures run by hand
-    admin/           The dashboard, built into dist-admin/
-  server/            Express and WebSocket server
-    src/admin/       The dashboard's server, on its own port
-    src/routes/      Plex, Discord sign-in, history, Plex accounts, Seerr,
-                     presence, logs, the qBittorrent manager API
-    src/services/    Rooms, Plex, Direct Stream, subtitles, caches
+  client/
+    src/components/  Player, controls, library and title pages
+    src/hooks/       Signing in with Discord (useDiscord), the room (useSync)
+    src/lib/         Quality, subtitles, previews, loading segments, settings
+    admin/           The dashboard
+    test/            Tests, and pages to open in a browser
+  server/
+    src/routes/      Plex, Discord, history, linked accounts, Seerr, logs
+    src/services/    Rooms, streams, subtitles, caches, settings, access
     src/services/ffmpeg/  The FFmpeg engine
-    src/middleware/  Sign-in checks and request limits
+    src/admin/       The dashboard's server
+    src/middleware/  Signing in, limits, Discord's signatures
     test/            Tests
-scripts/             Diagnosis scripts run inside the container
-docs/                Screenshots, this wiki's source
+scripts/             Checks to run inside the container
+docs/                Pictures, and the source of this wiki
 ```
 
 ## How it works
 
-| Part | Where | What it does |
+| Part | File | In short |
 |---|---|---|
-| Rooms | `services/sync.ts` | A WebSocket protocol. The server checks every control message against the sender's role, so a modified client can't control a room it doesn't host. |
-| Plex engine | `routes/plex.ts` | Plex's HLS transcoder, through the server. The Plex token never reaches a browser. |
-| Direct Stream | `services/direct-stream.ts` | Plex copying the video instead of transcoding it. The server builds the playlist from the segments as they arrive, and keeps them in memory and then on disk until the stream ends. |
-| FFmpeg engine | `services/ffmpeg/` | The server's own ffmpeg reads the library files directly. See [FFmpeg Engine](FFmpeg-Engine). |
-| Streams per room | `services/sync.ts` | A room has a stream for each combination of audio track, burned-in subtitle and quality in use, shared by everyone on it |
-| Segment loading | `client/src/lib/segmentLoader.ts` | Fetches up to 150 seconds ahead of the playhead, a few segments at once, retries a segment that fails or stalls, and keeps what has been played in memory for rewinds. Each request goes through Discord's proxy, so its cache can answer it. |
-| qBittorrent manager API | `routes/qbt-manager.ts` | See [qBittorrent Manager API](qBittorrent-Manager-API) |
+| Rooms | `services/sync.ts` | One WebSocket for each viewer. Every action is checked against the sender's role. |
+| Streams | `services/sync.ts` | A room has a stream for each combination of audio track, burned in subtitle and quality in use. One of the people on it drives it. |
+| Plex engine | `routes/plex.ts` | Plex's HLS transcoder, passed through the server |
+| Direct stream | `services/direct-stream.ts` | Plex copies the video, and the server builds the playlist and keeps the segments |
+| FFmpeg engine | `services/ffmpeg/` | The server's own FFmpeg reads the files |
+| Loading | `client/src/lib/segmentLoader.ts` | Loads up to 150 seconds ahead, several segments at once, and tries again when one fails |
+| Settings | `services/settings-schema.ts` | One list of every setting. The dashboard is drawn from it. |
 
-The two largest files are `packages/server/src/routes/plex.ts`, for the Plex
-proxy and stream sessions, and `packages/client/src/components/Player.tsx`, for
-playback.
+The largest files are `packages/server/src/routes/plex.ts` and
+`packages/client/src/components/Player.tsx`.
 
-## Technology
-
-| Layer | Technology |
-|---|---|
-| Client | React 19, hls.js, Discord Embedded App SDK |
-| Server | Express, ws, better-sqlite3 |
-| Build | Vite, TypeScript |
-| Image | Node.js 24 on Debian (trixie), jellyfin-ffmpeg 8.1.3, Intel's OpenCL runtime |
-
-The image runs as an unprivileged user, `appuser` (UID 100, GID 101). Its
-health check calls `/api/health` with Node, since the image has no `curl` or
-`wget`.
+**Built with:** React 19, hls.js and Discord's Embedded App SDK in the client. Express, ws and
+better-sqlite3 in the server. Vite and TypeScript. The image is Node.js 24 on Debian with Jellyfin's
+FFmpeg, and runs as an ordinary user.
 
 ## Tests
 
-The tests are plain TypeScript scripts run with `tsx`, without a test
-framework. Each file runs on its own and prints its results:
+Each test is a script that runs by itself and prints what it checked:
 
 ```bash
 npx tsx packages/server/test/variant-sync.test.ts
 ```
 
-`npm test` runs them all. Server tests keep their databases in temporary
-folders, so they never touch the `packages/server/data` folder that
-`npm run dev` uses.
+`npm test` runs all of them. They keep their data in temporary folders. The tests of the FFmpeg engine
+need `ffmpeg` with `libsvtav1` on the `PATH`.
 
-The TypeScript configuration covers `src` only, so `tsc --noEmit` doesn't
-check the test files; `tsx` does when it runs them.
+### In a browser
 
-### Browser fixtures
+Some checks use the real components in a browser. Start the client with
+`npm run dev -w packages/client` and open one:
 
-Some fixtures mount the real components in a browser and are run by hand.
-Start the client with `npm run dev -w packages/client`, then open one of:
-
-| Fixture | Needs |
+| Page | Checks |
 |---|---|
-| `/test/audio-boost.html`, `/test/breadcrumbs.html`, `/test/gop-trim.html`, `/test/host-toast.html`, `/test/library-loading.html`, `/test/pip-interactions.html`, `/test/season-detail.html`, `/test/settings-panel.html`, `/test/stats-panel.html`, `/test/subtitle-panel.html`, `/test/sync-player.html`, `/test/track-switcher.html` | Nothing more |
-| `/test/media-errors.html` | `node packages/client/test/media-errors-server.mjs`, which needs `ffmpeg` on the PATH the first time |
-| `/test/sync-room.html` | `npx tsx packages/client/test/sync-room-server.ts`, after the media-errors server has run once. It plays a room of players against the real sync server. |
+| `/test/sync-room.html` | A room of players against the real server. Also needs `npx tsx packages/client/test/sync-room-server.ts`, and once before that `node packages/client/test/media-errors-server.mjs`. |
+| `/test/media-errors.html` | How the player handles broken video. Needs the media errors server. |
+| `/test/failed-pages.html` | What pages say when Plex or Seerr doesn't answer |
+| `/test/lucky-search.html`, `/test/library-loading.html`, `/test/season-detail.html`, `/test/settings-panel.html` and others in `packages/client/test` | The part in their name |
 
 ## Releases
 
-Pushing a tag such as `v2.1.0` runs `.github/workflows/release.yml`. It runs
-the tests and type checks, builds the image, and publishes it to GitHub
-Container Registry as `ghcr.io/monkeygonewild/plex-discord-theater`, tagged
-`2.1.0`, `2.1`, `2` and `latest`. Images are built for amd64 only. The workflow
-can also be started by hand with a tag, to retry a failed publish.
+A tag such as `v2.4.1` starts `.github/workflows/release.yml`. It runs the tests, builds the image and
+publishes it as `2.4.1`, `2.4`, `2` and `latest`. It can also be started by hand with a tag.
 
 ## Contributing
 
-This project is a fork of
-[ZubyWasTaken/plex-discord-theater](https://github.com/ZubyWasTaken/plex-discord-theater).
-Changes that suit the original project are best sent there.
+This is a fork of
+[ZubyWasTaken/plex-discord-theater](https://github.com/ZubyWasTaken/plex-discord-theater). Changes that
+suit the original project are best sent there.
 
-It is licensed under GPL-3.0: anything you distribute that is built on it must
-use the same licence.
-
-## Next
-
-→ [Troubleshooting](Troubleshooting)
+The licence is GPL-3.0. Whatever you distribute that is built on it has to use the same licence.

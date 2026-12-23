@@ -1,170 +1,124 @@
 # Plex Setup
 
-On this page you collect the Plex credentials the server needs, choose the
-address it uses to reach Plex, and check the Plex settings that affect
-playback.
+**Step 4 of 6.** Here you get the tokens Theater uses to reach Plex, find the
+right address for your Plex server, and check a few Plex settings that matter for
+watch parties.
 
-## Plex credentials
+## 1. Get the server token
 
-| Setting | Belongs to | Required | Used for |
-|---|---|---|---|
-| **Plex server token** | The server owner | Yes | Browsing the library and making streams |
-| **Plex account token** | The server owner's plex.tv account | Recommended | Pages for titles that aren't in your library (Plex Discover), and signing in to Seerr |
-| Linked accounts | Each viewer | Optional | Each viewer's own watch history, resume points and Watchlist. See [Personal Plex Sync](Personal-Plex-Sync). |
+The token lets Theater browse your library and play from it. Use the token of the
+account that **owns** the Plex server.
 
-The server token is for your server only, and Plex's online services reject it.
-Without the account token, search still finds titles outside your library,
-but their pages have no description or cast.
-
-Use the server owner's token as the server token. Besides playback, the server
-uses it to remove its own streams from Plex's **Now Playing** and to stop
-streams nobody is watching, which only the owner can do.
-
-### Get the server token
-
-Plex explains this in
-[Finding an authentication token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
-In short:
-
-1. In Plex Web, open any item in your library.
-2. Select **⋯ → Get Info → View XML**.
-3. In the address of the page that opens, copy the value after
+1. Open [app.plex.tv](https://app.plex.tv) and open any film or episode in your
+   library.
+2. Select **⋯**, then **Get Info**, then **View XML**.
+3. A new page opens. At the very end of its address, copy what follows
    `X-Plex-Token=`.
 
-### Get the account token
-
-Plex Web sends the account token only with requests to Plex's online services,
-so you find it by opening a title that is **not** in your library:
-
-1. Sign in at [app.plex.tv](https://app.plex.tv).
-2. Open the browser's developer tools (**F12**, or **Cmd+Option+I** on a Mac)
-   and select the **Network** tab.
-3. Search Plex for a film you don't have, and open its page. If the Network
-   list is empty, reload the page.
-4. Type `provider.plex.tv` in the Network panel's filter box. The requests that
-   remain go to Plex's online services.
-5. Select any of them. Under **Headers**, find `X-Plex-Token` in the request
-   URL or the request headers. Its value is the account token.
-
-In Safari, first turn on **Safari → Settings → Advanced → Show features for
-web developers**, then use **Develop → Show Web Inspector → Network**.
-
-As an alternative, run this in the developer tools' **Console** on
-app.plex.tv. If it prints `null`, use the steps above.
-
-```js
-localStorage.getItem("myPlexAccessToken")
-```
-
-To check it, enter it in the dashboard under **Settings → Connection → Plex
-account token**, save, and select **Test**.
-
-The account token stops working when you sign out of all devices, or change
-your Plex password and sign devices out. If Discover pages or requests stop
-working, get a new token the same way.
+Plex describes the same in
+[Finding an authentication
+token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
 
 > [!WARNING]
-> The server token gives full access to your server, and the account token to
-> your whole Plex account. Keep both out of screenshots, issues and commits.
+> This token gives full access to your Plex server. Keep it out of screenshots
+> and public files.
 
-## Choose the Plex address
+## 2. Get the account token (recommended)
 
-**Plex address** is the address the container uses to reach Plex. It is often
-different from the address you use in your browser.
+Search in the Activity also finds titles you don't have. Showing their details,
+and [requesting them](Requesting-Titles), needs a second token, the one for your
+plex.tv account. The server token isn't accepted there.
 
-| Your setup | Plex address |
+Plex Web only sends it when you open a title that is **not** in your library:
+
+1. Sign in at [app.plex.tv](https://app.plex.tv).
+2. Open the browser's developer tools (**F12**, or **Cmd+Option+I** on a Mac) and
+   select **Network**.
+3. Search Plex for a film you don't have, and open its page.
+4. Type `provider.plex.tv` in the Network panel's filter. If nothing is listed,
+   reload the page.
+5. Select one of the requests. Under **Headers**, find `X-Plex-Token` and copy
+   its value.
+
+In Safari, first turn on **Settings**, **Advanced**, **Show features for web
+developers**, then use **Develop**, **Show Web Inspector**.
+
+You can skip this now and add it later under **Settings**, **Connection**.
+
+The token stops working if you sign out of all devices, or if you change your Plex
+password and choose to sign out your devices. If details or requests stop working, get a new one the same way.
+
+## 3. Find your Plex address
+
+This is the address at which **the container** reaches Plex. It is often not the
+one you use in your browser.
+
+| Where Plex runs | Plex address |
 |---|---|
-| Plex on another machine | That machine's local network address, with port 32400 |
-| Plex in Docker on the same host, on a shared Docker network | The Plex container's name, for example `http://plex:32400` |
-| Plex on the same machine, in Docker or not | `http://host.docker.internal:32400`, with the `extra_hosts` line from the [compose file](Installation#1-create-the-compose-file) |
+| On the same machine as Theater, in Docker or not | `http://host.docker.internal:32400` |
+| On another machine in your network | `http://<its local address>:32400`, for example `http://192.168.1.20:32400` |
+| In Docker, on a network it shares with Theater | `http://<the container's name>:32400`, for example `http://plex:32400` |
 
 > [!IMPORTANT]
-> Don't use `http://localhost:32400`. Inside the container, `localhost` is the
-> container itself, not your Plex server.
+> Don't use `http://localhost:32400`. Inside a container, `localhost` means the
+> container itself.
 
-To check it, enter the address and the server token in the dashboard under
-**Settings → Connection**, save, and select **Test** beside the token. The
-result says whether Plex answered, and why not if it didn't.
+You can test the address in the dashboard when you enter it.
 
-## Plex settings
+## 4. Check these Plex settings
+
+### Let Plex treat Theater as local
+
+Plex may take Theater for a remote player and apply your remote streaming limits
+to it. To prevent that, open **Settings**, **Network** in Plex and add the network
+Theater connects from to **LAN Networks**: your home network, such as
+`192.168.1.0/24`, and Docker's network, such as `172.16.0.0/12`.
+
+![Settings, Network, LAN Networks](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-lan.png)
+
+If this is missing, titles are transcoded for no visible reason, and Plex's log
+shows `(WAN)` beside the requests.
 
 ### Transcoder
 
-Plex makes the streams unless you use the [FFmpeg engine](FFmpeg-Engine), so
-its transcoder must work. Under **Settings → Transcoder**:
+This matters most with the Plex engine. The [FFmpeg engine](FFmpeg-Engine) uses
+Plex's transcoder only for streams it can't make itself. Open **Settings**,
+**Transcoder**:
 
-- Turn on **Use hardware acceleration when available** if you have Plex Pass
-  and a supported GPU. Without it, one 1080p transcode can occupy several CPU
-  cores.
-- Turn on **Enable HEVC video encoding** for sharper transcodes for players
-  that decode HEVC (**Transcode to HEVC**, on by default). It needs Plex Pass and
-  hardware HEVC encoding; without it, Plex sends H.264. Copying HEVC files
-  needs neither.
+- **Use hardware acceleration when available:** turn it on if you have Plex Pass
+  and a supported GPU.
+- **Enable HEVC video encoding:** turn it on for a better picture at the same
+  bitrate. It needs Plex Pass and a GPU that encodes HEVC. Without it, transcodes
+  are H.264.
 
-![Settings → Transcoder, with hardware acceleration and HEVC encoding on](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-transcoder.png)
+![Settings, Transcoder, with hardware acceleration and HEVC encoding on](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-transcoder.png)
 
-With direct streaming, on by default, Plex sends the video unchanged whenever the player
-can decode it and converts only the audio, which costs very little. The
-transcoder is still needed for transcodes; see
-[Streaming and Quality](Streaming-and-Quality).
+### Skip Intro and Skip Credits
 
-With the FFmpeg engine, the container makes the streams, and Plex's transcoder
-runs only for the streams the engine leaves to Plex. Keep it working for those.
+The buttons appear where Plex has found an intro or credits. Plex Pass is needed
+for this.
 
-### LAN Networks
-
-Plex treats the server as a remote player, and applies your remote streaming
-limits to it, unless the network it connects from is listed under
-**Settings → Network → LAN Networks**. Plex's log shows `(WAN)` next to its
-requests when that happens.
-
-Add the network the container connects from: the Docker network's subnet, or
-your LAN's subnet if the container uses the host network.
-
-![Settings → Network → LAN Networks](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-lan.png)
-
-### Intro and credits markers
-
-**Skip Intro** and **Skip Credits** appear only for episodes and films where
-Plex has detected markers.
-
-- Under **Settings → Library**, set **Generate intro video markers** and
-  **Generate credits video markers** to run.
-- In each library, under **Edit → Advanced**, turn on **Enable intro
-  detection** and **Enable credits detection**.
-
-Detection runs as a scheduled task and takes time on a large library. The
-buttons appear as it completes.
+1. Under **Settings**, **Library**, let **Generate intro video markers** and
+   **Generate credits video markers** run.
+2. In each library, under **Edit**, **Advanced**, turn on **Enable intro
+   detection** and **Enable credits detection**.
 
 ![A library's Advanced settings, with intro and credits detection on](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-library-advanced.png)
 
-Markers also decide when a title counts as watched: at its first credits
-marker, or for a title without one, at your server's **Video played
-threshold** (**Settings → Library**, 90% by default).
+Plex does this in the background. A large library can take days.
 
-### Preview thumbnails
+The credits also decide when a title counts as watched: when they begin or, in a
+title without a credits marker, at the server's **Video played threshold**
+(**Settings**, **Library**, 90% by default).
 
-The pictures shown while you drag the seek bar come from Plex's video preview
-thumbnails. Turn on **Generate video preview thumbnails** under **Settings →
-Library**. Generating them takes time and disk space; without them, seeking
-works but shows no pictures. The [FFmpeg engine](FFmpeg-Engine#seek-bar-previews)
-makes previews itself for files that have none.
+### Preview pictures on the seek bar
 
-For a long film, the player loads preview pictures in stages, so seeking shows
-pictures almost at once without interrupting playback. Later stages wait until
-enough video is loaded, but not indefinitely: on a slow connection they are
-sent at a reduced speed instead, and all of them are requested within the first
-minute or so.
-
-### With the FFmpeg engine
-
-- **Library paths.** The engine opens each file at the path Plex reports for
-  it. Mount the library into the container at the same path, or map Plex's
-  paths to yours with [**Library paths**](FFmpeg-Engine#2-map-the-library-paths).
-- **Plex's dashboard.** The engine's streams appear in Plex as **Direct Play**
-  on the server owner's account. Stop them from the Activity; Plex can't stop
-  them. See [FFmpeg Engine](FFmpeg-Engine#plex-dashboard-tautulli-and-tracearr).
+The pictures shown while you drag along the seek bar are Plex's video preview
+thumbnails. Turn on **Generate video preview thumbnails** under **Settings**,
+**Library**. They take time to make and use disk space. The
+[FFmpeg engine](FFmpeg-Engine#seek-bar-previews) makes them itself for titles
+that have none.
 
 ## Next
 
-→ [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy)
+→ Step 5: [Installation](Installation)

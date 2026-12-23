@@ -1,79 +1,62 @@
 # Requesting Titles
 
-When the server owner has connected Seerr (Overseerr or Jellyseerr), anyone
-in the Activity can request films and shows that aren't in the library,
-without leaving Discord. Setting it up is covered in
-[Optional Integrations](Optional-Integrations#seerr).
+If the owner of the server has connected Overseerr or Jellyseerr, you can ask for
+films and shows that aren't in the library, without leaving Discord.
 
-## Find titles that are not in the library
+## Find a title that isn't in the library
 
-Search covers the library and Plex Discover together. Titles the server
-doesn't have are marked **Not in library**.
+Search looks through the library and Plex Discover together. Titles the server
+doesn't have are marked **Not in library**. You also find them:
 
-They also appear in:
-
-- **Also in this collection**, on a film's page
-- **More Like This**
-- **Cast and crew** pages, in each person's wider filmography
-- **Season** pages, as missing seasons and episodes
+- in the row of a film's collection, and in **More Like This**, on a title's page,
+- on the pages of actors and directors, and
+- on a show's page, as missing seasons and episodes.
 
 ## Request a film
 
-Open the film and select **Request**. The button then shows the request's
-status: **Requested**, **Processing** or **Available**.
+Open the film and select **Request**. The button then shows how it is going:
+**Requested**, **Processing** or **Available**.
 
-![Requesting a film from its title page](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/request-movie.jpg)
+![Requesting a film from its page](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/request-movie.jpg)
 
 ## Request seasons of a show
 
-1. Open the show. Seasons the server doesn't have appear in the season grid,
-   dimmed, with a checkbox.
-2. Select the seasons you want, or **Select all missing**.
-3. Select **Request seasons**.
+1. Open the show. Missing seasons are dimmed and have a checkbox.
+2. Choose the seasons, or **Select all missing**.
+3. Select the request button. It shows how many you chose, for example **Request 2 seasons**.
 
-Each season shows its status, so nothing is requested twice:
+![Choosing missing seasons to request](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/request-seasons.jpg)
 
-| Badge | Meaning |
+| Mark on a season | Meaning |
 |---|---|
-| **Requested** | Waiting for approval or to be found |
-| **Processing** | Approved and being downloaded |
+| **Requested** | Waiting to be approved or found |
+| **Processing** | Approved, and being downloaded |
 | **Partial** | Some episodes are in the library |
-| **In library** | Available to play |
+| **In library** | Ready to play |
 
-A season that has been announced but has no air date or episodes yet can't be
-requested, because there is nothing to download.
-
-![Choosing the missing seasons to request](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/request-seasons.jpg)
+A season that was announced but has no episodes yet can't be requested.
 
 ## What happens next
 
-The request goes to the server owner's Seerr and follows its rules: it may be
-approved automatically or wait for approval. When the title arrives in Plex, it
-plays like anything else in the library.
+The request goes to the owner's Overseerr or Jellyseerr and follows the rules set
+there. It may be approved at once or wait for the owner. When the title arrives in
+Plex, it plays like any other.
 
-All requests are made through the server owner's Seerr account. Seerr can't
-tell who asked, so per-user quotas and notifications don't apply.
+Every request is made from the owner's account, so quotas for each person don't
+apply. The owner can see who asked for what on the dashboard's **Requests** page.
 
-## Missing and upcoming episodes
+## If it doesn't work
 
-Season pages list every episode, including those the server doesn't have, with
-air dates for episodes that haven't aired yet.
-
-<img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/season-unaired.jpg" alt="A season's unaired episodes, with their air dates" width="560">
-
-With a TVDB key set, episodes follow the same numbering as Sonarr. TVDB and
-TMDB sometimes put an episode in different seasons, and Sonarr downloads by
-TVDB's numbering.
-
-## When requests do not work
-
-| Problem | Cause |
+| Problem | What to do |
 |---|---|
-| No **Request** button anywhere | The Seerr address isn't set in the dashboard |
-| **Request failed** | Seerr couldn't be reached, or it refused the sign-in. Check that the account behind the Plex account token can sign in to Seerr. |
-| Pages for titles not in the library have no description | The Plex account token isn't set |
-| Missing episodes are numbered differently from Sonarr | The TheTVDB API key isn't set |
+| **Couldn't check requests for this title** | Select **Retry**. Overseerr or Jellyseerr didn't answer. |
+| There is no **Request** button anywhere | The owner hasn't connected Overseerr or Jellyseerr |
+| **Request failed** | Tell the owner. The dashboard's **Requests** page shows the reason. |
+| **Couldn't sign in to Seerr** | The owner has to check that the account of the **Plex account token** can sign in to Overseerr or Jellyseerr. |
+| **The request service could not be reached** | Overseerr or Jellyseerr is off, or its address in the dashboard is wrong. |
+
+For setting it up, see [Optional Integrations](Optional-Integrations#seerr).
 
 ## Next
 
-→ [Updating and Backups](Updating-and-Backups)
+→ You know the Activity now. Owners go on with the [Dashboard](Dashboard).

@@ -1,94 +1,70 @@
 # Optional Integrations
 
-These services add information and features to the Activity. All of them are
-optional: anything you don't configure hides its row, tab or button, and
-nothing else is affected. They are set in the [dashboard](Dashboard#settings)
-under **Settings → Titles and requests**, except the Plex account token, which
-is under **Connection**, and the qBittorrent manager's key, under **Advanced**.
-Each takes effect as soon as it is saved.
+These services add information and buttons to the Activity. None of them is
+required. What you don't connect simply isn't shown.
 
-| Integration | Setting | Adds | Set it up when |
+Enter them in the dashboard under **Settings**. They take effect when you save, and
+**Test** checks each one except the qBittorrent manager key.
+
+| Service | Adds | Setting | Under |
 |---|---|---|---|
-| [Plex Discover](#plex-discover) | **Plex account token** | Pages for titles outside your library | Always |
-| [TMDB](#tmdb) | **TMDB API key** | Collections, **More Like This**, and cast and crew pages | Always; the key is free |
-| [TVDB](#tvdb) | **TheTVDB API key** | Missing-episode lists numbered as Sonarr numbers them | You use Sonarr |
-| [Seerr](#seerr) | **Seerr address** | **Request** buttons | You run Overseerr or Jellyseerr |
-| [qBittorrent manager](qBittorrent-Manager-API) | **qBittorrent manager key** | Upload limits that follow the room | You run plex-qbt-manager |
+| [Plex Discover](#plex-discover) | Details of titles you don't have | **Plex account token** | Connection |
+| [TMDB](#tmdb) | Collections, similar titles, pages for actors | **TMDB API key** | Titles and requests |
+| [TheTVDB](#thetvdb) | Missing episodes numbered as in Sonarr | **TheTVDB API key** | Titles and requests |
+| [Overseerr or Jellyseerr](#seerr) | **Request** buttons | **Seerr address** | Titles and requests |
+| [plex-qbt-manager](qBittorrent-Manager-API) | A lower qBittorrent upload while people watch | **qBittorrent manager key** | Advanced |
 
-## Check what is on
-
-```bash
-docker compose logs plex-discord-theater | grep Config
-```
-
-```text
-[Config] ✓ TMDB   ✓ TVDB   ✓ Requests   ✓ Discover   …
-```
-
-`✓` means configured; `·` means not configured. The line is written again when
-one of them changes. **Test** beside a setting tries the service itself.
+Plex Discover and TMDB are worth setting up for everybody. Both are free.
 
 ## Plex Discover
 
-**Setting:** Plex account token (`PLEX_ACCOUNT_TOKEN`)
+Search finds titles outside your library. Opening one needs your plex.tv account
+token, because Plex's online service doesn't accept the server token. Without it,
+those pages have no description or cast.
 
-Search covers both your library and Plex Discover. Opening a title that isn't
-in your library needs the owner's plex.tv account token, because Plex's online
-services reject the server token. Without it, those pages have
-no description or cast.
-
-See [Plex Setup](Plex-Setup#get-the-account-token) to get the token.
+To get it, see [Plex Setup](Plex-Setup#2-get-the-account-token-recommended).
 
 ## TMDB
 
-**Setting:** TMDB API key (`TMDB_API_KEY`) ·
-**Get a key:** [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api), free
+**Get a key:** create a free account at
+[themoviedb.org](https://www.themoviedb.org/settings/api), open **Settings**,
+**API**, and request a v3 API key.
 
-- **Also in this collection** lists a film's whole collection. Titles you
-  don't have are marked **Not in library**, and can be requested when Seerr is
-  set up. Without a key, the row lists only titles you have.
-- **More Like This** lists TMDB's recommendations, titles you have first.
-  Without a key, the row is hidden.
-- **Cast and crew pages** list each person's titles in your library first,
-  followed by the rest of their filmography.
+- **Collections:** a film's page has a row with the name of its collection. It lists the
+  whole collection and not only what you have.
+- **More Like This** appears on title pages.
+- Actors and directors get a page with their other work.
 
-To get a key, create a free TMDB account, open **Settings → API**, and
-request a v3 API key. Approval for personal use is usually immediate.
+## TheTVDB
 
-## TVDB
+**Get a key:** [thetvdb.com](https://thetvdb.com/api-information), free.
 
-**Settings:** TheTVDB API key (`TVDB_API_KEY`), and TheTVDB PIN (`TVDB_PIN`) for a subscriber key ·
-**Get a key:** [thetvdb.com/api-information](https://thetvdb.com/api-information), free
+Season pages show missing and upcoming episodes. TMDB and TheTVDB sometimes number
+the same episode differently, and Sonarr goes by TheTVDB. With a key, a request is
+for the episode Sonarr would download.
 
-Season pages list the episodes you're missing and the ones not yet aired. TVDB
-provides that list in the same numbering Sonarr uses. Without TVDB, the list
-comes from TMDB, whose season numbering differs from Sonarr's for some shows,
-so a missing episode can appear in the wrong season and a request for it can
-fail.
-
-A free project key needs no PIN. A subscriber key also needs **TheTVDB PIN**.
-
-## Ratings
-
-IMDb, TMDB and Rotten Tomatoes critic and audience ratings come from Plex's own
-metadata, for films and for episodes. No key is needed. For titles outside
-your library, set the Plex account token.
+Leave **TheTVDB PIN** empty unless you have a subscriber key.
 
 ## Seerr
 
-**Setting:** Seerr address (`SEERR_URL`) ·
 **Needs:** [Overseerr](https://overseerr.dev/) or
-[Jellyseerr](https://github.com/fallenbagel/jellyseerr), and the Plex account token
+[Jellyseerr](https://github.com/fallenbagel/jellyseerr), and the Plex account token.
 
-Adds **Request** buttons to titles that aren't in your library. The server
-signs in to Seerr as you, with the Plex account token, so no Seerr API key is
-needed. Without the account token it tries the server token, which plex.tv
-normally rejects, so set both.
+1. Enter the **Plex account token** under **Connection**, if you haven't yet.
+2. Enter the address of Overseerr or Jellyseerr under **Seerr address**, as the
+   container reaches it, for example `http://192.168.1.20:5055`.
+3. Save, and select **Test**.
 
-Every request is made from your Seerr account, so Seerr can't tell which
-Discord user asked, and per-user request limits don't apply.
+Theater signs in to it as you, so no API key is needed. Every request is made from
+your account. Limits for each person don't apply, but the dashboard's **Requests**
+page shows who asked.
 
-See [Requesting Titles](Requesting-Titles) for how viewers use it.
+See [Requesting Titles](Requesting-Titles) for what your viewers see.
+
+## Ratings
+
+IMDb, Rotten Tomatoes and TMDB ratings come from Plex. No key is needed. Titles
+outside your library show them once the Plex account token is set.
 
 ## Next
 

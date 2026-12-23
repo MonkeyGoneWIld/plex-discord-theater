@@ -1,152 +1,101 @@
 # qBittorrent Manager API
 
-The server has a private, read-only API for
-[plex-qbt-manager](https://github.com/MonkeyGoneWIld/plex-qbt-manager), which
-lowers qBittorrent's upload limit while people are watching. The API tells
-the manager how many viewers watch each stream, and whether each room is
-playing or paused.
+If you run qBittorrent on the same connection,
+[plex-qbt-manager](https://github.com/MonkeyGoneWIld/plex-qbt-manager) can lower its
+upload while people watch, and raise it again afterwards. Theater tells it how many
+people watch each stream, what the stream needs, and whether the room is playing.
 
-Plex remains the manager's source for account identity, and for the bandwidth
-of streams Plex transcodes. For streams where Plex has no useful figure, the
-server provides its own; see [The server's own figures](#the-servers-own-figures).
+You need this page only if you use plex-qbt-manager.
 
-## Connect the containers
+## Connect them
 
-Choose a long random shared secret, for example with `openssl rand -hex 32`.
+1. Make up a long random key, for example with `openssl rand -hex 32`.
+2. In Theater's dashboard, enter it under **Settings**, **Advanced**, **qBittorrent
+   manager key**, and save.
+3. Give the manager the same key and Theater's address:
 
-In the Theater's dashboard, enter it under **Settings → Advanced → qBittorrent
-manager key** and save.
+   ```yaml
+   services:
+     plex-qbt-manager:
+       image: ghcr.io/monkeygonewild/plex-qbt-manager:1.3.0
+       environment:
+         DYNAMIC_UPLOAD_ENABLED: "true"
+         THEATER_URL: "http://plex-discord-theater:3725"
+         THEATER_API_KEY: "the same key"
+         THEATER_EXTRA_VIEWER_FACTOR: "0.1"
+         THEATER_POLL_INTERVAL_SECONDS: "5"
+         THEATER_TIMEOUT_SECONDS: "3"
+         THEATER_STALE_SECONDS: "30"
+   ```
 
-In the manager service:
-
-```yaml
-services:
-  plex-qbt-manager:
-    image: ghcr.io/monkeygonewild/plex-qbt-manager:1.3.0
-    environment:
-      DYNAMIC_UPLOAD_ENABLED: "true"
-      THEATER_URL: "http://plex-discord-theater:3725"
-      THEATER_API_KEY: "the-shared-secret"
-      THEATER_EXTRA_VIEWER_FACTOR: "0.1"
-      THEATER_POLL_INTERVAL_SECONDS: "5"
-      THEATER_TIMEOUT_SECONDS: "3"
-      THEATER_STALE_SECONDS: "30"
-```
-
-- Attach both services to a Docker network on which the manager can resolve
-  `plex-discord-theater`.
-- Use the same secret on both sides.
-- Use HTTPS if the traffic crosses a network you don't trust.
-- Recreate the manager's container after changing its settings. The Theater's
-  key takes effect as soon as it is saved.
+4. Put both containers on the same Docker network, and start the manager again.
 
 | Manager setting | Meaning |
 |---|---|
-| `THEATER_POLL_INTERVAL_SECONDS` | The shortest time between requests to the API. The manager's own `POLLING_INTERVAL` can make it longer. |
-| `THEATER_TIMEOUT_SECONDS` | How long one request may take |
-| `THEATER_STALE_SECONDS` | How long the last good answer is trusted. After that, the manager counts the Theater's streams as needing nothing until it gets a fresh answer. A failure never drops qBittorrent to its minimum upload limit. |
-| `THEATER_SHARED_BASE` | A stream with two or more viewers, in streams' worth of bandwidth, before extra viewers are added. Unset, `1` |
-| `THEATER_EXTRA_VIEWER_FACTOR` | What each viewer after the first adds to a shared stream, as a share of the base: `0.1` is 10% more per viewer. Unset, `0.1` |
-| `THEATER_MAX_WEIGHT` | The most a shared stream can reserve, in streams' worth of bandwidth. Unset, no limit |
-| `THEATER_BANDWIDTH_FACTOR` | The share of each viewer's bandwidth to reserve for a shared stream while neither `THEATER_SHARED_BASE` nor `THEATER_EXTRA_VIEWER_FACTOR` is set |
+| `THEATER_POLL_INTERVAL_SECONDS` | The shortest time between two questions |
+| `THEATER_TIMEOUT_SECONDS` | How long to wait for an answer |
+| `THEATER_STALE_SECONDS` | How long the last answer is trusted if Theater doesn't answer |
+| `THEATER_SHARED_BASE` | What a stream with two or more viewers needs, as a multiple of its bitrate, before extra viewers are added. Default 1. |
+| `THEATER_EXTRA_VIEWER_FACTOR` | What each viewer after the first adds. `0.1` is 10%. Default 0.1. |
+| `THEATER_MAX_WEIGHT` | The most a stream can reserve, as a multiple of its bitrate. No limit by default. |
+| `THEATER_BANDWIDTH_FACTOR` | An older way: the share of each viewer's bitrate to reserve. Used only while neither of the two settings above is set. |
 
-`THEATER_SHARED_BASE`, `THEATER_EXTRA_VIEWER_FACTOR` and `THEATER_MAX_WEIGHT`
-need plex-qbt-manager v1.3.0 or newer. Setting either of the first two turns
-the shared estimate on.
+The shared settings need plex-qbt-manager 1.3.0 or newer.
 
-## How bandwidth is reserved
+## How much is reserved
 
-Viewers are counted per stream. A viewer counts when their player is open,
-including the host and anyone buffering. People who are only browsing, or only
-in the voice channel, don't count.
-
-| Viewers on a stream | Reserved |
+| Viewers on a stream | Upload reserved |
 |---|---|
-| None | The previous reservation, for the manager's stop grace period, then nothing |
-| One | The stream's bandwidth |
-| Two or more | The stream's bandwidth × `THEATER_SHARED_BASE` × (1 + `THEATER_EXTRA_VIEWER_FACTOR` × (viewers − 1)), at most × `THEATER_MAX_WEIGHT`. With neither of the first two set: the stream's bandwidth × viewers × `THEATER_BANDWIDTH_FACTOR` |
+| None | What it was, for the manager's grace period, then nothing |
+| One | The stream's bitrate |
+| Two or more | The bitrate × `THEATER_SHARED_BASE` × (1 + `THEATER_EXTRA_VIEWER_FACTOR` × the viewers after the first) |
 
-Discord's proxy caches each segment for the other viewers it serves, so a
-stream's later viewers often cost your upload less than its first. For example, three 20 Mbps streams with 3, 2
-and 1 viewers reserve `20×1.2 + 20×1.1 + 20 = 66 Mbps` with a base of 1 and a
-factor of 0.1, or `20×3×0.8 + 20×2×0.8 + 20 = 100 Mbps` with only
-`THEATER_BANDWIDTH_FACTOR` at 0.8. The manager adds other remote Plex sessions,
-then applies its global `BANDWIDTH_MULTIPLIER`.
+Later viewers cost less, because Discord's cache delivers part of the video to them.
+Three streams of 20 Mbps with 3, 2 and 1 viewers reserve 24 + 22 + 20 = 66 Mbps with
+the settings above. This way of counting is used once `THEATER_SHARED_BASE` or
+`THEATER_EXTRA_VIEWER_FACTOR` is set. With neither, every viewer counts in full.
 
-### Setting it from your own figures
+Only people with the player open count. Somebody who browses the library doesn't.
 
-The [dashboard](Dashboard#statistics)'s Statistics page shows what the
-server actually sent, under **Server upload**:
+### Choose the values from your own figures
 
-- **Sent ÷ bitrate**, by how many were watching: what the server sent over
-  the bitrate of the one stream playing, over whole minutes of it. With one
-  viewer it is about 1. With more, it is what
-  `THEATER_SHARED_BASE` × (1 + `THEATER_EXTRA_VIEWER_FACTOR` × (viewers − 1))
-  should come to. For example, 1.2 with two viewers and 1.3 with three is a
-  base of 1.1 and a factor of 0.1.
-- The **95th percentile** and the **busiest minute**, in MiB/s: what to
-  compare `MIN_UPLOAD_MIB` and `MAX_UPLOAD_MIB` with.
+The dashboard's **Statistics** page shows under **Server upload** what was really
+sent.
 
-Give the figures a few evenings of watching first.
+- **Relative to bitrate**, by number of viewers, is what the formula above should come
+  to. If it says 1.2 for two viewers and 1.3 for three, set
+  `THEATER_SHARED_BASE` to 1.1 and `THEATER_EXTRA_VIEWER_FACTOR` to 0.1.
+- The **95th percentile** and the **busiest minute**, in MiB/s, help you choose the
+  manager's `MIN_UPLOAD_MIB` and `MAX_UPLOAD_MIB`.
 
-### Matching Plex's sessions
-
-The manager matches each stream to its Plex session and replaces that row in
-its calculation, so the server's streams aren't counted twice and other streams
-on the same Plex account are still counted. No Plex user setting is needed.
-
-### The server's own figures
-
-For two kinds of stream, the server reports its own `bandwidth_kbps`, and the
-manager uses it instead of Plex's:
-
-- **Video Plex sends unchanged.** Plex's figure for it is how fast it hands
-  segments to the server over the LAN, which can be many times the film's
-  bitrate, not what a viewer downloads.
-- **[FFmpeg engine](FFmpeg-Engine) streams.** Plex lists them without a
-  bandwidth. The manager matches their Plex row by `plex_client_id`, so they
-  aren't counted twice.
-
-The figure is one number for the whole stream: the file's average bitrate for
-video sent unchanged, and the video target plus the audio for a transcode. When the file's
-bitrate isn't known, it is the average of the first 30 seconds. Because the
-figure doesn't change during the stream, the manager adjusts qBittorrent only
-when streams start and stop. A stream without a figure yet counts as needing
-nothing; it is never budgeted at the minimum.
-
-These fields are optional additions to schema version 1. The
-[integration document](https://github.com/MonkeyGoneWIld/plex-discord-theater/blob/main/docs/qbt-manager-integration.md)
-has the details.
+Watch for a few evenings first.
 
 ## Pauses and failures
 
-The server reports each room's playback state separately from Plex. A pause
-in Discord therefore starts the manager's pause grace period, even though Plex
-keeps the stream running. State revisions make sure that pauses and resumes
-between two manager polls are all seen, and that an older update can't undo a
-newer pause.
+- A pause in Discord starts the manager's grace period, although Plex keeps the stream
+  running.
+- If Theater doesn't answer for longer than `THEATER_STALE_SECONDS`, its streams count
+  as needing nothing until it does.
+- If Plex doesn't answer, the manager leaves qBittorrent as it is. After `PLEX_STALE_SECONDS`
+  (120 by default) it turns qBittorrent's alternative speeds off, until Plex answers again.
 
-If Plex stops responding, the manager leaves qBittorrent exactly as it is.
-Once `PLEX_STALE_SECONDS` passes, it turns off alternative speeds without
-changing the saved alternative upload limit. Normal control resumes when Plex
-responds again.
+Streams aren't counted twice. The manager matches each one to its row in Plex, and
+uses Theater's figure where Plex has none or a misleading one.
 
-## API reference
+## Reference
 
 ```text
 GET /api/integrations/qbt-manager/state
-Authorization: Bearer <QBT_MANAGER_API_KEY>
+Authorization: Bearer <the key>
 ```
 
-| Response | Meaning |
+| Answer | Meaning |
 |---|---|
-| 200 | A snapshot, below |
-| 401 | Wrong key |
-| 503 | No key is set on the server, or Plex's server identity is unavailable |
+| 200 | The state, below |
+| 401 | The key is wrong |
+| 503 | No key is set in Theater, or Plex can't be reached |
 
-The endpoint allows 120 requests per minute and answers with
-`Cache-Control: no-store`. Never give the key to the Activity's players or
-commit it to a repository.
+At most 120 requests a minute are answered.
 
 ```json
 {
@@ -170,18 +119,19 @@ commit it to a repository.
 }
 ```
 
-- Each response is a complete snapshot. Paused streams and streams with no
-  viewers are included while they exist; streams of closed rooms are removed.
-- `sequence` increases with each response and starts again when
-  `instance_id` changes, which happens when the server restarts.
-- `delivery_mode` is always `direct_p2p`. It is kept for managers up to
-  v1.2.5, which require it; later ones don't read it.
-- The response contains no Plex token, no API key and no list of viewers.
+- Every answer is complete. Streams of rooms that have closed are gone from it.
+- `sequence` goes up with each answer, and starts again when `instance_id` changes,
+  which is when Theater restarts.
+- `bandwidth_kbps` is added where Theater knows better than Plex: for video sent
+  unchanged, and for the [FFmpeg engine](FFmpeg-Engine).
+- `delivery_mode` is always `direct_p2p`, for older managers that expect it.
+- It contains no names, tokens or keys.
 
-To inspect what the manager does with the snapshot (freshness, matching, Plex
-account, viewer count, base bandwidth, weight and final budget), set the
-manager's `LOG_LEVEL=DEBUG` and open its `/status` page.
+The [integration
+document](https://github.com/MonkeyGoneWIld/plex-discord-theater/blob/main/docs/qbt-manager-integration.md)
+has every detail. To see what the manager makes of it, set its `LOG_LEVEL` to `DEBUG`
+and open its `/status` page.
 
 ## Next
 
-→ [Using the Activity](Using-the-Activity)
+→ [Updating and Backups](Updating-and-Backups)

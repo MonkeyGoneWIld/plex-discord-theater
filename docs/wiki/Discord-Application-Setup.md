@@ -1,166 +1,155 @@
 # Discord Application Setup
 
-The Activity runs as your own Discord application. On this page you create the
-application, enable Activities, point Discord at your server, keep the
-application private, and add the people who will watch.
+**Step 3 of 6.** The Activity runs as your own Discord application. Here you
+create it, connect it to your address, and add the people who will watch.
 
-Step 4 needs the public host name the server will use, for example
-`watch.example.com`. If you haven't chosen it yet, see
-[HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) first, or complete the other
-steps now and return to step 4.
+You need the public address from [step 2](HTTPS-and-Reverse-Proxy). Keep a note
+of the two values you copy on this page: the **Application ID** and the **Client
+Secret**.
 
 ## 1. Create the application
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications)
    and select **New Application**.
-2. Enter a name. This is the name people see in Discord's list of Activities,
-   for example "Movie Night".
-3. On **General Information**, copy the **Application ID**. This is
-   `DISCORD_CLIENT_ID`.
+2. Enter a name. This is what people see in Discord's list of Activities, for
+   example "Movie Night".
+3. On **General Information**, copy the **Application ID**.
 
-The Application ID isn't secret. It appears in every sign-in request and is
-sent to every viewer's browser.
+You can add an icon and a description on the same page. Discord shows both.
 
-## 2. Copy the client secret
+## 2. Copy the client secret and add a redirect
 
-1. Select **OAuth2** in the sidebar.
-2. Under **Client Secret**, select **Reset Secret**, confirm, and copy the
-   value. This is `DISCORD_CLIENT_SECRET`.
+1. Open **OAuth2**.
+2. Under **Client Secret**, select **Reset Secret**, confirm, and copy the value.
+   Discord shows it only once. If you lose it, reset it again.
+3. Under **Redirects**, select **Add Redirect** and enter your public address,
+   for example `https://watch.example.com`. Then select **Save Changes**.
 
-Discord shows the secret only once. If you lose it, reset it again and update
-the server's settings.
+![The OAuth2 page, with the client secret and the redirects](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-oauth2.png)
 
-![The OAuth2 page, with Reset Secret under Client Secret](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-oauth2.png)
+Discord doesn't sign anybody in for an application that has no redirect. Enter
+exactly the address you will enter as **Public address** in the dashboard,
+without a slash at the end.
 
 > [!WARNING]
-> Keep the client secret private: out of commits, issues and screenshots.
-> Anyone who has it can act as your application.
+> Keep the client secret private. Anyone who has it can act as your application,
+> so leave it out of screenshots, messages and public files.
 
-## 3. Enable Activities
+## 3. Turn on Activities
 
-1. Select **Activities → Settings**.
-2. Turn on **Enable Activities**.
+1. Open **Activities**, then **Settings**, and turn on **Enable Activities**.
+2. Under **Supported Platforms**, select every platform your viewers use: Web
+   (which includes the desktop app), iOS and Android. The Activity isn't shown on
+   a platform that isn't selected.
+3. Leave **Maximum Participants** empty, or set it to at least the number of people
+   you expect. Discord lets nobody else in beyond it.
 
 ![Activity Settings, with Enable Activities on](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-activities.png)
 
-## 4. Map the URL
+## 4. Map your address
 
-Discord loads the Activity through its own proxy, which forwards requests to
-the host you map here.
+Discord loads the Activity through its own proxy, which sends each request to the
+host you enter here.
 
-1. Select **Activities → URL Mappings**.
+1. Open **Activities**, then **URL Mappings**.
 2. Set the **Root Mapping**:
 
    | Prefix | Target |
    |---|---|
    | `/` | `watch.example.com` |
 
-Enter your public host name without `https://`. It must be the same host you
-enter as **Public address** in the dashboard.
+Enter the host name without `https://`.
 
 ![Activity URL Mappings, with the root mapping set](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-url-mappings.png)
 
-## 5. Keep the application private
+## 5. Keep the application to yourself
 
-By default, anyone with an install link can add your application to their own
-servers. For a personal Plex server, turn that off:
+By default, anyone who has the install link can add your application to their own
+Discord server. For a personal Plex server, turn that off, in this order:
 
-1. Select **Installation** and set **Install Link** to **None**.
-2. Select **Bot** and turn **Public Bot** off.
+1. Open **Installation** and set **Install Link** to **None**.
+2. Open **Bot** and turn **Public Bot** off.
 
-With **Public Bot** off, only you can install the application.
+Only you can install the application after that.
 
-> [!IMPORTANT]
-> Discord lets you turn **Public Bot** off only while the application is
-> unverified and **Install Link** is **None**, which is why the install link
-> comes first. A verified application can't be made private. See
-> [Private or verified](#private-or-verified).
+## 6. Add the people who will watch
 
-## 6. Add your viewers as app testers
+Until Discord has verified an application, only its team and its app testers can
+open it. Add everyone who will watch:
 
-An unverified application can be launched only by its developer team and by
-app testers. Add everyone who will watch:
+1. Open **App Testers**.
+2. Enter each person's Discord user name and send the invitation.
 
-1. Select **App Testers**.
-2. Enter each person's Discord username and send the invitation.
+![App Testers in the Developer Portal](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-testers.png)
 
-![Application Testers](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/portal-testers.png)
+Each person has to accept the invitation. The Activity doesn't appear for them
+until they have. If it is still missing, they can turn on **Developer Mode** in
+Discord's own settings, under **Advanced**, which shows Activities that Discord
+hasn't verified.
 
-Each person must accept the invitation. Until they do, the Activity doesn't
-appear for them.
+## What you enter in the dashboard later
 
-## Values for the server
-
-These go into the dashboard, under **Settings → Connection**:
-
-| From the portal | Setting |
+| From the Developer Portal | In the dashboard |
 |---|---|
 | Application ID | **Discord application ID** |
 | Client Secret | **Discord client secret** |
 | The host you mapped, with `https://` in front | **Public address** |
 
----
+## Good to know
 
-## Limits of an unverified application
+### Limits of an unverified application
 
-Until the application is verified, Discord applies these limits:
+Every new application is unverified. Discord then applies two limits:
 
-- It can be launched only in servers with fewer than 25 members, and in DMs
-  and group DMs.
-- Only your developer team and app testers can launch or join it.
+- It works in Discord servers with **fewer than 25 members**, and in direct
+  messages and group chats.
+- Only your team and your app testers can open it.
 
-For a group of friends, a private server with fewer than 25 members works
-well.
+For a group of friends, a private Discord server with fewer than 25 members is
+the simplest solution.
 
-## Verifying the application
+### Verifying the application
 
-Verification removes the member limit, and lets anyone in a server where the
-application is installed use it. It is also required once an application is in
-more than 100 servers.
+Verification removes both limits. Anyone in a Discord server where the
+application is installed can then open it.
 
 1. Open the application and select **App Verification**.
-2. Complete every item on the checklist.
-3. Select **Verify App**.
+2. Complete the checklist, then select **Verify App**.
 
-Verification includes an identity check of the team owner through Stripe,
-which needs a government-issued ID, and a description of what the application
-does and how it handles data.
+Discord asks the owner for a government issued ID through Stripe, and for a
+description of what the application does with people's data.
 
-### Private or verified
-
-| | Unverified and private | Verified |
+| | Unverified | Verified |
 |---|---|---|
-| Who can install it | Only you | Anyone; it can't be made private |
-| Server size | Fewer than 25 members | No limit |
-| Who can launch it | Your team and app testers | Anyone in a server where it is installed |
-| Effort | Two settings | Identity check and review |
+| Who can install it | Only you, with **Public Bot** off | Anyone. It can't be made private. |
+| Size of the Discord server | Fewer than 25 members | Any |
+| Who can open it | Your team and app testers | Anyone where it is installed |
 
-For a small group, stay unverified and private. For a larger server, verify the
-application, turn on [**Restrict by server**](Configuration-Reference#access) and
-list your Discord servers, so it can only be used in those. Personal chats stay
-open to everyone until you choose who can start it there, beside it. You can
-also restrict each server to certain people.
+If you verify it, restrict who can start it. See
+[Access Control](Access-Control).
 
-## Permissions the Activity requests
+### What people are asked to allow
 
-The first time someone opens the Activity, Discord asks them to authorize
-three scopes:
+The first time somebody opens the Activity, Discord asks them to allow three
+things:
 
-| Scope | Used for |
+| Permission | Used for |
 |---|---|
-| `identify` | Their user ID and display name, so the room knows who is who |
-| `guilds` | The servers they belong to, so **Allowed servers** can be enforced |
-| `rpc.activities.write` | Showing what they are watching on their Discord profile. Playback works without it. |
+| `identify` | Their Discord name and user ID, to show who is in the room |
+| `guilds` | The list of servers they are in, to apply your access settings |
+| `rpc.activities.write` | Showing what they are watching on their profile. The Activity works without it. |
 
-The application doesn't read or send messages, and has no moderation
-permissions.
+The application can't read or send messages.
 
-## Discord's documentation
+### Discord's own guides
 
-- [What are Verified and Unverified Activities?](https://support-dev.discord.com/hc/en-us/articles/26576097154199-What-are-Verified-and-Unverified-Activities)
-- [How Can Users Discover and Play My Activity?](https://support-dev.discord.com/hc/en-us/articles/21204493235991-How-Can-Users-Discover-and-Play-My-Activity)
-- [How Do I Get My App Verified?](https://support-dev.discord.com/hc/en-us/articles/23926564536471-How-Do-I-Get-My-App-Verified)
+- [What are Verified and Unverified
+  Activities?](https://support-dev.discord.com/hc/en-us/articles/26576097154199-What-are-Verified-and-Unverified-Activities)
+- [How Can Users Discover and Play My
+  Activity?](https://support-dev.discord.com/hc/en-us/articles/21204493235991-How-Can-Users-Discover-and-Play-My-Activity)
+- [How Do I Get My App
+  Verified?](https://support-dev.discord.com/hc/en-us/articles/23926564536471-How-Do-I-Get-My-App-Verified)
 
 ## Next
 
-→ [Plex Setup](Plex-Setup)
+→ Step 4: [Plex Setup](Plex-Setup)

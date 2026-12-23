@@ -1,62 +1,58 @@
 # First Launch
 
-On this page you open the Activity in Discord for the first time, invite
-viewers, and confirm that playback and sync work.
+**Step 6 of 6.** Open the Activity in Discord, invite somebody, and check that
+everything works.
 
 ## 1. Open the Activity
 
-1. In Discord, open a voice or text channel in your server. Nobody needs to be
-   in a voice call.
-2. Open the **App Launcher**: the rocket icon in a voice channel's controls,
-   or beside the message box in a text channel.
+1. In Discord, open a voice or text channel. Nobody has to join a call.
+2. Open the **App Launcher**: the rocket icon in a voice channel's controls, or
+   the apps icon beside the message box in a text channel.
 3. Select your application.
 
 <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/discord-launch.png" alt="The Activity's launch card in Discord" width="320">
 
-The first time, Discord asks you to authorize the Activity. After that, the
-home screen shows your Plex libraries.
+The first time, Discord asks you to authorize the application. After that, you see
+your Plex libraries.
 
-While the application is unverified, it appears only in servers with fewer than
-25 members, and only for your developer team and app testers. See
-[Discord Application Setup](Discord-Application-Setup#limits-of-an-unverified-application).
+If your application isn't listed, see
+[The Activity isn't in the App Launcher](Troubleshooting#the-activity-isnt-in-the-app-launcher).
 
-## 2. Invite viewers
+## 2. Invite others
 
-Everyone who opens the Activity in the same channel joins the same room. To
-bring people in, use the Activity's **Invite** button, or Discord's own
-**Invite to Activity**. People who are already in the channel can also open the
-Activity from the App Launcher.
+Everyone who opens the Activity in the same channel joins the same room. To bring
+people in, select **Invite** in the Activity. On a phone, use Discord's own invite
+button. In a direct message or group chat there is no invite, and the others open the
+Activity in the same chat. People in the channel can also select **Join** on the message
+Discord shows there.
 
-Each viewer must be an app tester who has accepted the invitation, unless the
-application is verified.
+Until your application is verified, each of them has to be an
+[app tester](Discord-Application-Setup#6-add-the-people-who-will-watch) who has
+accepted the invitation.
 
 ## 3. Play something
 
-The person who opened the Activity first is the host. As host, open a title and
-select **Play**. Everyone in the room starts playing it at the same position,
-and anyone who joins later starts where the room is.
+Whoever opened the Activity first is the host. As the host, open a title and
+select **Play**. It starts for everyone at once, and anyone who joins later starts
+where the room is.
 
-From here:
+## 4. Check that it works
 
-- [Using the Activity](Using-the-Activity) covers the library, the player and
-  the settings.
-- [Roles and Permissions](Roles-and-Permissions) explains what the host,
-  co-hosts and viewers can each do.
-
-## Check that everything works
-
-Work down this list. Each check depends on the one above it.
-
-| Check | How | If it fails |
+| Check | You should see | If not |
 |---|---|---|
-| The Activity is listed | It appears in the App Launcher | [The Activity does not appear](Troubleshooting#the-activity-does-not-appear-in-the-app-launcher) |
-| It loads | The home screen shows your libraries | [The library is empty](Troubleshooting#the-library-is-empty) |
-| A title plays | Video and sound start within a few seconds | [A title does not play](Troubleshooting#a-title-does-not-play) |
-| The room is in sync | A second person sees your pauses and seeks | [Stuck on Reconnecting](Troubleshooting#stuck-on-reconnecting) |
-| Optional features work | Pages for titles outside your library show a description | [Discover pages have no description](Troubleshooting#discover-pages-have-no-description) |
+| The library | Your Plex libraries on the home page | [The library is empty](Troubleshooting#the-library-is-empty) |
+| A title | Picture and sound within a few seconds | [A title doesn't play](Troubleshooting#a-title-doesnt-play) |
+| The room | A second person's player follows when you pause | [Stuck on Reconnecting](Troubleshooting#stuck-on-reconnecting) |
+| The dashboard | Your session on its **Activity** page | [The dashboard doesn't open](Troubleshooting#the-dashboard-doesnt-open) |
 
-## Next
+## What to do next
 
-Setup is complete. To adjust bitrates, add integrations or enable the FFmpeg
-engine, open the dashboard's **Settings**. The
-[Configuration Reference](Configuration-Reference) explains each one.
+| You want to | Read |
+|---|---|
+| Decide who can start the Activity | [Access Control](Access-Control) |
+| Set bitrates for your upload speed | [Streaming and Quality](Streaming-and-Quality) |
+| Add requests, collections and similar titles | [Optional Integrations](Optional-Integrations) |
+| Use your GPU without Plex Pass, and keep HDR | [FFmpeg Engine](FFmpeg-Engine) |
+| Show your viewers around | [Using the Activity](Using-the-Activity) |
+
+→ [Using the Activity](Using-the-Activity)

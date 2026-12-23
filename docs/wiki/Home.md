@@ -1,59 +1,91 @@
 # Plex Discord Theater
 
-Plex Discord Theater is a Discord Activity for watch parties from your own Plex
-Media Server. One person hosts, playback stays in step for everyone in the
-room, and each viewer picks their own audio track, subtitles and quality.
+Plex Discord Theater lets a group watch your Plex library together inside
+Discord. One person hosts, playback stays in step for everyone, and each viewer
+chooses their own audio track, subtitles and quality.
 
 ![A watch party running inside Discord](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player.jpg)
 
-It runs as one Docker container beside your Plex server. It signs viewers in
-with Discord, keeps each room in sync, and passes every Plex request and all
-video through itself, so your Plex token never reaches a viewer's browser.
+It runs as one Docker container beside your Plex server. The people who watch
+need only Discord. They don't need a Plex account, and there is nothing for them
+to install.
 
-## Start here
+## Where to start
 
-New to the project? Follow these pages in order. Each one ends with a link to
-the next.
+| You want to | Start with |
+|---|---|
+| Set up your own server | [Requirements](Requirements), the first of six steps |
+| Join somebody's watch party | [Using the Activity](Using-the-Activity) |
+| Look after a server that is already running | [Dashboard](Dashboard) |
+| Solve a problem | [Troubleshooting](Troubleshooting) |
+| Find a quick answer | [FAQ](FAQ) |
 
-| Step | Page | What you do |
+## Set up in six steps
+
+Follow these pages in order. Each one ends with a link to the next.
+
+| Step | Page | What you do there |
 |---|---|---|
-| 1 | [Requirements](Requirements) | Check your server, network and upload speed |
-| 2 | [Discord Application Setup](Discord-Application-Setup) | Create the Discord application and enable Activities |
-| 3 | [Plex Setup](Plex-Setup) | Collect your Plex tokens and check a few Plex settings |
-| 4 | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) | Give the server a public HTTPS address |
-| 5 | [Installation](Installation) | Deploy the container and confirm it works |
-| 6 | [First Launch](First-Launch) | Open the Activity in Discord and invite your viewers |
+| 1 | [Requirements](Requirements) | Check your server, your network and your upload speed |
+| 2 | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) | Choose the public address Discord will use |
+| 3 | [Discord Application Setup](Discord-Application-Setup) | Create the Discord application and add your viewers |
+| 4 | [Plex Setup](Plex-Setup) | Get your Plex tokens and check a few Plex settings |
+| 5 | [Installation](Installation) | Start the container and enter everything in its dashboard |
+| 6 | [First Launch](First-Launch) | Open the Activity in Discord and play something |
 
-## For viewers and hosts
+## How it works
 
-| Page | Covers |
+```mermaid
+flowchart LR
+  V["Viewers in Discord"] <--> P["Discord's proxy and cache"]
+  P <--> T["Theater, your container"]
+  T <--> X["Your Plex server"]
+```
+
+1. Somebody opens the Activity in a Discord channel. Everyone who opens it in the
+   same channel joins the same room.
+2. The host chooses a title. Theater asks Plex for it and sends the video to
+   everyone in the room through Discord.
+3. Theater keeps the room in step. When the host pauses, everyone stops on the
+   same frame.
+
+Your Plex token stays in the container. It never reaches a viewer.
+
+## Words used in this wiki
+
+| Word | Meaning |
 |---|---|
-| [Using the Activity](Using-the-Activity) | Browsing, the player, subtitles, settings and picture-in-picture |
-| [Roles and Permissions](Roles-and-Permissions) | What hosts, co-hosts and viewers can do, and how the host role moves |
-| [Personal Plex Sync](Personal-Plex-Sync) | Linking your own Plex account for watch history and Watchlist |
-| [Requesting Titles](Requesting-Titles) | Asking for films and seasons that aren't in the library |
+| **Theater** | This project: the container you run |
+| **The Activity** | What people open in Discord to browse and watch |
+| **The dashboard** | Theater's own web page, for its owner. Every setting is there. |
+| **Room** | Everyone who has the Activity open in the same channel |
+| **Host** | The person who controls what the room watches |
+| **Stream** | One version of the video being sent. People with the same choices share one. |
+| **Direct play**, **direct stream** | The video is sent exactly as it is in the file. With direct stream, only the sound is converted. |
+| **Transcode** | The video is converted first, because a device can't play the original or needs a lower bitrate |
 
-## For the server owner
+## All pages
 
-| Page | Covers |
+| Set up | Watch |
 |---|---|
-| [Streaming and Quality](Streaming-and-Quality) | When video is sent unchanged, when it is transcoded, and how to set bitrates |
-| [FFmpeg Engine](FFmpeg-Engine) | Letting the container make the streams itself, on your GPU |
-| [Dashboard](Dashboard) | Seeing what is playing, for whom and why, with history and statistics |
-| [Configuration Reference](Configuration-Reference) | Every setting, with its default |
-| [Optional Integrations](Optional-Integrations) | Plex Discover, TMDB, TVDB and Seerr |
-| [qBittorrent Manager API](qBittorrent-Manager-API) | Lowering qBittorrent's upload while people watch |
-| [Updating and Backups](Updating-and-Backups) | Updating, what is stored, backup and restore |
+| [Requirements](Requirements) | [Using the Activity](Using-the-Activity) |
+| [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) | [Roles and Permissions](Roles-and-Permissions) |
+| [Discord Application Setup](Discord-Application-Setup) | [Personal Plex Sync](Personal-Plex-Sync) |
+| [Plex Setup](Plex-Setup) | [Requesting Titles](Requesting-Titles) |
+| [Installation](Installation) | |
+| [First Launch](First-Launch) | |
 
-## Help
-
-| Page | Covers |
+| Manage | Help and reference |
 |---|---|
-| [Troubleshooting](Troubleshooting) | Problems, their causes and how to fix them |
-| [FAQ](FAQ) | Short answers to common questions |
-| [Local Development](Local-Development) | Running from source and working on the code |
+| [Dashboard](Dashboard) | [Troubleshooting](Troubleshooting) |
+| [Access Control](Access-Control) | [FAQ](FAQ) |
+| [Streaming and Quality](Streaming-and-Quality) | [Configuration Reference](Configuration-Reference) |
+| [FFmpeg Engine](FFmpeg-Engine) | [Local Development](Local-Development) |
+| [Optional Integrations](Optional-Integrations) | |
+| [qBittorrent Manager API](qBittorrent-Manager-API) | |
+| [Updating and Backups](Updating-and-Backups) | |
 
 > [!WARNING]
-> This project was developed primarily with AI-assisted tooling and has not had
-> an external security review. Run it on infrastructure you control, for people
-> you know, and don't offer it as a public service.
+> This project was built primarily with AI assisted tooling and has not had an
+> external security review. Run it on hardware you control, for people you know,
+> and don't offer it as a public service.

@@ -1,172 +1,77 @@
 # Updating and Backups
 
-How to update the server, change its settings, roll back, and back up its
-data.
+How to update Theater, go back to an earlier version, and keep your data safe.
 
 ## Update
-
-### With the published image
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-The `latest` tag always points to the newest release. If your compose file
-pins a version, such as `2.0.0`, change it to the new version first.
-
-### From source
-
-```bash
-cd plex-discord-theater
-git pull
-docker compose up -d --build
-```
-
-`--build` rebuilds the image, including the player that Discord loads.
-
-### Updating from v2.4 or earlier
-
-Your compose file and `.env` keep working as they are.
-
-- **Settings** in them are saved to the dashboard's settings when the new
-  version first starts. After that you can remove them from the compose file
-  and change them in the dashboard. Only the
-  [settings that belong to the container](Configuration-Reference#settings-that-stay-in-the-compose-file)
-  stay.
-- **The dashboard's password** is taken over from `ADMIN_PASSWORD`, which can
-  then be removed as well. Without one, the dashboard is now on, and the log has
-  a setup code for its first password. You sign in once more after the update.
-- **The ports** are now 3725 and 3730 by default. While `PORT` and `ADMIN_PORT`
-  aren't set, the container also answers on 3000 and 3050, so a file that maps
-  those keeps working. To move, change the mapping to `"3725:3725"` and
-  `"3730:3730"`, and point your proxy or tunnel, and plex-qbt-manager's
-  `THEATER_URL`, at the new port.
-- **Restricting access** to certain servers has a switch, **Restrict by server**.
-  It is on after the update where there is a list of allowed servers already.
-  Turning it off opens the Activity to every server; emptying the list doesn't.
-  Each server can now also be restricted to users of its own.
-- **Personal chats** stay off for a server that has a list of allowed servers,
-  as before. Choose who can start it there under **Settings → Access**.
-
-### After updating
-
-1. Run `docker compose ps`. After about 30 seconds the container should show
-   `healthy`. If it doesn't, see
-   [Troubleshooting](Troubleshooting#the-container-is-unhealthy-or-keeps-restarting).
-2. Ask anyone who had the Activity open to close it and open it again, which
-   loads the new version.
-
-Watch parties in progress carry on through a restart. Every player keeps
-playing what it already holds, reconnects as soon as the server answers, and
-moves onto a new stream without stopping. A player with little held, or a
-restart that takes longer than what it holds, waits for the server and then
-goes on where the room is. Sign-ins are stored for 24 hours and survive a
-restart, so nobody has to authorize the Activity again.
-
-## Change a setting
-
-Open the [dashboard](Dashboard#settings) and select **Settings**. Changes take
-effect as soon as they are saved, and rooms that are open carry on. Every
-setting is described in the
-[Configuration Reference](Configuration-Reference).
-
-Ports, folders and the GPU are set in the compose file. After changing one,
-recreate the container:
-
-```bash
-docker compose up -d
-```
-
-`docker compose restart` doesn't do this: it restarts the container as it was.
-
-## Roll back
-
-With the published image, set the previous version in your compose file, for
-example `ghcr.io/monkeygonewild/plex-discord-theater:2.0.0`, then run
-`docker compose up -d`.
+In a stack manager, pull the image and deploy the stack again. If your compose file
+names a version, such as `:2.4.0`, change it first.
 
 From source:
 
 ```bash
-git checkout v2.0.0
+git pull
 docker compose up -d --build
 ```
 
-The data volume isn't changed by either. Back it up before updating if you
-may want to roll back.
+**While people watch:** you can update during a watch party. Every player goes on
+with what it has loaded, reconnects, and continues on a new stream.
 
-## What the server stores
+**Afterwards:** `docker compose ps` should show `healthy` within a minute. Anybody
+who has the Activity open gets the new version when they close it and open it again.
 
-Everything is in the data folder, `/data` in the container. The compose file
-keeps it in the `app-data` volume.
+### Updating from version 2.4.0 or earlier
 
-| File or folder | Holds | Back it up |
-|---|---|---|
-| `settings.json` | Every setting, API keys and tokens included. Only the server's own user can read it. | Yes |
-| `settings.copy.json` | The same again, used if `settings.json` can't be read | No: written with it |
-| `admin-auth.json` | The dashboard's password, as a hash | Yes |
-| `plex-accounts.sqlite` | Linked Plex accounts, with their tokens encrypted | Yes |
-| `watch-history.sqlite` | The Activity's watch history and history settings | Yes |
-| `instances.sqlite` | Each Activity window's channel and host | Optional |
-| `open-instances.sqlite` | What allowed users have started in other servers and chats, and when | Optional |
-| `cache-locations.json` | Which Cloudflare locations share Discord's cache | No: found out again |
-| `sessions.sqlite` | Sign-ins, each valid for 24 hours | Optional |
-| `admin.sqlite` | The dashboard's history: plays, viewers, streams, launches, requests | Optional |
-| `detail-cache.sqlite` | Title details from Plex Discover, TMDB and TVDB | No: cache warming rebuilds it |
-| `thumb-cache.sqlite` | Artwork, up to 10 GB unless you change it | No: fetched again when needed |
-| `subtitles.sqlite` | Text subtitles read out of media files | No |
-| `previews/` | Seek-bar previews made by the FFmpeg engine, up to 20 GB unless you change it | No |
-| `subtitles-pgs/` | Picture subtitles read out of media files by the FFmpeg engine, up to 2 GB unless you change it | No |
-| `subtitle-fonts/` | Fonts read out of media files for styled subtitles | No |
-| `stream-cache/` | The video being played, while it plays | No: emptied at every start |
-| `diagnose/` | Reports from the FFmpeg diagnosis script | No |
-| `logs/` | The server's logs | No |
+Version 2.4.1 moves the settings into the dashboard. Your compose file and `.env`
+keep working as they are, and nothing has to be done at once.
 
-Rooms are kept in memory and aren't stored.
+| What | What happens |
+|---|---|
+| **Settings** | The values in your compose file are saved to the dashboard when the new version first starts. You can then remove them from the file, except [those that belong to the container](Configuration-Reference#settings-that-stay-in-the-compose-file). |
+| **The dashboard's password** | Taken over from `ADMIN_PASSWORD`. If you had none, the dashboard is now on, and the log has a setup code. Publish its port in the compose file if you haven't: `"3730:3730"`, or the port set as `ADMIN_PORT`. |
+| **Ports** | The new defaults are 3725 and 3730. A compose file of your own goes on working: while `PORT` and `ADMIN_PORT` aren't set, the container also answers on 3000 and 3050. The compose file in the repository now uses the new ports. If you update with `git pull`, put `PORT=3000` in `.env` to keep the old one, or point your tunnel or proxy at 3725. |
+| **Allowed servers** | If you had a list, **Restrict by server** is on, and personal chats stay off as before. See [Access Control](Access-Control). |
 
-The server tidies the folder a minute after it starts and then once a day. It
-deletes diagnosis reports older than 14 days, picture subtitles nobody has
-played for 60 days, and empty folders left in the stream cache.
+To move to the new ports, change the mapping to `"3725:3725"` and `"3730:3730"`. If the file
+or `.env` sets `PORT` or `ADMIN_PORT`, remove those lines or change them to 3725 and 3730. Then
+point your tunnel or proxy at 3725, and `THEATER_URL` of plex-qbt-manager too, if you
+use it.
 
-### Logs
+## Go back to an earlier version
 
-The server writes a log file per day. A file that reaches 64 MB continues in a
-new one, and logs are kept for 7 days. Both can be changed under **Settings →
-Logs**. To copy the logs out of the container:
+Name the version in your compose file, for example
+`ghcr.io/monkeygonewild/plex-discord-theater:2.4.0`, and run `docker compose up -d`.
+Your data isn't changed. Settings you made only in the dashboard aren't known to
+2.4.0 and earlier, so keep the values in your compose file until you are sure. Those
+versions use the ports 3000 and 3050 unless `PORT` and `ADMIN_PORT` are set, and their
+dashboard needs `ADMIN_PASSWORD`.
 
-```bash
-docker cp plex-discord-theater:/data/logs ./logs
-```
+## Change a setting
 
-### Disk space
+Open the dashboard and select **Settings**. Changes take effect when you save.
 
-Streams are the largest use of disk. Video sent unchanged is kept in memory up to
-6 GB for all streams together, and on disk after that, at about 11 GB an
-hour for a 25 Mbps film and 36 GB for an 80 Mbps one. The FFmpeg engine writes its streams to the same
-folder. Each stream's files are removed when it ends. If the data volume is on
-a small or slow disk, move them to an SSD with `STREAM_CACHE_DIR`; see
-[Memory and disk for video](Configuration-Reference#memory-and-disk-for-video).
-
-To see how much the volume uses:
-
-```bash
-docker system df -v | grep app-data
-```
+Only ports, folders and the GPU are set in the compose file. After changing one of
+those, run `docker compose up -d`. `docker compose restart` doesn't read the file
+again.
 
 ## Back up
 
-The data that can't be rebuilt is your settings, linked Plex accounts and
-watch history. The rest is cache. This backup leaves out the largest caches.
+Three things can't be made again: your settings, linked Plex accounts and watch
+history. Everything else is a cache.
 
-1. Find the volume's full name. Compose adds the project name, which is usually
-   the name of the folder that holds the compose file:
+1. Find the full name of the volume. It usually begins with the name of the folder
+   your compose file is in:
 
    ```bash
    docker volume ls | grep app-data
    ```
 
-2. Stop the server, archive the volume, and start the server again. Replace
+2. Stop the container, save the volume, and start it again. Replace
    `theater_app-data` with the name from step 1:
 
    ```bash
@@ -178,17 +83,11 @@ watch history. The rest is cache. This backup leaves out the largest caches.
    docker compose start
    ```
 
-This writes `theater-data.tar.gz` to the current folder.
-
-Keep the backup somewhere private: it holds your Discord secret and Plex tokens.
-Keep a copy of your compose file with it.
+This writes `theater-data.tar.gz` to the current folder, without the large caches.
 
 > [!IMPORTANT]
-> Linked Plex tokens are encrypted with the
-> [**Account link key**](Configuration-Reference#advanced), or, when that isn't
-> set, with the Discord client secret. Both are in `settings.json`, so restore it
-> together with `plex-accounts.sqlite`. With a different value the tokens can't be
-> read, and everyone has to link their Plex account again.
+> The file contains your Discord secret and Plex tokens. Keep it somewhere private,
+> together with your compose file.
 
 ## Restore
 
@@ -199,21 +98,55 @@ docker run --rm -v theater_app-data:/data -v "$PWD:/backup" alpine \
 docker compose start
 ```
 
-The caches left out of the backup fill again as they are used.
+The caches fill again by themselves.
+
+Restore `settings.json` and `plex-accounts.sqlite` together. The first holds the key
+the second is encrypted with. Without it, everybody has to link their Plex account
+again.
 
 ## Move to another machine
 
-1. Back up the data volume on the old machine.
-2. Copy the backup and your compose file to the new machine.
-3. On the new machine, run `docker compose up -d` once to create the volume,
-   then restore the backup into it.
-4. For the [FFmpeg engine](FFmpeg-Engine#set-it-up), mount the library and GPU
-   again on the new machine.
-5. Point your domain or tunnel at the new machine.
+1. Back up on the old machine, and copy the backup and the compose file over.
+2. On the new machine, run `docker compose up -d` once to create the volume, then
+   restore into it.
+3. With the [FFmpeg engine](FFmpeg-Engine), mount the library and the GPU there too.
+4. Point your tunnel or domain at the new machine.
 
-If the public address changes, update the URL mapping in the Discord Developer
-Portal, and **Public address** in the dashboard.
+If the public address changes, update it in the Discord Developer Portal (the URL
+mapping and the redirect) and in the dashboard.
+
+## What is stored
+
+Everything is in the data folder, `/data` in the container.
+
+| File or folder | Holds | Back it up |
+|---|---|---|
+| `settings.json` | Every setting, with keys and tokens | **Yes** |
+| `admin-auth.json` | The dashboard's password, in a form that can't be read back | **Yes** |
+| `plex-accounts.sqlite` | Linked Plex accounts, encrypted | **Yes** |
+| `watch-history.sqlite` | Watch history | **Yes** |
+| `admin.sqlite` | The dashboard's history | If you want to keep it |
+| `sessions.sqlite`, `instances.sqlite`, `open-instances.sqlite` | Who is signed in, and what is open | No |
+| `settings.copy.json` | A copy of the settings, used if the original is damaged | No |
+| `detail-cache.sqlite`, `thumb-cache.sqlite` | Title details, posters and other artwork | No |
+| `subtitles.sqlite`, `subtitles-pgs/`, `subtitle-fonts/` | Subtitles read from your files | No |
+| `previews/` | Preview pictures made by the FFmpeg engine | No |
+| `stream-cache/` | The video being played. Emptied at every start. | No |
+| `cache-locations.json` | Which viewers share Discord's cache | No |
+| `logs/` | The server's log | No |
+
+### How much space it needs
+
+| What | Up to | Setting |
+|---|---|---|
+| Artwork | 10 GB | **Artwork cache size** |
+| Preview pictures (FFmpeg engine) | 20 GB | **Preview storage** |
+| Picture subtitles (FFmpeg engine) | 2 GB | **Image subtitle storage** |
+| Logs | 7 days, and 1.25 GB at the default file size | **Log retention**, **Maximum log file size** |
+| The video being played | Depends on the films. See [Memory and disk for video](Configuration-Reference#memory-and-disk-for-video). | `STREAM_CACHE_DIR` |
+
+The dashboard's **Caches** page shows what is used now.
 
 ## Next
 
-→ [Dashboard](Dashboard)
+→ [Troubleshooting](Troubleshooting)

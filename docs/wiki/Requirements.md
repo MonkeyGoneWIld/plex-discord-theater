@@ -1,117 +1,93 @@
 # Requirements
 
-Check these before you start. Each row links to the page where you set it up.
+**Step 1 of 6.** Check this list before you begin. Everything on it is free,
+apart from the hardware you already have.
 
 ## Checklist
 
-| You need | Details | Set up in |
+| You need | Details | Where it is covered |
 |---|---|---|
-| A Plex Media Server | With its transcoder working | [Plex Setup](Plex-Setup) |
-| The Plex owner's token | The server owner's `X-Plex-Token` | [Plex Setup](Plex-Setup) |
-| Docker with Compose v2 | `docker compose`, or a stack manager such as Portainer, Dockge or Dockhand. The published image is built for x86-64 (`linux/amd64`). | [Installation](Installation) |
-| A Discord application | Free, created in the Discord Developer Portal | [Discord Application Setup](Discord-Application-Setup) |
-| A public HTTPS address | Discord only loads Activities over HTTPS | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) |
-| Enough upload speed | A file played unchanged needs its own bitrate, and a transcode about 20 Mbps. See [Upload speed](#upload-speed). | This page |
+| A Plex Media Server | Any recent version. You need to be its owner. | [Plex Setup](Plex-Setup) |
+| Docker with Compose v2 | The `docker compose` command, or a stack manager such as Portainer, Dockge or Dockhand. The image is built for `linux/amd64`, so an Intel or AMD processor. | [Installation](Installation) |
+| A public HTTPS address | Discord loads Activities only over HTTPS. A Cloudflare Tunnel is enough, and needs no open ports. | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) |
+| A Discord application | Created in the Discord Developer Portal | [Discord Application Setup](Discord-Application-Setup) |
+| Enough upload speed | See [Upload speed](#upload-speed) | This page |
 
-Running from source also needs Node.js 24 or later. See
-[Local Development](Local-Development).
-
-## Server hardware
-
-The server itself is light. The work is in making the video streams, and most
-of the time there is very little of it.
-
-- **Direct play is cheap.** When a viewer's device can play a file's video, the
-  video is sent unchanged and only the audio is converted if needed. Most
-  H.264 and HEVC files play this way, 4K included.
-- **Transcoding needs a GPU.** A file above your bitrate limit, or a viewer
-  whose device can't play the file, needs a transcode. With hardware encoding,
-  a 1080p transcode runs comfortably on modest hardware. On the CPU alone, one
-  transcode can occupy several cores, and a 4K source may not keep up. A
-  transcode keeps the file's own size, so a 4K transcode is about four times
-  the work of a 1080p one.
-
-Where transcodes run depends on the playback engine you choose:
-
-| Engine | Transcodes run in | What it needs |
-|---|---|---|
-| Plex (the default) | Plex's transcoder | Hardware acceleration turned on in Plex, which needs Plex Pass and a supported GPU |
-| [FFmpeg engine](FFmpeg-Engine) | This container | Your library mounted into the container, and a GPU: Intel Quick Sync or VAAPI through `/dev/dri`, or NVIDIA NVENC. Without a GPU, transcodes are H.264 on the CPU, two at a time. |
-
-Viewers with the same audio track and quality share one stream, so a room of
-four on the same settings costs one stream, not four. See
-[Streaming and Quality](Streaming-and-Quality#shared-and-personal-streams).
-
-### Memory and disk
-
-The server keeps the films being played, so seeking backwards is instant.
-
-| What is kept | Default | Setting |
-|---|---|---|
-| Direct-play video in memory, all streams together | 6 GB | **Direct streaming memory** |
-| Direct-play video beyond that, on disk until its stream ends | The size of the part watched: about 11 GB per hour for a 25 Mbps film, 36 GB for an 80 Mbps one | The folder is `STREAM_CACHE_DIR` |
-| Transcoded video in memory, all streams together | 2 GB | **Transcoding memory** |
-
-With the FFmpeg engine, each stream's film is also written to
-`STREAM_CACHE_DIR` as it is made. On a server with less memory, lower both
-memory settings. See
-[Configuration Reference](Configuration-Reference#memory-and-disk-for-video).
+You don't need Plex Pass, and your viewers don't need Plex accounts.
 
 ## Upload speed
 
-Your upload speed is usually the limit. At the default settings, one stream
-needs:
+Upload speed is what usually decides how many people can watch, because each
+viewer receives the video from your server.
 
-| Stream | Bitrate |
+| How a title is sent | Bitrate for each stream |
 |---|---|
-| Direct play | The file's own bitrate. Files averaging up to 100 Mbps play unchanged. |
-| Transcode | Up to 20 Mbps on average. Short peaks can go much higher. |
+| Unchanged | The file's own bitrate. Files averaging up to 100 Mbps are sent unchanged by default. |
+| Transcoded | 20 Mbps on average by default, with higher peaks in demanding scenes |
 
-Video reaches viewers through Discord's proxy, which caches it, so part of a
-room's video often comes from Discord's cache rather than your server. How
-much depends on where your viewers are, so plan like this:
+Discord's proxy keeps a copy of the video it delivers for a short while, so part
+of a room's video often comes from Discord and not from you. How much depends on
+where your viewers are. Plan for the bitrate multiplied by the number of viewers,
+and treat Discord's share as a bonus. The [Dashboard](Dashboard) shows the real
+figures once you have had a few watch parties.
 
-| Situation | Plan for |
-|---|---|
-| Everyone on the same stream | One stream's bitrate for each viewer. Discord's cache usually serves part of it, so this is the most it needs. |
-| Viewers on streams of their own (another audio track, a lower quality, a device that needs a transcode) | One stream's bitrate for each of those streams |
+If your upload is limited, you have two options:
 
-The [Dashboard](Dashboard) shows, live and for every past session, how much of
-the data came from your server and from Discord's cache.
+1. **Lower the bitrate limits.** See
+   [Choosing your bitrate limits](Streaming-and-Quality#choosing-your-bitrate-limits)
+   for values that suit your connection.
+2. **Leave it to each viewer.** Everyone can choose 20, 12, 10, 8 or 4 Mbps in the
+   player, for themselves only.
 
-If your upload is limited:
+## Server hardware
 
-1. **Lower the limits.** The defaults let nearly every file play unchanged,
-   4K remuxes included. If your upload can't carry your largest files, lower
-   **Maximum direct streaming bitrate**: files above it are transcoded at the
-   **Transcode bitrate**. For example, 10 Mbps for the first, 8 Mbps for the
-   second and 12 Mbps for the **Peak transcode bitrate** keep each stream near
-   10 Mbps.
-   See [Streaming and Quality](Streaming-and-Quality#choosing-your-bitrate-limits).
-2. **Let viewers choose a lower quality.** Each viewer can pick 20, 12, 10, 8
-   or 4 Mbps for themselves in the player.
+Theater itself is light. The work is in converting video, and most titles need
+none.
 
-## HTTPS
+- **Sending a file unchanged costs almost nothing.** Most H.264 and HEVC files are
+  sent this way, 4K included. Only the sound is converted when a device needs it.
+- **Transcoding needs a GPU to be comfortable.** It happens for files above your
+  bitrate limit, and for devices that can't play a file. On the processor alone,
+  one 1080p transcode can occupy several cores, and a 4K source may not keep up.
 
-Discord refuses to load an Activity from an insecure address. You need a
-public HTTPS address that forwards to the container's port 3725. It must stay
-the same, because you enter it both in the Discord Developer Portal and in the
-server's settings. A Cloudflare Tunnel or your existing reverse proxy both
-work. See [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy).
+Where the converting is done depends on the playback engine. You can change it at
+any time in the dashboard:
 
-## Discord clients
+| Engine | Converts in | Needs |
+|---|---|---|
+| **Plex** (the default) | Plex's own transcoder | Nothing extra. Plex Pass and a supported GPU for hardware transcoding. |
+| [**FFmpeg**](FFmpeg-Engine) | The Theater container | Your library mounted into the container, and a GPU for transcoding: Intel Quick Sync, VAAPI or NVIDIA NVENC. Without a GPU, it transcodes on the processor, two at a time. No Plex Pass. |
+
+People with the same audio track and quality share one stream. Four viewers with
+the same choices need one stream, not four.
+
+### Memory and disk
+
+The video being played is kept until its stream ends, so that skipping back is
+immediate.
+
+| What is kept | Default | Setting |
+|---|---|---|
+| Video sent unchanged, in memory, all streams together | 6 GB | **Direct streaming memory** |
+| The rest of it, on disk while it plays | About 11 GB an hour for a 25 Mbps film, 36 GB for an 80 Mbps one | The folder is `STREAM_CACHE_DIR` |
+| Transcoded video, in memory, all streams together | 2 GB | **Transcoding memory** |
+| Posters and other artwork, on disk | Up to 10 GB | **Artwork cache size** |
+
+On a server with 8 GB of memory or less, lower both memory settings after you
+install. See [Memory and disk for video](Configuration-Reference#memory-and-disk-for-video).
+
+## Where people can watch
 
 | Client | Support |
 |---|---|
-| Discord desktop app (Windows, macOS, Linux) | Full |
+| Discord on Windows, macOS and Linux | Full |
 | Discord in Chrome, Edge or another Chromium browser | Full |
-| Discord in Firefox | Full. Firefox can't play HEVC, so it receives H.264. |
-| Discord on iOS and Android | Full, with a layout made for phones |
+| Discord in Firefox | Full. Firefox doesn't play HEVC, so it receives H.264. |
+| Discord on iPhone, iPad and Android | Full, with a layout made for phones |
 
-Each player tells the server what it can play, and the server sends it a
-stream that suits it. See
-[Streaming and Quality](Streaming-and-Quality#what-each-viewer-receives).
+Each player tells Theater what its device can play, and receives a stream that
+suits it.
 
 ## Next
 
-→ [Discord Application Setup](Discord-Application-Setup)
+→ Step 2: [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy)

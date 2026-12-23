@@ -14,7 +14,7 @@ quality.
 **[Features](#features)** ·
 **[For server owners](#for-server-owners)**
 
-Current release: **v2.4.0** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
+Current release: **v2.4.1** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
 
 > [!WARNING]
 > **This project was built with AI.** It was developed primarily with
@@ -31,7 +31,8 @@ Current release: **v2.4.0** · `ghcr.io/monkeygonewild/plex-discord-theater:late
 | **Everyone's own choices** | Each viewer picks their audio track, subtitles and quality without changing anyone else's. |
 | **The original picture** | Files your viewers can play are sent as they are, 4K and HDR included. Nothing is re-encoded unless it has to be. |
 | **Desktop and mobile** | Works in Discord on Windows, macOS, Linux, the web, iOS and Android. |
-| **Yours to run** | One Docker container beside your Plex server. Your Plex token never leaves it. |
+| **You decide who gets in** | Allow whole Discord servers, selected people in each, or everyone. |
+| **Yours to run** | One Docker container beside your Plex server, set up in your browser. Your Plex token never leaves it. |
 
 ## Features
 
@@ -42,7 +43,7 @@ in the same room. The host controls the timeline, can name co-hosts, and can
 hand the room to someone else. Viewers can suggest what to watch next, ask for
 a pause, or ask to take over when the host has stepped away.
 
-- **Up next** offers the next episode near the end. Nothing starts by itself.
+- **Next Episode** is offered when the credits begin. Nothing starts by itself.
 - **Skip Intro** and **Skip Credits**, from Plex's own markers.
 - **Picture-in-picture** keeps the film playing while you browse.
 - **Discord Rich Presence** shows what the room is watching on your profile.
@@ -53,12 +54,17 @@ a pause, or ask to take over when the host has stepped away.
 
 The home screen shows the hubs Plex generates, including Continue Watching.
 Search covers your library and Plex Discover, and title pages carry ratings,
-cast, collections, versions and tracks. An optional **I'm Feeling Lucky** button
-starts a random title from the libraries, collections or titles you choose.
+cast, collections, versions and tracks. Your own **History** tab lets you
+search, continue and tidy up what you have watched.
 
 ![The Plex-style home screen inside the Activity](docs/screenshots/home.jpg)
 
 ![A title page with playback details and track choices](docs/screenshots/title.jpg)
+
+Can't decide? The optional **I'm Feeling Lucky** button starts a random title
+from the libraries, collections or titles you choose.
+
+![The I'm Feeling Lucky button in the search bar](docs/screenshots/lucky.jpg)
 
 ### Audio, subtitles and quality for each viewer
 
@@ -115,7 +121,37 @@ flowchart LR
 
 ## For server owners
 
-- **Direct play first.** H.264 and HEVC files within your bitrate limit
+### Set up and managed in your browser
+
+The **Theater Dashboard** is a page on its own port, for you only. An
+introduction asks for your Discord application and Plex server and tests both.
+After that, every setting can be changed there while people watch, without a
+restart.
+[More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Dashboard)
+
+It also shows the sessions in progress, who is watching, whether each stream is
+the original or a transcode and why, and how smoothly it plays for each person.
+
+![The Theater Dashboard's Activity page: a session in progress with its figures, streams and viewers](docs/screenshots/dashboard-now-playing.png)
+
+Every session is kept in a history you can search, filter and export, with
+statistics on titles, people, servers, upload and playback quality.
+
+![The history with its filters](docs/screenshots/dashboard-history.png)
+
+### Access control
+
+Limit the Activity to your own Discord servers, and each server to everyone or
+to selected people. Some people can be allowed everywhere, and personal chats
+have a setting of their own. Whoever is in the channel can join once somebody
+with access has started it.
+[More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Access-Control)
+
+![The access settings: allowed servers, each for everyone or selected users](docs/screenshots/dashboard-access.png)
+
+### Streaming that respects your files and your upload
+
+- **The original first.** H.264 and HEVC files within your bitrate limit
   are sent unchanged, 4K and HDR included.
 - **A stream for each device.** A viewer whose device can't play the room's
   stream, or who lowers their quality, gets a stream of their own. Everyone
@@ -125,23 +161,11 @@ flowchart LR
   subtitles in the player without burning them in, and makes seek previews
   for files Plex has none for.
   [More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/FFmpeg-Engine)
-- **Theater Dashboard.** A page on its own port, for you only. Discord, Plex
-  and every other setting are entered there and can be changed while people
-  watch, without a restart. It also
-  shows the sessions in progress, who is watching, whether each stream is
-  direct play, direct stream or transcode and why, and where each player's
-  data comes from, with a full history of every session, statistics, users,
-  requests, caches, logs and server load.
-  [More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Dashboard)
 - **qBittorrent upload limits.** The optional
   [plex-qbt-manager](https://github.com/MonkeyGoneWIld/plex-qbt-manager) makes
   room in qBittorrent's upload while people watch.
 - **Private by design.** Plex tokens never reach a viewer's browser, and the
-  Activity can be limited to your own Discord servers and to requests that
-  come through Discord. People you choose can also start it in any other
-  server or personal chat, and whoever is there can join.
-
-![The Theater Dashboard's Activity page: a session in progress with its figures, streams and viewers](docs/screenshots/dashboard-now-playing.png)
+  Activity can accept only requests that come through Discord.
 
 ## Quick start
 
@@ -160,7 +184,8 @@ walks through each step in detail.
 
 In the [Discord Developer Portal](https://discord.com/developers/applications),
 create an application, enable **Activities**, map `/` to your public HTTPS
-host, and copy the **Application ID** and **Client Secret**.
+host, add the same address as a **Redirect** under OAuth2, and copy the
+**Application ID** and **Client Secret**.
 [Step by step →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Discord-Application-Setup)
 
 ### 2. Get your Plex token
@@ -212,13 +237,15 @@ Plex on the same machine, the address is `http://host.docker.internal:32400`.
 The help icon beside each one explains where to find it, and each is
 tested as you continue. The last step asks who can start the Activity.
 
+![The introduction, asking for the Discord application](docs/screenshots/dashboard-setup.png)
+
 Changes take effect as soon as they are saved. Every setting is explained in the
 [Configuration Reference](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Configuration-Reference).
 
-> **Updating from v2.4 or earlier?** Your compose file keeps working as it is.
+> **Updating from v2.4.0 or earlier?** Your compose file keeps working as it is.
 > The server saves the settings it gives to the dashboard, and still answers on
 > ports 3000 and 3050 while `PORT` and `ADMIN_PORT` aren't set. See
-> [Updating](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Updating-and-Backups#updating-from-v24-or-earlier).
+> [Updating](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Updating-and-Backups#updating-from-version-240-or-earlier).
 
 ### 5. Launch it in Discord
 
@@ -235,10 +262,10 @@ covers your first watch party.
 
 | | |
 |---|---|
-| **Set up** | [Requirements](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Requirements) · [Installation](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Installation) · [Discord Application Setup](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Discord-Application-Setup) · [Plex Setup](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Plex-Setup) · [HTTPS and Reverse Proxy](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/HTTPS-and-Reverse-Proxy) · [First Launch](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/First-Launch) |
-| **Use** | [Using the Activity](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Using-the-Activity) · [Roles and Permissions](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Roles-and-Permissions) · [Personal Plex Sync](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Personal-Plex-Sync) · [Requesting Titles](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Requesting-Titles) |
-| **Run** | [Streaming and Quality](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Streaming-and-Quality) · [FFmpeg Engine](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/FFmpeg-Engine) · [Dashboard](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Dashboard) · [Configuration Reference](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Configuration-Reference) · [Optional Integrations](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Optional-Integrations) · [Updating and Backups](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Updating-and-Backups) |
-| **Help** | [Troubleshooting](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Troubleshooting) · [FAQ](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/FAQ) · [Local Development](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Local-Development) |
+| **Set up** | [Requirements](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Requirements) · [HTTPS and Reverse Proxy](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/HTTPS-and-Reverse-Proxy) · [Discord Application Setup](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Discord-Application-Setup) · [Plex Setup](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Plex-Setup) · [Installation](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Installation) · [First Launch](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/First-Launch) |
+| **Watch** | [Using the Activity](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Using-the-Activity) · [Roles and Permissions](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Roles-and-Permissions) · [Personal Plex Sync](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Personal-Plex-Sync) · [Requesting Titles](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Requesting-Titles) |
+| **Manage** | [Dashboard](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Dashboard) · [Access Control](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Access-Control) · [Streaming and Quality](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Streaming-and-Quality) · [FFmpeg Engine](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/FFmpeg-Engine) · [Optional Integrations](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Optional-Integrations) · [qBittorrent Manager API](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/qBittorrent-Manager-API) · [Updating and Backups](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Updating-and-Backups) |
+| **Help** | [Troubleshooting](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Troubleshooting) · [FAQ](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/FAQ) · [Configuration Reference](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Configuration-Reference) · [Local Development](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Local-Development) |
 
 ## Data and privacy
 

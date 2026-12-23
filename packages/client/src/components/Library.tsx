@@ -765,7 +765,8 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
           placeholder={searchPlaceholder}
           clearSignal={searchResetSignal}
           busy={searchBusy}
-          lucky={isHost && onPlay && luckyOn ? { busy: luckyBusy, onPress: handleLucky, onCancel: cancelLucky, onSeen: askLucky } : undefined}
+          lucky={isHost && onPlay && luckyOn ? { busy: luckyBusy, onPress: handleLucky, onCancel: cancelLucky } : undefined}
+          onFocused={isHost ? askLucky : undefined}
         />
         {luckyError && !isSearching && (
           <div style={styles.scopeBar} role="alert">

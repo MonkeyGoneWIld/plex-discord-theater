@@ -164,13 +164,14 @@ export function App() {
   // ordinary reconnect (well under a second) never shows a banner at all.
   const [showReconnecting, setShowReconnecting] = useState(false);
   useEffect(() => {
-    if (syncState.connected || syncState.authFailed || syncState.reconnectFailed) {
+    // Not let in yet, there is nothing to have been cut off from.
+    if (!isReady || syncState.connected || syncState.authFailed || syncState.reconnectFailed) {
       setShowReconnecting(false);
       return;
     }
     const timer = setTimeout(() => setShowReconnecting(true), 2500);
     return () => clearTimeout(timer);
-  }, [syncState.connected, syncState.authFailed, syncState.reconnectFailed]);
+  }, [isReady, syncState.connected, syncState.authFailed, syncState.reconnectFailed]);
 
   // Persist active library section across navigation
   const [librarySection, setLibrarySection] = useState<string | null>(null);

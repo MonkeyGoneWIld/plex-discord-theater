@@ -149,7 +149,59 @@ check("a movie left half way: there; one watched, or barely begun: its start", [
   [["101", 3_000_000], ["102", 0], ["103", 0]]);
 await history.recordProgress("late", "2112", 700, { force: true });
 delete all["2112"];
-check("the episode they were on is gone from Plex: from the start", await pick("titles", ["200"], 0, "late"), ["2111", 0]);
+check("the episode they were in is gone from Plex: the next there is", await pick("titles", ["200"], 0, "late"), ["2121", 0]);
+{
+  // Replaced, and under another key.
+  const again = episode("2119", night, nightSeasons[2]!, 2);
+  all["2119"] = again;
+  episodes["211"] = [again, episodes["211"]![1]!];
+  history.forgetEpisodesForTests();
+  check("  or the same one under the key it has now, from where they were", await pick("titles", ["200"], 0, "late"), ["2119", 700_000]);
+  await history.recordProgress("done", "2119", 1_430, { force: true });
+  delete all["2119"];
+  episodes["211"] = [episodes["211"]![1]!];
+  history.forgetEpisodesForTests();
+  check("  one they had finished is gone: the one after it, not the first", await pick("titles", ["200"], 0, "done"), ["2121", 0]);
+}
+await history.recordProgress("brief", "2111", 45, { force: true });
+check("45 seconds into an episode: there, as its page's button would", await pick("titles", ["200"], 0, "brief"), ["2111", 45_000]);
+{
+  const few = Array.from({ length: 4 }, (_, i) => episode(`22${i + 1}0`, night, nightSeasons[1]!, i + 1));
+  for (const e of few) all[e.ratingKey] = e;
+  episodes["212"] = few;
+  collections["903"] = [nightSeasons[1]!];
+  await history.recordProgress("inside", "2230", 700, { force: true });
+  check("a season of a collection: the episode they are in, though those before it were never seen here", await pick("collections", ["903"], 0, "inside"), ["2230", 700_000]);
+  await history.recordProgress("inside", "2230", 1_430, { force: true });
+  check("  and once that is watched, the one after it", await pick("collections", ["903"], 0, "inside"), ["2240", 0]);
+}
+
+console.log("— libraries that change, and fairness —");
+{
+  await pick("movies");
+  const had = sections["1"]!.items;
+  sections["1"]!.items = had.slice(0, 1);
+  check("a library that shrank since it was counted: drawn again, not nothing", await pick("movies", [], 0.9), ["101", 0]);
+  sections["1"]!.items = Array.from({ length: 4 }, (_, i) => movie(`40${i}`, `Movie ${i}`));
+  for (const m of sections["1"]!.items) all[m.ratingKey] = m;
+  forgetLuckyForTests();
+  // The same numbers each time, for the same answer.
+  let x = 12345;
+  const dice = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
+  const count: Record<string, number> = {};
+  let twice = 0;
+  let before = "";
+  for (let i = 0; i < 2000; i++) {
+    const key = (await pickLucky("roller", { from: "movies", keys: [] }, dice))!.item.ratingKey;
+    count[key] = (count[key] ?? 0) + 1;
+    if (key === before) twice++;
+    before = key;
+  }
+  const shares = Object.values(count).map((c) => c / 2000);
+  check("four movies, 2,000 presses: a quarter each, and hardly ever one twice in a row", [shares.length, shares.every((s) => s > 0.21 && s < 0.29), twice <= 4], [4, true, true]);
+  sections["1"]!.items = had;
+  forgetLuckyForTests();
+}
 
 console.log("— asked for by the page —");
 const app = express();

@@ -11,6 +11,8 @@ const WORDS: Record<PlexKind, { one: string; hint: string; none: string }> = {
 /** Fewer letters than this find half the library. */
 const TITLE_LETTERS = 2;
 const TYPING_MS = 250;
+/** A server can have hundreds of collections. */
+const SHOWN = 50;
 
 /** Libraries, collections or titles, each by its name in Plex, and a search to add more. */
 export function PlexItems({ id, of, value, empty, onChange }: {
@@ -24,6 +26,7 @@ export function PlexItems({ id, of, value, empty, onChange }: {
   const [wrong, setWrong] = useState<string | null>(null);
   const names = useNames(of, keys);
   const list = useRef<HTMLUListElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const q = text.trim();
   const short = of === "title" && q.length < TITLE_LETTERS;
   useEffect(() => {
@@ -40,13 +43,17 @@ export function PlexItems({ id, of, value, empty, onChange }: {
     return () => { gone = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, q, of, short]);
-  const offers = short || !found ? [] : found.list.filter((c) => !keys.includes(c.key));
-  const note = wrong ?? (short ? null : !found || found.q !== q ? "Searching…" : offers.length ? null : words.none);
+  const left = short || !found ? [] : found.list.filter((c) => !keys.includes(c.key));
+  const offers = left.slice(0, SHOWN);
+  const note = wrong ?? (short ? null : !found || found.q !== q ? "Searching…"
+    : left.length > SHOWN ? `Showing ${SHOWN} of ${left.length}. Enter a name to find others.` : offers.length ? null : words.none);
   const showing = open && (offers.length > 0 || !!note);
   useEffect(() => { if (showing) list.current?.scrollIntoView({ block: "nearest" }); }, [showing]);
   const add = (c: PlexChoice) => {
     onChange([...keys, c.key].join(","));
     setText("");
+    // The one pressed is gone from the list, and the focus with it: without it nothing closes the list.
+    field.current?.focus();
   };
   return (
     <div className="set-ids">
@@ -66,7 +73,7 @@ export function PlexItems({ id, of, value, empty, onChange }: {
         </ul>
       )}
       <div className="set-add" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-        <input id={id} value={text} spellCheck={false} autoComplete="off" placeholder={words.hint} onFocus={() => setOpen(true)}
+        <input ref={field} id={id} value={text} spellCheck={false} autoComplete="off" placeholder={words.hint} onFocus={() => setOpen(true)}
           onChange={(e) => { setText(e.target.value); setOpen(true); }}
           onKeyDown={(e) => {
             if (e.key === "Escape" && showing) {
@@ -97,6 +104,8 @@ const known: Record<PlexKind, Map<string, PlexChoice | null>> = { library: new M
 /** The names of the ones chosen: undefined while they are being asked for. */
 function useNames(of: PlexKind, keys: string[]): ReadonlyMap<string, PlexChoice | null> {
   const [, again] = useState(0);
+  /** Plex didn't answer for these: shown by their keys alone, and asked for again when the page is next opened. */
+  const [failed, setFailed] = useState("");
   const missing = keys.filter((k) => !known[of].get(k)).join(",");
   const asked = useRef("");
   useEffect(() => {
@@ -106,9 +115,9 @@ function useNames(of: PlexKind, keys: string[]): ReadonlyMap<string, PlexChoice 
     api.plexChoices({ of, keys: missing }).then(({ choices }) => {
       for (const k of missing.split(",")) known[of].set(k, choices.find((c) => c.key === k) ?? null);
       if (!gone) again((n) => n + 1);
-    // Plex doesn't answer: shown by its key alone.
-    }).catch(() => { for (const k of missing.split(",")) if (!known[of].has(k)) known[of].set(k, { key: k, name: k, detail: "" }); if (!gone) again((n) => n + 1); });
+    }).catch(() => { if (!gone) setFailed(missing); });
     return () => { gone = true; };
   }, [of, missing]);
-  return known[of];
+  if (!failed) return known[of];
+  return new Map([...failed.split(",").map((k) => [k, { key: k, name: k, detail: "" }] as const), ...known[of]]);
 }

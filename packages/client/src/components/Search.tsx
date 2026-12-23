@@ -26,12 +26,12 @@ interface SearchProps {
     onPress: () => void;
     /** Something was typed instead: nothing is to start any more. */
     onCancel: () => void;
-    /** The field was gone to. */
-    onSeen: () => void;
   };
+  /** The field was gone to. */
+  onFocused?: () => void;
 }
 
-export function Search({ onSearch, onClear, placeholder = "Search your library...", clearSignal = 0, busy = false, lucky }: SearchProps) {
+export function Search({ onSearch, onClear, placeholder = "Search your library...", clearSignal = 0, busy = false, lucky, onFocused }: SearchProps) {
   const [value, setValue] = useState("");
   // A keystroke has landed and the debounce hasn't fired yet. Tracked here
   // because the timer lives here — the parent has no way to know about it.
@@ -113,7 +113,7 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
         }}
         // The field and the button in it count as one: going from one to the
         // other with Tab is not leaving.
-        onFocus={() => { if (!focused) lucky?.onSeen(); setFocused(true); }}
+        onFocus={() => { if (!focused) onFocused?.(); setFocused(true); }}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
       >
         {/* The magnifier becomes a spinner while a search is on its way. Same
@@ -153,8 +153,9 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
             aria-busy={lucky.busy}
             // The press would take the focus from the field, and the button with it.
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (lucky.busy) return;
+            onClick={(e) => {
+              // The second click of a double click in the field, which the button has just appeared under, is no press.
+              if (lucky.busy || e.detail > 1) return;
               // Away goes the phone's keyboard.
               inputRef.current?.blur();
               lucky.onPress();

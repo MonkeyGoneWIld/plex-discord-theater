@@ -13,7 +13,8 @@ import { idList } from "./settings-schema.js";
 import { onSettings } from "./live-settings.js";
 import { LruMap } from "./lru.js";
 import { plexJSON } from "./plex.js";
-import { getProgress, getProgressMany, getShowNextUp, isResumable } from "./watch-history.js";
+import { sameFileRun } from "./episode-files.js";
+import { getProgress, getProgressMany, getShowNextUp, getShowNextUpWithout, isResumable } from "./watch-history.js";
 
 export type LuckySource = "all" | "movies" | "shows" | "libraries" | "collections" | "titles";
 /** The ones that play from a list, and the setting it is in. */
@@ -44,7 +45,7 @@ const read = async <T extends LuckyItem>(path: string, params?: Record<string, s
   return { items, total: c?.totalSize ?? c?.size ?? items.length };
 };
 /** The same of something that may have been taken out of Plex since: null then. Plex not answering is another matter. */
-const stillThere = <T extends LuckyItem>(path: string) => read<T>(path).catch((err: unknown) => {
+const stillThere = <T extends LuckyItem>(path: string, params?: Record<string, string>) => read<T>(path, params).catch((err: unknown) => {
   if (/Plex API error: 404/.test(String(err))) return null;
   throw err;
 });
@@ -73,8 +74,8 @@ const oneOf = <T>(list: readonly T[], random: Random): T | undefined => list[Mat
 /** The title each person was given last: not the same one twice in a row, where there is another. */
 const last = new LruMap<string, string>(500);
 
-/** One title of those it plays from, every one as likely as the next. Null when there is none. */
-async function draw(from: Exclude<LuckySource, "titles">, keys: string[], not: string | undefined, random: Random): Promise<LuckyItem | null> {
+/** One title of those it plays from, every one as likely as the next. Null when there is none; undefined when the libraries have changed since they were counted. */
+async function draw(from: Exclude<LuckySource, "titles">, keys: string[], not: string | undefined, random: Random): Promise<LuckyItem | null | undefined> {
   if (from === "collections") {
     // One of them gone from Plex leaves the others.
     const lists = await Promise.all(keys.map((k) => stillThere(`/library/collections/${k}/children`)));
@@ -85,31 +86,45 @@ async function draw(from: Exclude<LuckySource, "titles">, keys: string[], not: s
   const of = (await libraries()).filter((l) => (from === "libraries" ? keys.includes(l.id) : from === "movies" ? l.type === "movie" : from === "shows" ? l.type === "show" : true));
   const total = of.reduce((n, l) => n + l.count, 0);
   if (!total) return null;
-  let place = Math.min(total - 1, Math.floor(random() * total));
-  const library = of.find((l) => {
-    if (place < l.count) return true;
-    place -= l.count;
-    return false;
-  })!;
-  // With its neighbour, which it is when the one there is the one they just had.
-  const start = Math.max(0, Math.min(place, library.count - 2));
-  const { items } = await read(`/library/sections/${library.id}/all`, window_(start, 2));
-  const there = items[place - start] ?? items[0];
-  return (there?.ratingKey === not ? items.find((i) => i.ratingKey !== not) : there) ?? there ?? null;
+  let had: LuckyItem | undefined;
+  // Another draw when it is the one they just had: taking its neighbour gave that one twice its share.
+  for (let i = 0; i < 6; i++) {
+    let place = Math.min(total - 1, Math.floor(random() * total));
+    const library = of.find((l) => {
+      if (place < l.count) return true;
+      place -= l.count;
+      return false;
+    })!;
+    const item = (await stillThere(`/library/sections/${library.id}/all`, window_(place, 1)))?.items[0];
+    if (!item) {
+      sizes = null;
+      return undefined;
+    }
+    if (item.ratingKey !== not) return item;
+    had = item;
+    if (total === 1) break;
+  }
+  return had;
 }
 
-const children = async (ratingKey: string): Promise<LuckyItem[]> =>
-  (await read(`/library/metadata/${ratingKey}/children`)).items.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+/** With its files, which say when one holds several episodes. */
+type Child = LuckyItem & Parameters<typeof sameFileRun>[0][number];
+const children = async (ratingKey: string): Promise<Child[]> =>
+  (await read<Child>(`/library/metadata/${ratingKey}/children`)).items.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
 
-/** The episode of a season to start: the one they are in, or the first they haven't watched; the first when they have watched them all. */
+/** The episode of a season to start: the one they were in last, or the next they haven't watched after it; otherwise the first. */
 async function inSeason(userId: string, season: string): Promise<{ ratingKey: string; positionMs: number } | null> {
   const episodes = (await children(season)).filter((e) => e.type === "episode");
   if (!episodes.length) return null;
   const seen = getProgressMany(userId, episodes.slice(0, 500).map((e) => e.ratingKey));
-  const next = episodes.find((e) => !seen[e.ratingKey]?.watched) ?? episodes[0]!;
-  return { ratingKey: next.ratingKey, positionMs: positionIn(userId, next.ratingKey) };
+  const latest = Object.values(seen).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  if (latest && !latest.watched) return { ratingKey: latest.ratingKey, positionMs: latest.positionMs };
+  const after = latest ? sameFileRun(episodes, episodes.findIndex((e) => e.ratingKey === latest.ratingKey)).end + 1 : 0;
+  const next = episodes.slice(after).find((e) => !seen[e.ratingKey]?.watched) ?? episodes[0]!;
+  return { ratingKey: next.ratingKey, positionMs: seen[next.ratingKey]?.watched ? 0 : seen[next.ratingKey]?.positionMs ?? 0 };
 }
 
+/** As a movie's own page offers to resume it: far enough in, and not to its end. */
 function positionIn(userId: string, ratingKey: string): number {
   const entry = getProgress(userId, ratingKey);
   return entry && isResumable(entry) ? entry.positionMs : 0;
@@ -120,11 +135,11 @@ async function startOf(userId: string, item: LuckyItem): Promise<{ ratingKey: st
   if (item.type === "movie" || item.type === "episode") return { ratingKey: item.ratingKey, positionMs: positionIn(userId, item.ratingKey) };
   if (item.type === "season") return inSeason(userId, item.ratingKey);
   if (item.type !== "show") return null;
-  const nextUp = await getShowNextUp(userId, item.ratingKey);
-  // Gone from Plex since they watched it: from the start.
-  if (nextUp && (await stillThere(`/library/metadata/${nextUp.ratingKey}`))?.items.length) {
-    return { ratingKey: nextUp.ratingKey, positionMs: isResumable(nextUp) ? nextUp.positionMs : 0 };
-  }
+  let nextUp = await getShowNextUp(userId, item.ratingKey);
+  const there = async () => !!nextUp && !!(await stillThere(`/library/metadata/${nextUp.ratingKey}`))?.items.length;
+  // The one they were in is gone from Plex, or has another key there now.
+  if (nextUp && !(await there())) nextUp = await getShowNextUpWithout(userId, nextUp);
+  if (nextUp && (await there())) return { ratingKey: nextUp.ratingKey, positionMs: nextUp.positionMs };
   // Specials are season 0, and no way to begin a show that has any other.
   const seasons = (await children(item.ratingKey)).filter((s) => s.type === "season");
   for (const season of [...seasons.filter((s) => (s.index ?? 0) >= 1), ...seasons.filter((s) => (s.index ?? 0) < 1)]) {
@@ -149,7 +164,7 @@ export async function pickLucky<T extends LuckyItem>(userId: string, now: { from
   // Of the titles picked one by one, those not tried yet, the one they just had after all the others.
   let left = now.keys;
   for (let i = 0; i < TRIES; i++) {
-    let drawn: LuckyItem | null;
+    let drawn: LuckyItem | null | undefined;
     if (now.from === "titles") {
       const others = left.filter((k) => k !== not);
       const key = oneOf(others.length ? others : left, random);
@@ -159,7 +174,8 @@ export async function pickLucky<T extends LuckyItem>(userId: string, now: { from
       if (!drawn) continue;
     } else {
       drawn = await draw(now.from, now.keys, not, random);
-      if (!drawn) return null;
+      if (drawn === null) return null;
+      if (!drawn) continue;
     }
     const start = await startOf(userId, drawn);
     const item = start && (await stillThere<T>(`/library/metadata/${start.ratingKey}`))?.items[0];

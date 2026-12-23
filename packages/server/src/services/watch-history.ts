@@ -423,14 +423,24 @@ async function resolveNextUp(
 
   const episodes = await fetchShowEpisodes(showKey);
   const i = episodes.findIndex((e) => e.ratingKey === after.ratingKey);
-  // -1 covers merged/split shows whose leaf list doesn't contain our key.
-  if (i === -1) return null;
+  // -1 covers merged/split shows whose leaf list doesn't contain our key, and
+  // an episode deleted since, or that Plex has under another key now. Then by
+  // its season and number, for whoever has asked for the show itself: they
+  // were sent back to its first episode.
+  let from: number;
+  if (i === -1) {
+    const { parentIndex: s, index: n } = after;
+    if (respectDismissals || s == null || n == null) return null;
+    from = episodes.findIndex((e) => (e.parentIndex ?? 0) > s || (e.parentIndex === s && (e.index ?? 0) >= (after.watched ? n + 1 : n)));
+    if (from === -1) return null;
+  } else {
 
-  // From the end of the finished episode's file, not the episode: the rest of
-  // a multi-episode file (S02E18-E19) was watched along with it, whether or not
-  // its own history row says so.
-  const { end } = sameFileRun(episodes, i);
-  for (const episode of episodes.slice(end + 1)) {
+    // From the end of the finished episode's file, not the episode: the rest of
+    // a multi-episode file (S02E18-E19) was watched along with it, whether or not
+    // its own history row says so.
+    from = sameFileRun(episodes, i).end + 1;
+  }
+  for (const episode of episodes.slice(from)) {
     const existing = selectOneStmt.get(userId, episode.ratingKey!) as HistoryRow | undefined;
     if (respectDismissals && existing?.dismissed === 1) return null;
     if (existing?.watched === 1) continue;
@@ -716,6 +726,17 @@ export async function getShowNextUp(
   return resolveNextUp(userId, entry, { respectDismissals: false });
 }
 
+/**
+ * Where to go on in a show whose episode in progress isn't in Plex under the
+ * key it had: the same one by its season and number, from where they were in
+ * it, or the first they haven't seen after it. Null when there is none.
+ */
+export async function getShowNextUpWithout(userId: string, gone: HistoryEntry): Promise<HistoryEntry | null> {
+  const next = await resolveNextUp(userId, gone, { respectDismissals: false });
+  const same = next && !gone.watched && next.parentIndex === gone.parentIndex && next.index === gone.index;
+  return same && next.positionMs === 0 ? { ...next, positionMs: gone.positionMs } : next;
+}
+
 /** A single item's saved progress, or null if this user has never played it. */
 export function getProgress(userId: string, ratingKey: string): HistoryEntry | null {
   const row = selectOneStmt.get(userId, ratingKey) as HistoryRow | undefined;
@@ -821,6 +842,11 @@ export function clearHistory(userId: string): void {
   for (const key of lastWriteAt.keys()) {
     if (key.startsWith(`${userId}:`)) lastWriteAt.delete(key);
   }
+}
+
+/** For tests: the episodes of a show change under it. */
+export function forgetEpisodesForTests(): void {
+  leavesCache.clear();
 }
 
 export function closeHistoryDb(): void {

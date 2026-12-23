@@ -45,7 +45,7 @@ export async function tracksToStart(ratingKey: string): Promise<{ mediaIndex: nu
     const set = await selectStreams(ratingKey, version, {
       audioStreamID: audio.id,
       subtitleStreamID: subtitleId,
-    });
+    }, mediaIndex);
     audioId = set.audio(audio.id) ?? 0;
     subtitleId = set.subtitle(subtitleId);
     // The cached meta now reports stale selected-track flags — drop it.

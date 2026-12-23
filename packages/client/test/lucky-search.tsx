@@ -93,7 +93,19 @@ async function run() {
   show({ host: true }); await wait(60);
   answer = () => json({ code: "lucky-off", error: "This feature has been turned off." }, 50, 404);
   button()!.click(); await wait(300);
+  on = false;
   check("turned off meanwhile: said, and the button gone", [alert()?.querySelector("span")?.textContent, !!button()], ["This feature has been turned off.", false]);
+  focus("out"); await wait(60);
+  on = true;
+  // Asked again no sooner than 15 seconds after the last time.
+  const real = Date.now;
+  Date.now = () => real() + 20_000;
+  focus("in"); await wait(200);
+  Date.now = real;
+  check("turned on again with the page open: there when the field is next gone to", !!button(), true);
+  const count = played.length;
+  button()!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })); await wait(700);
+  check("the second click of a double click in the field is no press", played.length, count);
   document.getElementById("verdict")!.textContent = `${said.filter((s) => s.startsWith("PASS")).length} of ${said.length} passed\n${said.join("\n")}`;
 }
 if (new URLSearchParams(location.search).has("look")) document.getElementById("verdict")!.remove();

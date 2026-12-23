@@ -453,10 +453,9 @@ console.log("\n— what somebody kept out is told —");
   saveSettings({ SERVER_USER_IDS: only({ [LISTED]: MEMBER }) });
   check("  one of them with users of its own: the ones who may start it there", (await told(GUEST, [LISTED], inChat(121)))[1],
     "Only users who can start this activity in an authorized Discord server can start it in personal chats. You can join once one of them starts it.");
-  saveSettings({ SERVER_USER_IDS: lists });
   const members = inChat(112);
   const w2 = await watch((await arrive(MEMBER, [LISTED], members)).token, MEMBER, members.instanceId);
-  saveSettings({ PERSONAL_CHATS: "off" });
+  saveSettings({ PERSONAL_CHATS: "off", SERVER_USER_IDS: lists });
   await sleep(100);
   check("  turned off while they watch", w2.ended()?.message, "This activity is no longer available in personal chats. Please start it from an authorized Discord server.");
   const away_ = inServer(113, OTHER);

@@ -120,6 +120,23 @@ export function loadProxyAuthKey(): Promise<void> {
   return loading.finally(() => { if (keyLoading === loading) keyLoading = null; });
 }
 
+/** How long a signed request waits for a key that is being looked up. */
+const KEY_WAIT_MS = 5_000;
+
+/**
+ * A signed request that nothing can check yet, the key being looked up: what
+ * it waits for, or null. The server listens before Discord has answered, and
+ * the pages people have open ask at once: on 22 December each restart of the
+ * test bot refused their segments, logs and pages for its first moments.
+ */
+export function proxyKeyOnItsWay(headers: IncomingHttpHeaders, token?: string): Promise<void> | null {
+  if (publicKey || !keyLoading || !header(headers, "x-discord-proxy-payload")) return null;
+  if (formerKeys.length && token && isValidSession(token)) return null;
+  let timer: ReturnType<typeof setTimeout>;
+  const enough = new Promise<void>((resolve) => { timer = setTimeout(resolve, KEY_WAIT_MS); });
+  return Promise.race([keyLoading, enough]).finally(() => clearTimeout(timer));
+}
+
 function header(headers: IncomingHttpHeaders, name: string): string | undefined {
   const value = headers[name];
   return Array.isArray(value) ? value[0] : value;
@@ -311,6 +328,15 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
     next();
     return;
   }
+  const wait = proxyKeyOnItsWay(req.headers, token);
+  if (wait) {
+    void wait.then(() => { if (!res.destroyed) checked(req, res, next, token); }).catch(next);
+    return;
+  }
+  checked(req, res, next, token);
+}
+
+function checked(req: Request, res: Response, next: NextFunction, token: string | undefined): void {
   const check = checkProxyHeaders(req.headers, token, Date.now(), req.path);
   // The page's own scripts, styles and fonts, unsigned: the same for
   // everybody and nothing of the library (see the top).

@@ -32,7 +32,17 @@ let sessionAt = 0;
 // Another Seerr, or another account: the old sign-in isn't it.
 onSettings(["SEERR_URL", "PLEX_ACCOUNT_TOKEN", "PLEX_TOKEN"], () => { sessionCookie = null; });
 
-async function login(cfg: SeerrConfig): Promise<string | null> {
+let signingIn: { url: string; token: string; done: Promise<string | null> } | null = null;
+
+/** One sign-in for whoever needs one at the same moment: a show's page asks for its status and its seasons together. */
+function login(cfg: SeerrConfig): Promise<string | null> {
+  if (signingIn && signingIn.url === cfg.url && signingIn.token === cfg.token) return signingIn.done;
+  const mine = { ...cfg, done: signIn(cfg).finally(() => { if (signingIn === mine) signingIn = null; }) };
+  signingIn = mine;
+  return mine.done;
+}
+
+async function signIn(cfg: SeerrConfig): Promise<string | null> {
   try {
     const r = await fetch(`${cfg.url}/api/v1/auth/plex`, {
       method: "POST",
@@ -44,9 +54,19 @@ async function login(cfg: SeerrConfig): Promise<string | null> {
       console.warn("[Seerr] plex login failed:", r.status);
       return null;
     }
-    sessionCookie = r.headers.get("set-cookie")?.match(/connect\.sid=[^;]+/)?.[0] ?? null;
-    sessionAt = Date.now();
-    return sessionCookie;
+    // To its end: Seerr sends all but the last byte, saves the session, and
+    // then sends that (express-session). Used from the headers on, it was
+    // sometimes not there yet: 403 straight after signing in, and a show's
+    // page without its missing seasons (live, 21 December, twice).
+    await r.arrayBuffer();
+    const cookie = r.headers.get("set-cookie")?.match(/connect\.sid=[^;]+/)?.[0] ?? null;
+    // Seerr or the account changed meanwhile: this one is of the old one.
+    const now = seerrConfig();
+    if (now?.url === cfg.url && now.token === cfg.token) {
+      sessionCookie = cookie;
+      sessionAt = Date.now();
+    }
+    return cookie;
   } catch (err) {
     console.error("[Seerr] plex login error:", err);
     return null;
@@ -90,8 +110,9 @@ async function seerrFetch(
   if (!cookie) return null;
   let r = await call(cookie);
   if (r.status === 401 || r.status === 403) {
-    sessionCookie = null;
-    cookie = await login(cfg);
+    // Unless another request has signed in again since.
+    if (sessionCookie === cookie) sessionCookie = null;
+    cookie = await currentSession(cfg);
     if (!cookie) return null;
     r = await call(cookie);
   }

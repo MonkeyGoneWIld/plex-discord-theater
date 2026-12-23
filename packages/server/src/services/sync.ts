@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
 import { countAsSigned, isValidSession, getSessionGuildIds, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
-import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
+import { proxyAuthRefusal, proxyAuthRequired, proxyKeyOnItsWay } from "../middleware/proxy-auth.js";
 import { ACCESS_SETTINGS, instanceLocation, mayOpen, type Access } from "./guild-access.js";
 import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
@@ -2761,34 +2761,45 @@ export function attachWebSocketServer(server: Server): void {
 
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url || "/", `http://${req.headers.host}`);
-    // Through Discord's proxy only, when DISCORD_PROXY_AUTH asks for it.
-    if (proxyAuthRefusal(req.headers, url.searchParams.get("token") ?? undefined)) {
-      socket.destroy();
-      return;
-    }
-    if (url.pathname !== "/ws") {
-      socket.destroy();
-      return;
-    }
-    // The settings lost and not confirmed yet, who may use this isn't known
-    // (settings-store.ts): closed here as the pages and the API are.
-    if (settingsLost()) {
-      socket.destroy();
-      return;
-    }
-    // Validate session token at upgrade time.
-    // The join message also validates, but rejecting early avoids allocating
-    // a WebSocket for unauthenticated connections.
-    const wsToken = url.searchParams.get("token");
-    if (!wsToken || !sessionPermitted(wsToken)) {
-      socket.destroy();
-      return;
-    }
-    wss!.handleUpgrade(req, socket, head, (ws) => {
-      socketTokens.set(ws, wsToken);
-      ws.once("close", () => socketTokens.delete(ws));
-      wss!.emit("connection", ws, req);
+    const wait = proxyKeyOnItsWay(req.headers, url.searchParams.get("token") ?? undefined);
+    if (!wait) return open();
+    // Nobody else listens to it yet, and one that breaks off meanwhile would take the server down.
+    const broke = () => { socket.destroy(); };
+    socket.on("error", broke);
+    void wait.then(() => {
+      socket.off("error", broke);
+      if (!socket.destroyed) open();
     });
+    function open(): void {
+      // Through Discord's proxy only, when DISCORD_PROXY_AUTH asks for it.
+      if (proxyAuthRefusal(req.headers, url.searchParams.get("token") ?? undefined)) {
+        socket.destroy();
+        return;
+      }
+      if (url.pathname !== "/ws") {
+        socket.destroy();
+        return;
+      }
+      // The settings lost and not confirmed yet, who may use this isn't known
+      // (settings-store.ts): closed here as the pages and the API are.
+      if (settingsLost()) {
+        socket.destroy();
+        return;
+      }
+      // Validate session token at upgrade time.
+      // The join message also validates, but rejecting early avoids allocating
+      // a WebSocket for unauthenticated connections.
+      const wsToken = url.searchParams.get("token");
+      if (!wsToken || !sessionPermitted(wsToken)) {
+        socket.destroy();
+        return;
+      }
+      wss!.handleUpgrade(req, socket, head, (ws) => {
+        socketTokens.set(ws, wsToken);
+        ws.once("close", () => socketTokens.delete(ws));
+        wss!.emit("connection", ws, req);
+      });
+    }
   });
 
   wss.on("connection", (ws) => {

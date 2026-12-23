@@ -19,7 +19,7 @@ process.env.LOG_TO_FILE = "0";
 const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb } = await import("../src/routes/discord.js");
 const { createInternalSession, createSession, requireAuth, sessionHasInstance } = await import("../src/middleware/auth.js");
-const { proxyAuth, proxyAuthRefusal, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
+const { loadProxyAuthKey, proxyAuth, proxyAuthRefusal, proxyKeyOnItsWay, setProxyAuthKeyForTests, checkProxyHeaders } = await import("../src/middleware/proxy-auth.js");
 const { instanceLocation } = await import("../src/services/guild-access.js");
 const { setAdminHooks } = await import("../src/services/admin-hooks.js");
 
@@ -181,6 +181,33 @@ check("no session at all, unsigned: refused", proxyAuthRefusal({} as never, unde
 
 check("where an instance id says it is", instanceLocation(inAllowed), { guildId: ALLOWED, channelId: CHANNEL });
 check("a DM's says nowhere", instanceLocation("i-1003-pc-444444444444444444"), null);
+
+// Just started, the key still being asked for: people's pages ask at once, and
+// on 22 December each restart of the test bot refused them for a moment.
+{
+  const real = globalThis.fetch;
+  let answer: () => Response = () => Response.json({ verify_key: rawPublic });
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (!String(input instanceof Request ? input.url : input).startsWith("https://discord.com/")) return real(input, init);
+    await new Promise((r) => setTimeout(r, 250));
+    return answer();
+  }) as typeof fetch;
+  process.env.DISCORD_CLIENT_ID = "999999999999999999";
+  setProxyAuthKeyForTests(null);
+  void loadProxyAuthKey();
+  check("the key still being looked up: a signed request waits for it, and is let in", (await call("GET", "/api/plex/library", member, fresh({ guild_id: ALLOWED }))).status, 200);
+  check("  nothing waits once it is there", proxyKeyOnItsWay(fresh() as never), null);
+  setProxyAuthKeyForTests(null);
+  void loadProxyAuthKey();
+  const [late, unsigned] = await Promise.all([call("GET", "/api/plex/library", member, forged), call("GET", "/api/plex/library", null, {})]);
+  check("  a forged one waits too, and is refused; an unsigned one is refused at once", [late.status, unsigned.status], [401, 401]);
+  answer = () => new Response("", { status: 500 });
+  setProxyAuthKeyForTests(null);
+  void loadProxyAuthKey();
+  check("  Discord not saying: refused as unavailable, not as forged", (await call("GET", "/api/plex/library", member, fresh({ guild_id: ALLOWED }))).code, "unavailable");
+  globalThis.fetch = real;
+  delete process.env.DISCORD_CLIENT_ID;
+}
 
 server.close();
 closeInstanceDb();

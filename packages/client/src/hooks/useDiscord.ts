@@ -91,6 +91,12 @@ const BROWSING_PRESENCE: PresenceInput = {
   artworkUrl: null,
 };
 
+/** What Discord's client says of a command it refuses: a plain `{ code, message }`, not an Error, which the log had only "refused" of. */
+function refusalInWords(err: unknown): string {
+  const { code, message } = (err ?? {}) as { code?: unknown; message?: unknown };
+  return [typeof code === "number" || typeof code === "string" ? `code ${code}` : "", typeof message === "string" ? message.slice(0, 120) : ""].filter(Boolean).join(": ") || "refused";
+}
+
 /** How long the sign-in waits for Discord's proxy ticket before going on without one. */
 const PROXY_TICKET_WAIT_MS = 3_000;
 
@@ -115,7 +121,7 @@ async function proxyTicket(sdk: DiscordSDK): Promise<string | null> {
     logEvent("Discord", ticket ? "a proxy ticket for the sign-in" : "no proxy ticket for the sign-in", ticket ? {} : { why: answer ? "an empty answer" : "no answer in time" });
     return ticket;
   } catch (err) {
-    logEvent("Discord", "no proxy ticket for the sign-in", { why: err instanceof Error ? err.message.slice(0, 120) : "refused" });
+    logEvent("Discord", "no proxy ticket for the sign-in", { why: refusalInWords(err) });
     return null;
   } finally {
     if (timer) clearTimeout(timer);

@@ -146,6 +146,8 @@ interface Nudge {
   timer: ReturnType<typeof setInterval>;
   wantedAt: number;
   playedMs: number;
+  /** Playing at its speed since the last look, at this time; null when not. */
+  playingFrom: number | null;
   /** How far ahead of the room the player is now, or null while that can't be told. */
   aheadNow: () => number | null;
 }
@@ -170,10 +172,13 @@ export function wantNudge(video: HTMLMediaElement, rate: number, aheadNow: () =>
     return;
   }
   logEvent("Sync", "a speed nudge wanted, played only while the sound is quiet", { rate, aheadS: rounded(aheadNow()) });
-  const nudge: Nudge = { rate, wantedAt: performance.now(), playedMs: 0, aheadNow, timer: setInterval(() => {
+  const nudge: Nudge = { rate, wantedAt: performance.now(), playedMs: 0, playingFrom: null, aheadNow, timer: setInterval(() => {
+    // By the clock: a page in the background is let look once a second.
+    const at = performance.now();
+    if (nudge.playingFrom !== null) nudge.playedMs += at - nudge.playingFrom;
     const quiet = quietNow(video);
+    nudge.playingFrom = quiet ? at : null;
     if (quiet) {
-      nudge.playedMs += LOOK_MS;
       const aheadS = nudge.aheadNow();
       if (aheadS !== null && nudgeDone(aheadS, nudge.rate)) {
         dropNudge(video);

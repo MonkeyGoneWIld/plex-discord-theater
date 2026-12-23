@@ -136,10 +136,9 @@ does and how it handles data.
 | Effort | Two settings | Identity check and review |
 
 For a small group, stay unverified and private. For a larger server, verify the
-application, [limit who can use it](Configuration-Reference#access) and list
-your Discord servers under **Allowed servers**, so your server accepts only
-those. People you list under **Allowed users** can also start it in other
-servers and in personal chats.
+application, turn on [**Limit servers**](Configuration-Reference#access) and
+list your Discord servers, so your server accepts only those. You can also
+limit which people can start it, and who can use it in personal chats.
 
 ## Permissions the Activity requests
 

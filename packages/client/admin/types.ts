@@ -171,7 +171,9 @@ export interface SettingField {
   link?: { text: string; url: string };
   required?: boolean;
   whenEmpty?: string;
-  only?: { name: string; is: string };
+  only?: { name: string; is: string | string[] } | { name: string; filled: true };
+  /** The heading it stands under within its group; one without goes on under the last. */
+  section?: string;
   check?: string;
   type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "size" | "paths";
   placeholder?: string;
@@ -181,7 +183,7 @@ export interface SettingField {
   whole?: boolean;
   words?: Record<string, string>;
   standard?: string | number | boolean;
-  choices?: Array<{ value: string; label: string }>;
+  choices?: Array<{ value: string; label: string; only?: SettingField["only"] }>;
   of?: "server" | "user";
   /** In the page's own terms: "on" and "off", megabits, days. Keys and tokens in full. */
   value: string;
@@ -189,14 +191,19 @@ export interface SettingField {
   /** Given in the compose file too, and whether that is the value used. */
   compose: null | "used" | "overridden";
 }
-/** Who may use the activity (Settings, Access), and who tried and may not; nobody is kept out while it is off. */
+/** The lists of who may start the activity (Settings, Access), and who tried and couldn't. A list whose limit is off is null. */
 export interface AccessLists {
-  on: boolean;
-  users: string[];
-  servers: string[];
+  servers: string[] | null;
+  /** In a server: in the allowed ones, where servers are limited. */
+  users: string[] | null;
+  /** In every server, allowed or not. */
+  everyServer: string[] | null;
+  personal: string[] | null;
+  personalChats: "off" | "everyone" | "members" | "users";
   /** `personal`: in a personal chat. With neither that nor a server, it isn't known where. */
   turnedAway: Array<{ userId: string; username: string | null; guildId: string | null; guildName: string | null; personal: boolean; times: number; lastAt: number }>;
 }
+export type AccessList = "servers" | "users" | "everyServer" | "personal";
 export interface ConfigView {
   groups: Array<{ id: string; title: string; about: string; settings: SettingField[] }>;
   /** Required and still empty: the Activity waits for them. */

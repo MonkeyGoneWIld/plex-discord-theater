@@ -9,113 +9,165 @@
  * let it into an activity somewhere allowed (see grantSession in
  * middleware/auth.ts), and every route and socket asks sessionPermitted.
  *
- * There are two lists (21 December). ALLOWED_GUILD_IDS: every member of these
- * servers, there. ALLOWED_USER_IDS: these people anywhere, in any server or
- * personal chat, and with them whoever joins what they started, for as long
- * as anyone is in it (open-instances.ts). The bot is private, so without the
- * second list only somebody on its Discord team could open it outside the
- * servers on the first.
+ * Who may start it is said for each place on its own (22 December). In a
+ * server, two limits, each with a switch and a list, off unless turned on:
+ * which servers (LIMIT_SERVERS, ALLOWED_GUILD_IDS), and which people in them
+ * (LIMIT_USERS, ALLOWED_USER_IDS). With both on it takes a listed person in a
+ * listed server; a limit that is on with nobody on its list lets nobody in.
+ * ANY_SERVER_USER_IDS are people let into any server beside that, listed or
+ * not. Personal chats have their own say (PERSONAL_CHATS), and their own list.
  *
- * Whether the lists are gone by at all is a setting of its own (22 December),
- * ACCESS_LISTS, off unless turned on: anyone may use the activity, in any
- * server. Until then having a list was what turned it on, so taking the last
- * name off one opened the activity to everybody. A server set up before then
- * with a list has it on (settings-store.ts).
+ * Whoever may start it brings the others with them: anybody there may join
+ * what they started, for as long as anyone is in it (open-instances.ts).
+ *
+ * For a day before that there was one switch for both lists (ACCESS_LISTS),
+ * and being on either was enough: with the servers' list filled in, an empty
+ * list of people kept nobody out. settings-store.ts reads those settings as
+ * these, with nobody gaining or losing anything by it.
  */
 import { liveSettings } from "./live-settings.js";
-import { idList } from "./settings-schema.js";
+import { idList, personalChatsWord, type PersonalChats } from "./settings-schema.js";
 
-/** Who may use the activity and where, as the settings have it. */
+/** Who may start the activity, and where, as the settings have it. A list whose limit is off is empty here. */
 export interface Access {
-  guilds: ReadonlySet<string>;
+  /** LIMIT_SERVERS: only in the servers on their list. Unsaid, it is on where there is one. */
+  limitServers: boolean;
+  servers: ReadonlySet<string>;
+  /** LIMIT_USERS: in a server, only the people on their list. Unsaid, it is on where there is one. */
+  limitUsers: boolean;
   users: ReadonlySet<string>;
-  /** ACCESS_LISTS: only who is on the lists may start it. Off, both are empty here. Unsaid, it is on where there is a list. */
-  restricted: boolean;
-  /** ALLOW_PERSONAL_CHATS. Unsaid, it is as it always was: on where anyone may use the activity, off where they may not. */
-  personalChats: boolean;
+  /** ANY_SERVER_USER_IDS: in any server, on the list or not. Goes by the servers' limit: without it there are no others. */
+  anyServerUsers: ReadonlySet<string>;
+  /** PERSONAL_CHATS. Unsaid, it is as it always was: anyone's where nothing is limited, off where something is. */
+  personal: PersonalChats;
+  personalUsers: ReadonlySet<string>;
+  /** How long one may run in a server that isn't on the list. */
   limitMs: number;
 }
 export function readAccess(setting: (name: string) => string | undefined): Access {
-  const yes = (word: string) => ["1", "on", "true", "yes"].includes(word);
-  const listed = [idList(setting("ALLOWED_GUILD_IDS") ?? ""), idList(setting("ALLOWED_USER_IDS") ?? "")] as const;
-  const lists = (setting("ACCESS_LISTS") ?? "").trim().toLowerCase();
-  const restricted = lists ? yes(lists) : listed.some((l) => l.length > 0);
-  // Kept while it is off, for turning it on again, and gone by nowhere.
-  const [guilds, users] = listed.map((l) => new Set(restricted ? l : [])) as [Set<string>, Set<string>];
-  const said = (setting("ALLOW_PERSONAL_CHATS") ?? "").trim().toLowerCase();
+  const list = (name: string) => idList(setting(name) ?? "");
+  const limited = (name: string, of: string[]) => {
+    const said = (setting(name) ?? "").trim().toLowerCase();
+    return said ? ["1", "on", "true", "yes"].includes(said) : of.length > 0;
+  };
+  const servers = list("ALLOWED_GUILD_IDS");
+  const users = list("ALLOWED_USER_IDS");
+  const limitServers = limited("LIMIT_SERVERS", servers);
+  const limitUsers = limited("LIMIT_USERS", users);
+  const personal = personalChatsWord(setting("PERSONAL_CHATS")) ?? (limitServers || limitUsers ? "off" : "everyone");
   const hours = Number(setting("ALLOWED_USER_SESSION_HOURS")?.trim() || 72);
+  // Kept while a limit is off, for turning it on again, and gone by nowhere.
+  const when = (on: boolean, ids: string[]) => new Set(on ? ids : []);
   return {
-    guilds, users, restricted, personalChats: said ? yes(said) : !restricted,
+    limitServers, servers: when(limitServers, servers),
+    limitUsers, users: when(limitUsers, users),
+    anyServerUsers: when(limitServers, list("ANY_SERVER_USER_IDS")),
+    personal, personalUsers: when(personal === "users" || personal === "members", list("PERSONAL_CHAT_USER_IDS")),
     limitMs: (Number.isFinite(hours) ? Math.max(1, hours) : 72) * 3_600_000,
   };
 }
 let access: Access;
 
 /** What decides who may use the activity: whoever keeps count of that goes by these too. */
-export const ACCESS_SETTINGS = ["ACCESS_LISTS", "ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS", "ALLOW_PERSONAL_CHATS", "ALLOWED_USER_SESSION_HOURS"] as const;
+export const ACCESS_SETTINGS = [
+  "LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "LIMIT_USERS", "ALLOWED_USER_IDS", "ANY_SERVER_USER_IDS", "ALLOWED_USER_SESSION_HOURS",
+  "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS",
+] as const;
 liveSettings(ACCESS_SETTINGS, () => {
   access = readAccess((name) => process.env[name]);
 });
-
-/** Whether anyone is kept out (Access.restricted). */
-export function accessRestricted(): boolean {
-  return access.restricted;
-}
 
 /** In force now. */
 export function accessNow(): Access {
   return access;
 }
 
-export function allowedCounts(): { servers: number; users: number } {
-  return { servers: access.guilds.size, users: access.users.size };
+/** Whether anywhere takes more than being there: with nothing limited, nobody's way in is asked about. */
+export function accessRestricted(a: Access = access): boolean {
+  return a.limitServers || a.limitUsers || a.personal === "users" || a.personal === "members";
 }
 
-export function guildAllowed(guildId: string | null | undefined): boolean {
-  if (!accessRestricted()) return true;
-  return !!guildId && access.guilds.has(guildId);
+/** One the activity may be used in: any, while servers aren't limited. */
+export function serverListed(guildId: string | null | undefined, a: Access = access): boolean {
+  return !a.limitServers || (!!guildId && a.servers.has(guildId));
 }
 
-/** On the list of people who may start the activity anywhere. */
-export function userAllowed(userId: string | null | undefined): boolean {
-  return !!userId && access.users.has(userId);
+/** Whether everybody there may start it: in a server, or in a personal chat (null). */
+export function openToAll(guildId: string | null, a: Access = access): boolean {
+  if (guildId) return serverListed(guildId, a) && !a.limitUsers;
+  // Members of the allowed servers, while every server is one: anybody.
+  return a.personal === "everyone" || (a.personal === "members" && !a.limitServers);
 }
 
-/** Direct messages and group calls (Access.personalChats). */
-export function personalChatsOn(): boolean {
-  return access.personalChats;
+/**
+ * Whether this person may start it there, and for a personal chat which
+ * allowed server lets them, when that is what does. `memberOf` is the servers
+ * they are in, as Discord has it. Null: only join, once somebody else has.
+ */
+export function mayOpen(userId: string, guildId: string | null, memberOf: readonly string[], a: Access = access): { viaGuild: string | null } | null {
+  const own = { viaGuild: null };
+  if (openToAll(guildId, a)) return own;
+  if (guildId) return a.anyServerUsers.has(userId) || (serverListed(guildId, a) && a.users.has(userId)) ? own : null;
+  if (a.personalUsers.has(userId)) return own;
+  const viaGuild = a.personal === "members" ? memberOf.find((g) => a.servers.has(g)) : undefined;
+  return viaGuild ? { viaGuild } : null;
 }
 
-/** Whether an activity could be open anywhere that isn't an allowed server. */
-export function openElsewhere(): boolean {
-  return access.users.size > 0 || personalChatsOn();
+/** Whether there is anybody who may start it where not everyone may, for the others to join. */
+export function someMayOpen(guildId: string | null, a: Access = access): boolean {
+  if (guildId) return a.anyServerUsers.size > 0 || (serverListed(guildId, a) && a.users.size > 0);
+  return a.personalUsers.size > 0 || (a.personal === "members" && a.servers.size > 0);
 }
 
-/** How long one an allowed user started may run in a server that isn't on the list. */
+/** Whether somebody in none of the allowed servers could be anywhere they may use it. */
+export function onlyInListedServers(a: Access = access): boolean {
+  return a.limitServers && a.anyServerUsers.size === 0 && a.personal === "off";
+}
+
+/** How long one may run in a server that isn't on the list. */
 export function otherServerLimitMs(): number {
   return access.limitMs;
 }
 
+/** Who may start it, for the line in the log as the server starts. */
+export function accessInWords(a: Access = access): string {
+  const people = (n: number) => `${n} user${n === 1 ? "" : "s"}`;
+  const personal = { off: "off", everyone: "everyone", users: people(a.personalUsers.size), members: `members of the allowed servers and ${people(a.personalUsers.size)}` }[a.personal];
+  return [
+    a.limitServers ? `servers limited to ${a.servers.size}${a.anyServerUsers.size ? `, and ${people(a.anyServerUsers.size)} in any` : ""}` : "any server",
+    a.limitUsers ? `users limited to ${a.users.size}` : "everyone in it",
+    `personal chats: ${personal}`,
+  ].join("; ");
+}
+
 /** What the player shows: the error's `code`, and words for a person. */
 export interface Refusal {
-  code: "guild-not-permitted" | "dm-not-permitted" | "session-timed-out";
+  code: "guild-not-permitted" | "user-not-permitted" | "dm-not-permitted" | "session-timed-out";
   error: string;
 }
 
-export function guildRefusal(): Refusal {
+const ASK_OWNER = "Please contact the owner to request access";
+
+/** In a server: that it isn't an allowed one, or, in one that is, that they aren't among those who may start it. */
+export function serverRefusal(guildId: string | null | undefined): Refusal {
+  const joinLater = "It can be used here once someone with access has started it.";
+  if (guildId && serverListed(guildId)) {
+    return {
+      code: "user-not-permitted",
+      error: `You do not have access to start this activity. ${someMayOpen(guildId) ? `${joinLater} ` : ""}${ASK_OWNER}.`,
+    };
+  }
   return {
     code: "guild-not-permitted",
-    error: access.users.size > 0
-      ? "This activity is not available in this Discord server. It can be used here once someone with access has started it. Please contact the owner to request access, or launch the activity from an approved server."
-      : "This activity is not available in this Discord server. Access is limited to servers approved by the activity's owner. Please contact the owner to request access, or launch the activity from an approved server.",
+    error: `This activity is not available in this Discord server. ${access.anyServerUsers.size > 0 ? joinLater : "Access is limited to servers approved by the activity's owner."} ${ASK_OWNER}, or launch the activity from an approved server.`,
   };
 }
 
 export function personalChatRefusal(): Refusal {
   return {
     code: "dm-not-permitted",
-    error: openElsewhere()
-      ? "This activity can be used in this chat once someone with access has started it. Please contact the owner to request access, or launch the activity from an approved server."
+    error: someMayOpen(null)
+      ? `This activity can be used in this chat once someone with access has started it. ${ASK_OWNER}, or launch the activity from ${access.limitServers ? "an approved server" : "a Discord server"}.`
       : "This activity cannot be used in direct messages or group calls. Please launch it from a channel in a Discord server that has access.",
   };
 }

@@ -96,11 +96,19 @@ check("…and a base64 one", checkProxyHeaders(signed({ created_at: nowS(), expi
   setAdminHooks({ refused: (e) => { noted.push([e.userId, e.guildId]); } });
   const page = () => checkProxyHeaders(fresh({ guild_id: OTHER, user_id: "500000000000000003" }) as never, undefined, Date.now(), "/").ok;
   check("opened in a server that isn't on the list, with nothing open elsewhere: noted", [page(), noted], [false, [["500000000000000003", OTHER]]]);
-  saveSettings({ ALLOWED_USER_IDS: "500000000000000001" });
+  saveSettings({ ANY_SERVER_USER_IDS: "500000000000000001" });
   noted.length = 0;
   page();
-  check("  not where an allowed user may have opened it: they may be on their way into it", noted, []);
-  saveSettings({ ALLOWED_USER_IDS: "" });
+  check("  not where somebody allowed in every server may have opened it: they may be on their way into it", noted, []);
+  saveSettings({ ANY_SERVER_USER_IDS: "" });
+  // An allowed server, with only some people allowed in it.
+  noted.length = 0;
+  const there = (path: string) => { const r = checkProxyHeaders(fresh({ guild_id: ALLOWED, user_id: "500000000000000003" }) as never, undefined, Date.now(), path); return [r.ok, r.ok ? null : r.code ?? null]; };
+  saveSettings({ LIMIT_USERS: "on" });
+  check("in an allowed server where nobody is listed: refused, and noted", [there("/"), noted.length], [[false, "user-not-permitted"], 1]);
+  saveSettings({ ALLOWED_USER_IDS: "500000000000000001" });
+  check("  with somebody listed: signing in is let through, for /register to say", there("/api/token"), [true, null]);
+  saveSettings({ LIMIT_USERS: "off", ALLOWED_USER_IDS: "" });
   setAdminHooks(null);
 }
 

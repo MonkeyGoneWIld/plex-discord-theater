@@ -19,6 +19,7 @@ import { awayOf, loadTimes, pausesByPerson, pausesOf, type LoadStats } from "./s
 import { PROCESSING_HELP, processingName, stepDetail } from "./processing";
 import { healthSummary, type HealthSummary } from "./lanes";
 import { sessionLogsHref } from "./Logs";
+import { Filter, FilterBar } from "./filters";
 
 const PAGE = 50;
 
@@ -159,34 +160,13 @@ function activeFilters(f: Filters): number {
   return [f.engagement, f.stream, f.buffering, f.company, f.guild, f.when].filter(Boolean).length;
 }
 
-/**
- * A filter as a pill: its name, then what it is set to. The choice is the
- * browser's own list, opened from anywhere on the pill; a filter that is set
- * takes the accent colour and a cross that clears it. An option can say what
- * the pill shows for it, shorter than its line in the list.
- */
-function Choice({ label, value, onChange, options }: {
-  label: string; value: string; onChange: (v: string) => void; options: Array<[string, string, string?]>;
-}) {
-  const chosen = options.find(([v]) => v === value) ?? options[0];
-  return (
-    <span className={`filter-pill${value ? " set" : ""}`}>
-      <label>
-        <span className="filter-name">{label}</span>
-        <span className="filter-value">{chosen[2] ?? chosen[1]}</span>
-        {!value && <span className="filter-caret"><Icon name="chevron" size={13} /></span>}
-        <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
-          {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-        </select>
-      </label>
-      {value && (
-        <button type="button" className="filter-clear" aria-label={`Clear the ${label.toLowerCase()} filter`} onClick={() => onChange("")}>
-          <Icon name="close" size={12} />
-        </button>
-      )}
-    </span>
-  );
+/** A range of dates in a few words: "1 Dec to 15 Dec", "From 1 Dec", "Until 15 Dec". */
+function rangeText(from: string, to: string): string {
+  const [a, b] = [localDay(from), localDay(to)].map((d) => (d === undefined ? null : dayDate(d)));
+  return a && b ? (a === b ? a : `${a} to ${b}`) : a ? `From ${a}` : b ? `Until ${b}` : "Date range";
 }
+
+const sessions = (n: number) => `${n.toLocaleString("en")} ${n === 1 ? "session" : "sessions"}`;
 
 function PlayList({ onError }: { onError: (e: unknown) => void }) {
   const [q, setQ] = useState("");
@@ -211,6 +191,8 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
   const set = (k: keyof Filters) => (v: string) => { setFilters((f) => ({ ...f, [k]: v })); setPages([undefined]); };
   const active = activeFilters(filters);
   const servers = data?.servers ?? [];
+  const total = data?.total ?? 0;
+  const first = (pages.length - 1) * PAGE + 1;
   return (
     <>
       <div className="page-head">
@@ -238,50 +220,48 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
             </button>
             <Downloads kind="history" q={query} filters={asked} />
           </form>
-          <div className={`history-filters${open ? " open" : ""}`}>
-            <Choice label="Progress" value={filters.engagement} onChange={set("engagement")} options={[
-              ["", "Any"], ["watching", "Watching now"], ["watched", "Watched"], ["engaged", "Engaged"], ["sampled", "Sampled"],
-              ["abandoned", "Abandoned"], ["unknown", "Length unknown"],
+          <FilterBar open={open}>
+            <Filter label="Started" value={filters.when} onChange={set("when")} staysOpen="between"
+              text={filters.when === "between" ? rangeText(filters.from, filters.to) : undefined}
+              options={[{ value: "", label: "Any time" }, { value: "today", label: "Today" }, { value: "7", label: "Last 7 days" },
+                { value: "30", label: "Last 30 days" }, { value: "90", label: "Last 90 days" }, { value: "between", label: "Date range" }]}>
+              {filters.when === "between" && (
+                <div className="filter-dates">
+                  <label><span>From</span><input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => set("from")(e.target.value)} /></label>
+                  <label><span>To</span><input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => set("to")(e.target.value)} /></label>
+                </div>
+              )}
+            </Filter>
+            <Filter label="Progress" value={filters.engagement} onChange={set("engagement")} options={[
+              { value: "", label: "Any progress" },
+              ...(Object.entries(ENGAGEMENT).map(([value, e]) => ({ value, label: value === "watching" ? "Watching now" : e.label, tone: e.tone }))),
+              { value: "unknown", label: "Length unknown", tone: "hollow" },
             ]} />
-            <Choice label="Stream" value={filters.stream} onChange={set("stream")} options={[
-              ["", "Any"], ["direct", "Direct play or stream"], ["transcode", "Transcoded"], ["none", "No stream"],
+            <Filter label="Stream" value={filters.stream} onChange={set("stream")} options={[
+              { value: "", label: "Any stream" }, { value: "direct", label: "Direct" }, { value: "transcode", label: "Transcoded" }, { value: "none", label: "No stream" },
             ]} />
-            <Choice label="Buffering" value={filters.buffering} onChange={set("buffering")} options={[
-              ["", "Any"], ["none", "None"], ["some", "Some"],
+            <Filter label="Buffering" value={filters.buffering} onChange={set("buffering")} options={[
+              { value: "", label: "Any amount" }, { value: "none", label: "No buffering", tone: "good" }, { value: "some", label: "With buffering", tone: "warn" },
             ]} />
-            <Choice label="Viewers" value={filters.company} onChange={set("company")} options={[
-              ["", "Any"], ["alone", "One viewer"], ["together", "Two or more"],
+            <Filter label="Viewers" value={filters.company} onChange={set("company")} options={[
+              { value: "", label: "Any number" }, { value: "alone", label: "One viewer" }, { value: "together", label: "Two or more" },
             ]} />
-            <Choice label="Server" value={filters.guild} onChange={set("guild")} options={[
-              ["", "All servers", "All"],
-              ...servers.map((g): [string, string, string] => {
-                const name = names.guild(g.guildId) ?? g.guildId;
-                return [g.guildId, `${name} (${g.plays} ${g.plays === 1 ? "session" : "sessions"})`, name];
-              }),
+            <Filter label="Server" value={filters.guild} onChange={set("guild")} options={[
+              { value: "", label: "All servers" },
+              ...servers.map((g) => ({ value: g.guildId, label: names.guild(g.guildId) ?? g.guildId, note: String(g.plays) })),
             ]} />
-            <Choice label="Started" value={filters.when} onChange={set("when")} options={[
-              ["", "Any time"], ["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"],
-              ["between", "Between dates"],
-            ]} />
-            {filters.when === "between" && (
-              <span className="filter-pill set filter-dates">
-                <label><span className="filter-name">From</span>
-                  <input type="date" value={filters.from} max={filters.to || undefined} aria-label="Started from"
-                    onChange={(e) => set("from")(e.target.value)} />
-                </label>
-                <label><span className="filter-name">to</span>
-                  <input type="date" value={filters.to} min={filters.from || undefined} aria-label="Started up to"
-                    onChange={(e) => set("to")(e.target.value)} />
-                </label>
-              </span>
-            )}
+          </FilterBar>
+        </div>
+        {data && (
+          <div className="history-count" role="status">
+            <span>{total === 0 ? "No sessions" : query || active ? `${sessions(total)} found` : sessions(total)}</span>
             {active > 0 && (
-              <button type="button" className="link filters-reset" onClick={() => { setFilters(NO_FILTERS); setPages([undefined]); }}>
-                Clear all
+              <button type="button" className="link" onClick={() => { setFilters(NO_FILTERS); setPages([undefined]); }}>
+                Clear {active === 1 ? "filter" : `${active} filters`}
               </button>
             )}
           </div>
-        </div>
+        )}
         {busy && !data ? <p className="empty">Loading…</p> : plays.length === 0 ? (
           <p className="empty">{query || active ? "No sessions match this search and these filters." : "No sessions have been recorded yet."}</p>
         ) : (
@@ -291,8 +271,9 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
           </ol>
         )}
         <div className="pager">
+          {total > PAGE && plays.length > 0 && <span className="muted small pager-where">{first} to {first + plays.length - 1} of {total.toLocaleString("en")}</span>}
           <button className="ghost" disabled={pages.length < 2} onClick={() => setPages(pages.slice(0, -1))}>Previous</button>
-          <button className="ghost" disabled={plays.length < PAGE} onClick={() => setPages([...pages, plays[plays.length - 1].id])}>Next</button>
+          <button className="ghost" disabled={first + plays.length > total} onClick={() => setPages([...pages, plays[plays.length - 1].id])}>Next</button>
         </div>
       </section>
     </>

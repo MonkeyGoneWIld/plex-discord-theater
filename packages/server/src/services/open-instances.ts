@@ -1,9 +1,10 @@
 /**
- * Activities open somewhere that isn't an allowed server: in another server,
- * or in a personal chat, started by somebody who may (guild-access.ts).
+ * Activities open somewhere not everybody may start one: in a server that
+ * isn't on the list, in one where only some people may, or in a personal chat,
+ * started by somebody who may (guild-access.ts).
  *
  * Whoever is there may join one of these and carry on with it, the one who
- * started it gone or not, until everyone has left. In another server it also
+ * started it gone or not, until everyone has left. In a server off the list it also
  * ends after ALLOWED_USER_SESSION_HOURS, 72 unless set, however full it is:
  * everyone in it is told that it timed out and has to be started again. An
  * allowed server has no such limit, and nor does a personal chat.
@@ -16,8 +17,8 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ACCESS_SETTINGS, accessRestricted, guildAllowed, guildRefusal, otherServerLimitMs, personalChatRefusal, personalChatsOn, timedOutRefusal,
-  userAllowed, type Access, type Refusal,
+  ACCESS_SETTINGS, mayOpen, openToAll, otherServerLimitMs, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
+  type Access, type Refusal,
 } from "./guild-access.js";
 import { onSettings } from "./live-settings.js";
 import { logEvent } from "./logger.js";
@@ -36,7 +37,7 @@ export interface OpenInstance {
   guildId: string | null;
   channelId: string | null;
   openedBy: string;
-  /** For somebody not on the list of users: the allowed server they are in. */
+  /** For somebody on no list of users, in a personal chat: the allowed server they are in. */
   viaGuild: string | null;
   openedAt: number;
   seenAt: number;
@@ -104,8 +105,8 @@ function end(i: OpenInstance, why: EndedWhy, now: number): void {
   i.ended = why;
   put(i);
   logEvent("Access", why === "timeout" ? "an activity outside the allowed servers timed out"
-    : why === "left" ? "an activity outside the allowed servers ended: everyone had left"
-    : "an activity outside the allowed servers ended: whoever started it no longer may", {
+    : why === "left" ? "an activity started by somebody with access ended: everyone had left"
+    : "an activity ended: whoever started it no longer may", {
     instance: i.instanceId.slice(0, 12), guild: i.guildId ?? "personal chat", openedBy: i.openedBy,
     openH: Number(((now - i.openedAt) / 3_600_000).toFixed(1)),
   });
@@ -117,7 +118,7 @@ export function instanceState(instanceId: string, now = Date.now()): "open" | En
   if (!i) return null;
   if (i.ended) return i.ended;
   // An allowed server has no limit, one added to the list since included.
-  if (i.guildId && !guildAllowed(i.guildId) && now - i.openedAt >= otherServerLimitMs()) end(i, "timeout", now);
+  if (i.guildId && !serverListed(i.guildId) && now - i.openedAt >= otherServerLimitMs()) end(i, "timeout", now);
   else if (now - i.seenAt >= EMPTY_FOR_MS) end(i, "left", now);
   return i.ended ?? "open";
 }
@@ -126,33 +127,32 @@ export function instanceOpen(instanceId: string, now = Date.now()): boolean {
   return instanceState(instanceId, now) === "open";
 }
 
-/** Whether an activity may be used where it is: in an allowed server, or open there. */
+/** Whether an activity may be used where it is: anybody may start one there, or it is open there. */
 export function instancePermitted(instanceId: string, guildId: string | null): boolean {
-  if (!accessRestricted()) return !!guildId || personalChatsOn();
-  return guildAllowed(guildId) || instanceOpen(instanceId);
+  return openToAll(guildId) || instanceOpen(instanceId);
 }
 
 /**
- * Whether an activity people are in now could carry on with the lists as
+ * Whether an activity people are in now could carry on with the settings as
  * `next` has them, before they are saved: what instancePermitted would say
- * after, with whoever of them is an allowed user taken to have opened it, or
- * in a personal chat a member of an allowed server (sync.ts adoptRooms).
- * `servers` are the ones the people in it are in.
+ * after, with whoever of them may start it there taken to have opened it
+ * (sync.ts adoptRooms).
  */
-export function wouldBePermitted(instanceId: string, guildId: string | null, people: readonly string[], next: Access, servers: readonly string[] = [], now = Date.now()): boolean {
-  if (!next.restricted) return !!guildId || next.personalChats;
-  if (guildId && next.guilds.has(guildId)) return true;
+export function wouldBePermitted(
+  instanceId: string, guildId: string | null, people: ReadonlyArray<{ userId: string; servers: readonly string[] }>, next: Access, now = Date.now(),
+): boolean {
+  if (openToAll(guildId, next)) return true;
   const i = instances.get(instanceId);
-  if (i && !i.ended && (next.users.has(i.openedBy) || (!i.guildId && next.personalChats && !!i.viaGuild && next.guilds.has(i.viaGuild)))) {
-    return !guildId || now - i.openedAt < next.limitMs;
+  if (i && !i.ended && mayOpen(i.openedBy, guildId, i.viaGuild ? [i.viaGuild] : [], next)) {
+    return !guildId || serverListed(guildId, next) || now - i.openedAt < next.limitMs;
   }
-  return people.some((id) => next.users.has(id)) || (!guildId && next.personalChats && servers.some((g) => next.guilds.has(g)));
+  return people.some((p) => mayOpen(p.userId, guildId, p.servers, next));
 }
 
 /** Why one may not be, for whoever asks. */
 export function refusalFor(instanceId: string, guildId: string | null): Refusal {
   if (instanceState(instanceId) === "timeout") return timedOutRefusal();
-  return guildId ? guildRefusal() : personalChatRefusal();
+  return guildId ? serverRefusal(guildId) : personalChatRefusal();
 }
 
 /** Somebody who may has started one, or has come back to one that ended. */
@@ -167,9 +167,9 @@ export function openInstance(
   };
   instances.set(o.instanceId, i);
   put(i);
-  logEvent("Access", "an activity opened outside the allowed servers", {
+  logEvent("Access", "an activity opened by somebody who may start it there", {
     instance: o.instanceId.slice(0, 12), guild: o.guildId ?? "personal chat", openedBy: o.openedBy,
-    why: o.viaGuild ? "a member of an allowed server" : "an allowed user",
+    why: o.viaGuild ? "a member of an allowed server" : !o.guildId ? "allowed in personal chats" : serverListed(o.guildId) ? "an allowed user" : "allowed in any server",
   });
 }
 
@@ -203,9 +203,7 @@ export async function waitUntilOpen(instanceId: string, ms: number): Promise<boo
 export function endWhatIsNoLongerAllowed(now = Date.now()): void {
   for (const i of instances.values()) {
     if (i.ended) continue;
-    const may = userAllowed(i.openedBy)
-      || (!i.guildId && personalChatsOn() && guildAllowed(i.viaGuild));
-    if (!may && !(i.guildId && guildAllowed(i.guildId))) end(i, "access", now);
+    if (!mayOpen(i.openedBy, i.guildId, i.viaGuild ? [i.viaGuild] : [])) end(i, "access", now);
   }
 }
 onSettings(ACCESS_SETTINGS, () => endWhatIsNoLongerAllowed());

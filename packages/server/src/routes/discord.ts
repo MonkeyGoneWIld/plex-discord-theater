@@ -2,14 +2,16 @@ import { Router, type Request, type Response } from "express";
 import { createSession, isValidSession, getSessionUserId, getSessionGuildIds, grantSession, requireAuth } from "../middleware/auth.js";
 import { payloadUserId, type ProxyPayload } from "../middleware/proxy-auth.js";
 import {
+  accessNow,
   accessRestricted,
-  guildAllowed,
-  guildRefusal,
   instanceLocation,
-  openElsewhere,
+  mayOpen,
+  onlyInListedServers,
+  openToAll,
   personalChatRefusal,
-  personalChatsOn,
-  userAllowed,
+  serverListed,
+  serverRefusal,
+  someMayOpen,
 } from "../services/guild-access.js";
 import { openInstance, refusalFor, waitUntilOpen } from "../services/open-instances.js";
 import Database from "better-sqlite3";
@@ -235,9 +237,9 @@ router.post("/token", async (req: Request, res: Response) => {
 
     // In none of the allowed servers, and nothing can be open anywhere else:
     // no session at all, and words that say why. (Unknown membership still
-    // gets one; /register refuses it until it's known. So does anyone where an
-    // allowed user may have opened the activity: /register knows whether one is.)
-    if (accessRestricted() && !openElsewhere() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => guildAllowed(g))) {
+    // gets one; /register refuses it until it's known. So does anyone where
+    // somebody may have opened the activity: /register knows whether one is.)
+    if (onlyInListedServers() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => serverListed(g))) {
       console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId ?? "unknown" });
       // Where they were: by what Discord's proxy signed, or as the page says,
       // for a server Discord confirmed them to be in. Older pages don't say.
@@ -246,7 +248,7 @@ router.post("/token", async (req: Request, res: Response) => {
         : typeof guildId === "string" && verifiedGuildIds.includes(guildId) ? guildId
         : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
       if (discordUserId) noteTurnedAway(discordUserId, from);
-      res.status(403).json(guildRefusal());
+      res.status(403).json(serverRefusal(null));
       return;
     }
 
@@ -430,7 +432,7 @@ router.post("/register", async (req: Request, res: Response) => {
   // and fixes it, whereas trusting the claim defeats the whole check.
   if (!accessRestricted()) {
     // Anyone may, in any server; in a personal chat unless that is turned off.
-    if (!normalizedGuildId && !personalChatsOn()) {
+    if (!normalizedGuildId && !openToAll(null)) {
       console.warn("[Discord] register refused — personal chats are off", { userId });
       res.status(403).json(personalChatRefusal());
       return;
@@ -460,32 +462,36 @@ router.post("/register", async (req: Request, res: Response) => {
       || (signedAs("guild_id") !== null && signedAs("guild_id") !== where)
       || (signedAs("channel_id") !== null && normalizedChannelId !== null && signedAs("channel_id") !== normalizedChannelId);
     if (misplaced) {
-      refuse("instance isn't where it was claimed", where ? guildRefusal() : personalChatRefusal());
+      refuse("instance isn't where it was claimed", where ? serverRefusal(null) : personalChatRefusal());
       return;
     }
-    // Being in the server: Discord's word, not theirs.
-    if (where && !guildIsVerified) {
+    // Being in the server: Discord's word, not theirs. Where servers aren't
+    // limited and everybody in one may start it, it decides nothing and isn't
+    // asked. And Discord not answering doesn't keep out somebody who may start
+    // it in any server: which one this is changes nothing for them.
+    const { limitServers, anyServerUsers, users } = accessNow();
+    const asked = !!where && (limitServers || !openToAll(where));
+    const inAnyServer = limitServers ? anyServerUsers.has(userId) : users.has(userId);
+    if (asked && !guildIsVerified && !(verifiedGuildIds === null && inAnyServer)) {
       refuse(verifiedGuildIds === null ? "guild membership couldn't be looked up" : "not a member of this server", verifiedGuildIds === null
         ? { code: "membership-unverified", error: "Couldn't check which Discord servers you're in. Close the activity and start it again." }
-        : guildRefusal());
+        : serverRefusal(null));
       return;
     }
     // With a bot token, Discord itself says whether the instance is real, where
     // it is and who is in it.
     if (await confirmInstance(instanceId, where, userId) === false) {
-      refuse("Discord doesn't know this instance with this user in it", where ? guildRefusal() : personalChatRefusal());
+      refuse("Discord doesn't know this instance with this user in it", where ? serverRefusal(null) : personalChatRefusal());
       return;
     }
     const place = { instanceId, guildId: where, channelId: normalizedChannelId, openedBy: userId };
-    // In an allowed server, everyone in it may. Anywhere else it has to have
-    // been opened by somebody who may: an allowed user anywhere; in a personal
-    // chat, with those on, a member of an allowed server too. Whoever else is
-    // there may then join it.
-    if (!where || !guildAllowed(where)) {
-      const viaGuild = !where && personalChatsOn() ? (verifiedGuildIds?.find((g) => guildAllowed(g)) ?? null) : null;
-      if (userAllowed(userId)) openInstance(place);
-      else if (viaGuild) openInstance({ ...place, viaGuild });
-      else if (!openElsewhere() || !(await waitUntilOpen(instanceId, OPENING_WAIT_MS))) {
+    // Where everybody may start one, that is all. Anywhere else it has to have
+    // been opened by somebody who may (guild-access.ts mayOpen), and whoever
+    // else is there may then join it.
+    if (!openToAll(where)) {
+      const as = mayOpen(userId, where, verifiedGuildIds ?? []);
+      if (as) openInstance({ ...place, viaGuild: as.viaGuild });
+      else if (!someMayOpen(where) || !(await waitUntilOpen(instanceId, OPENING_WAIT_MS))) {
         refuse("not open here, and not theirs to open", refusalFor(instanceId, where));
         noteTurnedAway(userId, where);
         return;

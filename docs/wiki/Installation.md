@@ -86,9 +86,9 @@ changed later under **Settings**, where **Test** checks a connection again. To
 leave the introduction and return to it, select **Set up later**, then
 **Continue setup** under **Settings**.
 
-Anyone who can launch your application can use the Activity, unless you turn on
-**Limit who can use the activity** and choose the servers and people yourself.
-See [Access](Configuration-Reference#access).
+Anyone who can launch your application can use the Activity, until you limit it
+to the servers and people you choose. The introduction's last step asks about
+it. See [Access](Configuration-Reference#access).
 
 ### Image tags
 

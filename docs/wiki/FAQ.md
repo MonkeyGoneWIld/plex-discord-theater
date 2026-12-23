@@ -18,15 +18,15 @@ DMs and group DMs. Nobody has to join a voice call. Everyone who opens it in
 the same channel joins the same room, and different channels have separate
 rooms.
 
-The owner can limit it to certain Discord servers, and can also allow certain
-people to start it anywhere. Opened anywhere else, it says that it isn't
-available there. See
+The owner can limit it to certain Discord servers, to certain people, or both,
+and decides about personal chats separately. Opened anywhere else, it says that
+it isn't available there. See
 [Who can start it where](Configuration-Reference#who-can-start-it-where).
 
 ### Can someone use it in a server I haven't allowed?
 
-Yes, if you list them under **Allowed users** in the dashboard. They can start
-the Activity in any server or personal chat, and everyone there can join. It
+Yes, if you list them under **Users allowed in every server** in the dashboard.
+They can start the Activity in any server, and everyone there can join. It
 goes on after they leave, until the last person has left. In a server that
 isn't on your list it also ends after 72 hours, with a message that it must be
 restarted; you can change the limit.
@@ -178,11 +178,17 @@ so the same image works for everyone. See
 
 ### Can I limit which Discord servers can use it?
 
-Yes. Turn on **Limit who can use the activity** under **Settings → Access** in
-the dashboard, then list your servers there or select **Allow** beside them on
-the **Discord Servers** page.
-The server checks each person's membership with Discord. Personal chats have a
-switch of their own. See [Access](Configuration-Reference#access).
+Yes. Turn on **Limit servers** under **Settings → Access** in the dashboard,
+then list your servers there or select **Allow** beside them on the **Discord
+Servers** page. The server checks each person's membership with Discord. See
+[Access](Configuration-Reference#access).
+
+### Can I limit which people can start it?
+
+Yes. Turn on **Limit users** under **Settings → Access**, then list them there
+or select **Allow** beside them on the **Users** page. It works with or without
+the limit on servers. Personal chats have a setting and a list of their own.
+Everyone else can still join once it has been started.
 
 ### Do I have to restart it to change a setting?
 

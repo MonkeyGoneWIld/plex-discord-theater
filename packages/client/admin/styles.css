@@ -514,7 +514,7 @@ a.fact, .fact a { color: var(--accent); }
 .stream-viewers { display: flex; align-items: center; gap: 8px; flex: none; }
 .stream-detail { padding: 4px 16px 14px; }
 
-/* The history's search, its filters below it; the filters fold away behind a button on a phone. */
+/* The history's search, its filters below it (filters.tsx). */
 .history-tools { display: flex; flex-direction: column; gap: 12px; }
 .history-search { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .search-field {
@@ -543,43 +543,70 @@ a.fact, .fact a { color: var(--accent); }
   display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
   background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 600;
 }
-/* The filters: a pill each, its name and then its choice, all the same height and the same distance apart.
-   The browser's own list opens from anywhere on a pill; one that is set takes the accent and a cross to clear it. */
-.history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.filter-pill {
-  position: relative; display: inline-flex; align-items: center; height: 32px; min-width: 0;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 13px;
-  transition: border-color .12s, background-color .12s;
+/* The filters: one bar, a field each with its name over what it is set to, and lines between them. Three to a
+   row, then two, where the bar is narrower: the lines and the rounded corners go with the rows. */
+.filter-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.filter { position: relative; min-width: 0; }
+.filter + .filter { border-left: 1px solid var(--border); }
+.filter-field {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; width: 100%; padding: 8px 12px 8px 14px;
+  border-radius: 9px; background: transparent; color: var(--text); text-align: left; transition: background-color .12s;
 }
-.filter-pill:hover { border-color: color-mix(in oklab, var(--text) 22%, var(--border)); }
-.filter-pill:has(select:focus-visible), .filter-pill:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.filter-pill > label { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px 0 12px; cursor: pointer; white-space: nowrap; min-width: 0; }
-.filter-name { color: var(--muted); }
-.filter-value { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
-.filter-caret { display: inline-grid; color: var(--muted); transform: rotate(90deg); }
-.filter-pill select {
-  position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit;
-  opacity: 0; cursor: pointer; appearance: none;
-}
-.filter-pill select:focus { outline: none; }
-.filter-pill.set { border-color: color-mix(in oklab, var(--accent) 55%, var(--border)); background: color-mix(in oklab, var(--accent) 13%, var(--surface-2)); }
-.filter-pill.set:hover { border-color: var(--accent); }
-.filter-pill.set .filter-value { color: var(--accent); }
-.filter-pill.set > label { padding-right: 6px; }
+.filter-field:hover, .filter.open .filter-field { background: color-mix(in oklab, var(--text) 5%, transparent); }
+.filter-field:focus-visible { outline-offset: -2px; }
+.filter-name { color: var(--muted); font-size: 11.5px; font-weight: 500; line-height: 1.35; }
+.filter-value { grid-row: 2; font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-caret { grid-column: 2; grid-row: 1 / span 2; display: grid; color: var(--muted); transform: rotate(90deg); transition: transform .15s; }
+.filter.open .filter-caret { transform: rotate(-90deg); }
+.filter.set .filter-field { background: color-mix(in oklab, var(--accent) 9%, transparent); }
+.filter.set .filter-field:hover, .filter.set.open .filter-field { background: color-mix(in oklab, var(--accent) 15%, transparent); }
+.filter.set .filter-value { color: var(--accent); }
+.filter.set .filter-caret { visibility: hidden; }
 .filter-clear {
-  display: grid; place-items: center; width: 22px; height: 22px; margin-right: 5px; padding: 0; border-radius: 5px;
-  background: transparent; color: var(--muted);
+  position: absolute; top: 50%; right: 7px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; transform: translateY(-50%);
+  border-radius: 6px; background: transparent; color: var(--muted);
 }
 .filter-clear:hover { background: color-mix(in oklab, var(--accent) 24%, transparent); color: var(--text); }
-/* Between two dates: the two fields inside one pill. */
-.filter-dates > label { padding: 0 4px 0 12px; }
-.filter-dates > label + label { padding-left: 4px; }
-.filter-dates input {
-  height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--accent);
-  font-size: 13px; font-weight: 600;
+.filter-menu {
+  position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: max(100%, 220px); max-width: min(340px, calc(100vw - 48px)); padding: 5px;
+  border: 1px solid var(--border); border-radius: 11px; background: var(--surface); box-shadow: 0 14px 36px rgb(0 0 0 / .38); animation: help-in .12s ease-out;
 }
-.filter-dates input:focus { outline: none; }
-.filters-reset { height: 32px; padding: 0 4px; font-size: 13px; }
+/* The last fields' menus open towards the middle of the page. */
+.filter:nth-child(n + 5) .filter-menu { left: auto; right: 0; }
+.filter-menu [role="listbox"] { max-height: 320px; overflow-y: auto; }
+.filter-menu [role="option"] {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border-radius: 7px; background: transparent; color: var(--text);
+  font-size: 13.5px; font-weight: 500; text-align: left;
+}
+.filter-menu [role="option"]:hover, .filter-menu [role="option"]:focus { background: var(--surface-2); outline: none; }
+.filter-menu [role="option"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.filter-menu [aria-selected="true"] { color: var(--accent); }
+.filter-menu .dot.hollow { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.filter-option { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-check { flex: none; display: grid; width: 15px; }
+.filter-dates { display: grid; gap: 8px; margin-top: 5px; padding: 10px 9px 6px; border-top: 1px solid var(--border); }
+.filter-dates label { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.filter-dates input { height: 32px; color: var(--text); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .filter-menu { animation: none; } }
+/* What is left of the list, between the bar and the table. */
+.history-count { display: flex; align-items: center; gap: 14px; margin-top: 14px; color: var(--muted); font-size: 13px; }
+.history-count button.link { font-size: 13px; }
+.history-count + .plays { margin-top: 12px; }
+.pager-where { margin-right: auto; }
+/* The two exports beside the search, as one control of its height. */
+.history-tools .downloads { gap: 0; height: 38px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.history-tools .downloads > span { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; }
+.history-tools .downloads .button { display: grid; place-items: center; height: 100%; padding: 0 12px; border: 0; border-left: 1px solid var(--border); border-radius: 0; font-size: 12.5px; }
+.history-tools .downloads .button:last-child { border-radius: 0 7px 7px 0; }
+.history-tools .downloads .button:hover { background: color-mix(in oklab, var(--text) 6%, transparent); text-decoration: none; }
+@media (max-width: 1240px) {
+  .filter-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .filter:nth-child(3n + 1) { border-left: 0; }
+  .filter:nth-child(n + 4) { border-top: 1px solid var(--border); }
+  .filter:nth-child(n) .filter-menu { left: 0; right: auto; }
+  .filter:nth-child(3n) .filter-menu { left: auto; right: 0; }
+}
+
 
 .content.wide { max-width: 1960px; }
 .plays { list-style: none; margin: 14px 0 0; padding: 0; container-type: inline-size; transition: opacity .15s; }
@@ -720,8 +747,14 @@ a.fact, .fact a { color: var(--accent); }
   .signout span { display: none; }
   /* On a phone the filters fold away behind a button, two to a line when open. */
   .filters-toggle { display: inline-flex; }
-  .history-filters { display: none; }
-  .history-filters.open { display: flex; }
+  .filter-bar { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filter-bar.open { display: grid; }
+  .filter:nth-child(n) { border-left: 0; border-top: 0; }
+  .filter:nth-child(2n) { border-left: 1px solid var(--border); }
+  .filter:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  .filter:nth-child(n) .filter-menu { left: 0; right: auto; }
+  .filter:nth-child(2n) .filter-menu { left: auto; right: 0; }
+  .history-search .search-field { flex-basis: 100%; }
   .event-head { grid-template-columns: 10px 62px 1fr; }
   .event-pos { display: none; }
   .event-detail { padding-left: 32px; }
@@ -900,27 +933,35 @@ a.fact, .fact a { color: var(--accent); }
 .tl-seg.role-host { background: var(--role-host); }
 .tl-seg.role-cohost { background: var(--role-cohost); }
 .tl-seg.role-viewer { background: var(--role-viewer); }
+/* Stripes, as a tile of whole pixels repeated. As repeating gradients their lines stood 8.49 pixels apart, each
+   rounded on its own: at 90% zoom and under some came out twice as thick as others, and Firefox left most of
+   them out. A tile is rounded once, and every line is that one. Each has two lines to a tile. */
+.tl-seg.loading, .tl-seg.status.away, .tl-seg.unknown { --stripes: 10px; }
+.tl-key.loading, .tl-key.away, .tl-key.unknown { --stripes: 6px; }
+.tl-seg.loading, .tl-key.loading {
+  --band: color-mix(in oklab, var(--info) 72%, var(--surface));
+  background: linear-gradient(45deg, var(--band) 15.5%, var(--info) 18.5% 48.5%, var(--band) 51.5% 65.5%, var(--info) 68.5% 98.5%, var(--band)) 0 0 / var(--stripes) var(--stripes);
+}
+.tl-seg.unknown, .tl-key.unknown {
+  --band: color-mix(in oklab, var(--muted) 30%, var(--surface-2));
+  background: linear-gradient(135deg, var(--band) 23.5%, var(--muted) 26.5% 48.5%, var(--band) 51.5% 73.5%, var(--muted) 76.5% 98.5%, var(--band)) 0 0 / var(--stripes) var(--stripes);
+}
 /* A viewer's status over their bar, one at a time (lanes.ts viewerStatusOf). */
 .tl-seg.status { z-index: 1; box-shadow: 0 0 0 2px var(--surface-2); }
 .tl-seg.buffering { top: 1px; bottom: 1px; background: var(--bad); }
-.tl-seg.loading {
-  top: 1px; bottom: 1px;
-  background: repeating-linear-gradient(45deg, var(--info) 0 6px, color-mix(in oklab, var(--info) 72%, var(--surface)) 6px 9px);
-}
+.tl-seg.loading { top: 1px; bottom: 1px; }
 .tl-seg.loading .tl-seg-text { background: var(--info); margin: 0 -4px; padding: 0 4px; border-radius: 3px; }
 /* Away is hatched over the viewer's bar, which shows through in its own colour: who was host, and
    when that changed, reads on while they are away. Dimming it instead made a host's white a viewer's grey. */
 .tl-seg.status.away {
-  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--surface) 62%, transparent) 0 1.5px, transparent 1.5px 6px);
+  --line: color-mix(in oklab, var(--surface) 62%, transparent);
+  background: linear-gradient(135deg, var(--line) 11%, transparent 14% 48.5%, var(--line) 51.5% 61%, transparent 64% 98.5%, var(--line)) 0 0 / var(--stripes) var(--stripes);
   box-shadow: none; border-radius: 0; padding: 0 5px;
 }
 .tl-seg.status.away.thin { padding: 0; }
 .tl-seg.away .tl-seg-text { background: var(--surface); color: var(--text); border-radius: 999px; padding: 0 7px; font-size: 10.5px; line-height: 14px; }
 /* Viewing coverage: any viewer's in grey; a viewer's stretch whose delivery method is unknown striped grey. */
 .tl-seg.union { background: color-mix(in oklab, var(--muted) 75%, var(--surface-2)); }
-.tl-seg.unknown {
-  background: repeating-linear-gradient(135deg, var(--muted) 0 3px, color-mix(in oklab, var(--muted) 30%, var(--surface-2)) 3px 6px);
-}
 .tl-dot {
   position: absolute; top: -4px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; z-index: 2;
   background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
@@ -1024,12 +1065,11 @@ a.fact, .fact a { color: var(--accent); }
 .tl-key.role-cohost { background: var(--role-cohost); }
 .tl-key.role-viewer { background: var(--role-viewer); }
 .tl-key.buffering, .tl-key.stall { background: var(--bad); }
-.tl-key.loading { background: repeating-linear-gradient(45deg, var(--info) 0 3px, color-mix(in oklab, var(--info) 72%, var(--surface)) 3px 5px); }
 .tl-key.union { background: color-mix(in oklab, var(--muted) 75%, var(--surface-2)); }
-.tl-key.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, color-mix(in oklab, var(--muted) 30%, var(--surface-2)) 2px 4px); }
 .tl-key.restart { width: 8px; height: 8px; border-radius: 50%; background: var(--info); }
 .tl-key.away {
-  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--surface) 62%, transparent) 0 1.5px, transparent 1.5px 4px), var(--role-viewer);
+  --line: color-mix(in oklab, var(--surface) 62%, transparent);
+  background: linear-gradient(135deg, var(--line) 12%, transparent 17% 47.5%, var(--line) 52.5% 62%, transparent 67% 97.5%, var(--line)) 0 0 / var(--stripes) var(--stripes), var(--role-viewer);
 }
 .tl-key.seek, .tl-key.event, .tl-key.stall { width: 8px; height: 8px; border-radius: 50%; }
 .tl-key.seek { background: var(--info); }
@@ -1155,7 +1195,7 @@ a.fact, .fact a { color: var(--accent); }
 .form-actions { display: flex; gap: 8px; }
 
 /* ── Who may use the activity, beside a user or a server ── */
-.access-control { display: inline-flex; align-items: center; gap: 8px; }
+.access-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .room-meta + .access-control { margin-top: 10px; }
 .table .access-control { margin-top: 5px; }
 .table .access-control .small-button { padding: 2px 9px; }
@@ -1171,6 +1211,15 @@ dialog.ask { max-width: min(460px, calc(100vw - 32px)); padding: 18px 20px; colo
 dialog.ask::backdrop { background: rgb(0 0 0 / .5); }
 dialog.ask p { margin: 8px 0 0; color: var(--muted); }
 dialog.ask .set-asks-buttons { margin-top: 16px; }
+.choose-places { display: flex; flex-direction: column; margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.choose-place { display: flex; align-items: flex-start; gap: 12px; padding: 11px 14px; cursor: pointer; }
+.choose-place + .choose-place { border-top: 1px solid var(--border); }
+.choose-place:hover { background: var(--surface-2); }
+.choose-place:first-child { border-radius: 10px 10px 0 0; }
+.choose-place:last-child { border-radius: 0 0 10px 10px; }
+.choose-place:has(:disabled) { cursor: default; }
+.choose-place input { flex: none; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--accent); }
+.choose-place > span { display: flex; flex-direction: column; }
 
 /* ── The introduction for a new server ── */
 .setup { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
@@ -1185,6 +1234,9 @@ dialog.ask .set-asks-buttons { margin-top: 16px; }
 .setup-dot { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; }
 .setup-steps .on .setup-dot { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .setup-steps .done .setup-dot { color: var(--good); }
+.setup-about { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.setup-about p { margin: 0; }
+.setup .who { margin-top: 0; }
 .setup-portal { margin: 0; }
 .setup-portal ul { margin: 6px 0 0; padding-left: 18px; }
 .setup-actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
@@ -1192,9 +1244,13 @@ dialog.ask .set-asks-buttons { margin-top: 16px; }
 @media (max-width: 640px) { .setup { place-items: start center; } .setup-card { padding: 18px 16px; } }
 
 /* ── Settings ── */
+.set-tools { display: flex; align-items: center; gap: 10px; }
+.help-all { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.help-all:hover { color: var(--text); }
+.help-all.on { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 45%, var(--border)); background: color-mix(in oklab, var(--accent) 10%, transparent); }
 .set-find { position: relative; display: flex; align-items: center; }
 .set-find .icon { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
-.set-find input { padding-left: 32px; width: 240px; }
+.set-find input { height: 34px; padding-left: 32px; width: 240px; }
 .set-setup { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--warn); border-radius: 12px; background: var(--warn-soft); }
 .set-setup > .icon { color: var(--warn); }
 .set-setup > div { flex: 1; min-width: 0; }
@@ -1215,20 +1271,44 @@ dialog.ask .set-asks-buttons { margin-top: 16px; }
 }
 .set-about + .set-row { margin-top: 14px; }
 .set-row:last-child { padding-bottom: 0; }
-.set-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+/* The information icon stands before each name, one under the other; its explanation opens under the name. */
+.set-label { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .set-label label { font-weight: 500; }
 .set-label .badge { margin-left: 8px; }
 .set-row.changed .set-label label::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--warn); vertical-align: 1px; }
-button.set-info { background: none; color: var(--muted); padding: 0; font-size: 12.5px; font-weight: 400; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
-button.set-info:hover { color: var(--text); }
+button.set-info { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: none; color: color-mix(in oklab, var(--muted) 72%, var(--surface)); transition: color .12s; }
+/* Easier to hit than it is large. */
+button.set-info::before { content: ""; position: absolute; inset: -8px; }
+button.set-info:hover, button.set-info[aria-expanded="true"] { color: var(--accent); }
 .set-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .set-control select, .set-text { width: 100%; }
 .set-below { grid-column: 1 / -1; margin: 2px 0 0; text-align: right; }
 .set-below .icon { vertical-align: -3px; }
 .set-ok { color: var(--good); }
-.set-help { grid-column: 1 / -1; margin-top: 6px; padding: 10px 14px; border-radius: 8px; background: var(--surface-2); }
-.set-help p { margin: 0; text-wrap: pretty; }
-.set-help p + p { margin-top: 6px; }
+.set-help { grid-column: 1 / -1; padding: 0 0 2px 27px; color: var(--muted); font-size: 13px; line-height: 1.55; animation: help-in .16s ease-out; }
+.set-help p { margin: 0; max-width: 92ch; text-wrap: pretty; }
+.set-help .set-help-more { margin-top: 3px; font-size: 12px; opacity: .8; }
+.set-help .set-help-more .mono { font-size: 11.5px; }
+@keyframes help-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .set-help { animation: none; } }
+/* A part of a group: the heading over its settings, and those that hang on a switch in under it. */
+h4.set-section { margin: 26px 0 8px; }
+.set-section + .set-row { border-top-color: var(--border); }
+.set-row.under { margin-left: 8px; padding-left: 18px; border-top: 0; border-left: 2px solid var(--border); }
+.set-row.under + .set-row.under { padding-top: 4px; }
+.set-row.under + .set-row:not(.under) { margin-top: 12px; }
+/* Who can start the activity, over the settings that decide it. */
+.who { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.who h4 { margin: 0 0 6px; }
+.who dl { margin: 0; }
+.who-row { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 2px 16px; padding: 7px 0; }
+.who-row + .who-row { border-top: 1px solid var(--border); }
+.who-row dt { display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.who-row dt .icon { flex: none; }
+.who-row dd { margin: 0; font-weight: 600; }
+.who-row.nobody dd { color: var(--warn); }
+.who-fix { font-weight: 400; }
+.who > p { margin: 8px 0 0; }
 button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap; }
 .set-number { display: flex; align-items: center; gap: 8px; }
 .set-number input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -1242,8 +1322,11 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .switch-word { order: -1; min-width: 24px; text-align: right; font-size: 13px; }
 /* A list of servers, users or folders takes the width of the card, under its name. */
 .set-row.wide { grid-template-columns: minmax(0, 1fr); }
-.set-row.wide .set-control { justify-content: flex-start; margin-top: 6px; }
+.set-row.wide .set-control { justify-content: flex-start; margin-top: 6px; padding-left: 27px; }
 .set-row.wide .set-below { text-align: left; }
+.set-row.wide > .set-help { order: 1; }
+.set-row.wide > .set-control { order: 2; }
+.set-row.wide > .set-below { order: 3; }
 .set-ids, .set-paths { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .set-ids p, .set-paths p { margin: 0; }
 .set-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
@@ -1284,14 +1367,21 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   .set-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; padding: 0 4px; }
 }
 @media (max-width: 640px) {
-  .set-find, .set-find input { width: 100%; }
+  .set-tools { width: 100%; }
+  .set-find { flex: 1; min-width: 0; }
+  .set-find input { width: 100%; }
+  .who-row { grid-template-columns: minmax(0, 1fr); }
+  .who-row dd { padding-left: 25px; }
+  .set-row.wide .set-control { padding-left: 0; }
+  .set-row.under { margin-left: 0; padding-left: 12px; }
   .set-setup { flex-wrap: wrap; }
   .set-setup > div { flex-basis: calc(100% - 30px); }
   .set-setup > button { flex: 1; justify-content: center; }
   .set-row { grid-template-columns: minmax(0, 1fr); }
-  .set-control { justify-content: flex-start; }
+  /* A switch stays beside its name. */
+  .set-row.short { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-row:not(.short) .set-control { justify-content: flex-start; }
   .set-below { text-align: left; }
-  .switch-word { order: 0; text-align: left; }
   .set-pair { flex-wrap: wrap; }
   .set-pair input { flex-basis: 100%; }
   .set-pair .icon, .set-pair-heads { display: none; }

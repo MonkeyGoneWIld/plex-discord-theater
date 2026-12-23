@@ -45,7 +45,8 @@ claim it without reading the log.
 
 An introduction follows on a new server. It asks for what the Activity needs,
 your Discord application and your Plex server, then for a few recommended
-settings, and tests each one as you continue. **Set up later** leaves it, and
+settings, and tests each one as you continue. The last step asks who can start
+the Activity, and shows what your choices come to. **Set up later** leaves it, and
 **Continue setup** under Settings returns to it.
 
 > [!NOTE]
@@ -206,12 +207,13 @@ that began halfway through is judged on the second half:
 | Abandoned | Under 20%, or under a minute |
 
 Search finds a title, a viewer's name or Discord user ID, or a server or
-channel ID, as you type. **Filters** narrows the list by progress, stream
-(direct play or stream, transcoded, or no stream), buffering (none or some),
-viewers (one, or two or more), Discord server, and when it started (today, the
-last 7, 30 or 90 days, or between two dates). A filter that is set shows in
-the accent colour, with a cross to clear it. **CSV** and **JSON** export every
-session the search and filters find.
+channel ID, as you type. The filters under it narrow the list by when a
+session started (today, the last 7, 30 or 90 days, or a date range), its
+progress, stream (direct, transcoded, or none), buffering, viewers (one, or
+two or more) and Discord server. One that is set shows in the accent colour,
+with a cross to clear it, and the line above the list says how many sessions
+are left. On a phone, **Filters** opens them. **CSV** and **JSON** export
+every session the search and filters find.
 
 Select a session to open it. Its header shows how it ended, the title, when it
 started, the host, the server and channel, and **Logs for this session**,
@@ -346,9 +348,11 @@ says since when.
 ## Users
 
 While [access is limited](Configuration-Reference#access), **Allow** beside a
-person lets them start the Activity anywhere, and **Remove** takes that back.
-**Waiting for access** lists whoever tried to open it in the last 30 days
-without having access.
+person asks where they can start the Activity: in the allowed servers, in every
+server, or in personal chats, whichever of these are limited. Marks beside
+their name show what they have, and **Change** or **Remove** takes it back.
+**Waiting for access** lists whoever tried to start it in the last 30 days and
+couldn't, with where they tried.
 
 At the top, the most active users of the last 30 days by watch time. Below,
 everyone who has used the Activity, most recently active first, with their
@@ -373,9 +377,9 @@ co-host and viewer. The sections follow in this order:
 
 ## Discord Servers
 
-While [access is limited](Configuration-Reference#access), **Allow** and
-**Remove** beside a server do the same for everyone in it, and **Waiting for
-access** lists the servers it was opened in without having access.
+While [servers are limited](Configuration-Reference#access), **Allow** and
+**Remove** beside a server add it to the allowed servers and take it off, and
+**Waiting for access** lists the servers it was opened in that aren't allowed.
 
 Watch time per day by server. Then each Discord server the Activity was used
 in, and each of its channels: launches, joins, users, sessions and time
@@ -444,7 +448,11 @@ whole file** clears that.
 Every setting, in groups, with a search box. A change takes effect as soon as
 it is saved, without a restart.
 
-- **More info** under a setting says what it does and where to get its value.
+- The information icon beside a setting explains what it does and where to get
+  its value. **Show all help** opens every explanation, and this browser
+  remembers it.
+- **Access** starts with a summary of who can start the Activity where, which
+  follows your changes as you make them, before they are saved.
 - **Test** tries a connection: Discord, Plex, TMDB, TheTVDB, Seerr.
 - **Save changes** saves everything you changed together. If a value isn't
   valid, nothing is saved and the setting says why.

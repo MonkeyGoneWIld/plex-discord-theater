@@ -384,28 +384,34 @@ check("  in force at once, in the units the code reads; an address sent back as 
   [200, ["VIDEO_BITRATE_KBPS", "LOG_RETENTION_DAYS"], "9", "12500", true]);
 check("  what it answers with shows them", named(saved.body.config as Config, "VIDEO_BITRATE_KBPS")?.value, "12.5");
 const many = Array.from({ length: 400 }, (_, i) => String(900000000000000000n + BigInt(i))).join(",");
-const asks = await send("/api/config", { settings: { ACCESS_LISTS: "on", ALLOWED_USER_IDS: many } });
+const asks = await send("/api/config", { settings: { LIMIT_USERS: "on", ALLOWED_USER_IDS: many } });
 check("  one that keeps people out says so first, and nothing is saved until that is answered",
   [asks.status, (asks.body.confirm as string[]).length, process.env.ALLOWED_USER_IDS ?? null], [409, 2, null]);
-check("  a list of 400 users is taken", (await send("/api/config", { settings: { ACCESS_LISTS: "on", ALLOWED_USER_IDS: many }, confirmed: true })).status, 200);
+check("  a list of 400 users is taken", (await send("/api/config", { settings: { LIMIT_USERS: "on", LIMIT_SERVERS: "on", ALLOWED_USER_IDS: many }, confirmed: true })).status, 200);
 await send("/api/config", { settings: { ALLOWED_USER_IDS: "" }, confirmed: true });
 
 console.log("\n— who may use it, from beside a user or a server —");
 const [KIT, CLUB] = ["402115789012345678", "999000111000000001"];
-check("with the lists emptied it is still limited", (await (await get("/api/access")).json() as { on: boolean }).on, true);
-check("a user is allowed", [(await send("/api/access", { kind: "user", id: KIT, allow: true })).body.users, process.env.ALLOWED_USER_IDS], [[KIT], KIT]);
-check("  and a server", (await send("/api/access", { kind: "server", id: CLUB, allow: true })).body.servers, [CLUB]);
-check("  twice is once", (await send("/api/access", { kind: "server", id: CLUB, allow: true })).body.servers, [CLUB]);
-check("  taking one off leaves the other", (({ users, servers }) => [users, servers])((await send("/api/access", { kind: "user", id: KIT, allow: false })).body), [[], [CLUB]]);
-const lastOne = await send("/api/access", { kind: "server", id: CLUB, allow: false });
-check("  the last one is asked about: nobody could start it then", [lastOne.status, (lastOne.body.confirm as string[]).length, process.env.ALLOWED_GUILD_IDS], [409, 1, CLUB]);
-check("  only a Discord ID, a list there is, and somebody signed in",
-  [(await send("/api/access", { kind: "server", id: "1,2", allow: true })).status, (await send("/api/access", { kind: "role", id: CLUB, allow: true })).status,
-    (await send("/api/access", { kind: "server", id: CLUB, allow: true }, "")).status], [400, 400, 401]);
-await send("/api/config", { settings: { ACCESS_LISTS: "off" }, confirmed: true });
-check("not limited: there is nothing to allow, and the lists are kept",
-  [(await send("/api/access", { kind: "user", id: KIT, allow: true })).status, process.env.ALLOWED_GUILD_IDS], [400, CLUB]);
-await send("/api/config", { settings: { ALLOWED_GUILD_IDS: "" }, confirmed: true });
+type Lists = { servers: string[] | null; users: string[] | null; everyServer: string[] | null; personal: string[] | null; personalChats: string; turnedAway: Array<{ userId: string }> };
+const put = async (id: string, lists: object, more: object = {}, as?: string) => {
+  const r = await (as === undefined ? send("/api/access", { id, lists, ...more }) : send("/api/access", { id, lists, ...more }, as));
+  return { status: r.status, lists: r.body as unknown as Lists, confirm: r.body.confirm as string[] | undefined };
+};
+check("with the lists emptied they are still limits; personal chats aren't one", (({ servers, users, everyServer, personal }) => [servers, users, everyServer, personal])(await (await get("/api/access")).json() as Lists), [[], [], [], null]);
+check("a user is allowed", [(await put(KIT, { users: true })).lists.users, process.env.ALLOWED_USER_IDS], [[KIT], KIT]);
+check("  and a server", (await put(CLUB, { servers: true })).lists.servers, [CLUB]);
+check("  twice is once", (await put(CLUB, { servers: true })).lists.servers, [CLUB]);
+check("  several places at once, one taken away as another is given",
+  (({ users, everyServer, servers }) => [users, everyServer, servers])((await put(KIT, { users: false, everyServer: true })).lists), [[], [KIT], [CLUB]]);
+const lastOne = await put(KIT, { everyServer: false }, {});
+check("  the last one is asked about: nobody could start it in a server then", [lastOne.status, lastOne.confirm, process.env.ANY_SERVER_USER_IDS],
+  [409, ["Nobody will be able to start the activity in Discord servers until you add a user."], KIT]);
+check("  only a Discord ID, a list there is and is in use, and somebody signed in",
+  [(await put("1,2", { servers: true })).status, (await put(CLUB, { constructor: true })).status, (await put(CLUB, {})).status, (await put(KIT, { personal: true })).status, (await put(CLUB, { servers: true }, {}, "")).status],
+  [400, 400, 400, 400, 401]);
+await send("/api/config", { settings: { LIMIT_SERVERS: "off", LIMIT_USERS: "off" }, confirmed: true });
+check("not limited: there is nothing to allow, and the lists are kept", [(await put(KIT, { users: true })).status, process.env.ALLOWED_GUILD_IDS], [400, CLUB]);
+await send("/api/config", { settings: { ALLOWED_GUILD_IDS: "", ANY_SERVER_USER_IDS: "" }, confirmed: true });
 
 check("trying a service: one that isn't there is said, one that isn't known is refused",
   [(await send("/api/config/check", { check: "plex" })).body.ok, (await send("/api/config/check", { check: "constructor" })).status], [false, 404]);

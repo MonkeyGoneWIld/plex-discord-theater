@@ -5,7 +5,7 @@ import { dayTime, hoursMinutes } from "./format";
 import { Downloads, PlaceName, useLoad, Who } from "./parts";
 import { MiniChart } from "./lazy";
 import { Avatar } from "./viz";
-import { AccessControl, AccessNote, TurnedAway, useAccess, type AccessState } from "./access";
+import { AccessNote, ServerAccess, TurnedAway, useAccess, type AccessState } from "./access";
 import { usePlaceNames } from "./names";
 
 const PAGE = 50;
@@ -46,7 +46,7 @@ function GuildCard({ g, access }: { g: PlaceGuild; access: AccessState }) {
             <span>{g.people} {g.people === 1 ? "user" : "users"}</span>
             <span>{g.plays} {g.plays === 1 ? "session" : "sessions"} · {hoursMinutes(g.playedS)} played</span>
           </div>
-          {g.guildId && <AccessControl access={access} kind="server" id={g.guildId} name={names.guild(g.guildId) ?? g.guildId} />}
+          {g.guildId && <ServerAccess access={access} id={g.guildId} name={names.guild(g.guildId) ?? g.guildId} />}
         </div>
         <dl className="room-ids">
           <dt>First active</dt><dd>{dayTime(g.first)}</dd>

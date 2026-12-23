@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
 import { countAsSigned, isValidSession, getSessionGuildIds, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal, proxyAuthRequired } from "../middleware/proxy-auth.js";
-import { ACCESS_SETTINGS, guildAllowed, instanceLocation, personalChatsOn, userAllowed, type Access } from "./guild-access.js";
+import { ACCESS_SETTINGS, instanceLocation, mayOpen, type Access } from "./guild-access.js";
 import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
 import { endEmptyInstances, instancePermitted, instanceState, openInstance, refusalFor, seenInstance, wouldBePermitted } from "./open-instances.js";
@@ -2670,12 +2670,11 @@ onSettings(ACCESS_SETTINGS, () => {
 });
 
 /**
- * The lists changed while people watch: a room somebody on the users' list is
- * in counts as opened by them. With neither list anyone may, anywhere, and
- * nobody is said to have opened anything; the owner adding themselves as the
- * first allowed user would have ended every room there was, their own first.
- * A personal chat, with those on, counts as opened by a member of an allowed
- * server in it, as it would if they opened it now.
+ * Who may start it changed while people watch: a room with somebody in it who
+ * may counts as opened by them, the host before the others. Where anybody
+ * might, nobody was said to have opened anything; the owner adding themselves
+ * as the first allowed user would have ended every room there was, their own
+ * first.
  */
 function adoptRooms(): void {
   for (const [roomId, room] of rooms) {
@@ -2683,16 +2682,11 @@ function adoptRooms(): void {
     const guildId = where?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
     if (instancePermitted(roomId, guildId) || instanceState(roomId) === "timeout") continue;
     const inOrder = [...room.clients].sort((a, b) => Number(b.isHost) - Number(a.isHost));
-    const place = { instanceId: roomId, guildId, channelId: where?.channelId ?? null };
-    const by = inOrder.find((c) => userAllowed(c.userId));
-    if (by) openInstance({ ...place, openedBy: by.userId });
-    else if (!guildId && personalChatsOn()) {
-      for (const c of inOrder) {
-        const viaGuild = serversOf(c).find((g) => guildAllowed(g));
-        if (!viaGuild) continue;
-        openInstance({ ...place, openedBy: c.userId, viaGuild });
-        break;
-      }
+    for (const c of inOrder) {
+      const as = mayOpen(c.userId, guildId, serversOf(c));
+      if (!as) continue;
+      openInstance({ instanceId: roomId, guildId, channelId: where?.channelId ?? null, openedBy: c.userId, viaGuild: as.viaGuild });
+      break;
     }
   }
 }
@@ -2702,9 +2696,9 @@ export function roomsEndedBy(next: Access): Array<{ guildId: string | null; peop
   return [...rooms].flatMap(([roomId, room]) => {
     if (!room.clients.size) return [];
     const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
-    const people = [...new Set([...room.clients].map((c) => c.userId))];
-    const servers = [...room.clients].flatMap(serversOf);
-    return !instancePermitted(roomId, guildId) || wouldBePermitted(roomId, guildId, people, next, servers) ? [] : [{ guildId, people: people.length }];
+    const people = [...room.clients].map((c) => ({ userId: c.userId, servers: serversOf(c) }));
+    return !instancePermitted(roomId, guildId) || wouldBePermitted(roomId, guildId, people, next) ? []
+      : [{ guildId, people: new Set(people.map((p) => p.userId)).size }];
   });
 }
 

@@ -7,9 +7,10 @@ optional feature on.
 
 ## How to change a setting
 
-Open the [Dashboard](Dashboard) and select **Settings**. Each setting has
-**More info**, which says what it does and where to find its value, and the
-connections have a **Test** button. **Save changes** puts them into effect at
+Open the [Dashboard](Dashboard) and select **Settings**. The information icon
+beside a setting explains what it does and where to find its value, and **Show
+all help** opens every explanation at once. The connections have a **Test**
+button. **Save changes** puts them into effect at
 once: nothing restarts, and rooms that are open carry on. See
 [Changing settings while people watch](#changing-settings-while-people-watch).
 
@@ -77,21 +78,26 @@ that it has not been set up yet.
 
 ## Access
 
-Who can start the Activity, and where. Anyone who can launch your application
-can use it anywhere, until you turn on **Limit who can use the activity**. From
-then on only the servers and people on your lists can start it.
+Who can start the Activity, and where. Servers, users and personal chats each
+have a limit of their own, all off at first, so anyone who can launch your
+application can use it anywhere. The top of the page says who can start it
+where with the settings as they stand, before you save them.
 
-Add them here by ID, or select **Allow** beside them on the dashboard's
-**Users** and **Discord Servers** pages. Those pages also show who tried to
-open the Activity in the last 30 days and was turned away.
+You can add servers and users here, by ID or by name, or select **Allow**
+beside them on the dashboard's **Discord Servers** and **Users** pages. Those
+pages also show who tried to start the Activity in the last 30 days and
+couldn't.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| **Limit who can use the activity** | `ACCESS_LISTS` | Off, or on when one of the lists below comes from your compose file or an earlier version | Off: everyone, in any server. On: only the servers and people on the two lists can start it. |
-| **Allowed servers** | `ALLOWED_GUILD_IDS` | None | Every member of these Discord servers can start and join the Activity there. |
-| **Allowed users** | `ALLOWED_USER_IDS` | None | These people can start the Activity in any server and in any personal chat. Everyone there can then join. |
-| **Time limit in other servers** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long an Activity started by an allowed user can run in a server that isn't on the list |
-| **Personal chats** | `ALLOW_PERSONAL_CHATS` | On while access isn't limited, otherwise off | Allows the Activity in direct messages and group calls |
+| **Limit servers** | `LIMIT_SERVERS` | Off, or on when your compose file gives a list | Off: any Discord server. On: only the servers on the list, and none while it is empty. |
+| **Allowed servers** | `ALLOWED_GUILD_IDS` | None | The servers where the Activity can be used |
+| **Users allowed in every server** | `ANY_SERVER_USER_IDS` | None | These people can start it in every server, on the list or not. Shown while servers are limited. |
+| **Time limit in servers that are not listed** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long an Activity one of them started can run in a server that isn't on the list |
+| **Limit users** | `LIMIT_USERS` | Off, or on when your compose file gives a list | Off: everyone in a server can start it there. On: only the people on the list, and nobody while it is empty. |
+| **Allowed users** | `ALLOWED_USER_IDS` | None | The people who can start it in a server. Where servers are limited too, that is in the allowed ones. |
+| **Who can start it in personal chats** | `PERSONAL_CHATS` | `everyone`, or `off` when your compose file gives a list | Direct messages and group calls. `everyone`; `members`, members of the allowed servers; `users`, only the people on the list below; or `off`, nobody. |
+| **Users allowed in personal chats** | `PERSONAL_CHAT_USER_IDS` | None | The people who can start it in a personal chat, for `users`, and beside the members for `members` |
 | **Host requests** | `HOST_REQUESTS` | On | Lets anyone ask an away host for the host role. See [Roles and Permissions](Roles-and-Permissions). |
 | **Require requests through Discord** | `DISCORD_PROXY_AUTH` | Off | Accepts only requests signed by Discord, so the server can't be used from a browser outside Discord. Turn on **Proxy Authentication** under **Activities → Settings** in the Developer Portal first. |
 | **Discord public key** | `DISCORD_PUBLIC_KEY` | Read from Discord | Checks those signatures. Enter it only if the server can't reach Discord. |
@@ -104,24 +110,39 @@ servers and people it has already seen.
 
 ### Who can start it where
 
-With at least one server or user on the lists:
+In a Discord server:
 
-| Where | Who can start it | Who can join |
+| Limit servers | Limit users | Who can start it |
 |---|---|---|
-| A server on the list | Any member | Any member |
-| Another server | An allowed user | Anyone there, once it has been started |
-| A personal chat, with **Personal chats** on | An allowed user, or a member of an allowed server | Anyone in the chat, once it has been started |
-| A personal chat, with **Personal chats** off | An allowed user | Anyone in the chat, once it has been started |
+| Off | Off | Everyone, in any server |
+| On | Off | Everyone in an allowed server |
+| Off | On | Allowed users, in any server |
+| On | On | Allowed users, in the allowed servers |
 
-- What an allowed user started goes on after they leave, for as long as anyone
-  is still in it. It ends 10 minutes after the last person has left.
+**Users allowed in every server** can start it in any server as well while
+servers are limited, whatever the rest says. A limit that is on with an empty
+list lets nobody in.
+
+Some examples:
+
+| You want | Set |
+|---|---|
+| Everyone in my server, and nobody else | **Limit servers** on, with your server. Personal chats: **Nobody**. |
+| Everyone in my server, and a few friends anywhere | The same, with your friends under **Users allowed in every server**. For personal chats too, choose **Only selected users** there and add them. |
+| Only certain people, wherever they are | **Limit users** on, with those people. Personal chats: **Only selected users**, with the same people. |
+| Only certain people in my server | Both limits on, with your server and those people |
+
+- Once it has started, everyone else in the same server or chat can join. It
+  goes on after the person who started it leaves, for as long as anyone is
+  still in it, and ends 10 minutes after the last person has left.
 - In a server that isn't on the list, it also ends after the time limit, 72
   hours unless you change it. Everyone is told that the session has timed out
-  and that the Activity must be restarted. An allowed user can start it again
-  at once, for another 72 hours. Allowed servers and personal chats have no
-  limit.
-- Someone without access who opens it elsewhere is told that it isn't
-  available there and how to get access.
+  and that the Activity must be restarted. Somebody allowed in every server can
+  start it again at once. Allowed servers and personal chats have no limit.
+- Someone without access who opens it is told so, and how to get access.
+- Discord says which servers a person is in. If it doesn't answer, people who
+  need to be in an allowed server are asked to open the Activity again. People
+  allowed in every server still get in, and what is already open goes on.
 - Removing a server or a user ends what is open through them. The dashboard
   says how many sessions and people that is before you save.
 

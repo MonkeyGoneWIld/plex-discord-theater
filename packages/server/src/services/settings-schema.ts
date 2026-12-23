@@ -35,8 +35,10 @@ interface Common {
   required?: boolean;
   /** What is used when it is empty, in words, for the field to show. */
   whenEmpty?: string;
-  /** Only means anything while another setting has this value. */
-  only?: { name: string; is: string };
+  /** Only means anything while another setting has this value, or one of these, or (`filled`) anything at all. */
+  only?: { name: string; is: string | readonly string[] } | { name: string; filled: true };
+  /** The heading it stands under within its group; one without goes on under the last. */
+  section?: string;
   /** Can be tried from the page (settings-checks.ts), by this name. */
   check?: "discord" | "plex" | "plexAccount" | "tmdb" | "tvdb" | "seerr" | "bot";
 }
@@ -47,7 +49,7 @@ export type SettingDef = Common & (
   | { type: "number"; unit?: string; min: number; max: number; scale?: number; whole?: boolean; standard?: number; words?: Record<string, string> }
   /** `on` and `off` are what the environment has for each. */
   | { type: "switch"; on: string; off: string; standard: boolean }
-  | { type: "choice"; choices: ReadonlyArray<{ value: string; label: string }>; standard: string }
+  | { type: "choice"; choices: ReadonlyArray<{ value: string; label: string; only?: Common["only"] }>; standard: string }
   /** Discord IDs, one after another. */
   | { type: "ids"; of: "server" | "user" }
   /** A size with a unit in the environment ("10G"), gigabytes on the page. */
@@ -59,7 +61,18 @@ export type SettingDef = Common & (
 const DAY_MS = 86_400_000;
 const PORTAL = { text: "Discord Developer Portal", url: "https://discord.com/developers/applications" };
 const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
-const lists = { name: "ACCESS_LISTS", is: "on" };
+const serversLimited = { name: "LIMIT_SERVERS", is: "on" };
+const COPY_ID = "To copy an ID, turn on Developer Mode in Discord under Settings, Advanced, then right click";
+
+/** Who may start the activity in a personal chat: a direct message or a group call. */
+export type PersonalChats = "off" | "everyone" | "members" | "users";
+/** What the setting says, as a word or as any other switch would have it. Null where it says nothing; anything else is off. */
+export function personalChatsWord(value: string | undefined): PersonalChats | null {
+  const v = (value ?? "").trim().toLowerCase();
+  if (!v) return null;
+  if (v === "members" || v === "users") return v;
+  return ["everyone", "1", "on", "true", "yes"].includes(v) ? "everyone" : "off";
+}
 
 export const SETTINGS: readonly SettingDef[] = [
   // ── Connection ────────────────────────────────────────────────
@@ -104,30 +117,50 @@ export const SETTINGS: readonly SettingDef[] = [
 
   // ── Access ────────────────────────────────────────────────────
   {
-    name: "ACCESS_LISTS", group: "access", label: "Limit who can use the activity", type: "switch", on: "1", off: "0", standard: false,
-    help: "When off, anyone can use the activity in any Discord server. When on, only the servers and users you allow can start it, and anyone there can then join. You can add them here, or from the Users and Discord Servers pages.",
+    name: "LIMIT_SERVERS", group: "access", section: "In Discord servers", label: "Limit servers", type: "switch", on: "1", off: "0", standard: false,
+    help: "When off, the activity can be used in any Discord server. When on, it can only be used in the servers you list, and in none while the list is empty.",
   },
   {
-    name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server", only: lists,
-    whenEmpty: "No servers are allowed yet",
-    help: "Every member of these Discord servers can start and join the activity there. To copy a server's ID, turn on Developer Mode in Discord under Settings, Advanced, then right click the server and select Copy Server ID.",
+    name: "ALLOWED_GUILD_IDS", group: "access", label: "Allowed servers", type: "ids", of: "server", only: serversLimited,
+    whenEmpty: "No servers are listed yet",
+    help: `The Discord servers where the activity can be used. You can also allow a server from the Discord Servers page. ${COPY_ID} the server and select Copy Server ID.`,
   },
   {
-    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user", only: lists,
-    whenEmpty: "No users are allowed yet",
-    help: "These people can start the activity in any server or personal chat. Everyone there can then join, and the activity continues after the person who started it leaves, until the last person has left. To copy a user's ID, turn on Developer Mode in Discord, then right click the user and select Copy User ID.",
+    name: "ANY_SERVER_USER_IDS", group: "access", label: "Users allowed in every server", type: "ids", of: "user", only: serversLimited,
+    whenEmpty: "None",
+    help: "Optional. These users can start the activity in every server, including servers that are not listed. Everyone there can join, and the activity continues after the person who started it leaves, until the last person has left.",
   },
   {
-    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Time limit in other servers", type: "number", unit: "hours",
-    min: 1, max: 720, whole: true, standard: 72, only: lists,
-    help: "How long an activity started by an allowed user can run in a server that is not on the list. When the time is up, everyone is told that the session has timed out and that the activity must be restarted. Allowed servers and personal chats have no limit.",
+    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Time limit in servers that are not listed", type: "number", unit: "hours",
+    min: 1, max: 720, whole: true, standard: 72, only: { name: "ANY_SERVER_USER_IDS", filled: true },
+    help: "How long an activity can run in a server that is not listed. When the time is up, everyone is told that the session has timed out and that the activity must be restarted. Allowed servers and personal chats have no limit.",
   },
   {
-    name: "ALLOW_PERSONAL_CHATS", group: "access", label: "Personal chats", type: "switch", on: "1", off: "0", standard: false,
-    help: "Allows the activity in direct messages and group calls. When access is limited, it must be started by a member of an allowed server or by an allowed user. Anyone in the chat can then join. Allowed users can start it in personal chats even when this is off.",
+    name: "LIMIT_USERS", group: "access", label: "Limit users", type: "switch", on: "1", off: "0", standard: false,
+    help: "When off, everyone in a server can start the activity there. When on, only the users you list can start it, and nobody can while the list is empty. Once it has started, everyone in the same place can join.",
   },
   {
-    name: "HOST_REQUESTS", group: "access", label: "Host requests", type: "switch", on: "on", off: "off", standard: true,
+    name: "ALLOWED_USER_IDS", group: "access", label: "Allowed users", type: "ids", of: "user", only: { name: "LIMIT_USERS", is: "on" },
+    whenEmpty: "No users are listed yet",
+    help: `The users who can start the activity in a server. When servers are limited as well, this applies in the allowed servers. You can also allow a user from the Users page. ${COPY_ID} the user and select Copy User ID.`,
+  },
+  {
+    name: "PERSONAL_CHATS", group: "access", section: "In personal chats", label: "Who can start it in personal chats", type: "choice", standard: "everyone",
+    choices: [
+      { value: "everyone", label: "Everyone" },
+      { value: "members", label: "Members of the allowed servers", only: serversLimited },
+      { value: "users", label: "Only selected users" },
+      { value: "off", label: "Nobody" },
+    ],
+    help: "Personal chats are direct messages and group calls. Once the activity has started, everyone in the chat can join. Select Nobody to turn it off in personal chats.",
+  },
+  {
+    name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Users allowed in personal chats", type: "ids", of: "user", only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
+    whenEmpty: "No users are listed yet",
+    help: "These users can start the activity in any direct message or group call. They are separate from the users allowed in servers.",
+  },
+  {
+    name: "HOST_REQUESTS", group: "access", section: "Host and security", label: "Host requests", type: "switch", on: "on", off: "off", standard: true,
     help: "Lets viewers ask for the host role when the host is away. The host can decline, and the role passes on if there is no answer.",
   },
   {

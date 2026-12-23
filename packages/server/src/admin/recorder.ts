@@ -1775,12 +1775,12 @@ export class Recorder {
     this.st("UPDATE plays SET duration_s = ? WHERE rating_key = ? AND duration_s IS NULL").run(durationS, ratingKey);
   }
 
-  history(opts: HistoryQuery = {}): PlaySummary[] {
-    const before = Number.isInteger(Number(opts.before)) && Number(opts.before) > 0 ? Number(opts.before) : null;
+  /** The sessions a search and filters leave, and the values they go by. */
+  private matching(opts: HistoryQuery): { from: string; values: Record<string, unknown> } {
     const { q, like } = search(opts.q);
-    const f = historyFilters(opts);
-    const rows = this.st(`
-      SELECT * FROM (SELECT p.*, ${HOST_NAME}, ${ENGAGEMENT_SQL} AS engagement_sql,
+    return {
+      values: { like, q, ...historyFilters(opts) },
+      from: `FROM (SELECT p.*, ${HOST_NAME}, ${ENGAGEMENT_SQL} AS engagement_sql,
         (SELECT COUNT(*) FROM play_viewers v WHERE v.play_id = p.id) AS viewers,
         (SELECT json_group_array(COALESCE(v.username, v.user_id)) FROM play_viewers v WHERE v.play_id = p.id) AS names,
         (SELECT COUNT(*) FROM play_streams s WHERE s.play_id = p.id) AS streams,
@@ -1804,8 +1804,21 @@ export class Recorder {
         AND (@stream IS NULL OR (@stream = 'none' AND p.streams = 0) OR (@stream = 'transcode' AND p.reencoded > 0)
              OR (@stream = 'direct' AND p.streams > 0 AND p.reencoded = 0))
         AND (@buffering IS NULL OR (@buffering = 'none' AND p.stalls = 0) OR (@buffering = 'some' AND p.stalls > 0))
-        AND (@company IS NULL OR (@company = 'alone' AND p.viewers <= 1) OR (@company = 'together' AND p.viewers > 1))
-      ORDER BY p.id DESC LIMIT @limit`).all({ before, like, q, limit: page(opts.limit), ...f }) as Array<Record<string, unknown>>;
+        AND (@company IS NULL OR (@company = 'alone' AND p.viewers <= 1) OR (@company = 'together' AND p.viewers > 1))`,
+    };
+  }
+
+  /** How many sessions a search and filters leave, on every page together. */
+  historyCount(opts: HistoryQuery = {}): number {
+    const { from, values } = this.matching(opts);
+    return Number((this.st(`SELECT COUNT(*) AS n ${from}`).get({ ...values, before: null }) as { n: number }).n);
+  }
+
+  history(opts: HistoryQuery = {}): PlaySummary[] {
+    const before = Number.isInteger(Number(opts.before)) && Number(opts.before) > 0 ? Number(opts.before) : null;
+    const { from, values } = this.matching(opts);
+    const rows = this.st(`SELECT * ${from}
+      ORDER BY p.id DESC LIMIT @limit`).all({ ...values, before, limit: page(opts.limit) }) as Array<Record<string, unknown>>;
     return rows.map((r) => ({ ...playOf(r), viewers: Number(r.viewers), names: (parse(r.names) as string[] | null) ?? [],
       streams: Number(r.streams), reencoded: Number(r.reencoded), bytes: Number(r.bytes), botBytes: Number(r.bot),
       cacheBytes: Number(r.hit), p2pBytes: Number(r.p2p), stalls: Number(r.stalls) }))

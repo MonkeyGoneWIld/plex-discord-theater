@@ -18,7 +18,7 @@ import { logEvent } from "../services/logger.js";
 import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
-import { accessRestricted, personalChatsOn } from "../services/guild-access.js";
+import { accessNow, mayOpen, openToAll } from "../services/guild-access.js";
 import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
 import { CONTAINER_SETTINGS, idList } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
@@ -240,7 +240,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   });
   // The settings themselves, changed while the server runs (services/settings-store.ts).
   const config = () => ({
-    ...settingsPage({ ALLOW_PERSONAL_CHATS: personalChatsOn() ? "on" : "off" }),
+    ...settingsPage({ PERSONAL_CHATS: accessNow().personal }),
     passwordSetAt: password.setAt(),
     // How the container is put together: shown, and changed in the compose file.
     container: CONTAINER_SETTINGS.map((c) => ({ ...c, value: process.env[c.name]?.trim() || null })),
@@ -275,32 +275,51 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     res.json({ changed: result.changed, config: config() });
   });
   // The lists of who may use the activity, one name at a time: the Users and
-  // Discord Servers pages, beside each. `turnedAway` is who tried and wasn't on
-  // them, for as long as they aren't.
+  // Discord Servers pages, beside each. A list counts while its limit is on;
+  // the others are null. `turnedAway` is who tried to start it and couldn't,
+  // for as long as they still couldn't there.
   const TURNED_AWAY_DAYS = 30;
-  const ACCESS_LIST = { user: "ALLOWED_USER_IDS", server: "ALLOWED_GUILD_IDS" } as const;
-  const listed = (kind: keyof typeof ACCESS_LIST) => idList(process.env[ACCESS_LIST[kind]] ?? "");
+  const ACCESS_LIST = { servers: "ALLOWED_GUILD_IDS", users: "ALLOWED_USER_IDS", everyServer: "ANY_SERVER_USER_IDS", personal: "PERSONAL_CHAT_USER_IDS" } as const;
+  type AccessList = keyof typeof ACCESS_LIST;
   const accessLists = () => {
-    const [users, servers] = [listed("user"), listed("server")];
-    const tried = (accessRestricted() ? recorder?.turnedAway(now() - TURNED_AWAY_DAYS * 86_400_000) ?? [] : [])
-      .filter((t) => !users.includes(t.userId) && !(t.guildId && servers.includes(t.guildId)));
-    return { on: accessRestricted(), users, servers, turnedAway: tried };
+    const a = accessNow();
+    const list = (name: AccessList, on: boolean) => (on ? idList(process.env[ACCESS_LIST[name]] ?? "") : null);
+    const lists = {
+      servers: list("servers", a.limitServers), users: list("users", a.limitUsers), everyServer: list("everyServer", a.limitServers),
+      personal: list("personal", a.personal === "users" || a.personal === "members"), personalChats: a.personal,
+    };
+    const onAny = (id: string) => [lists.users, lists.everyServer, lists.personal].some((l) => l?.includes(id));
+    const turnedAway = (recorder?.turnedAway(now() - TURNED_AWAY_DAYS * 86_400_000) ?? []).filter((t) => {
+      // Where they were isn't always known: until they are on a list, then.
+      if (!t.guildId && !t.personal) return (a.limitServers || a.limitUsers) && !onAny(t.userId);
+      const where = t.personal ? null : t.guildId;
+      // Turned off altogether, there is nobody to allow.
+      if (t.personal && a.personal === "off") return false;
+      return !openToAll(where) && !mayOpen(t.userId, where, []);
+    });
+    return { ...lists, turnedAway };
   };
   app.get("/api/access", admin, (_req, res) => {
     res.json(accessLists());
   });
+  // `lists`: which of them this one is to be on, true or false for each that changes.
   app.post("/api/access", admin, async (req: Request, res: Response) => {
-    const { kind, id, allow, confirmed } = (req.body ?? {}) as { kind?: unknown; id?: unknown; allow?: unknown; confirmed?: unknown };
-    if ((kind !== "user" && kind !== "server") || typeof id !== "string" || !/^\d{17,20}$/.test(id) || typeof allow !== "boolean") {
+    const { id, lists, confirmed } = (req.body ?? {}) as { id?: unknown; lists?: unknown; confirmed?: unknown };
+    const changes = lists && typeof lists === "object" && !Array.isArray(lists) ? Object.entries(lists as Record<string, unknown>) : [];
+    if (typeof id !== "string" || !/^\d{17,20}$/.test(id) || !changes.length
+      || changes.some(([name, on]) => !Object.hasOwn(ACCESS_LIST, name) || typeof on !== "boolean")) {
       res.status(400).json({ error: "This is not a Discord user or server" });
       return;
     }
-    if (!accessRestricted()) {
-      res.status(400).json({ error: "Access is not limited, so everyone can use the activity. It can be limited under Settings, Access" });
+    const current = accessLists();
+    if (changes.some(([name]) => current[name as AccessList] === null)) {
+      res.status(400).json({ error: "This limit is not in use, so there is nobody to allow. Limits can be turned on under Settings, Access" });
       return;
     }
-    const others = listed(kind).filter((x) => x !== id);
-    const given = { [ACCESS_LIST[kind]]: (allow ? [...others, id] : others).join(",") };
+    const given = Object.fromEntries(changes.map(([name, on]) => {
+      const others = current[name as AccessList]!.filter((x) => x !== id);
+      return [ACCESS_LIST[name as AccessList], (on ? [...others, id] : others).join(",")];
+    }));
     const read = readGiven(given);
     if (read.ok && confirmed !== true) {
       const effects = await settingsEffects(read.next, (g) => recorder?.guildName(g) ?? null).catch(() => []);
@@ -391,8 +410,10 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   app.get("/api/history", admin, recorded, async (req: Request, res: Response) => {
     await fillDurations().catch(() => {});
     const { limit, before, q, engagement, stream, buffering, company, guild, since, until } = req.query;
+    const asked = { q, engagement, stream, buffering, company, guild, since, until };
     res.json({
-      plays: recorder!.history({ limit, before, q, engagement, stream, buffering, company, guild, since, until }),
+      plays: recorder!.history({ limit, before, ...asked }),
+      total: recorder!.historyCount(asked),
       servers: recorder!.historyServers(),
     });
   });

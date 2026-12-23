@@ -14,7 +14,8 @@ export default defineConfig({
   server: {
     port: 5174,
     proxy: {
-      "/api": { target: "http://localhost:3730", changeOrigin: true },
+      // The API only: "/api" alone took the page's own api.ts with it.
+      "^/api/": { target: "http://localhost:3730", changeOrigin: true },
     },
   },
   build: {

@@ -9,12 +9,30 @@
  * one, a Discord application that isn't the one people have open.
  */
 import { signedByDiscordSeen, proxyAuthRequired } from "../middleware/proxy-auth.js";
-import { accessNow, ACCESS_SETTINGS, readAccess } from "./guild-access.js";
+import { accessNow, ACCESS_SETTINGS, openToAll, readAccess, someMayOpen, type Access } from "./guild-access.js";
 import { identityOf, plexServerId } from "./plex-server.js";
 import { askPlex, checkSetting, inForce } from "./settings-checks.js";
 import { peopleNow, roomsEndedBy } from "./sync.js";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Whether anybody at all can start it in a server. */
+const inServers = (a: Access) => (a.limitServers && a.servers.size > 0 && (!a.limitUsers || a.users.size > 0))
+  || a.anyServerUsers.size > 0 || (!a.limitServers && (!a.limitUsers || a.users.size > 0));
+const inChats = (a: Access) => openToAll(null, a) || someMayOpen(null, a);
+
+/** Where nobody could start it any more, and somebody could until now: an empty list with its limit on. */
+function nobodyLeft(had: Access, next: Access): string[] {
+  const missing = [...(next.limitServers && !next.servers.size ? ["a server"] : []), ...(next.limitUsers && !next.users.size ? ["a user"] : [])].join(" and ");
+  const servers = inServers(had) && !inServers(next);
+  // Turned off is what was asked for, and says so itself.
+  const chats = next.personal !== "off" && inChats(had) && !inChats(next);
+  if (servers && !inChats(next)) return [`Nobody will be able to start the activity until you add ${missing}.`];
+  return [
+    ...(servers ? [`Nobody will be able to start the activity in Discord servers until you add ${missing}.`] : []),
+    ...(chats ? ["Nobody will be able to start the activity in personal chats until you add a user."] : []),
+  ];
+}
 
 /** `next` is every setting the page sent, as the environment would have it. */
 export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf: (guildId: string) => string | null): Promise<string[]> {
@@ -24,8 +42,10 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
   const { people, playing } = peopleNow();
 
   if (changed(...ACCESS_SETTINGS)) {
+    const had = accessNow();
     // A list on its own turns nothing on (settings-store.ts saveSettings).
-    const access = readAccess((name) => to(name) || (name === "ACCESS_LISTS" ? (accessNow().restricted ? "1" : "0") : ""));
+    const unsaid: Record<string, string> = { LIMIT_SERVERS: had.limitServers ? "1" : "0", LIMIT_USERS: had.limitUsers ? "1" : "0", PERSONAL_CHATS: had.personal };
+    const access = readAccess((name) => to(name) || unsaid[name] || "");
     const ended = roomsEndedBy(access);
     if (ended.length) {
       const inThem = ended.reduce((n, r) => n + r.people, 0);
@@ -33,12 +53,11 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
       const names = where.length > 3 ? `${where.slice(0, 3).join(", ")} and ${where.length - 3} more` : where.join(", ");
       said.push(`${count(ended.length, "session")} in use by ${count(inThem, "person", "people")} will end: ${names}. Everyone there will be told that access has ended.`);
     }
-    const had = accessNow();
-    const listed = access.guilds.size + access.users.size;
-    if (access.restricted && !listed && (!had.restricted || had.guilds.size + had.users.size > 0)) {
-      said.push("No servers or users are allowed. Nobody will be able to start the activity until you add one.");
-    } else if (access.restricted && !had.restricted) {
-      said.push("The activity is open to everyone now. After this change, only the servers and users on your lists can start it.");
+    said.push(...nobodyLeft(had, access));
+    if (inServers(access) && ((access.limitServers && !had.limitServers) || (access.limitUsers && !had.limitUsers))) {
+      const only = access.limitServers && access.limitUsers ? "only the users you listed can start the activity, and only in the servers you listed"
+        : access.limitServers ? "the activity can only be used in the servers you listed" : "only the users you listed can start the activity in a server";
+      said.push(`After this change, ${only}.${openToAll(null, access) ? " Everyone can still start it in personal chats." : ""}`);
     }
   }
 

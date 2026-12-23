@@ -5,10 +5,11 @@
  *
  * Three of them can come while watching (21 December): the session timed
  * out, in a server that isn't on the bot's list; or whoever started it there,
- * or the server itself, was taken off the list.
+ * or the server itself, was taken off the lists.
  */
 const HEADINGS: Record<string, string> = {
   "guild-not-permitted": "Server not authorized",
+  "user-not-permitted": "Access required",
   "dm-not-permitted": "Not available in this chat",
   "session-timed-out": "Session timed out",
   "membership-unverified": "Membership not confirmed",

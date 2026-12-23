@@ -41,7 +41,7 @@ import { checkLibraryPaths, libraryReadabilityText } from "./services/ffmpeg/lib
 import { plexJSON } from "./services/plex.js";
 import { answerOnFormerPort, FORMER_PORT } from "./services/former-ports.js";
 import { lookAtPlexServer } from "./services/plex-server.js";
-import { ACCESS_SETTINGS, accessRestricted, allowedCounts, personalChatsOn } from "./services/guild-access.js";
+import { ACCESS_SETTINGS, accessInWords } from "./services/guild-access.js";
 import { closeOpenInstancesDb } from "./services/open-instances.js";
 import { liveSettings, onSettings } from "./services/live-settings.js";
 
@@ -370,8 +370,7 @@ function reportIntegrations(): void {
         process.env.DIRECT_STREAM !== "0",
         "every title re-encoded",
       ),
-      on(`Access limited to ${allowedCounts().servers} servers and ${allowedCounts().users} users`, accessRestricted(), "open to any Discord server"),
-      on("Personal chats", personalChatsOn(), "servers only"),
+      `Access: ${accessInWords()}`,
       on("Proxy authentication", proxyAuthRequired(), "reachable outside Discord; turn it on once it is on in the Developer Portal"),
     ].join("   "),
   );

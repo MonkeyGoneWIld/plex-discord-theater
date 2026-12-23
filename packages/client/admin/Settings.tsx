@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, NeedsConfirming, NotSaved, SignedOut } from "./api";
-import type { ConfigView, HistorySummary, SettingField, TrimCounts } from "./types";
+import type { AccessList, ConfigView, HistorySummary, SettingField, TrimCounts } from "./types";
 import { bytes, dateTime } from "./format";
 import { usePlaceNames } from "./names";
 import { Icon } from "./icons";
 import { intoStrip } from "./strip";
 import { NewPassword } from "./SignIn";
+import { applies, whoCanStart, withChoices } from "./who";
 
 /** The page's own group, beside the server's: what concerns the dashboard itself. */
 const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, and the history this dashboard keeps." };
@@ -16,12 +17,33 @@ const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, 
  */
 let unsaved: Record<string, string> = {};
 
+const ACCESS_LIST: Record<AccessList, string> = { servers: "ALLOWED_GUILD_IDS", users: "ALLOWED_USER_IDS", everyServer: "ANY_SERVER_USER_IDS", personal: "PERSONAL_CHAT_USER_IDS" };
+
 /** A user or server allowed, or not any more, from another page: so in a list being changed here and not yet saved. */
-export function listChanged(kind: "user" | "server", id: string, allow: boolean): void {
-  const name = kind === "user" ? "ALLOWED_USER_IDS" : "ALLOWED_GUILD_IDS";
-  if (unsaved[name] === undefined) return;
-  const others = unsaved[name].split(",").filter((x) => x && x !== id);
-  unsaved = { ...unsaved, [name]: (allow ? [...others, id] : others).join(",") };
+export function listChanged(id: string, lists: Partial<Record<AccessList, boolean>>): void {
+  for (const [list, allow] of Object.entries(lists)) {
+    const name = ACCESS_LIST[list as AccessList];
+    if (unsaved[name] === undefined) continue;
+    const others = unsaved[name].split(",").filter((x) => x && x !== id);
+    unsaved = { ...unsaved, [name]: (allow ? [...others, id] : others).join(",") };
+  }
+}
+
+/** Every setting's explanation shown at once, kept in this browser. */
+const HELP = "theater-settings-help";
+export function useAllHelp(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => { try { return localStorage.getItem(HELP) === "1"; } catch { return false; } });
+  return [on, (next) => {
+    setOn(next);
+    try { if (next) localStorage.setItem(HELP, "1"); else localStorage.removeItem(HELP); } catch { /* for this visit */ }
+  }];
+}
+export function AllHelp({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" className={`ghost help-all${on ? " on" : ""}`} aria-pressed={on} onClick={() => onChange(!on)}>
+      <Icon name="info" size={16} />{on ? "Hide all help" : "Show all help"}
+    </button>
+  );
 }
 
 export type Tried = { busy: true } | { busy: false; ok: boolean; text: string };
@@ -46,6 +68,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const [done, setDone] = useState<string | null>(null);
   /** What saving it would do to people, until that is answered. */
   const [effects, setEffects] = useState<string[] | null>(null);
+  const [help, setHelp] = useAllHelp();
 
   const setDraft = useCallback((next: Record<string, string>) => {
     unsaved = next;
@@ -55,10 +78,11 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   useEffect(() => { api.config().then(setConfig).catch(onError); }, [onError]);
   const all = useMemo(() => config?.groups.flatMap((g) => g.settings) ?? [], [config]);
   const valueOf = (name: string) => draft[name] ?? all.find((s) => s.name === name)?.value ?? "";
-  const applies = (s: SettingField) => !s.only || valueOf(s.only.name) === s.only.is;
+  const field = (name: string) => all.find((s) => s.name === name);
+  const inUse = (s: SettingField) => applies(s, field, valueOf);
   // What was typed into a field its switch has put away since isn't saved
   // with the rest, nor counted: nothing on the page would say what it was.
-  const toSave = Object.fromEntries(Object.entries(draft).filter(([n]) => { const s = all.find((x) => x.name === n); return !s || applies(s); }));
+  const toSave = Object.fromEntries(Object.entries(draft).filter(([n]) => { const s = field(n); return !s || inUse(s); }));
   const changes = Object.keys(toSave).length;
   useEffect(() => {
     if (!changes) return;
@@ -135,13 +159,13 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const words = find.trim().toLowerCase();
   const matches = (s: SettingField) => `${s.label} ${s.name} ${s.help}`.toLowerCase().includes(words);
   const row = (s: SettingField) => (
-    <Row key={s.name} s={s} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
+    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && s.group === "access" && !!s.only} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
       test={s.check && checkAt.get(s.check) === s.name && all.some((o) => o.check === s.check && o.set)
         ? { result: tried[s.check], waiting: all.some((o) => o.check === s.check && draft[o.name] !== undefined), run: () => tryOut(s.check!) } : undefined} />
   );
-  const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => applies(s) && matches(s)) })).filter((g) => g.settings.length)
-    : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(applies) }));
+  const shown = words ? config.groups.map((g) => ({ ...g, settings: g.settings.filter((s) => inUse(s) && matches(s)) })).filter((g) => g.settings.length)
+    : config.groups.filter((g) => g.id === group).map((g) => ({ ...g, settings: g.settings.filter(inUse) }));
   const pending = (id: string) => config.groups.find((g) => g.id === id)?.settings.filter((s) => toSave[s.name] !== undefined).length ?? 0;
   const wrong = (id: string) => config.groups.find((g) => g.id === id)?.settings.some((s) => errors[s.name]) ?? false;
 
@@ -152,10 +176,13 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
           <h1>Settings</h1>
           <p className="muted">Changes take effect as soon as they are saved. No restart is needed.</p>
         </div>
-        <label className="set-find">
-          <Icon name="search" size={16} />
-          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a setting" aria-label="Find a setting" />
-        </label>
+        <div className="set-tools">
+          <AllHelp on={help} onChange={setHelp} />
+          <label className="set-find">
+            <Icon name="search" size={16} />
+            <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a setting" aria-label="Find a setting" />
+          </label>
+        </div>
       </div>
 
       {config.missing.length > 0 && (
@@ -197,10 +224,13 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
             <section key={g.id} className="card set-card">
               <h3>{g.title}</h3>
               <p className="muted small set-about">{g.about}</p>
-              {g.settings.map(row)}
-              {g.id === "access" && !words && valueOf("ACCESS_LISTS") === "on" && !valueOf("ALLOWED_GUILD_IDS") && !valueOf("ALLOWED_USER_IDS") && (
-                <p className="note">Nobody can start the activity until a server or user is allowed.</p>
-              )}
+              {g.id === "access" && !words && <WhoCanStart valueOf={valueOf} />}
+              {g.settings.map((s) => (
+                <Fragment key={s.name}>
+                  {s.section && !words && <h4 className="set-section">{s.section}</h4>}
+                  {row(s)}
+                </Fragment>
+              ))}
             </section>
           ))}
           {!words && group === "streaming" && <CodecMarks onError={onError} />}
@@ -239,8 +269,30 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   );
 }
 
-export function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
+/** Who can start the activity with the settings as they stand on the page, saved or not. */
+export function WhoCanStart({ valueOf }: { valueOf: (name: string) => string }) {
+  return (
+    <div className="who" role="status">
+      <h4>Who can start the activity</h4>
+      <dl>
+        {whoCanStart(valueOf).map((r) => (
+          <div key={r.place} className={r.fix ? "who-row nobody" : "who-row"}>
+            <dt><Icon name={r.place === "chat" ? "chat" : r.place === "other" ? "globe" : "places"} size={16} />{r.where}</dt>
+            <dd>{r.who}{r.fix && <span className="who-fix"> · {r.fix}</span>}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="muted small">Once the activity has started, everyone else in the same place can join.</p>
+    </div>
+  );
+}
+
+export function Row({ s, help, under, draft, error, onChange, onUndo, onEnter, test }: {
   s: SettingField;
+  /** Every explanation is shown; this one's own button still closes it. */
+  help: boolean;
+  /** Belongs to the switch over it, and stands in under it. */
+  under?: boolean;
   draft: string | undefined;
   error: string | undefined;
   onChange: (value: string) => void;
@@ -249,18 +301,21 @@ export function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
   /** `run`: a button that tries it; without one, only how it went. */
   test?: { result: Tried | undefined; waiting: boolean; run?: () => void };
 }) {
-  const [info, setInfo] = useState(false);
+  /** Opened or closed on its own, until all of them are shown or hidden again. */
+  const [own, setOwn] = useState<{ with: boolean; open: boolean } | null>(null);
+  const info = own?.with === help ? own.open : help;
   const id = `set-${s.name}`;
   const standard = standardOf(s);
   const wide = s.type === "ids" || s.type === "paths";
   const result = test?.result;
   return (
-    <div className={`set-row${wide ? " wide" : ""}${draft !== undefined ? " changed" : ""}`}>
+    <div className={`set-row${wide ? " wide" : s.type === "switch" ? " short" : ""}${under ? " under" : ""}${draft !== undefined ? " changed" : ""}`}>
       <div className="set-label">
-        <label htmlFor={id}>{s.label}{s.required && !s.set && draft === undefined && <span className="badge warn">Required</span>}</label>
-        <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} onClick={() => setInfo(!info)}>
-          {info ? "Less info" : "More info"}
+        <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} aria-label={`About ${s.label}`}
+          title={info ? "Hide the explanation" : "What this does"} onClick={() => setOwn({ with: help, open: !info })}>
+          <Icon name="info" size={17} />
         </button>
+        <label htmlFor={id}>{s.label}{s.required && !s.set && draft === undefined && <span className="badge warn">Required</span>}</label>
       </div>
       <div className="set-control">
         <Control id={id} s={s} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
@@ -269,22 +324,22 @@ export function Row({ s, draft, error, onChange, onUndo, onEnter, test }: {
             title={test.waiting ? "Save the changes first" : undefined}>{result?.busy ? "Testing…" : "Test"}</button>
         )}
       </div>
-      {error && <p className="error small set-below" role="alert">{error}</p>}
-      {!error && result && !result.busy && !test?.waiting && (
-        <p className={`small set-below ${result.ok ? "set-ok" : "error"}`} role="status">
-          <Icon name={result.ok ? "check" : "alert"} size={15} /> {result.text}
-        </p>
-      )}
       {info && (
         <div className="set-help" id={`${id}-info`}>
           <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
-          <p className="muted small">
-            {standard && !s.required && <>When empty: {standard}. </>}
+          <p className="set-help-more">
+            {standard && !s.required && s.type !== "ids" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
             Compose variable: <span className="mono">{s.name}</span>.
             {s.compose === "used" && " Your compose file also sets this. Once it is changed here, the value saved here is used, and the line can be removed."}
             {s.compose === "overridden" && " Your compose file sets a different value, which is no longer used. The line can be removed."}
           </p>
         </div>
+      )}
+      {error && <p className="error small set-below" role="alert">{error}</p>}
+      {!error && result && !result.busy && !test?.waiting && (
+        <p className={`small set-below ${result.ok ? "set-ok" : "error"}`} role="status">
+          <Icon name={result.ok ? "check" : "alert"} size={15} /> {result.text}
+        </p>
       )}
     </div>
   );

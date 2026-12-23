@@ -99,15 +99,41 @@ check("  and so does one changed in compose", start(elsewhere, { DISCORD_CLIENT_
 console.log("\n— a list of who is allowed, from before it had a switch —");
 const listed = folder();
 const LIST = "100000000000000001";
-const access = "return [process.env.ACCESS_LISTS ?? null, process.env.ALLOWED_GUILD_IDS ?? null]";
-check("given by compose: it stays in force, and says so from then on", start(listed, { ALLOWED_GUILD_IDS: LIST }, access), ["1", LIST]);
-check("  the last one taken off it: still limited, not open to everybody", start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "" }); ${access}`), ["1", null]);
+const access = "return [process.env.LIMIT_SERVERS ?? null, process.env.ALLOWED_GUILD_IDS ?? null, process.env.PERSONAL_CHATS ?? null]";
+check("given by compose: it stays in force, and says so from then on, with personal chats off as they were", start(listed, { ALLOWED_GUILD_IDS: LIST }, access), ["1", LIST, "off"]);
+check("  the last one taken off it: still limited, not open to everybody", start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "" }); ${access}`), ["1", null, "off"]);
 check("  turned off in the dashboard: the list is kept, and stays off through a restart with compose giving it",
-  [start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}", ACCESS_LISTS: "off" }); ${access}`), start(listed, { ALLOWED_GUILD_IDS: LIST }, access)], [["0", LIST], ["0", LIST]]);
-check("a new server has neither: open to everyone", start(folder(), {}, access), [null, null]);
+  [start(listed, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}", LIMIT_SERVERS: "off" }); ${access}`), start(listed, { ALLOWED_GUILD_IDS: LIST }, access)], [["0", LIST, "off"], ["0", LIST, "off"]]);
+check("a new server has none of it: open to everyone", start(folder(), {}, access), [null, null, null]);
 const later = folder();
-check("  and stays open with names put on a list, till the switch is turned on, through a restart too",
-  [start(later, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}" }); ${access}`), start(later, {}, access)], [["0", LIST], ["0", LIST]]);
+check("  and stays open with names put on a list, till its switch is turned on, through a restart too",
+  [start(later, {}, `s.saveSettings({ ALLOWED_GUILD_IDS: "${LIST}" }); ${access}`), start(later, {}, access)], [["0", LIST, null], ["0", LIST, null]]);
+check("  a limit turned on leaves personal chats as the page had them", start(later, {}, `s.saveSettings({ LIMIT_SERVERS: "on" }); ${access}`), ["1", LIST, "everyone"]);
+check("compose may give each of them, in its own words for off",
+  start(folder(), { ALLOWED_USER_IDS: LIST, PERSONAL_CHATS: "false" }, "return [process.env.LIMIT_SERVERS ?? null, process.env.LIMIT_USERS, process.env.PERSONAL_CHATS, s.settingsPage().groups.find((g) => g.id === 'access').settings.find((x) => x.name === 'PERSONAL_CHATS').value]"),
+  [null, "1", "off", "off"]);
+
+console.log("\n— the one switch for both lists there was for a day —");
+{
+  const [GUILD, PERSON] = ["100000000000000001", "500000000000000001"];
+  const NAMES = ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "ANY_SERVER_USER_IDS", "LIMIT_USERS", "ALLOWED_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"];
+  const now = `return [${NAMES.map((n) => `process.env.${n} ?? null`).join(", ")}, process.env.ACCESS_LISTS ?? null]`;
+  const from = (values: Record<string, string>, env: Record<string, string> = {}, edited: string[] = []) => {
+    const dir = folder();
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ version: 1, values, edited }));
+    const first = start(dir, env, now);
+    return [first, JSON.stringify(start(dir, env, now)) === JSON.stringify(first)];
+  };
+  check("on, with both lists and personal chats: the people in every server and in chats, members in chats, nobody else limited",
+    from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "1" }, {}, ["ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS"]),
+    [["1", GUILD, PERSON, "0", null, "members", PERSON, null], true]);
+  check("  personal chats off: only for the people listed, as it was", from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "0" })[0], ["1", GUILD, PERSON, "0", null, "users", PERSON, null]);
+  check("  nobody listed: off", from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD })[0], ["1", GUILD, null, "0", null, "off", null, null]);
+  check("  off: open to everyone, the lists kept", from({ ACCESS_LISTS: "0", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON })[0], ["0", GUILD, null, "0", PERSON, "everyone", null, null]);
+  check("  a compose file that still gives the old names changes nothing back",
+    from({ ACCESS_LISTS: "1", ALLOWED_GUILD_IDS: GUILD, ALLOWED_USER_IDS: PERSON, ALLOW_PERSONAL_CHATS: "1" }, { ALLOW_PERSONAL_CHATS: "1", ALLOWED_USER_IDS: PERSON }),
+    [["1", GUILD, PERSON, "0", null, "members", PERSON, null], true]);
+}
 
 console.log("\n— a file that can't be read —");
 const broken = folder();
@@ -134,7 +160,7 @@ check("neither can be read: what compose gives, and the activity waits for the o
   ["http://plex:32400", null, true, true]);
 check("  through another restart, and a change to one of them",
   [start(broken, {}, "return s.settingsLost()"), start(broken, {}, `return [s.saveSettings({ ALLOWED_GUILD_IDS: "${LISTED}" }), s.settingsLost()]`), start(broken, {}, "return s.settingsLost()")],
-  [true, [{ ok: true, changed: ["ACCESS_LISTS", "ALLOWED_GUILD_IDS"] }, true], true]);
+  [true, [{ ok: true, changed: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS"] }, true], true]);
 check("  until they are confirmed, once and for all",
   [start(broken, {}, "return [s.saveSettings({}, true), s.settingsLost()]"), start(broken, {}, tell)],
   [[{ ok: true, changed: [] }, false], [LISTED, "http://plex:32400", false]]);

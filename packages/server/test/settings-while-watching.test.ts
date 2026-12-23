@@ -237,19 +237,27 @@ const elsewhere = await enter(LATE, HOME);
 const asIs = () => roomsEndedBy(accessNow()).length;
 check("open to everyone: no room would end by itself", asIs(), 0);
 check("the owner adds themselves as the first allowed user: their room goes on, the other would end",
-  await wouldDo({ ACCESS_LISTS: "on", ALLOWED_USER_IDS: OWNER }),
+  await wouldDo({ LIMIT_USERS: "on", ALLOWED_USER_IDS: OWNER }),
   [`1 session in use by 1 person will end: server ${HOME}. Everyone there will be told that access has ended.`,
-    "The activity is open to everyone now. After this change, only the servers and users on your lists can start it."]);
-check("with the other server on the list, nobody's would", (await wouldDo({ ACCESS_LISTS: "on", ALLOWED_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME })).length, 1);
-check("a list with the switch left off keeps nobody out, and nothing is asked", await wouldDo({ ALLOWED_USER_IDS: OWNER }), []);
-set({ ACCESS_LISTS: "on", ALLOWED_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME });
+    "After this change, only the users you listed can start the activity in a server. Everyone can still start it in personal chats."]);
+check("allowed in every server, with the other server on the list: nobody's would",
+  await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }),
+  ["After this change, the activity can only be used in the servers you listed. Everyone can still start it in personal chats."]);
+check("a list with its switch left off keeps nobody out, and nothing is asked", await wouldDo({ ALLOWED_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }), []);
+check("a limit turned on with nobody listed: said to keep everybody out, and what to add",
+  [(await wouldDo({ LIMIT_USERS: "on" })).at(-1), (await wouldDo({ LIMIT_SERVERS: "on", LIMIT_USERS: "on", PERSONAL_CHATS: "users" })).at(-1), await wouldDo({ PERSONAL_CHATS: "users" })],
+  ["Nobody will be able to start the activity in Discord servers until you add a user.", "Nobody will be able to start the activity until you add a server and a user.",
+    ["Nobody will be able to start the activity in personal chats until you add a user."]]);
+check("  and personal chats turned off says nothing more: that is what was asked for", await wouldDo({ PERSONAL_CHATS: "off" }), []);
+set({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME });
+check("personal chats stay as the page showed them when a limit is turned on", process.env.PERSONAL_CHATS, "everyone");
 await sleep(120);
 check("  saved: everyone is still in", [host.closed(), guest.closed(), elsewhere.closed(), await library(guest.token), await library(elsewhere.token)], [null, null, null, 200, 200]);
-check("taking the owner off the list again is asked about, by the server's name", await wouldDo({ ALLOWED_USER_IDS: "" }),
+check("taking the owner off the list again is asked about, by the server's name", await wouldDo({ ANY_SERVER_USER_IDS: "" }),
   ["1 session in use by 2 people will end: Film Club. Everyone there will be told that access has ended."]);
 check("a new time limit isn't: neither has been open for an hour", await wouldDo({ ALLOWED_USER_SESSION_HOURS: "1" }), []);
 check("  what is said beforehand is what then happens", roomsEndedBy(readAccess((k) => (k === "ALLOWED_GUILD_IDS" ? HOME : ""))).map((r) => r.guildId), [AWAY]);
-set({ ALLOWED_USER_IDS: "" });
+set({ ANY_SERVER_USER_IDS: "" });
 await sleep(120);
 check("  saved: both are told and let go, the other server's go on",
   [host.last("access-ended")?.code, guest.last("access-ended")?.code, host.closed(), guest.closed(), elsewhere.last("access-ended"), elsewhere.closed()],

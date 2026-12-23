@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api, NeedsConfirming, NotSaved, SignedOut } from "./api";
 import type { ConfigView, SettingField } from "./types";
 import { Icon, Logo } from "./icons";
-import { Row, type Tried } from "./Settings";
+import { AllHelp, Row, useAllHelp, WhoCanStart, type Tried } from "./Settings";
+import { applies, withChoices } from "./who";
 
 /**
  * The introduction for a server just set up: what the bot needs before the
@@ -24,8 +25,10 @@ interface Step { id: string; title: string; about: string; fields: string[]; opt
 const STEPS: Step[] = [
   { id: "discord", title: "Discord", about: "Connect the bot to your Discord application.", fields: ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "REDIRECT_URI"] },
   { id: "plex", title: "Plex", about: "Connect the bot to your Plex server.", fields: ["PLEX_URL", "PLEX_TOKEN"] },
-  { id: "recommended", title: "Recommended", about: "These settings are optional. They add details, similar titles and requests, and decide who can use the activity.", optional: true,
-    fields: ["TMDB_API_KEY", "PLEX_ACCOUNT_TOKEN", "SEERR_URL", "ACCESS_LISTS", "ALLOWED_GUILD_IDS", "ALLOWED_USER_IDS"] },
+  { id: "recommended", title: "Recommended", about: "These settings are optional. They add title details, similar titles and requests.", optional: true,
+    fields: ["TMDB_API_KEY", "PLEX_ACCOUNT_TOKEN", "SEERR_URL"] },
+  { id: "access", title: "Access", about: "Everyone can start the activity until you limit it. You can change this at any time.", optional: true,
+    fields: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "ANY_SERVER_USER_IDS", "LIMIT_USERS", "ALLOWED_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"] },
 ];
 
 export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
@@ -40,6 +43,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
   /** Saved, and something didn't answer: on to the next step all the same, if they say so. */
   const [anyway, setAnyway] = useState(false);
   const [effects, setEffects] = useState<string[] | null>(null);
+  const [help, setHelp] = useAllHelp();
 
   const failed = (e: unknown) => {
     if (e instanceof SignedOut) onSignedOut();
@@ -52,8 +56,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
 
   const step = STEPS[at - 1];
   const valueOf = (name: string) => draft[name] ?? all.get(name)?.value ?? "";
-  const applies = (s: SettingField) => !s.only || valueOf(s.only.name) === s.only.is;
-  const fields = step ? step.fields.map((n) => all.get(n)).filter((s): s is SettingField => !!s && applies(s)) : [];
+  const fields = step ? step.fields.map((n) => all.get(n)).filter((s): s is SettingField => !!s && applies(s, (n) => all.get(n), valueOf)) : [];
   const empty = fields.filter((s) => s.required && !valueOf(s.name).trim());
   const last = at > STEPS.length;
   /** What was saved and then didn't work, in its own words: nobody can watch until the required ones do. */
@@ -135,16 +138,17 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
               <li><span className="setup-dot">1</span><span><strong>Discord.</strong> The ID and client secret of your Discord application, and the public HTTPS address of this server.</span></li>
               <li><span className="setup-dot">2</span><span><strong>Plex.</strong> The address of your Plex server and its token.</span></li>
             </ul>
-            <p className="muted">After that, you can add a few recommended settings. Each field has a More info button that explains where to find the value, and everything can be changed later under Settings.</p>
+            <p className="muted">After that, you can add a few recommended settings and choose who can start the activity. The information icon beside a field explains what it does and where to find its value. Everything can be changed later under Settings.</p>
           </>
         )}
 
         {step && (
           <>
-            <p className="muted setup-about">{step.about}</p>
+            <div className="setup-about"><p className="muted">{step.about}</p><AllHelp on={help} onChange={setHelp} /></div>
+            {step.id === "access" && <WhoCanStart valueOf={valueOf} />}
             <div className="setup-fields">
               {fields.map((s) => (
-                <Row key={s.name} s={s} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)}
+                <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={step.id === "access" && !!s.only} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)}
                   onUndo={() => change(s, s.value)} onEnter={() => { if (!busy && !empty.length) void next(); }}
                   test={s.check && answers.get(s.check) === s.name && tried[s.check] ? { result: tried[s.check], waiting: false } : undefined} />
               ))}

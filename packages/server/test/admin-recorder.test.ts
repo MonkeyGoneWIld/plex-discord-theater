@@ -283,6 +283,9 @@ check("  and where its data came from: the server and Discord's cache",
 check("  found by a viewer's name, or a title", [rec.history({ q: "robi" }).map((p) => p.title), rec.history({ q: "paprika" }).map((p) => p.title)],
   [["Ghost Stories"], ["Paprika"]]);
 check("  a page at a time", rec.history({ limit: 1, before: list[0].id }).map((p) => p.title), ["Paprika"]);
+check("  and how many there are on all the pages, with a search and filters or without",
+  [rec.historyCount(), rec.historyCount({ limit: 1, before: list[0].id }), rec.historyCount({ q: "paprika" }), rec.historyCount({ q: "nothing" }), rec.historyCount({ stream: "none" }) === rec.history({ stream: "none" }).length],
+  [list.length, list.length, 1, 0, true]);
 check("  a search's wildcards are only characters", rec.history({ q: "%" }).length, 0);
 {
   const titles = (ps: Array<{ title: string | null }>) => ps.map((p) => p.title);

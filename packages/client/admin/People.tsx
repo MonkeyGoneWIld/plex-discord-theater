@@ -6,7 +6,7 @@ import { BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Whe
 import { MiniChart, PersonTrends } from "./lazy";
 import { RequestRows } from "./Requests";
 import { clientName, formatsText } from "./clients";
-import { AccessControl, AccessNote, TurnedAway, useAccess, type AccessState } from "./access";
+import { AccessNote, TurnedAway, useAccess, UserAccess, type AccessState } from "./access";
 
 const PAGE = 50;
 
@@ -89,7 +89,7 @@ function PersonRow({ p, access }: { p: PersonSummary; access: AccessState }) {
       <td>
         <a href={`#people/${p.userId}`} onClick={(e) => e.stopPropagation()}><strong>{p.username ?? p.userId}</strong></a>
         {p.username && <div className="mono muted small nowrap" title="Discord user ID">{p.userId}</div>}
-        <AccessControl access={access} kind="user" id={p.userId} name={p.username ?? p.userId} />
+        <UserAccess access={access} id={p.userId} name={p.username ?? p.userId} />
       </td>
       <td className="nowrap">{dayTime(p.lastSeen)}</td>
       <td>{p.plays}</td>
@@ -122,7 +122,7 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
               {p.hosted > 0 && <span>Hosted: {p.hosted}</span>}
               {p.launches > 0 && <span>Activity launches: {p.launches}</span>}
             </div>
-            <AccessControl access={access} kind="user" id={p.userId} name={p.username ?? p.userId} />
+            <UserAccess access={access} id={p.userId} name={p.username ?? p.userId} />
             {access.dialog}
           </div>
           <dl className="room-ids">

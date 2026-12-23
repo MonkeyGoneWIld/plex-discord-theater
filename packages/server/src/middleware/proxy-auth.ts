@@ -3,7 +3,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { Request, Response, NextFunction } from "express";
 import { getSessionUserId, isInternalSession, isValidSession, sessionOpenIn, sessionRefusal, sessionSignedByDiscord } from "./auth.js";
 import { adminHooks } from "../services/admin-hooks.js";
-import { accessRestricted, guildAllowed, guildRefusal, openElsewhere } from "../services/guild-access.js";
+import { openToAll, serverRefusal, someMayOpen } from "../services/guild-access.js";
 import { liveSettings, onSettings } from "../services/live-settings.js";
 
 /**
@@ -230,22 +230,24 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
 
   // Signed by Discord for this application, and from somewhere it may be used:
   // the guild Discord names (11 December: application_id, user_id, guild_id,
-  // channel_id, surface…) holds every request to that, not only the launch. In
-  // a server that isn't on the list, that is an activity an allowed user
-  // opened there, and signing in, on the way to joining one.
+  // channel_id, surface…) holds every request to that, not only the launch.
+  // Where not everybody may start one, that is an activity somebody who may
+  // opened there, and signing in, on the way to opening or joining one.
   const appId = by.app;
   if (appId && typeof payload.application_id === "string" && payload.application_id !== appId) {
     return { ok: false, status: 401, reason: "signed for another application" };
   }
-  if (accessRestricted() && typeof payload.guild_id === "string" && payload.guild_id && !guildAllowed(payload.guild_id)) {
-    const joining = SIGN_IN.test(path) && openElsewhere();
-    if (!joining && !(token && sessionOpenIn(token, payload.guild_id))) {
+  const signedGuild = typeof payload.guild_id === "string" && payload.guild_id ? payload.guild_id : null;
+  if (signedGuild && !openToAll(signedGuild)) {
+    const somebodyMay = someMayOpen(signedGuild);
+    const joining = SIGN_IN.test(path) && somebodyMay;
+    if (!joining && !(token && sessionOpenIn(token, signedGuild))) {
       const who = payloadUserId(payload);
       // The dashboard shows who was turned away, and where, to be let in from
       // there. Where one may be open for them to join, this can be the page of
       // somebody on their way into it, and /register says who was turned away.
-      if (who && !openElsewhere()) adminHooks.refused({ at: now, userId: who, username: null, guildId: payload.guild_id });
-      return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token) : guildRefusal()) };
+      if (who && !somebodyMay) adminHooks.refused({ at: now, userId: who, username: null, guildId: signedGuild });
+      return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token, signedGuild) : serverRefusal(signedGuild)) };
     }
   }
 

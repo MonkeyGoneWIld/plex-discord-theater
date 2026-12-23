@@ -2213,6 +2213,16 @@ console.log("\n— previews made by ffmpeg, keyframes off the mount, segments ke
     [pass0.status, pass0.headers.get("content-type")], [200, "application/x-plex-preview-v2"]);
   // A keyframe every 2 s from 0 to 58, the last held to the end: 0 to 60.
   check("  31 frames, two seconds apart", [head.readUInt32LE(4 + 12), head.readUInt32LE(4 + 16)], [31, 2_000]);
+  // For a player short of video: the same pass, spread over the time it asks for.
+  const pass3 = async (over: string) => {
+    const from = performance.now();
+    const res = await fetch(`${origin}/api/plex/preview/1/index?progressive=2&pass=3${over}`);
+    return { status: res.status, body: Buffer.from(await res.arrayBuffer()), ms: performance.now() - from };
+  };
+  const [plain, spread] = [await pass3(""), await pass3("&over=2")];
+  check("  a pass spread over two seconds is the same pass, and takes them",
+    [spread.status, spread.body.equals(plain.body), spread.ms >= 1_500 && spread.ms < 5_000, plain.ms < 1_500], [200, true, true, true]);
+  check("  over what isn't a time is refused", [(await pass3("&over=500")).status, (await pass3("&over=-1")).status, (await pass3("&over=x")).status], [400, 400, 400]);
   const whole = Buffer.from(await (await fetch(`${origin}/api/plex/preview/1/index`)).arrayBuffer());
   const count = whole.readUInt32LE(12);
   const frames = Array.from({ length: count }, (_, i) =>

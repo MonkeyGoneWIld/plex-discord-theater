@@ -205,10 +205,13 @@ export function useDiscord(): DiscordState {
     setState((prev) => ({ ...prev, error: message, errorCode: err instanceof ApiError ? err.code : null, retrying: false }));
   }, []);
   // The page isn't loaded again for it: that signs in anew each time, which
-  // the server allows only so often.
+  // the server allows only so often. Except where Discord didn't say which
+  // servers this is somebody of: that is asked at the sign-in, and only there.
+  const errorCodeRef = useRef<string | null>(null);
+  errorCodeRef.current = state.errorCode;
   const retry = useCallback((): void => {
     const enter = enterRef.current;
-    if (!enter) {
+    if (!enter || errorCodeRef.current === "membership-unverified") {
       window.location.reload();
       return;
     }

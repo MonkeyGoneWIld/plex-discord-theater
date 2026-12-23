@@ -19,6 +19,7 @@ import { logEvent } from "../services/logger.js";
 import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
+import { answerFailures } from "../services/async-routes.js";
 import { accessNow, mayOpen, openToAll } from "../services/guild-access.js";
 import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
 import { CONTAINER_SETTINGS, idList, serverUserLists, serverUsersText } from "../services/settings-schema.js";
@@ -600,6 +601,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
       );
     });
   }
+  app.use(answerFailures);
   return app;
 }
 

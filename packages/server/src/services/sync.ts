@@ -2760,7 +2760,16 @@ export function attachWebSocketServer(server: Server): void {
   startPlexReports(ffmpegStreamsNow, durationFor);
 
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url || "/", `http://${req.headers.host}`);
+    // Before anything else is known of whoever asks. "//" is no address, and
+    // neither were some Host headers this went by: thrown here, that was
+    // nobody's to catch, and ended the server for everyone (23 December).
+    let url: URL;
+    try {
+      url = new URL(req.url || "/", "http://localhost");
+    } catch {
+      socket.destroy();
+      return;
+    }
     const wait = proxyKeyOnItsWay(req.headers, url.searchParams.get("token") ?? undefined);
     if (!wait) return open();
     // Nobody else listens to it yet, and one that breaks off meanwhile would take the server down.

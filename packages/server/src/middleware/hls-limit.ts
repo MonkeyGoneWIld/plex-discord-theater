@@ -1,6 +1,7 @@
 import rateLimit from "express-rate-limit";
 import type { Request, RequestHandler } from "express";
 import { MAX_SEGMENT_PARTS } from "../services/direct-stream.js";
+import { perPerson } from "./per-person.js";
 
 /** The second part on (`part=1` up) of a segment asked for in parts — see
  *  the player's lib/segmentParts.ts and direct-stream.ts segmentPart. */
@@ -21,10 +22,11 @@ export function laterPart(req: Pick<Request, "query">): boolean {
 export function hlsLimiters(max: number): RequestHandler[] {
   const windowMs = 15 * 60 * 1000;
   return [
-    rateLimit({ windowMs, max, skip: laterPart, standardHeaders: true, legacyHeaders: false }),
+    rateLimit({ windowMs, max, keyGenerator: perPerson, skip: laterPart, standardHeaders: true, legacyHeaders: false }),
     rateLimit({
       windowMs,
       max: max * MAX_SEGMENT_PARTS,
+      keyGenerator: perPerson,
       skip: (req) => !laterPart(req),
       standardHeaders: true,
       legacyHeaders: false,

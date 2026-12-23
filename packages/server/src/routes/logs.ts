@@ -7,6 +7,8 @@ const router = Router();
 
 const MAX_ENTRIES_PER_BATCH = 200;
 const MAX_MESSAGE_CHARS = 2000;
+/** A whole line, its data included: the longest ordinary one is about a thousand. */
+const MAX_LINE_CHARS = 4000;
 
 interface ClientLogEntry {
   t?: number;
@@ -86,7 +88,7 @@ router.post("/client", (req: Request, res: Response) => {
         ? ` clientT=${rawDate.toISOString()}`
         : "";
     writeClientLine(
-      oneLine(`${when.toISOString()}${levelTag} [client:${clientId}] [${tag}] ${msg}${renderData(entry.data)}${clientT} ip=${ip}`),
+      `${oneLine(`${when.toISOString()}${levelTag} [client:${clientId}] [${tag}] ${msg}${renderData(entry.data)}`).slice(0, MAX_LINE_CHARS)}${clientT} ip=${oneLine(ip)}`,
     );
     heard?.push({
       t: when.getTime(), level, tag, msg,

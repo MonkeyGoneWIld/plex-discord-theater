@@ -164,6 +164,31 @@ function pruneStaleInstances(): void {
 // Periodic pruning every 5 minutes
 setInterval(pruneStaleInstances, 5 * 60 * 1000).unref();
 
+/** How long the sign-in waits for each answer of Discord's. */
+const DISCORD_WAIT_MS = 8_000;
+
+/** Who a sign-in is, asked for again once where Discord is busy or failing; null when it doesn't say. */
+async function fetchDiscordUser(accessToken: string): Promise<{ id: string; username: string | null } | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch("https://discord.com/api/users/@me", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(DISCORD_WAIT_MS),
+      });
+      if (res.ok) {
+        const me = (await res.json()) as { id?: unknown; username?: unknown };
+        return typeof me.id === "string" && me.id ? { id: me.id, username: typeof me.username === "string" && me.username ? me.username : null } : null;
+      }
+      console.warn("[Discord] couldn't look up who signed in", { status: res.status, attempt });
+      if (res.status !== 429 && res.status < 500) return null;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, Math.min(3_000, (Number(res.headers.get("retry-after")) || 0.5) * 1000)));
+    } catch (err) {
+      console.warn("[Discord] couldn't look up who signed in", { reason: err instanceof Error ? err.message : String(err), attempt });
+    }
+  }
+  return null;
+}
+
 /**
  * POST /api/token
  * Exchange Discord OAuth2 authorization code for access token.
@@ -190,6 +215,7 @@ router.post("/token", async (req: Request, res: Response) => {
         code,
         redirect_uri: process.env.REDIRECT_URI!,
       }),
+      signal: AbortSignal.timeout(DISCORD_WAIT_MS),
     });
 
     if (!response.ok) {
@@ -213,20 +239,16 @@ router.post("/token", async (req: Request, res: Response) => {
       return;
     }
 
-    // Fetch verified Discord userId to bind to the session
-    let discordUserId: string | undefined;
-    try {
-      const meRes = await fetch("https://discord.com/api/users/@me", {
-        headers: { Authorization: `Bearer ${data.access_token}` },
-      });
-      if (meRes.ok) {
-        const me = (await meRes.json()) as { id?: string; username?: unknown };
-        discordUserId = me.id;
-        if (me.id && typeof me.username === "string" && me.username) keepName(userNames, me.id, me.username);
-      }
-    } catch {
-      // Non-fatal — session will work but userId won't be verified
+    // Fetch verified Discord userId to bind to the session. Without one it
+    // could be let in nowhere, and the page said to make sure it had been
+    // opened from Discord, to somebody who had.
+    const me = await fetchDiscordUser(data.access_token);
+    if (!me) {
+      res.status(503).json({ code: "unavailable", error: "Discord could not confirm your account at the moment. Please try again in a minute." });
+      return;
     }
+    const discordUserId = me.id;
+    if (me.username) keepName(userNames, me.id, me.username);
 
     // Which guilds this user is actually in.
     //
@@ -246,14 +268,14 @@ router.post("/token", async (req: Request, res: Response) => {
     // gets one; /register refuses it until it's known. So does anyone where
     // somebody may have opened the activity: /register knows whether one is.)
     if (onlyInListedServers() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => serverListed(g))) {
-      console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId ?? "unknown" });
+      console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId });
       // Where they were: by what Discord's proxy signed, or as the page says,
       // for a server Discord confirmed them to be in. Older pages don't say.
       const signed = (res.locals.discordProxy as ProxyPayload | null | undefined)?.guild_id;
       const from = typeof signed === "string" && signed ? signed
         : typeof guildId === "string" && verifiedGuildIds.includes(guildId) ? guildId
         : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
-      if (discordUserId) noteTurnedAway(discordUserId, from);
+      noteTurnedAway(discordUserId, from);
       res.status(403).json(from === null ? personalChatRefusal() : from ? placeRefusal(from) : serverRefusal(null));
       return;
     }
@@ -601,6 +623,8 @@ router.post("/register", async (req: Request, res: Response) => {
  */
 const confirmedInstances = new Map<string, { ok: boolean; at: number }>();
 const CONFIRM_TTL_MS = 60_000;
+/** A no is kept only for the moment's other requests: Discord can be a little late with who is in, and Try again asks it. */
+const CONFIRM_NO_TTL_MS = 3_000;
 
 async function confirmInstance(instanceId: string, guildId: string | null, userId: string): Promise<boolean | null> {
   const botToken = process.env.DISCORD_BOT_TOKEN;
@@ -608,7 +632,7 @@ async function confirmInstance(instanceId: string, guildId: string | null, userI
   if (!botToken || !appId) return null;
   const key = `${instanceId}|${userId}`;
   const known = confirmedInstances.get(key);
-  if (known && Date.now() - known.at < CONFIRM_TTL_MS) return known.ok;
+  if (known && Date.now() - known.at < (known.ok ? CONFIRM_TTL_MS : CONFIRM_NO_TTL_MS)) return known.ok;
   try {
     const res = await fetch(
       `https://discord.com/api/v10/applications/${encodeURIComponent(appId)}/activity-instances/${encodeURIComponent(instanceId)}`,

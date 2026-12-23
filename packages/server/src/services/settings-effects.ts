@@ -76,6 +76,9 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
   if (changed("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET")) {
     const discord = await checkSetting("discord", to);
     if (discord && !discord.ok) said.push(`${discord.text}. No one new will be able to sign in until this is corrected.`);
+    if (changed("DISCORD_CLIENT_ID") && to("DISCORD_PUBLIC_KEY") && !changed("DISCORD_PUBLIC_KEY")) {
+      said.push("The saved Discord public key belongs to the previous application. Enter the new application's public key, or clear the field to have it looked up. Otherwise, requests through Proxy Authentication will be refused.");
+    }
     if (people > 0 && changed("DISCORD_CLIENT_ID")) {
       said.push(`${count(people, "person is", "people are")} using the activity and can continue. After leaving, they will need to open it through the new application.`);
     }

@@ -1,3 +1,4 @@
+import { fromThisMachine } from "../middleware/local-request.js";
 import { Router, type Request, type Response } from "express";
 import { Readable } from "node:stream";
 import { createHash, randomUUID } from "node:crypto";
@@ -7146,14 +7147,11 @@ router.delete("/hls/sessions", async (req: Request, res: Response) => {
   // shouldn't be trusted with this, so the check is now positive: either the
   // request came from this machine, or it carries the secret.
   const adminSecret = process.env.ADMIN_SECRET;
-  const peer = req.socket.remoteAddress ?? "";
-  const fromLoopback =
-    peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
   const hasSecret =
     !!adminSecret && req.headers["x-admin-secret"] === adminSecret;
-  if (!fromLoopback && !hasSecret) {
+  if (!fromThisMachine(req) && !hasSecret) {
     logEvent("HLS", "kill-all refused", {
-      peer: peer || "unknown",
+      peer: req.socket.remoteAddress || "unknown",
       adminSecretConfigured: !!adminSecret,
     });
     res.status(403).json({ error: "Forbidden" });

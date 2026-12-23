@@ -209,6 +209,24 @@ check("a DM's says nowhere", instanceLocation("i-1003-pc-444444444444444444"), n
   delete process.env.DISCORD_CLIENT_ID;
 }
 
+// The application changed, the public key saved in the settings still the old one's.
+{
+  const { saveSettings } = await import("../src/services/settings-store.js");
+  process.env.DISCORD_CLIENT_ID = "999999999999999999";
+  process.env.DISCORD_PUBLIC_KEY = rawPublic;
+  setProxyAuthKeyForTests(null);
+  await loadProxyAuthKey();
+  const inside = createSession("500000000000000001", [ALLOWED]);
+  await call("POST", "/api/register", inside, fresh({ application_id: "999999999999999999", guild_id: ALLOWED }), { instanceId: inAllowed, userId: "500000000000000001", guildId: ALLOWED, channelId: CHANNEL });
+  saveSettings({ DISCORD_CLIENT_ID: "888888888888888888" });
+  await new Promise((r) => setTimeout(r, 20));
+  const old = checkProxyHeaders(fresh({ application_id: "999999999999999999", guild_id: ALLOWED }) as never, inside);
+  check("another application, the old one's key still saved: people inside go on", old.ok, true);
+  check("  somebody new by the old one doesn't come in", checkProxyHeaders(fresh({ application_id: "999999999999999999", guild_id: ALLOWED }) as never, undefined).ok, false);
+  delete process.env.DISCORD_PUBLIC_KEY;
+  delete process.env.DISCORD_CLIENT_ID;
+}
+
 server.close();
 closeInstanceDb();
 console.log(`\n${pass} passed, ${fail} failed`);

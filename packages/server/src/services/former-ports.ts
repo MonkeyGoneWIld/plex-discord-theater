@@ -18,7 +18,9 @@ export const FORMER_ADMIN_PORT = 3050;
 export function answerOnFormerPort(server: http.Server, name: "PORT" | "ADMIN_PORT", former: number, taken: Array<string | undefined>, host?: string): net.Server | null {
   if (process.env.FORMER_PORTS !== "1" || process.env[name]?.trim() || taken.includes(String(former))) return null;
   // Its connections are the server's own from here on: requests, sockets, and what counts them.
-  const also = net.createServer((socket) => { server.emit("connection", socket); });
+  // As http.createServer opens its own: small answers go at once, and a
+  // connection the other end has finished sending on is still answered.
+  const also = net.createServer({ allowHalfOpen: true, noDelay: true }, (socket) => { server.emit("connection", socket); });
   also.on("error", () => { /* taken, or not allowed: the port it is given is the one that counts */ });
   also.listen(former, host, () => logEvent("Config", `also answering on port ${former}, the default before ${name} was changed`, { set: name }));
   server.on("close", () => also.close());

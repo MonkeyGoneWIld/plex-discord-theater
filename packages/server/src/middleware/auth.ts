@@ -16,9 +16,18 @@ const MAX_SESSIONS = 10_000;
  * expires after 24h of genuine inactivity.
  */
 const SESSION_RENEW_AFTER_MS = 60 * 60 * 1000; // 1 hour
+/**
+ * However much it is used, a session ends this long after the sign-in: what
+ * Discord said then of the servers somebody is in is never asked again, and
+ * a request a day kept one of somebody since removed from the server for good.
+ * A page signs in each time it loads, so only one left open a week meets it.
+ */
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface SessionEntry {
+  /** When it was last renewed (renewIfStale): its day runs from here. */
   createdAt: number;
+  signedInAt: number;
   userId: string | null;
   /** Guild ids Discord confirmed this user is a member of, from /users/@me/guilds
    *  at token-exchange time. Null when the lookup failed or the scope was denied,
@@ -43,6 +52,9 @@ export interface SessionGrant {
   instanceId: string;
   guildId: string | null;
 }
+
+/** See createInternalSession. */
+const internalTokens = new Set<string>();
 
 // Hot cache — avoids SQLite reads on every request
 const sessionCache = new Map<string, SessionEntry>();
@@ -86,13 +98,21 @@ try {
   const message = err instanceof Error ? err.message : String(err);
   if (!message.includes("duplicate column")) throw err;
 }
+try {
+  db.exec(`ALTER TABLE sessions ADD COLUMN signed_in_at INTEGER`);
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!message.includes("duplicate column")) throw err;
+}
+// The ones from before it was kept: their week starts now.
+db.prepare("UPDATE sessions SET signed_in_at = ? WHERE signed_in_at IS NULL").run(Date.now());
 
 // Prepared statements for performance
 const insertStmt = db.prepare(
-  "INSERT OR REPLACE INTO sessions (token, user_id, created_at, guild_ids, signed) VALUES (?, ?, ?, ?, ?)",
+  "INSERT OR REPLACE INTO sessions (token, user_id, created_at, guild_ids, signed, signed_in_at) VALUES (?, ?, ?, ?, ?, ?)",
 );
 const selectStmt = db.prepare(
-  "SELECT user_id, created_at, guild_ids, grants, signed FROM sessions WHERE token = ?",
+  "SELECT user_id, created_at, guild_ids, grants, signed, signed_in_at FROM sessions WHERE token = ?",
 );
 const grantsStmt = db.prepare("UPDATE sessions SET grants = ? WHERE token = ?");
 const touchStmt = db.prepare("UPDATE sessions SET created_at = ? WHERE token = ?");
@@ -103,7 +123,7 @@ const countStmt = db.prepare("SELECT COUNT(*) as count FROM sessions");
 const deleteOldestStmt = db.prepare(
   "DELETE FROM sessions WHERE token IN (SELECT token FROM sessions ORDER BY created_at ASC LIMIT ?)"
 );
-const selectAllStmt = db.prepare("SELECT token, user_id, created_at, guild_ids, grants, signed FROM sessions");
+const selectAllStmt = db.prepare("SELECT token, user_id, created_at, guild_ids, grants, signed, signed_in_at FROM sessions");
 
 interface SessionRow {
   token: string;
@@ -112,6 +132,7 @@ interface SessionRow {
   guild_ids: string | null;
   grants: string | null;
   signed: number | null;
+  signed_in_at: number | null;
 }
 
 /** At most this many instances per session: one sitting rarely opens more than a few. */
@@ -150,6 +171,7 @@ const existingRows = selectAllStmt.all() as SessionRow[];
 for (const row of existingRows) {
   sessionCache.set(row.token, {
     createdAt: row.created_at,
+    signedInAt: row.signed_in_at ?? row.created_at,
     userId: row.user_id,
     guildIds: parseGuildIds(row.guild_ids),
     grants: parseGrants(row.grants),
@@ -185,6 +207,7 @@ export function createSession(userId?: string, guildIds?: string[] | null, signe
     for (const row of selectAllStmt.all() as SessionRow[]) {
       sessionCache.set(row.token, {
         createdAt: row.created_at,
+        signedInAt: row.signed_in_at ?? row.created_at,
         userId: row.user_id,
         guildIds: parseGuildIds(row.guild_ids),
         grants: parseGrants(row.grants),
@@ -196,8 +219,8 @@ export function createSession(userId?: string, guildIds?: string[] | null, signe
   const token = crypto.randomUUID();
   const now = Date.now();
   const guilds = guildIds ?? null;
-  insertStmt.run(token, userId ?? null, now, guilds ? JSON.stringify(guilds) : null, signed ? 1 : 0);
-  sessionCache.set(token, { createdAt: now, userId: userId ?? null, guildIds: guilds, grants: [], signed });
+  insertStmt.run(token, userId ?? null, now, guilds ? JSON.stringify(guilds) : null, signed ? 1 : 0, now);
+  sessionCache.set(token, { createdAt: now, signedInAt: now, userId: userId ?? null, guildIds: guilds, grants: [], signed });
   return token;
 }
 
@@ -212,6 +235,8 @@ export function createSession(userId?: string, guildIds?: string[] | null, signe
  */
 function renewIfStale(token: string, session: SessionEntry, now: number): void {
   if (now - session.createdAt < SESSION_RENEW_AFTER_MS) return;
+  // The server's own lasts as long as the server does.
+  if (now - session.signedInAt > SESSION_MAX_AGE_MS && !internalTokens.has(token)) return;
   session.createdAt = now;
   try {
     touchStmt.run(now, token);
@@ -246,6 +271,7 @@ function getSession(token: string): SessionEntry | null {
   // Promote to cache
   const session: SessionEntry = {
     createdAt: row.created_at,
+    signedInAt: row.signed_in_at ?? row.created_at,
     userId: row.user_id,
     guildIds: parseGuildIds(row.guild_ids),
     grants: parseGrants(row.grants),
@@ -316,8 +342,6 @@ export function grantSession(token: string, instanceId: string, guildId: string 
  * machine (proxyAuth checks the socket). Kept in memory, so they end with the
  * process that made them.
  */
-const internalTokens = new Set<string>();
-
 export function createInternalSession(): string {
   const token = createSession();
   internalTokens.add(token);

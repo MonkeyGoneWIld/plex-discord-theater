@@ -229,8 +229,12 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
     const sig = signatureBytes(signature);
     // Discord's examples sign the payload alone; a signature over the
     // timestamp and payload together is Discord's too, so it's taken as well.
-    by = keys.find(({ key }) => crypto.verify(null, payloadBytes, key, sig)
+    const signers = keys.filter(({ key }) => crypto.verify(null, payloadBytes, key, sig)
       || crypto.verify(null, Buffer.concat([Buffer.from(timestamp), payloadBytes]), key, sig));
+    // Of the application the payload names, where one is: a public key left
+    // in the settings after the application was changed is the old one's, and
+    // people inside were taken for the new one's and refused.
+    by = signers.find(({ app }) => app === payload.application_id) ?? signers[0];
   } catch {
     by = undefined;
   }

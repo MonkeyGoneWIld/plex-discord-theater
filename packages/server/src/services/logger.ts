@@ -33,12 +33,15 @@ export const LOG_DIR = process.env.LOG_DIR
 let ENABLED!: boolean;
 let MAX_FILE_BYTES!: number;
 let RETENTION_DAYS!: number;
+/** All the files together, whatever their age: this many full ones. */
+let MAX_TOTAL_BYTES!: number;
 liveSettings(["LOG_TO_FILE", "LOG_MAX_FILE_MB", "LOG_RETENTION_DAYS"], () => {
   // Being turned off: what was said up to now is still written.
   if (ENABLED && process.env.LOG_TO_FILE === "0") flush();
   ENABLED = process.env.LOG_TO_FILE !== "0";
   MAX_FILE_BYTES = Math.max(1, Number(process.env.LOG_MAX_FILE_MB) || 64) * 1024 * 1024;
   RETENTION_DAYS = Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 7);
+  MAX_TOTAL_BYTES = 20 * MAX_FILE_BYTES;
 });
 // Flush cadence. Lines are batched so the HLS segment firehose doesn't turn
 // into one syscall per fetch, but the window stays short enough that a crash
@@ -120,6 +123,8 @@ function resolveFile(): string | null {
       size = 0; // doesn't exist yet
     }
     if (size < MAX_FILE_BYTES) {
+      // Another file the same day: the total is looked at with each.
+      if (currentFile && currentFile !== candidate) pruneOldLogs();
       currentFile = candidate;
       currentBytes = size;
       return candidate;
@@ -136,6 +141,7 @@ function resolveFile(): string | null {
 
 function pruneOldLogs(): void {
   const cutoff = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const kept: Array<{ full: string; mtimeMs: number; size: number }> = [];
   let names: string[];
   try {
     names = fs.readdirSync(LOG_DIR);
@@ -146,10 +152,20 @@ function pruneOldLogs(): void {
     if (!name.startsWith("theater-") || !name.endsWith(".log")) continue;
     const full = path.join(LOG_DIR, name);
     try {
-      if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
+      const { mtimeMs, size } = fs.statSync(full);
+      if (mtimeMs < cutoff) fs.unlinkSync(full);
+      else kept.push({ full, mtimeMs, size });
     } catch {
       // Racing another prune, or the file is locked — leave it.
     }
+  }
+  // And the oldest beyond a total: they share a disk with the databases.
+  kept.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let total = 0;
+  for (const { full, size } of kept) {
+    total += size;
+    if (total <= MAX_TOTAL_BYTES) continue;
+    try { fs.unlinkSync(full); } catch { /* the next look takes it */ }
   }
 }
 
@@ -231,7 +247,9 @@ function formatArgs(args: unknown[]): string {
  * logged). Importing this module first is what gets the tee in early.
  */
 export function initLogger(): void {
-  if (installed || !ENABLED) return;
+  // With no files written too: turned on in the dashboard, they start then,
+  // and what is caught below is caught either way.
+  if (installed) return;
   installed = true;
 
   const levels = ["log", "info", "warn", "error", "debug"] as const;
@@ -253,13 +271,15 @@ export function initLogger(): void {
     flush();
     throw err;
   });
+  // With nothing listening, Node ends the process on the first of these: one
+  // failed request stopped every room on a server that writes no files.
   process.on("unhandledRejection", (reason) => {
-    enqueue(`${new Date().toISOString()} [FATAL] unhandledRejection ${formatArgs([reason])}`);
+    console.error(`[FATAL] unhandledRejection ${formatArgs([reason])}`);
     flush();
   });
 
   resolveFile();
-  console.log(`[Log] Writing to ${LOG_DIR} (retention ${RETENTION_DAYS}d, rotate at ${MAX_FILE_BYTES / 1024 / 1024}MB)`);
+  if (ENABLED) console.log(`[Log] Writing to ${LOG_DIR} (retention ${RETENTION_DAYS}d, rotate at ${MAX_FILE_BYTES / 1024 / 1024}MB)`);
 }
 
 /**

@@ -7,6 +7,7 @@ import { reportSettings, settingsLost, settingsMissing } from "./services/settin
 // evaluates modules in import order, and auth.ts / watch-history.ts both log
 // while initialising. Calling initLogger() further down would run after them.
 import { closeLogger } from "./services/logger.js";
+import { answerFailures } from "./services/async-routes.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -28,6 +29,8 @@ import { meterUpload } from "./services/upload-meter.js";
 import { requireAuth, closeSessionDb } from "./middleware/auth.js";
 import { proxyAuth, proxyAuthRequired, loadProxyAuthKey } from "./middleware/proxy-auth.js";
 import { hlsLimiters } from "./middleware/hls-limit.js";
+import { fromThisMachine } from "./middleware/local-request.js";
+import { knownPerson, perPerson } from "./middleware/per-person.js";
 import * as thumbCache from "./services/thumb-cache.js";
 import { startCacheWarmer, stopCacheWarmer } from "./services/cache-warmer.js";
 import { closeHistoryDb } from "./services/watch-history.js";
@@ -135,9 +138,12 @@ app.use(express.json({ limit: "10kb" }));
 
 const isDev = process.env.NODE_ENV !== "production";
 
+// Twenty a person. Where Discord hasn't signed who it is, an address is as
+// many people as Cloudflare has behind it (see per-person.ts).
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 200 : 20,
+  max: (req, res) => (isDev || !knownPerson(req, res) ? 200 : 20),
+  keyGenerator: perPerson,
   message: { code: "too-many-attempts", error: "Too many attempts. Please wait a few minutes, then try again." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -147,31 +153,19 @@ const authLimiter = rateLimit({
 const registerLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 1000 : 200,
+  keyGenerator: perPerson,
   message: { code: "too-many-attempts", error: "Too many attempts. Please wait a few minutes, then try again." },
   standardHeaders: true,
   legacyHeaders: false,
 });
 
-/**
- * Requests originating on this machine — the cache warmer, which calls our own
- * routes over loopback. A full pass is 600 requests against a 600-request
- * budget, so without this it rate-limits itself out halfway through.
- *
- * Deliberately reads `req.socket.remoteAddress` and NOT `req.ip`. With
- * `trust proxy` set, `req.ip` is derived from the X-Forwarded-For *header*, so
- * an exposed deployment could be handed `X-Forwarded-For: 127.0.0.1` and skip
- * the rate limiter entirely. The socket's peer address is the kernel's answer
- * and cannot be set by a client.
- */
-function isLoopback(req: { socket: { remoteAddress?: string | null } }): boolean {
-  const addr = req.socket.remoteAddress ?? "";
-  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
-}
-
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 5000 : 600,
-  skip: isLoopback,
+  keyGenerator: perPerson,
+  // The cache warmer, which calls our own routes over loopback: a full pass is
+  // 600 requests against a budget of 600, and it stopped itself halfway.
+  skip: fromThisMachine,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -182,13 +176,12 @@ const apiLimiter = rateLimit({
 const thumbLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 50000 : 5000,
+  keyGenerator: perPerson,
   standardHeaders: true,
   legacyHeaders: false,
 });
 
-// Segments, not the parts they are asked for in — see hlsLimiters. No
-// keyGenerator: the library's default already does exactly this, and a custom
-// one trips its IPv6 validation warning (ERR_ERL_KEY_GEN_IPV6).
+// Segments, not the parts they are asked for in — see hlsLimiters.
 const hlsLimiter = hlsLimiters(isDev ? 50000 : 3000);
 
 // Diagnostics ship on a timer from every connected client, so they'd eat most
@@ -196,6 +189,7 @@ const hlsLimiter = hlsLimiters(isDev ? 50000 : 3000);
 const logLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 20000 : 4000,
+  keyGenerator: perPerson,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -349,6 +343,7 @@ app.get("*", (req, res) => {
   }
   res.type("html").send(cachedIndex);
 });
+app.use(answerFailures);
 
 /**
  * Say which optional integrations are actually on.

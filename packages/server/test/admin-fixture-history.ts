@@ -203,7 +203,7 @@ export async function backfill(dbPath: string, now: number, days = 45): Promise<
             edgeMB: (had[i] * share * 0.9).toFixed(1),
             posS: Math.max(0, (room.positionS as number) - (i ? 0.4 * i : 0)), paused: !room.playing, playedS: room.playing ? 10 : 0,
             // How far each viewer's player is from the room, and what it has ahead: the last viewer's runs short now and then.
-            driftS: i === 0 ? "n/a(host)" : Math.round(Math.sin((g - start) / 40_000 + i) * (i === people.length - 1 ? 2.6 : 0.5) * 100) / 100,
+            driftS: i === 0 ? "n/a(host)" : Math.round(Math.sin((g - start) / 40_000 + i) * (i === people.length - 1 ? 0.22 : 0.05) * 100) / 100,
             downloadedAheadS: Math.round((i === people.length - 1 ? 6 + Math.abs(Math.sin((g - start) / 90_000)) * 30 : 30 + Math.sin((g - start) / 60_000 + i) * 8) * 10) / 10,
             bufAheadS: 20, heapUsedMB: 160 + i * 25,
             framesShown: room.playing ? 240 : 0, framesDropped: room.playing && i === people.length - 1 && ((g - start) / 10_000) % 9 === 0 ? 12 : 0,

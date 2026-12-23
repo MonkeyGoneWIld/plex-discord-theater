@@ -298,7 +298,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             them all back to their defaults on this device.
           </p>
           {reset === "idle" ? (
-            <button className="btn" type="button" style={styles.quietBtn} onClick={() => setReset("confirm")}>
+            <button className="btn" type="button" style={{ ...styles.quietBtn, marginTop: "12px" }} onClick={() => setReset("confirm")}>
               Reset saved settings
             </button>
           ) : reset === "confirm" ? (
@@ -509,7 +509,7 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     fontFamily: "inherit",
   },
-  confirmRow: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" },
+  confirmRow: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginTop: "12px" },
   confirmAsk: { color: "#ddd", fontSize: "13px", marginRight: "auto" },
   done: { color: "#9fd49f", fontSize: "13px" },
 };

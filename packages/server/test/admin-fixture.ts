@@ -218,7 +218,7 @@ const viewers = ["100000000000000001", "402115789012345678", "402115789012345679
 let sampled = 0;
 // How far each player is from the room, and what it has downloaded ahead: robin's
 // re-encode drifts and runs low now and then; the film's players are paused.
-const driftOf = (i: number, k: number) => (i === 0 || i === 4 ? "n/a(host)" : i === 3 ? Math.sin(k / 3) * 2.8 : Math.sin(k + i) * 0.4);
+const driftOf = (i: number, k: number) => (i === 0 || i === 4 ? "n/a(host)" : i === 3 ? Math.sin(k / 3) * 0.13 : Math.sin(k + i) * 0.04);
 const aheadOf = (i: number, k: number) => (i === 3 ? 4 + Math.abs(Math.sin(k / 2)) * 16 : i >= 4 ? 60 : 28 + Math.sin(k + i) * 6);
 const feed = () => {
   // The first time, the last two minutes' worth: the sync and buffer charts have something to draw at once.
@@ -236,7 +236,7 @@ const feed = () => {
           bufAheadS: Math.min(30, aheadOf(i, k)), heapUsedMB: 180 + i * 20 + (k % 5) * 4,
           // robin's player drops frames now and then; the paused film shows none.
           ...(i < 4 ? { framesShown: 240, framesDropped: i === 3 && k % 4 === 0 ? 18 : 0 } : { framesShown: 0, framesDropped: 0 }),
-          ...(i === 3 && Math.abs(Math.sin(k / 3) * 2.8) > 2 ? { rateX: 1.05 } : {}),
+          ...(i === 3 && Math.abs(Math.sin(k / 3)) > 0.7 ? { rateX: 1.02 } : {}),
           // Where each player is: the episode playing from 312 s, the film paused at 4210 s.
           ...(i < 4 ? { posS: 312 + k * 10, paused: false, playedS: 10 } : { posS: 4210, paused: true, playedS: 0 }) },
       };

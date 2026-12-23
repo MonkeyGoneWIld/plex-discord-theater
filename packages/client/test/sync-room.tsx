@@ -2092,6 +2092,13 @@ function Runner() {
         // of that, the wait is its own too (15 December).
         const early = who === "viewer" ? sampler.samples.filter((x) => /Waiting for host…/.test(x.viewer.text) && x.viewer.own !== "ready").length : 0;
         if (early > 0) say(`FAIL ${what}: the viewer said "Waiting for host…" short of enough in hand itself (${early} samples)`);
+        // The bar at the film's place while a stream is replaced, never at 0:00
+        // (23 December: a change of quality showed 0:00 through its loading).
+        if (allowed[who].some((m) => /switching/i.test(m))) {
+          const loading = sampler.samples.filter((x) => x[who].loading !== null);
+          const atStart = loading.filter((x) => !(x[who].barPct > 1)).length;
+          say(`${atStart === 0 ? "PASS" : "FAIL"} ${what}: the ${who}'s bar stays at the film's place (${atStart} of ${loading.length} samples at the start)`);
+        }
         const ok = early === 0 && extra.length === 0 && (mains.length === 0 || mains.some((m) => seen[who].has(m)));
         say(`${ok ? "PASS" : "FAIL"} ${what}: the ${who} is told ${list(seen[who])}${allowed[who].length ? "" : " (should be nothing)"}${!ok && main && !seen[who].has(main) ? ` — never "${main}"` : ""}`);
         if (ok) continue;

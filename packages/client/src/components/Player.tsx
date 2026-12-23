@@ -6174,6 +6174,16 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     const startOffset = offset ?? 0;
     // Onto somebody else's stream, where the picture stopped: rebuildHoldRef.
     restartTargetRef.current = rebuildHoldRef.current ?? startOffset;
+    // The bar at where this stream starts until its picture is in: the element
+    // says 0 meanwhile, and a change of quality or audio showed 0:00 through
+    // its loading, as a resume and a viewer's join did (23 December). Not over
+    // a skip's own target, which is there already.
+    if (restartingToRef.current === null) {
+      const room = syncStateRef.current;
+      const startsAtS = startOffset > 0 ? startOffset
+        : !sessionOwner || didAdoptRef.current ? (room && room.ratingKey === item.ratingKey ? roomPositionNow(room) : 0) : 0;
+      if (startsAtS > DRIFT_THRESHOLD_S) setRestartingTo(startsAtS);
+    }
 
     // The offset is the single most useful number in a restart: a transcode
     // starting somewhere other than where playback was is the signature of a

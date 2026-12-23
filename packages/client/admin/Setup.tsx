@@ -160,7 +160,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
               <div className="note setup-portal">
                 <strong>In the Discord Developer Portal</strong>
                 <ul>
-                  <li>Under Activities, Settings, turn on Enable Activities.</li>
+                  <li>Under Activities, Settings, turn on Enable Activities and select the platforms your viewers use.</li>
                   <li>Under Activities, URL Mappings, set the root mapping to {host ? <span className="mono">{host}</span> : "your public address, without https://"}.</li>
                   <li>Under OAuth2, add {host ? <span className="mono">https://{host}</span> : "your public address"} as a redirect.</li>
                   <li>Under App Testers, add the people who will watch. This is needed until Discord has verified the application.</li>

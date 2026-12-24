@@ -32,7 +32,7 @@ export function Segments<T extends string>({ label, value, options, onChange }: 
 }
 const WHO = [{ value: "everyone" as const, label: "Everyone" }, { value: "users" as const, label: "Selected users" }];
 
-const noUsers = (everywhere: boolean) => (everywhere ? "No users yet. Only users with access to every server can start the activity in this server."
+const noUsers = (beyond: boolean) => (beyond ? "No users yet. Only users with additional access can start the activity in this server."
   : "No users yet. No one can start the activity in this server until you add one.");
 
 /** Past this many servers the list has a search, and scrolls. */
@@ -44,10 +44,10 @@ const SEARCH_FROM = 8;
  * its users'. Without that the list is of the servers that have users of
  * their own, and every other is everybody's.
  */
-export function ServerList({ id, servers, limited, rules, everywhere, empty, onServers, onRules }: {
+export function ServerList({ id, servers, limited, rules, beyond, empty, onServers, onRules }: {
   id: string; servers: string[]; limited: boolean; rules: Rules; empty?: string;
-  /** Whether anybody has access to every server, a list with nobody on it or not. */
-  everywhere: boolean;
+  /** Whether anybody can start it there with a list that has nobody on it: with additional access. */
+  beyond: (server: string) => boolean;
   onServers: (servers: string[]) => void; onRules: (rules: Rules) => void;
 }) {
   const known = useKnown("server");
@@ -93,7 +93,7 @@ export function ServerList({ id, servers, limited, rules, everywhere, empty, onS
                 </div>
                 {users && (
                   <div className="server-users">
-                    <Ids id={`${id}-${server}`} of="user" value={users.join(",")} empty={noUsers(everywhere)}
+                    <Ids id={`${id}-${server}`} of="user" value={users.join(",")} empty={noUsers(beyond(server))}
                       onChange={(v) => put(server, v.split(",").filter(Boolean))} />
                   </div>
                 )}
@@ -115,6 +115,75 @@ export function ServerList({ id, servers, limited, rules, everywhere, empty, onS
         <SeveralServers servers={servers} rules={rules} nameOf={nameOf} apply="Apply" onClose={() => setSeveral(false)}
           onApply={(changes) => { onRules(changeRules(rules, changes)); setSeveral(false); }} />
       )}
+    </div>
+  );
+}
+
+const WHERE = [{ value: "every" as const, label: "Every server" }, { value: "some" as const, label: "Selected servers" }];
+
+/**
+ * Users with access besides what the servers' own rules give: each in every
+ * server, or in the ones chosen for them. One list for both, so that there is
+ * one place to look a person up.
+ */
+export function UserList({ id, every, some, empty, onChange }: {
+  id: string; every: readonly string[]; some: Rules; empty?: string;
+  onChange: (every: readonly string[], some: Rules) => void;
+}) {
+  const known = useKnown("user");
+  const [find, setFind] = useState("");
+  /** The servers chosen for one before they were given every one: there again if that is taken back. */
+  const before = useRef(new Map<string, readonly string[]>());
+  const nameOf = (user: string) => known.find((k) => k.id === user)?.name ?? null;
+  const users = [...new Set([...every, ...some.keys()])].sort((a, b) => (nameOf(a) ?? a).localeCompare(nameOf(b) ?? b));
+  const search = users.length >= SEARCH_FROM || !!find;
+  const words = find.trim().toLowerCase();
+  const shown = users.filter((u) => !words || u.includes(words) || (nameOf(u) ?? "").toLowerCase().includes(words));
+  const without = (user: string) => { const next = new Map(some); next.delete(user); return next; };
+  const put = (user: string, servers: readonly string[] | "every" | null) => {
+    if (servers === "every") before.current.set(user, some.get(user) ?? []);
+    const others = every.filter((u) => u !== user);
+    onChange(servers === "every" ? [...others, user] : others, Array.isArray(servers) ? new Map(some).set(user, servers) : without(user));
+  };
+  return (
+    <div className="server-list">
+      {search && (
+        <label className="server-find"><Icon name="search" size={15} />
+          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={`Search ${users.length} users`} aria-label="Search the listed users" />
+        </label>
+      )}
+      {users.length === 0 ? <p className="muted small">{empty}</p> : (
+        <ul className={`server-rules${users.length >= SEARCH_FROM ? " long" : ""}`}>
+          {shown.map((user) => {
+            const name = nameOf(user) ?? "Unknown user";
+            const all = every.includes(user);
+            return (
+              <li key={user}>
+                <div className="server-rule">
+                  <span className="server-name"><Icon name="users" size={16} /><span><strong>{name}</strong><span className="mono muted">{user}</span></span></span>
+                  <Segments label={`Where ${name} can start the activity`} value={all ? "every" : "some"} options={WHERE}
+                    onChange={(v) => put(user, v === "every" ? "every" : before.current.get(user) ?? [])} />
+                  <button type="button" className="server-remove" aria-label={`Remove ${name}`} title="Remove" onClick={() => put(user, null)}><Icon name="close" size={14} /></button>
+                </div>
+                {!all && (
+                  <div className="server-users">
+                    <Ids id={`${id}-${user}`} of="server" value={(some.get(user) ?? []).join(",")} empty="No servers selected yet. Add the servers in which this user can start the activity."
+                      onChange={(v) => put(user, v.split(",").filter(Boolean))} />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+          {shown.length === 0 && <li className="muted small server-none">No users match</li>}
+        </ul>
+      )}
+      <div className="server-tools">
+        <Ids id={id} of="user" value={users.join(",")} list={false} onChange={(v) => {
+          const next = new Map(some);
+          for (const user of v.split(",").filter(Boolean)) if (!users.includes(user)) next.set(user, []);
+          onChange(every, next);
+        }} />
+      </div>
     </div>
   );
 }
@@ -188,8 +257,8 @@ export function SeveralServers({ servers, rules, nameOf, apply, busy, onApply, o
 }
 
 /** One server's own: everyone, or which users. */
-export function OneServer({ server, name, rules, everywhere, busy, onSave, onClose }: {
-  server: string; name: string; rules: Rules; everywhere: boolean; busy: boolean; onSave: (changes: RuleChanges) => void; onClose: () => void;
+export function OneServer({ server, name, rules, beyond, busy, onSave, onClose }: {
+  server: string; name: string; rules: Rules; beyond: boolean; busy: boolean; onSave: (changes: RuleChanges) => void; onClose: () => void;
 }) {
   const was = rules.get(server);
   const [who, setWho] = useState<"everyone" | "users">(was ? "users" : "everyone");
@@ -205,7 +274,7 @@ export function OneServer({ server, name, rules, everywhere, busy, onSave, onClo
       <strong id={`${id}-title`}>Access in {name}</strong>
       <p>Choose who can start the activity in this server. Once started, it is open to everyone in the same channel.</p>
       <div className="ask-who"><Segments label="Who can start the activity" value={who} options={WHO} onChange={setWho} /></div>
-      {who === "users" && <Ids id={`${id}-users`} of="user" value={users} empty={noUsers(everywhere)} onChange={setUsers} />}
+      {who === "users" && <Ids id={`${id}-users`} of="user" value={users} empty={noUsers(beyond)} onChange={setUsers} />}
       <div className="set-asks-buttons">
         <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
         <button type="button" disabled={busy || !changed} onClick={() => onSave({ [server]: who === "everyone" ? { limit: false } : { limit: true, add, remove } })}>{busy ? "Saving…" : "Save"}</button>

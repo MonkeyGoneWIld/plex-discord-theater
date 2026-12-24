@@ -211,6 +211,8 @@ export interface AccessLists {
   serverUsers: Record<string, string[]>;
   /** In every server, whatever is limited: there while anything is. */
   everyServer: string[] | null;
+  /** For a user, the servers they may start it in besides, whatever is limited there. */
+  userServers: Record<string, string[]>;
   personal: string[] | null;
   personalChats: "off" | "everyone" | "members" | "users";
   /** `personal`: in a personal chat. With neither that nor a server, it isn't known where. */

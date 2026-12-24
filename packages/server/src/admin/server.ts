@@ -316,8 +316,9 @@ export function createAdminApp(opts: AdminOptions): express.Express {
       servers: list("servers", a.limitServers), everyServer: list("everyServer", a.limitServers || a.serverUsers.size > 0),
       personal: list("personal", a.personal === "users" || a.personal === "members"), personalChats: a.personal,
       serverUsers: Object.fromEntries(serverUserLists(process.env.SERVER_USER_IDS ?? "")),
+      userServers: Object.fromEntries(serverUserLists(process.env.USER_SERVER_IDS ?? "")),
     };
-    const onAny = (id: string) => [lists.everyServer, lists.personal, ...Object.values(lists.serverUsers)].some((l) => l?.includes(id));
+    const onAny = (id: string) => [lists.everyServer, lists.personal, ...Object.values(lists.serverUsers)].some((l) => l?.includes(id)) || !!lists.userServers[id]?.length;
     const turnedAway = (recorder?.turnedAway(now() - TURNED_AWAY_DAYS * 86_400_000) ?? []).filter((t) => {
       // Where they were isn't always known: until they are on a list, then.
       if (!t.guildId && !t.personal) return lists.everyServer !== null && !onAny(t.userId);
@@ -334,15 +335,17 @@ export function createAdminApp(opts: AdminOptions): express.Express {
    * What a change comes to, in settings; or what is wrong with it. `lists`:
    * which of them `id` is to be on. `serverUsers`: for each server, who is
    * added to its list and taken off it, and whether it is limited at all;
-   * adding somebody limits it. Said as changes, so that what another page
-   * did since this one was opened stays.
+   * adding somebody limits it. `userServers`: for each user, the servers they
+   * may start it in besides, added and taken away. Said as changes, so that
+   * what another page did since this one was opened stays.
    */
-  const accessChange = (body: { id?: unknown; lists?: unknown; serverUsers?: unknown }): { given: Record<string, string> } | { error: string } => {
+  const accessChange = (body: { id?: unknown; lists?: unknown; serverUsers?: unknown; userServers?: unknown }): { given: Record<string, string> } | { error: string } => {
     const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
     const lists = plain(body.lists) ? Object.entries(body.lists) : [];
     const servers = plain(body.serverUsers) ? Object.entries(body.serverUsers) : [];
+    const users = plain(body.userServers) ? Object.entries(body.userServers) : [];
     const { id } = body;
-    if ((!lists.length && !servers.length) || servers.length > 500 || (lists.length > 0 && (typeof id !== "string" || !DISCORD_ID.test(id)))
+    if ((!lists.length && !servers.length && !users.length) || servers.length > 500 || users.length > 500 || (lists.length > 0 && (typeof id !== "string" || !DISCORD_ID.test(id)))
       || lists.some(([name, on]) => !Object.hasOwn(ACCESS_LIST, name) || typeof on !== "boolean")) return { error: "This is not a Discord user or server" };
     const current = accessLists();
     if (lists.some(([name]) => current[name as AccessList] === null)) {
@@ -364,13 +367,23 @@ export function createAdminApp(opts: AdminOptions): express.Express {
       }
       given.SERVER_USER_IDS = serverUsersText(all);
     }
+    if (users.length) {
+      const all = new Map(Object.entries(current.userServers));
+      for (const [user, change] of users) {
+        const [add, remove] = plain(change) ? [idsOf(change.add), idsOf(change.remove)] : [null, null];
+        if (!DISCORD_ID.test(user) || !add || !remove) return { error: "This is not a Discord user or server" };
+        const theirs = [...new Set([...(all.get(user) ?? []), ...add])].filter((s) => !remove.includes(s));
+        if (theirs.length) all.set(user, theirs); else all.delete(user);
+      }
+      given.USER_SERVER_IDS = serverUsersText(all);
+    }
     return { given };
   };
   app.get("/api/access", admin, (_req, res) => {
     res.json(accessLists());
   });
   app.post("/api/access", admin, async (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { id?: unknown; lists?: unknown; serverUsers?: unknown; confirmed?: unknown };
+    const body = (req.body ?? {}) as { id?: unknown; lists?: unknown; serverUsers?: unknown; userServers?: unknown; confirmed?: unknown };
     const change = accessChange(body);
     if ("error" in change) {
       res.status(400).json({ error: change.error });

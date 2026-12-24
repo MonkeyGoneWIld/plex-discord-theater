@@ -61,7 +61,7 @@ export const api = {
   saveConfig: (settings: Record<string, string>, confirmed = false, checked = false) =>
     post<{ changed: string[]; config: ConfigView }>("/api/config", { settings, confirmed, checked }),
   access: () => call<AccessLists>("/api/access"),
-  setAccess: (change: { id?: string; lists?: Partial<Record<AccessList, boolean>>; serverUsers?: RuleChanges }, confirmed = false) => post<AccessLists>("/api/access", { ...change, confirmed }),
+  setAccess: (change: { id?: string; lists?: Partial<Record<AccessList, boolean>>; serverUsers?: RuleChanges; userServers?: RuleChanges }, confirmed = false) => post<AccessLists>("/api/access", { ...change, confirmed }),
   checkConfig: (check: string) => post<{ ok: boolean; text: string }>("/api/config/check", { check }),
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST" }),
   overview: () => call<Overview>("/api/overview"),

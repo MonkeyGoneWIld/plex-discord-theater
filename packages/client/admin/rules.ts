@@ -6,6 +6,14 @@
  * serverUserLists, admin/server.ts accessChange).
  */
 export type Rules = ReadonlyMap<string, readonly string[]>;
+/**
+ * The other way round (USER_SERVER_IDS), read and written the same: for a
+ * user, the servers they may start it in besides, whatever is limited there.
+ * These only add. Whether anybody may in a server beyond its own list, with
+ * those who may in every server.
+ */
+export const beyondIn = (everyServer: readonly string[], userServers: Rules) => (server: string): boolean =>
+  everyServer.length > 0 || [...userServers.values()].some((theirs) => theirs.includes(server));
 /** For each server: who is added to its list, or taken off it, and whether it has one at all. Adding somebody gives it one. */
 export type RuleChanges = Record<string, { add?: string[]; remove?: string[]; limit?: boolean }>;
 

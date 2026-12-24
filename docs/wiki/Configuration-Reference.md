@@ -74,7 +74,8 @@ To use another port on your server, change only the left side of the mapping, fo
 | **Restrict by server** | `LIMIT_SERVERS` | Off | On: the Activity can be started only in allowed servers. It is on by default if your compose file has a list of servers. |
 | **Allowed servers** | `ALLOWED_GUILD_IDS` | None | The servers, each for everyone or for selected users |
 | **User restrictions by server** | `SERVER_USER_IDS` | None | The users who can start it in each server that has a list. Only shown by itself while **Restrict by server** is off. |
-| **Users with access to every server** | `ANY_SERVER_USER_IDS` | None | People who can start it anywhere |
+| **Additional access for users** | `ANY_SERVER_USER_IDS` | None | People who can start it in every server |
+| **Additional access for users**, set to **Selected servers** | `USER_SERVER_IDS` | None | People who can also start it in the servers chosen for them, as `user:server,server;user:server` |
 | **Session limit in other servers** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long such a session can run in a server that isn't allowed |
 | **Personal chat access** | `PERSONAL_CHATS` | `everyone` | `everyone`, `members`, `users` or `off`. It is `off` by default if your compose file has a list of servers. |
 | **Allowed users in personal chats** | `PERSONAL_CHAT_USER_IDS` | None | People who can start it in personal chats |

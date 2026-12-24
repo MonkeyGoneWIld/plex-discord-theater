@@ -93,8 +93,8 @@ Yes, for each server separately, and separately for personal chats.
 
 ### Can a friend use it in a server I haven't allowed?
 
-Yes, if you add them under **Users with access to every server**. Others there can join
-them. In a server that isn't on your list, it ends after 72 hours and has to be started
+Yes. Add them under **Additional access for users** and choose the server, or **Every
+server**. Others there can join them. In a server that isn't on your list, it ends after 72 hours and has to be started
 again. You can change this under **Session limit in other servers**.
 
 ### Do people need permission to join?

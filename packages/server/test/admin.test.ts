@@ -399,6 +399,15 @@ const change = async (body: object, as?: string) => {
 };
 const put = (id: string, lists: object, as?: string) => change({ id, lists }, as);
 check("with the lists emptied they are still limits; personal chats aren't one", (({ servers, serverUsers, everyServer, personal }) => [servers, serverUsers, everyServer, personal])(await (await get("/api/access")).json() as Lists), [[], {}, [], null]);
+{
+  const give = async (userServers: object) => { const r = await change({ userServers }); return [r.status, (r.lists as unknown as { userServers?: object }).userServers, process.env.USER_SERVER_IDS ?? null]; };
+  check("a user is given a server besides", await give({ [KIT]: { add: [CLUB] } }), [200, { [KIT]: [CLUB] }, `${KIT}:${CLUB}`]);
+  check("  and another; one taken away leaves the other", [await give({ [KIT]: { add: [GROUP] } }), await give({ [KIT]: { remove: [CLUB] } })],
+    [[200, { [KIT]: [CLUB, GROUP] }, `${KIT}:${CLUB},${GROUP}`], [200, { [KIT]: [GROUP] }, `${KIT}:${GROUP}`]]);
+  check("  what isn't an ID is refused", (await change({ userServers: { [KIT]: { add: ["everything"] } } })).status, 400);
+  check("  the last one taken away is asked about, as no one could start it in any then; and they are off the list",
+    [(await change({ userServers: { [KIT]: { remove: [GROUP] } } })).status, (await change({ userServers: { [KIT]: { remove: [GROUP] } }, confirmed: true })).status, process.env.USER_SERVER_IDS ?? null], [409, 200, null]);
+}
 check("a server is allowed", [(await put(CLUB, { servers: true })).lists.servers, process.env.ALLOWED_GUILD_IDS], [[CLUB], CLUB]);
 check("  twice is once", (await put(CLUB, { servers: true })).lists.servers, [CLUB]);
 check("  and a user in every server", (await put(KIT, { everyServer: true })).lists.everyServer, [KIT]);

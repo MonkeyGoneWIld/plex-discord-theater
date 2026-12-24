@@ -13,9 +13,10 @@
  * can be limited to the ones on a list (LIMIT_SERVERS, ALLOWED_GUILD_IDS), and
  * each server can be limited to people of its own (SERVER_USER_IDS): one that
  * isn't is everybody's in it. A limit with nobody on its list lets nobody in.
- * ANY_SERVER_USER_IDS are the exception to both: people who may start it in
- * every server. Personal chats have their own say (PERSONAL_CHATS), and their
- * own list.
+ * ANY_SERVER_USER_IDS and USER_SERVER_IDS are the exceptions to both: people
+ * who may start it in every server, and people who may in the servers named
+ * for them. They only ever add: nobody loses anything by one. Personal chats
+ * have their own say (PERSONAL_CHATS), and their own list.
  *
  * Whoever may start it brings the others with them: anybody there may join
  * what they started, for as long as anyone is in it (open-instances.ts).
@@ -35,6 +36,8 @@ export interface Access {
   serverUsers: ReadonlyMap<string, ReadonlySet<string>>;
   /** ANY_SERVER_USER_IDS: in every server, whatever is limited there. */
   anyServerUsers: ReadonlySet<string>;
+  /** USER_SERVER_IDS: the servers a person may start it in, whatever is limited there. */
+  userServers: ReadonlyMap<string, ReadonlySet<string>>;
   /** PERSONAL_CHATS. Unsaid, it is as it always was: anyone's where nothing is limited, off where something is. */
   personal: PersonalChats;
   personalUsers: ReadonlySet<string>;
@@ -59,6 +62,8 @@ export function readAccess(setting: (name: string) => string | undefined): Acces
   return {
     limitServers, servers: when(limitServers, servers), serverUsers,
     anyServerUsers: when(limitServers || serverUsers.size > 0, list("ANY_SERVER_USER_IDS")),
+    userServers: new Map(limitServers || serverUsers.size > 0
+      ? [...serverUserLists(setting("USER_SERVER_IDS") ?? "")].filter(([, theirs]) => theirs.length > 0).map(([user, theirs]) => [user, new Set(theirs)] as const) : []),
     personal, personalUsers: when(personal === "users" || personal === "members", list("PERSONAL_CHAT_USER_IDS")),
     memberServers: when(personal === "members", servers),
     limitMs: (Number.isFinite(hours) ? Math.max(1, hours) : 72) * 3_600_000,
@@ -68,7 +73,7 @@ let access: Access;
 
 /** What decides who may use the activity: whoever keeps count of that goes by these too. */
 export const ACCESS_SETTINGS = [
-  "LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "ALLOWED_USER_SESSION_HOURS",
+  "LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "ALLOWED_USER_SESSION_HOURS",
   "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS",
 ] as const;
 liveSettings(ACCESS_SETTINGS, () => {
@@ -95,10 +100,17 @@ export function openToAll(guildId: string | null, a: Access = access): boolean {
   return guildId ? serverListed(guildId, a) && !a.serverUsers.has(guildId) : a.personal === "everyone";
 }
 
+/** Whether this person may start it there beyond what the server itself allows: in every server, or in this one. */
+export function allowedBeyond(userId: string, guildId: string, a: Access = access): boolean {
+  return a.anyServerUsers.has(userId) || !!a.userServers.get(userId)?.has(guildId);
+}
+/** Whether there is anybody like that for a server. */
+const someBeyond = (guildId: string, a: Access) => a.anyServerUsers.size > 0 || [...a.userServers.values()].some((theirs) => theirs.has(guildId));
+
 /** Whether a member of this server may start it there: anybody in it, or, where it has users of its own, only they. */
 function startsIn(guildId: string, userId: string, a: Access): boolean {
   const own = a.serverUsers.get(guildId);
-  return !own || own.has(userId) || a.anyServerUsers.has(userId);
+  return !own || own.has(userId) || allowedBeyond(userId, guildId, a);
 }
 
 /**
@@ -109,7 +121,7 @@ function startsIn(guildId: string, userId: string, a: Access): boolean {
 export function mayOpen(userId: string, guildId: string | null, memberOf: readonly string[], a: Access = access): { viaGuild: string | null } | null {
   const own = { viaGuild: null };
   if (openToAll(guildId, a)) return own;
-  if (guildId) return a.anyServerUsers.has(userId) || (serverListed(guildId, a) && !!a.serverUsers.get(guildId)?.has(userId)) ? own : null;
+  if (guildId) return allowedBeyond(userId, guildId, a) || (serverListed(guildId, a) && !!a.serverUsers.get(guildId)?.has(userId)) ? own : null;
   // As a member first: taken off the list of people, they still are one. Being
   // in a server that is limited to users of its own isn't enough: it takes
   // being one of them (23 December).
@@ -119,19 +131,20 @@ export function mayOpen(userId: string, guildId: string | null, memberOf: readon
 
 /** Whether there is anybody who may start it where not everyone may, for the others to join. */
 export function someMayOpen(guildId: string | null, a: Access = access): boolean {
-  if (guildId) return a.anyServerUsers.size > 0 || (serverListed(guildId, a) && (a.serverUsers.get(guildId)?.size ?? 0) > 0);
+  if (guildId) return someBeyond(guildId, a) || (serverListed(guildId, a) && (a.serverUsers.get(guildId)?.size ?? 0) > 0);
   return a.personalUsers.size > 0 || membersMay(a);
 }
 /** Whether being a member of some allowed server lets anybody start it in a personal chat. */
 function membersMay(a: Access): boolean {
-  return [...a.memberServers].some((g) => a.serverUsers.get(g)?.size !== 0 || a.anyServerUsers.size > 0);
+  return [...a.memberServers].some((g) => a.serverUsers.get(g)?.size !== 0 || someBeyond(g, a));
 }
 /** Whether any of those servers has users of its own: then it isn't all of its members. */
 const someMembersOnly = (a: Access) => [...a.memberServers].some((g) => a.serverUsers.has(g));
 
 /** Whether somebody in none of the allowed servers could be anywhere they may use it. */
 export function onlyInListedServers(a: Access = access): boolean {
-  return a.limitServers && a.anyServerUsers.size === 0 && a.personal === "off";
+  return a.limitServers && a.anyServerUsers.size === 0 && a.personal === "off"
+    && ![...a.userServers.values()].some((theirs) => [...theirs].some((g) => !a.servers.has(g)));
 }
 
 /** How long one may run in a server that isn't on the list. */
@@ -148,6 +161,7 @@ export function accessInWords(a: Access = access): string {
     a.limitServers ? `servers limited to ${a.servers.size}` : "any server",
     limited.length ? `${limited.length} of them limited to users of their own (${limited.slice(0, 10).join(", ")}${limited.length > 10 ? ", …" : ""})` : "everyone in it",
     ...(a.anyServerUsers.size ? [`${people(a.anyServerUsers.size)} in every server`] : []),
+    ...(a.userServers.size ? [`${people(a.userServers.size)} in servers selected for them`] : []),
     `personal chats: ${personal}`,
   ].join("; ");
 }

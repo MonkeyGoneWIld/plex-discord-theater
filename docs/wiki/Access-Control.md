@@ -21,9 +21,9 @@ each server and person on the **Discord Servers** and **Users** pages.
 | You want | Set |
 |---|---|
 | Everyone in my Discord server, and nobody else | **Restrict by server** on, with your server under **Allowed servers**. **Personal chat access**: **No one**. |
-| The same, and a few friends in any server | Add your friends under **Users with access to every server**. For personal chats as well, set **Personal chat access** to **Selected users only** and add them there too. |
+| The same, and a few friends in any server | Add your friends under **Additional access for users** and choose **Every server**. For personal chats as well, set **Personal chat access** to **Selected users only** and add them there too. |
 | Everyone in one server, but only some people in another | **Restrict by server** on, with both servers. Set the second to **Selected users** and add them. |
-| Only certain people, wherever they are | **Restrict by server** on with no servers. Add the people under **Users with access to every server**. **Personal chat access**: **Selected users only**, with the same people. |
+| Only certain people, wherever they are | **Restrict by server** on with no servers. Add the people under **Additional access for users** and choose **Every server**. **Personal chat access**: **Selected users only**, with the same people. |
 | No restrictions | Leave everything as it is |
 
 The top of the page says in words who can start the Activity where, and follows
@@ -52,11 +52,19 @@ A server set to **Selected users** with an empty list lets nobody start it there
 With many servers, **Manage users across servers** adds people to several lists at
 once, or removes them.
 
-### Users with access to every server
+### Additional access for users
 
-These people are the exception to everything above. They can start the Activity in
-every server, including servers that aren't on your list, and others there can
-join.
+These people are the exception to everything above. For each of them, choose:
+
+- **Every server**: they can start the Activity in any server.
+- **Selected servers**: they can also start it in the servers you pick for them.
+
+Both work in servers that aren't on your list, and in servers set to **Selected
+users**. Others there can join. This only adds access: nobody loses any, and no
+server becomes restricted by it.
+
+You can also do this from the **Users** page, with **Allow** or **Change** beside a
+person.
 
 In a server that isn't on your list, such a session ends after 72 hours, and
 everyone is told that it must be started again. You can change this under

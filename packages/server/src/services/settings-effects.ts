@@ -24,10 +24,10 @@ function nobodyLeft(had: Access, next: Access, nameOf: (guildId: string) => stri
   const said: string[] = [];
   if (next.anyServerUsers.size === 0) {
     if (next.limitServers && next.servers.size === 0) {
-      if (!had.limitServers || had.servers.size > 0 || had.anyServerUsers.size > 0) said.push("No one will be able to start the activity in Discord servers until you allow a server.");
+      if (!next.userServers.size && (!had.limitServers || had.servers.size > 0 || had.anyServerUsers.size > 0 || had.userServers.size > 0)) said.push("No one will be able to start the activity in Discord servers until you allow a server.");
     } else {
-      const closed = (a: Access) => [...a.serverUsers].filter(([g, users]) => users.size === 0 && serverListed(g, a)).map(([g]) => g);
-      const was = had.anyServerUsers.size === 0 ? closed(had) : [];
+      const closed = (a: Access) => [...a.serverUsers.keys()].filter((g) => serverListed(g, a) && !someMayOpen(g, a));
+      const was = closed(had);
       const now = closed(next).filter((g) => !was.includes(g));
       if (now.length) said.push(`No one will be able to start the activity in ${names(now.map(nameOf))} until you add a user to ${now.length === 1 ? "its list" : "their lists"}.`);
     }
@@ -43,8 +43,8 @@ function limitInWords(a: Access): string {
     : [a.memberServers.size ? `members of the allowed servers${[...a.memberServers].some((g) => a.serverUsers.has(g)) ? " who can start it there" : ""}` : "", a.personalUsers.size ? "the selected users" : ""].filter(Boolean).join(" and ");
   return [
     a.servers.size ? "The activity will only be available in the servers you have allowed."
-      : "In Discord servers, only users with access to every server will be able to start the activity.",
-    a.servers.size && a.anyServerUsers.size ? "Users with access to every server can still start it in any server." : "",
+      : "In Discord servers, only users with additional access will be able to start the activity.",
+    a.servers.size && (a.anyServerUsers.size || a.userServers.size) ? "Users with additional access are not affected." : "",
     chats ? `In personal chats, ${chats} can start it.` : "",
   ].filter(Boolean).join(" ");
 }
@@ -70,7 +70,7 @@ export async function settingsEffects(next: ReadonlyMap<string, string>, nameOf:
     }
     said.push(...nobodyLeft(had, access, named));
     // With nobody able to start it in a server, that is said above.
-    if (access.limitServers && !had.limitServers && (access.servers.size || access.anyServerUsers.size)) said.push(limitInWords(access));
+    if (access.limitServers && !had.limitServers && (access.servers.size || access.anyServerUsers.size || access.userServers.size)) said.push(limitInWords(access));
   }
 
   if (changed("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET")) {

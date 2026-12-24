@@ -4,7 +4,7 @@
  * Access, and the introduction). The rules themselves are the server's
  * (services/guild-access.ts mayOpen); these are the same ones, said.
  */
-import { readRules } from "./rules";
+import { beyondIn, readRules } from "./rules";
 import type { SettingField, When } from "./types";
 
 export interface WhoRow {
@@ -24,6 +24,10 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   const allowed = ids(valueOf("ALLOWED_GUILD_IDS"));
   const rules = readRules(valueOf("SERVER_USER_IDS"));
   const everywhere = limited || rules.size > 0 ? ids(valueOf("ANY_SERVER_USER_IDS")) : [];
+  // …and those allowed in some servers besides, whatever is limited there.
+  const some = [...(limited || rules.size > 0 ? readRules(valueOf("USER_SERVER_IDS")) : [])].filter(([, theirs]) => theirs.length > 0);
+  const beyond = beyondIn(everywhere, new Map(some));
+  const besides = (servers: readonly string[]) => some.filter(([, theirs]) => theirs.some((s) => servers.includes(s))).map(([user]) => user);
   const inChats = ids(valueOf("PERSONAL_CHAT_USER_IDS"));
   const rows: WhoRow[] = [];
 
@@ -33,14 +37,14 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
     return servers.length <= 2 && names.every(Boolean) ? names.join(" and ") : several;
   };
   const own = limited ? allowed.filter((s) => rules.has(s)) : [...rules.keys()];
-  const closed = everywhere.length ? [] : own.filter((s) => !rules.get(s)!.length);
-  const some = own.filter((s) => !closed.includes(s));
+  const closed = own.filter((s) => !rules.get(s)!.length && !beyond(s));
+  const listed = own.filter((s) => !closed.includes(s));
   const open = allowed.filter((s) => !rules.has(s));
   if (limited && open.length) rows.push({ place: "open", where: inWords(open, `${open.length} allowed ${open.length === 1 ? "server" : "servers"}`), who: "Everyone in the server" });
-  if (some.length) {
-    // Those allowed in every server count with the ones on the list.
-    rows.push({ place: "users", where: inWords(some, `${some.length} restricted ${some.length === 1 ? "server" : "servers"}`),
-      who: some.length === 1 ? users(new Set([...rules.get(some[0])!, ...everywhere]).size) : "The users selected for each server" });
+  if (listed.length) {
+    // Those with additional access count with the ones on the list.
+    rows.push({ place: "users", where: inWords(listed, `${listed.length} restricted ${listed.length === 1 ? "server" : "servers"}`),
+      who: listed.length === 1 ? users(new Set([...rules.get(listed[0])!, ...everywhere, ...besides(listed)]).size) : "The users selected for each server" });
   }
   if (closed.length) {
     rows.push({ place: "closed", where: inWords(closed, `${closed.length} restricted ${closed.length === 1 ? "server" : "servers"}`), who: "No one",
@@ -50,9 +54,12 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   if (!limited) rows.push({ place: "open", where: rules.size ? "All other Discord servers" : "Any Discord server", who: "Everyone in the server" });
   else {
     // With nobody but people allowed in every server, that is what was asked for.
-    if (!allowed.length && !everywhere.length) rows.push({ place: "none", where: "Allowed servers", who: "No one", fix: "Add a server, or disable the restriction by server." });
+    const others = [...new Set(some.flatMap(([, theirs]) => theirs))].filter((s) => !allowed.includes(s));
+    if (!allowed.length && !everywhere.length && !others.length) rows.push({ place: "none", where: "Allowed servers", who: "No one", fix: "Add a server, or disable the restriction by server." });
     const hours = Number(valueOf("ALLOWED_USER_SESSION_HOURS")) || 72;
-    rows.push({ place: "other", where: allowed.length || !everywhere.length ? "All other servers" : "Any Discord server", who: everywhere.length ? `${users(everywhere.length)}, for up to ${hours} ${hours === 1 ? "hour" : "hours"} at a time` : "No one" });
+    const atATime = `, for up to ${hours} ${hours === 1 ? "hour" : "hours"} at a time`;
+    if (others.length) rows.push({ place: "users", where: inWords(others, `${others.length} other ${others.length === 1 ? "server" : "servers"}`), who: users(new Set([...everywhere, ...besides(others)]).size) + atATime });
+    rows.push({ place: "other", where: allowed.length || others.length || !everywhere.length ? "All other servers" : "Any Discord server", who: everywhere.length ? users(everywhere.length) + atATime : "No one" });
   }
 
   const chats = valueOf("PERSONAL_CHATS");
@@ -62,7 +69,7 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   else if (chats === "members") {
     const more = inChats.length ? users(inChats.length) : "";
     // Of a server with users of its own, only they.
-    const lending = allowed.filter((s) => rules.get(s)?.length !== 0 || everywhere.length > 0);
+    const lending = allowed.filter((s) => rules.get(s)?.length !== 0 || beyond(s));
     const who = `Members of the allowed servers${allowed.some((s) => rules.has(s)) ? " who can start it there" : ""}`;
     rows.push(lending.length ? row(`${who}${more && `, and ${more}`}`)
       : more ? row(more) : row("No one", allowed.length ? "Add a user to a server's list, or change the personal chat access." : "Add a server, or change the personal chat access."));

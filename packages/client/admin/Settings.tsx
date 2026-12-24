@@ -9,8 +9,8 @@ import { NewPassword } from "./SignIn";
 import { applies, whoCanStart, withChoices } from "./who";
 import { Ids } from "./ids";
 import { PlexItems } from "./plex-items";
-import { changeRules, readRules, rulesText, type RuleChanges } from "./rules";
-import { ServerList } from "./servers";
+import { beyondIn, changeRules, readRules, rulesText, type RuleChanges } from "./rules";
+import { ServerList, UserList } from "./servers";
 
 /** The page's own group, beside the server's: what concerns the dashboard itself. */
 const DASHBOARD = { id: "dashboard", title: "Dashboard", about: "Your password, and the history this dashboard keeps." };
@@ -41,10 +41,28 @@ export function rulesChanged(changes: RuleChanges, saved: Record<string, string[
   unsaved = { ...unsaved, SERVER_USER_IDS: rulesText(changeRules(draft, changes)) };
 }
 
-/** The servers' own users are shown with the allowed servers, where only those are: not on a line of their own then. */
-export const shownElsewhere = (s: SettingField, valueOf: (name: string) => string) => s.name === "SERVER_USER_IDS" && valueOf("LIMIT_SERVERS") === "on";
-/** For the allowed servers: each one's own users, changed in the same place. */
-export interface Beside { value: string; saved: string; everywhere: boolean; draft: string | undefined; error: string | undefined; onChange: (value: string) => void }
+/** …and of the servers a user has besides. */
+export function userServersChanged(changes: RuleChanges): void {
+  if (unsaved.USER_SERVER_IDS !== undefined) unsaved = { ...unsaved, USER_SERVER_IDS: rulesText(changeRules(readRules(unsaved.USER_SERVER_IDS), changes)) };
+}
+
+/** The setting shown and changed with this one, in the same place: the allowed servers' own users, and the servers of those with additional access. */
+const besideName = (s: SettingField, valueOf: (name: string) => string) =>
+  (s.name === "ALLOWED_GUILD_IDS" && valueOf("LIMIT_SERVERS") === "on" ? "SERVER_USER_IDS" : s.name === "ANY_SERVER_USER_IDS" ? "USER_SERVER_IDS" : null);
+/** Not on a line of its own: the servers' own users are with the allowed servers, where only those are. */
+export const shownElsewhere = (s: SettingField, valueOf: (name: string) => string) =>
+  s.name === "USER_SERVER_IDS" || (s.name === "SERVER_USER_IDS" && valueOf("LIMIT_SERVERS") === "on");
+export interface Beside { field: SettingField; value: string; draft: string | undefined; error: string | undefined; onChange: (value: string) => void }
+export function besideOf(s: SettingField, of: {
+  field: (name: string) => SettingField | undefined; valueOf: (name: string) => string;
+  draft: Record<string, string>; errors: Record<string, string>; change: (s: SettingField, value: string) => void;
+}): Beside | undefined {
+  const name = besideName(s, of.valueOf);
+  const field = name ? of.field(name) : undefined;
+  return field && { field, value: of.valueOf(field.name), draft: of.draft[field.name], error: of.errors[field.name], onChange: (v) => of.change(field, v) };
+}
+/** Whether anybody can start it in a server beyond its own list. */
+export const beyondOf = (valueOf: (name: string) => string) => beyondIn(valueOf("ANY_SERVER_USER_IDS").split(",").filter(Boolean), readRules(valueOf("USER_SERVER_IDS")));
 
 /** Every setting's explanation shown at once, kept in this browser. */
 const HELP = "theater-settings-help";
@@ -189,14 +207,12 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const groups = [...config.groups.map(({ id, title, about }) => ({ id, title, about })), DASHBOARD];
   const group = groups.find((g) => g.id === route)?.id ?? groups[0].id;
   const words = find.trim().toLowerCase();
-  const users = field("SERVER_USER_IDS");
-  const besideFor = (s: SettingField): Beside | undefined => (s.name === "ALLOWED_GUILD_IDS" && users && shownElsewhere(users, valueOf)
-    ? { value: valueOf(users.name), saved: users.value, everywhere: valueOf("ANY_SERVER_USER_IDS") !== "", draft: draft[users.name], error: errors[users.name], onChange: (v) => change(users, v) } : undefined);
+  const besideFor = (s: SettingField) => besideOf(s, { field, valueOf, draft, errors, change });
   const visible = (s: SettingField) => inUse(s) && !shownElsewhere(s, valueOf);
-  // The servers' own users are found by their name too, where they are shown with the allowed servers.
-  const matches = (s: SettingField) => [s, ...(besideFor(s) ? [users!] : [])].some((x) => `${x.label} ${x.name} ${x.help}`.toLowerCase().includes(words));
+  // One shown with another is found by its name too.
+  const matches = (s: SettingField) => [s, ...[besideFor(s)?.field ?? []].flat()].some((x) => `${x.label} ${x.name} ${x.help}`.toLowerCase().includes(words));
   const row = (s: SettingField) => (
-    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} beside={besideFor(s)} everywhere={valueOf("ANY_SERVER_USER_IDS") !== ""} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
+    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} beside={besideFor(s)} beyond={beyondOf(valueOf)} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
       test={s.check && checkAt.get(s.check) === s.name && all.some((o) => o.check === s.check && o.set)
         ? { result: tried[s.check], waiting: all.some((o) => o.check === s.check && draft[o.name] !== undefined), run: () => tryOut(s.check!) } : undefined} />
@@ -325,15 +341,15 @@ export function WhoCanStart({ valueOf }: { valueOf: (name: string) => string }) 
   );
 }
 
-export function Row({ s, help, under, beside, everywhere = false, draft, error, onChange, onUndo, onEnter, test }: {
+export function Row({ s, help, under, beside, beyond, draft, error, onChange, onUndo, onEnter, test }: {
   s: SettingField;
   /** Every explanation is shown; this one's own button still closes it. */
   help: boolean;
   /** Belongs to the switch over it, and stands in under it. */
   under?: boolean;
   beside?: Beside;
-  /** Somebody has access to every server. */
-  everywhere?: boolean;
+  /** Whether anybody can start it in a server beyond its own list. */
+  beyond: (server: string) => boolean;
   draft: string | undefined;
   error: string | undefined;
   onChange: (value: string) => void;
@@ -365,7 +381,7 @@ export function Row({ s, help, under, beside, everywhere = false, draft, error, 
         </button>
       </div>
       <div className="set-control">
-        <Control id={id} s={s} beside={beside} everywhere={everywhere} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
+        <Control id={id} s={s} beside={beside} beyond={beyond} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
         {test?.run && (
           <button type="button" className="ghost small-button" disabled={test.waiting || (result?.busy ?? false)} onClick={test.run}
             title={test.waiting ? "Save the changes first" : undefined}>{result?.busy ? "Testing…" : "Test"}</button>
@@ -376,7 +392,7 @@ export function Row({ s, help, under, beside, everywhere = false, draft, error, 
           <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
           <p className="set-help-more">
             {standard && !s.required && s.type !== "ids" && s.type !== "plex" && s.type !== "serverUsers" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
-            Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">SERVER_USER_IDS</span> for the users of each server</>}.
+            Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">{beside.field.name}</span> for the {s.of === "user" ? "servers of each user" : "users of each server"}</>}.
             {s.compose === "used" && " Your compose file also sets this. Once it is changed here, the value saved here is used, and the line can be removed."}
             {s.compose === "overridden" && " Your compose file sets a different value, which is no longer used. The line can be removed."}
           </p>
@@ -392,8 +408,8 @@ export function Row({ s, help, under, beside, everywhere = false, draft, error, 
   );
 }
 
-function Control({ id, s, beside, everywhere, value, draft, onChange, onUndo, onEnter }: {
-  id: string; s: SettingField; beside?: Beside; everywhere: boolean; value: string; draft: string | undefined;
+function Control({ id, s, beside, beyond, value, draft, onChange, onUndo, onEnter }: {
+  id: string; s: SettingField; beside?: Beside; beyond: (server: string) => boolean; value: string; draft: string | undefined;
   onChange: (value: string) => void; onUndo: () => void; onEnter: () => void;
 }) {
   const enter = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } };
@@ -414,12 +430,19 @@ function Control({ id, s, beside, everywhere, value, draft, onChange, onUndo, on
       );
     case "serverUsers": {
       const rules = readRules(value);
-      return <ServerList id={id} servers={[...rules.keys()]} limited={false} rules={rules} everywhere={everywhere} empty={s.whenEmpty} onServers={() => {}} onRules={(r) => onChange(rulesText(r))} />;
+      return <ServerList id={id} servers={[...rules.keys()]} limited={false} rules={rules} beyond={beyond} empty={s.whenEmpty} onServers={() => {}} onRules={(r) => onChange(rulesText(r))} />;
     }
     case "ids":
+      if (beside && s.of === "user") {
+        return <UserList id={id} every={value.split(",").filter(Boolean)} some={readRules(beside.value)} empty={s.whenEmpty}
+          onChange={(every, some) => {
+            if (every.join(",") !== value) onChange(every.join(","));
+            if (rulesText(some) !== beside.value) beside.onChange(rulesText(some));
+          }} />;
+      }
       if (beside) {
-        const [servers, rules, saved] = [value.split(",").filter(Boolean), readRules(beside.value), readRules(beside.saved)];
-        return <ServerList id={id} servers={servers} limited rules={rules} everywhere={beside.everywhere} empty={s.whenEmpty} onRules={(r) => beside.onChange(rulesText(r))}
+        const [servers, rules, saved] = [value.split(",").filter(Boolean), readRules(beside.value), readRules(beside.field.value)];
+        return <ServerList id={id} servers={servers} limited rules={rules} beyond={beyond} empty={s.whenEmpty} onRules={(r) => beside.onChange(rulesText(r))}
           onServers={(ids) => {
             onChange(ids.join(","));
             // Taken off, what was changed of its own users goes with it: nothing the page doesn't show is left to be saved.

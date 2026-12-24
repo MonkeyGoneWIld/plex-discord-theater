@@ -61,7 +61,7 @@ export type SettingDef = Common & (
   /** Libraries, collections or titles in Plex, by key, one after another. */
   | { type: "plex"; of: "library" | "collection" | "title" }
   /** Servers, and for each the users of its own list: "server:user,user;server:". */
-  | { type: "serverUsers" }
+  | { type: "serverUsers"; wrong?: string }
   /** A size with a unit in the environment ("10G"), gigabytes on the page. */
   | { type: "size"; standard: number; min: number; max: number }
   /** Pairs of paths: "from=>to", comma separated. */
@@ -74,6 +74,8 @@ const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
 const lucky = { name: "LUCKY_BUTTON", is: "on" };
 const luckyFrom = (is: string): When => ({ all: [lucky, { name: "LUCKY_PLAYS", is }] });
 const serversLimited = { name: "LIMIT_SERVERS", is: "on" };
+/** Where nothing is, there is nothing to give anybody besides. */
+const somethingLimited: When = { any: [serversLimited, { name: "SERVER_USER_IDS", filled: true }] };
 const COPY_ID = "To obtain an ID, enable Developer Mode in Discord under Settings, Advanced, then right-click";
 
 /** Who may start the activity in a personal chat: a direct message or a group call. */
@@ -130,7 +132,7 @@ export const SETTINGS: readonly SettingDef[] = [
   // ── Access ────────────────────────────────────────────────────
   {
     name: "LIMIT_SERVERS", group: "access", section: "Discord servers", label: "Restrict by server", type: "switch", on: "1", off: "0", standard: false,
-    help: "Restricts the activity to the allowed servers. While disabled, it is available in every Discord server. If enabled with no allowed servers, only users with access to every server can start it.",
+    help: "Restricts the activity to the allowed servers. While disabled, it is available in every Discord server. If enabled with no allowed servers, only users with additional access can start it.",
   },
   {
     // Whose members may start it in personal chats, too: in use for that with the limit off.
@@ -146,13 +148,20 @@ export const SETTINGS: readonly SettingDef[] = [
     help: `Restricts who can start the activity in individual servers. Each server has its own list of users, and servers without a list are open to all of their members. Once started, the activity is open to everyone in the same channel. ${COPY_ID} the server or user and select Copy ID.`,
   },
   {
-    name: "ANY_SERVER_USER_IDS", group: "access", label: "Users with access to every server", type: "ids", of: "user", only: { any: [serversLimited, { name: "SERVER_USER_IDS", filled: true }] },
-    whenEmpty: "None",
-    help: "Optional exceptions to the restrictions above. These users can start the activity in any server, including servers that are not allowed. Others in the channel can join, and the session continues until the last participant leaves.",
+    // USER_SERVER_IDS is shown with it: one list of people, each in every server or in some.
+    name: "ANY_SERVER_USER_IDS", group: "access", label: "Additional access for users", type: "ids", of: "user", only: somethingLimited,
+    whenEmpty: "No users have additional access",
+    help: "Lets individual users start the activity where the rules above would not. For each user, choose every server or only the servers you select. This only adds access. It does not remove access from anyone, and does not restrict any server. Others in the channel can join, and the session continues until the last participant leaves.",
+  },
+  {
+    name: "USER_SERVER_IDS", group: "access", label: "Additional access to selected servers", type: "serverUsers", only: somethingLimited,
+    wrong: "Give each user as their ID, a colon, and the IDs of their servers",
+    whenEmpty: "No users have additional access to selected servers",
+    help: "The servers in which each user can start the activity, in addition to where the rules above allow it.",
   },
   {
     name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Session limit in other servers", type: "number", unit: "hours", nested: true,
-    min: 1, max: 720, whole: true, standard: 72, only: { all: [serversLimited, { name: "ANY_SERVER_USER_IDS", filled: true }] },
+    min: 1, max: 720, whole: true, standard: 72, only: { all: [serversLimited, { any: [{ name: "ANY_SERVER_USER_IDS", filled: true }, { name: "USER_SERVER_IDS", filled: true }] }] },
     help: "Maximum duration of a session in a server that is not allowed. When the limit is reached, participants are notified that the session has timed out and must be restarted. Allowed servers and personal chats have no limit.",
   },
   {
@@ -578,7 +587,7 @@ export function readSetting(def: SettingDef, given: unknown): SettingCheck {
       return { value: keys.join(",") };
     }
     case "serverUsers": {
-      if (v.split(";").some((part) => part.trim() && part.split(":").length !== 2)) return { error: "Give each server as its ID, a colon, and its user IDs" };
+      if (v.split(";").some((part) => part.trim() && part.split(":").length !== 2)) return { error: def.wrong ?? "Give each server as its ID, a colon, and its user IDs" };
       const lists = serverUserLists(v);
       const wrong = [...lists].flat(2).find((id) => !/^\d{17,20}$/.test(id));
       if (wrong) return { error: `${wrong.slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };

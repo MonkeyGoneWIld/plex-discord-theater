@@ -532,6 +532,30 @@ console.log("\n— every way the limits can stand —");
   ]);
 }
 
+console.log("\n— somebody allowed in some servers besides —");
+{
+  // Whatever stands, giving one person a server adds them there, and changes nothing for anybody else, anywhere.
+  const changed: string[] = [];
+  for (const servers of ["0", "1"]) for (const users of ["", only({ [LISTED]: MEMBER }), only({ [LISTED]: "" })]) for (const vip of ["", VIP]) for (const chats of ["off", "everyone", "members", "users"]) {
+    const v: Record<string, string> = { LIMIT_SERVERS: servers, ALLOWED_GUILD_IDS: LISTED, SERVER_USER_IDS: users, ANY_SERVER_USER_IDS: vip, PERSONAL_CHATS: chats, PERSONAL_CHAT_USER_IDS: MEMBER };
+    const [was, now] = [readAccess((n) => v[n]), readAccess((n) => ({ ...v, USER_SERVER_IDS: `${FRIEND}:${OTHER},${LISTED}` })[n])];
+    for (const who of [VIP, MEMBER, GUEST, FRIEND]) for (const where of [LISTED, OTHER, THIRD, null]) {
+      const [before, after] = [!!mayOpen(who, where, [LISTED], was), !!mayOpen(who, where, [LISTED], now)];
+      // As a member who may start it in the allowed server, they may in a personal chat that goes by it.
+      const given = who === FRIEND && (where === OTHER || where === LISTED || (where === null && chats === "members"));
+      if (after !== (before || given)) changed.push(`${JSON.stringify(v)} ${who} ${where}: ${before} to ${after}`);
+    }
+  }
+  check("they may there, and nobody loses or gains anything else", changed.slice(0, 3), []);
+
+  saveSettings({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: LISTED, SERVER_USER_IDS: "", ANY_SERVER_USER_IDS: "", USER_SERVER_IDS: `${FRIEND}:${OTHER}`, PERSONAL_CHATS: "off" });
+  const may = async (who: string, where: string, n: number) => (await arrive(who, [LISTED, OTHER, THIRD], inServer(n, where))).status;
+  check("starting it: in the server they were given, not in another that isn't allowed, and nobody else in theirs",
+    [await may(FRIEND, OTHER, 200), await may(FRIEND, THIRD, 201), await may(GUEST, OTHER, 202)], [200, 403, 403]);
+  check("  and joining what they started is open to the others there", await may(GUEST, OTHER, 200), 200);
+  saveSettings({ USER_SERVER_IDS: "" });
+}
+
 console.log("\n— turned away at sign-in, and where from —");
 {
   // Servers only: nothing can be open anywhere else, so it ends at sign-in.

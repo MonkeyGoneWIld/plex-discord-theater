@@ -194,7 +194,7 @@ export function openInstance(
   put(i);
   logEvent("Access", "an activity opened by somebody who may start it there", {
     instance: o.instanceId.slice(0, 12), guild: o.guildId ?? "personal chat", openedBy: o.openedBy,
-    why: o.viaGuild ? "a member of an allowed server" : !o.guildId ? "allowed in personal chats" : serverListed(o.guildId) ? "an allowed user" : "allowed in any server",
+    why: o.viaGuild ? "a member of an allowed server" : !o.guildId ? "allowed in personal chats" : serverListed(o.guildId) ? "an allowed user" : "allowed there beyond the allowed servers",
   });
 }
 

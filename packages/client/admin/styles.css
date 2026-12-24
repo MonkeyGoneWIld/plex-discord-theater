@@ -1269,6 +1269,7 @@ dialog.ask .ask-note { margin-top: 12px; color: var(--text); }
 .pick-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 16px; }
 dialog.ask .pick-head h5 { margin: 0 0 7px; }
 .pick-head .link { font-size: 13px; }
+dialog.ask .pick-head + p.small { margin: -3px 0 8px; }
 dialog.ask .server-find { margin-bottom: 8px; max-width: none; }
 .choose-places.scrolls { max-height: 236px; margin-top: 0; overflow-y: auto; }
 h5 + .choose-places { margin-top: 0; }

@@ -20,7 +20,7 @@ function check(name: string, actual: unknown, expected: unknown) {
 const [HERE, OTHER] = ["111111111111111111", "222222222222222222"];
 const [A, B, C] = ["500000000000000001", "500000000000000002", "500000000000000003"];
 const given = (v: Record<string, string>) => (n: string) => v[n] ?? "";
-const names: Record<string, string> = { [HERE]: "Film Club", [OTHER]: "Late Shows" };
+const names: Record<string, string> = { [HERE]: "Film Club", [OTHER]: "Late Shows", "333333333333333333": "Third" };
 const text = (v: Record<string, string>) => whoCanStart(given(v), (id) => names[id] ?? null).map((r) => `${r.where}: ${r.who}${r.fix ? ` (${r.fix})` : ""}`);
 
 check("nothing limited", text({ LIMIT_SERVERS: "off", PERSONAL_CHATS: "everyone", ALLOWED_GUILD_IDS: HERE }),
@@ -37,6 +37,10 @@ check("limits with empty lists: no one, and what to do about it", text({ LIMIT_S
 check("  a server limited to nobody while every server is allowed: there is no Everyone to select", text({ LIMIT_SERVERS: "off", SERVER_USER_IDS: `${OTHER}:`, PERSONAL_CHATS: "everyone" })[0], "Late Shows: No one (Add a user to its list, or remove the restriction.)");
 check("only certain people, wherever they are: said as that, with nothing to put right", text({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: `${A},${B}`, PERSONAL_CHATS: "off" }),
   ["Any Discord server: 2 users, for up to 72 hours at a time", "Personal chats: No one"]);
+check("somebody with a server of their own besides: named, and nobody else's",
+  text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, USER_SERVER_IDS: `${A}:${OTHER}`, PERSONAL_CHATS: "off" }),
+  ["Film Club: Everyone in the server", "Late Shows: 1 user, for up to 72 hours at a time", "All other servers: No one", "Personal chats: No one"]);
+check("  in a server limited to others, counted with them", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, SERVER_USER_IDS: `${HERE}:${B}`, USER_SERVER_IDS: `${A}:${HERE}`, PERSONAL_CHATS: "off" })[0], "Film Club: 2 users");
 check("  no server allowed", text({ LIMIT_SERVERS: "on", PERSONAL_CHATS: "off" })[0], "Allowed servers: No one (Add a server, or disable the restriction by server.)");
 check("  a server's users stay unsaid while it isn't an allowed one", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HERE, SERVER_USER_IDS: `${OTHER}:${A}`, PERSONAL_CHATS: "off" }),
   ["Film Club: Everyone in the server", "All other servers: No one", "Personal chats: No one"]);
@@ -48,9 +52,9 @@ check("personal chats for members, of a server with users of its own: only those
 let wrong: string[] = [];
 let ways = 0;
 const THIRD = "333333333333333333";
-for (const servers of ["on", "off"]) for (const guilds of ["", HERE, `${HERE},${OTHER}`]) for (const lists of ["", `${HERE}:`, `${HERE}:${B}`, `${HERE}:;${OTHER}:${B}`]) for (const every of ["", A])
+for (const servers of ["on", "off"]) for (const guilds of ["", HERE, `${HERE},${OTHER}`]) for (const lists of ["", `${HERE}:`, `${HERE}:${B}`, `${HERE}:;${OTHER}:${B}`]) for (const every of ["", A]) for (const besides of ["", `${B}:`, `${B}:${OTHER}`, `${C}:${HERE},${THIRD}`])
   for (const chats of ["off", "everyone", "members", "users"]) for (const inChats of ["", C]) {
-    const v = { LIMIT_SERVERS: servers, ALLOWED_GUILD_IDS: guilds, SERVER_USER_IDS: lists, ANY_SERVER_USER_IDS: every, PERSONAL_CHATS: chats, PERSONAL_CHAT_USER_IDS: inChats };
+    const v = { LIMIT_SERVERS: servers, ALLOWED_GUILD_IDS: guilds, SERVER_USER_IDS: lists, ANY_SERVER_USER_IDS: every, USER_SERVER_IDS: besides, PERSONAL_CHATS: chats, PERSONAL_CHAT_USER_IDS: inChats };
     const access = readAccess((n) => (v as Record<string, string>)[n]);
     const said = whoCanStart(given(v), (id) => names[id] ?? null);
     const all = (guild: string | null) => openToAll(guild, access);
@@ -82,14 +86,15 @@ const shown = (v: Record<string, string>) => {
   const valueOf = (n: string) => v[n] ?? fields.find((s) => s.name === n)?.value ?? "";
   return fields.filter((s) => s.group === "access" && s.section !== "Host and security" && applies(s, (n) => fields.find((x) => x.name === n), valueOf)).map((s) => s.name);
 };
-const access = (v: Record<string, string>) => shown(v).filter((n) => /^(LIMIT|ALLOWED|SERVER|ANY|PERSONAL)/.test(n));
+const access = (v: Record<string, string>) => shown(v).filter((n) => /^(LIMIT|ALLOWED|SERVER|ANY|USER|PERSONAL)/.test(n));
 check("with nothing limited, only what limits is shown", access({}), ["LIMIT_SERVERS", "SERVER_USER_IDS", "PERSONAL_CHATS"]);
 check("  the limit brings its list; the time limit comes with somebody it is for, and goes with the limit",
   [access({ LIMIT_SERVERS: "on" }), access({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: A }).includes("ALLOWED_USER_SESSION_HOURS"), access({ ANY_SERVER_USER_IDS: A }).includes("ALLOWED_USER_SESSION_HOURS")],
-  [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], true, false]);
+  [["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "PERSONAL_CHATS"], true, false]);
+check("  with somebody in some servers as well", access({ LIMIT_SERVERS: "on", USER_SERVER_IDS: `${A}:${OTHER}` }).includes("ALLOWED_USER_SESSION_HOURS"), true);
 check("  the exceptions come with either; the servers' list stays while personal chats go by it",
   [access({ SERVER_USER_IDS: `${HERE}:` }), access({ PERSONAL_CHATS: "members" })],
-  [["LIMIT_SERVERS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"]]);
+  [["LIMIT_SERVERS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"]]);
 const chats = fields.find((s) => s.name === "PERSONAL_CHATS")!;
 const choices = (v: Record<string, string>) => withChoices(chats, given(v)).choices!.map((c) => c.value);
 check("members of the allowed servers can be chosen where servers are limited, and is shown where it was",

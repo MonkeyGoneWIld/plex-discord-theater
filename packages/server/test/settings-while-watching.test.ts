@@ -241,7 +241,7 @@ check("the owner limits both servers to themselves: their room goes on, the othe
   [`1 session in use by 1 person will end: server ${HOME}. Everyone in it will be told that access has ended.`]);
 check("allowed in every server, with the other server on the list: nobody's would",
   await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }),
-  ["The activity will only be available in the servers you have allowed. Users with access to every server can still start it in any server. In personal chats, everyone can start it."]);
+  ["The activity will only be available in the servers you have allowed. Users with additional access are not affected. In personal chats, everyone can start it."]);
 check("a list with its switch left off keeps nobody out, and nothing is asked", await wouldDo({ ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME }), []);
 check("a limit with nobody listed: said to keep everybody out, and what to add",
   [(await wouldDo({ SERVER_USER_IDS: `${HOME}:` })).at(-1), (await wouldDo({ LIMIT_SERVERS: "on" })).at(-1), await wouldDo({ PERSONAL_CHATS: "users" })],
@@ -250,7 +250,7 @@ check("a limit with nobody listed: said to keep everybody out, and what to add",
 check("  the exceptions, and who may in personal chats, are said with it",
   [await wouldDo({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, PERSONAL_CHATS: "users", PERSONAL_CHAT_USER_IDS: OWNER }).then((s) => s.at(-1)),
     await wouldDo({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: HOME, PERSONAL_CHATS: "members" }).then((s) => s.at(-1))],
-  ["In Discord servers, only users with access to every server will be able to start the activity. In personal chats, the selected users can start it.",
+  ["In Discord servers, only users with additional access will be able to start the activity. In personal chats, the selected users can start it.",
     "The activity will only be available in the servers you have allowed. In personal chats, members of the allowed servers can start it."]);
 check("  and personal chats turned off says nothing more: that is what was asked for", await wouldDo({ PERSONAL_CHATS: "off" }), []);
 set({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: OWNER, ALLOWED_GUILD_IDS: HOME });

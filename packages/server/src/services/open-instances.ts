@@ -153,11 +153,11 @@ export function wouldBePermitted(
 }
 
 /** Why one may not be used, for whoever asks: how it ended, where it did, or else who may start one there. */
-export function refusalFor(instanceId: string, guildId: string | null): Refusal {
-  const standing = () => (guildId ? serverRefusal(guildId) : personalChatRefusal());
+export function refusalFor(instanceId: string, guildId: string | null, userId?: string | null): Refusal {
+  const standing = () => (guildId ? serverRefusal(guildId, userId) : personalChatRefusal());
   switch (instanceState(instanceId)) {
     case "timeout": return timedOutRefusal();
-    case "left": return leftRefusal(guildId);
+    case "left": return leftRefusal(guildId, userId);
     case "server": return guildId && !serverListed(guildId) ? endedRefusal(guildId, "server") : standing();
     case "access": {
       // Allowed again since, whoever started it only hasn't come back.

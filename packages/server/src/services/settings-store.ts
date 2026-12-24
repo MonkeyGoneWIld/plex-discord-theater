@@ -238,7 +238,7 @@ export function settingsMissing(): string[] {
   return SETTINGS.filter((s) => s.required && !process.env[s.name]?.trim()).map((s) => s.name);
 }
 
-type ShownDef = Omit<SettingDef, "pattern" | "wrong" | "on" | "off">;
+type ShownDef = Omit<SettingDef, "pattern" | "wrong" | "tooMany" | "on" | "off">;
 export interface SettingView extends ShownDef {
   /** In the page's own terms (settings-schema shownSetting). Keys and tokens as they are: the page is
    *  the admin's, behind the password, for checking which one is used as well as changing it. */
@@ -258,7 +258,7 @@ export interface SettingsPage {
 /** `shown` says what a setting left empty comes to where that isn't fixed (guild-access.ts). */
 export function settingsPage(shown: Record<string, string> = {}): SettingsPage {
   const view = (def: SettingDef): SettingView => {
-    const { pattern: _p, wrong: _w, on: _on, off: _off, ...rest } = def as SettingDef & { pattern?: RegExp; wrong?: string; on?: string; off?: string };
+    const { pattern: _p, wrong: _w, tooMany: _t, on: _on, off: _off, ...rest } = def as SettingDef & { pattern?: RegExp; wrong?: string; tooMany?: string; on?: string; off?: string };
     const value = inForce(def.name);
     const given = compose.get(def.name);
     return {

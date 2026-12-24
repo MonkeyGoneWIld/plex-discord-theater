@@ -480,6 +480,32 @@ console.log("\n— what somebody kept out is told —");
   await sleep(100);
   check("the server taken off the list while they watch", w4.ended()?.message, "This Discord server no longer has access to this activity. Please contact the owner to request access.");
 
+  // Servers selected for some users: the server isn't said to be closed, and they aren't told only that another isn't one of theirs.
+  saveSettings({ SERVER_USER_IDS: "", USER_SERVER_IDS: only({ [VIP]: OTHER }) });
+  check("the server isn't allowed, and was selected for somebody", await told(GUEST, [OTHER], inServer(130, OTHER)),
+    ["user-not-permitted", "Only selected users can start this activity in this server. You can join once one of them starts it, or contact the owner to request access."]);
+  check("  that somebody, in a server that wasn't", await told(VIP, [THIRD], inServer(131, THIRD)),
+    ["user-not-permitted", "Your access to this activity does not include this server. Please start it in a server where you have access, or contact the owner."]);
+  check("  anybody else there", (await told(GUEST, [THIRD], inServer(131, THIRD)))[1], "This Discord server is not authorized to use this activity. Please contact the owner to request access.");
+  saveSettings({ ANY_SERVER_USER_IDS: MEMBER });
+  check("  where somebody else may start it, that they can join", (await told(VIP, [THIRD], inServer(131, THIRD)))[1],
+    "Your access to this activity does not include this server. You can join once an authorized user starts it, or contact the owner to request access.");
+  const selected = inServer(132, OTHER);
+  await arrive(VIP, [OTHER], selected);
+  const w7 = await watch((await arrive(GUEST, [OTHER], selected)).token, GUEST, selected.instanceId);
+  saveSettings({ ANY_SERVER_USER_IDS: "", USER_SERVER_IDS: "" });
+  await sleep(100);
+  check("  the server taken from whoever started it, while they watch", w7.ended()?.message, "The user who started this session no longer has access in this server. Please contact the owner to request access.");
+  saveSettings({ ALLOWED_GUILD_IDS: `${LISTED},${OTHER}`, USER_SERVER_IDS: only({ [VIP]: OTHER }) });
+  const openThere = inServer(133, OTHER);
+  const w8 = await watch((await arrive(GUEST, [OTHER], openThere)).token, GUEST, openThere.instanceId);
+  saveSettings({ ALLOWED_GUILD_IDS: LISTED });
+  await sleep(100);
+  check("  the server taken off the list while they watch, and selected users keep it", [w8.ended()?.code, w8.ended()?.message],
+    ["access-ended", "Access to this activity in this server is now limited to selected users. An authorized user must start it again."]);
+  for (const x of [w7, w8]) x.ws.terminate();
+  saveSettings({ USER_SERVER_IDS: "" });
+
   // Members and people on the list, both.
   saveSettings({ PERSONAL_CHATS: "members", PERSONAL_CHAT_USER_IDS: VIP });
   check("a personal chat for members and selected users: both are said", (await told(GUEST, [OTHER], inChat(116)))[1],

@@ -415,7 +415,7 @@ export function sessionRefusal(token: string, guildId?: string): Refusal {
   const last = session?.grants.find((g) => !guildId || g.guildId === guildId);
   // Everybody there may start it: only not knowing whether they are there keeps them out.
   if (last?.guildId && !session!.guildIds && openToAll(last.guildId)) return unknownMembershipRefusal();
-  return last ? refusalFor(last.instanceId, last.guildId) : serverRefusal(guildId);
+  return last ? refusalFor(last.instanceId, last.guildId, session!.userId) : serverRefusal(guildId, session?.userId);
 }
 
 /** Whether /register let this session into `instanceId`, and it may still be used. */

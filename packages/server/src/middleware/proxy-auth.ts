@@ -268,7 +268,7 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
       // there. Where one may be open for them to join, this can be the page of
       // somebody on their way into it, and /register says who was turned away.
       if (who && !somebodyMay) adminHooks.refused({ at: now, userId: who, username: null, guildId: signedGuild });
-      return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token, signedGuild) : serverRefusal(signedGuild)) };
+      return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token, signedGuild) : serverRefusal(signedGuild, who)) };
     }
   }
 

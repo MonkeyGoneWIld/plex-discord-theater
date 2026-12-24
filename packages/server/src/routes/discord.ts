@@ -490,7 +490,7 @@ router.post("/register", async (req: Request, res: Response) => {
       || (signedAs("guild_id") !== null && signedAs("guild_id") !== where)
       || (signedAs("channel_id") !== null && normalizedChannelId !== null && signedAs("channel_id") !== normalizedChannelId);
     // Where Discord doesn't show them to be: with nothing else in their way, that is what they are told.
-    const nowhere = () => placeRefusal(where, instanceOpen(instanceId) || !!mayOpen(userId, where, verifiedGuildIds ?? []));
+    const nowhere = () => placeRefusal(where, instanceOpen(instanceId) || !!mayOpen(userId, where, verifiedGuildIds ?? []), userId);
     if (misplaced) {
       refuse("instance isn't where it was claimed", nowhere());
       return;
@@ -525,7 +525,7 @@ router.post("/register", async (req: Request, res: Response) => {
           refuse("guild membership couldn't be looked up", unknownMembershipRefusal());
           return;
         }
-        refuse("not open here, and not theirs to open", refusalFor(instanceId, where));
+        refuse("not open here, and not theirs to open", refusalFor(instanceId, where, userId));
         noteTurnedAway(userId, where);
         return;
       }

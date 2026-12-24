@@ -105,7 +105,9 @@ export function allowedBeyond(userId: string, guildId: string, a: Access = acces
   return a.anyServerUsers.has(userId) || !!a.userServers.get(userId)?.has(guildId);
 }
 /** Whether there is anybody like that for a server. */
-const someBeyond = (guildId: string, a: Access) => a.anyServerUsers.size > 0 || [...a.userServers.values()].some((theirs) => theirs.has(guildId));
+const someBeyond = (guildId: string, a: Access) => a.anyServerUsers.size > 0 || someSelected(guildId, a);
+/** Whether this server was selected for anybody. */
+const someSelected = (guildId: string, a: Access) => [...a.userServers.values()].some((theirs) => theirs.has(guildId));
 
 /** Whether a member of this server may start it there: anybody in it, or, where it has users of its own, only they. */
 function startsIn(guildId: string, userId: string, a: Access): boolean {
@@ -180,13 +182,21 @@ const inAServer = () => (access.limitServers ? "an authorized Discord server" : 
  * Kept out of a server: it isn't an allowed one, or it is and they aren't
  * among those who may start it there. That they can join what somebody else
  * starts is said only where there is somebody who could. Null: in none of the
- * allowed servers, wherever they are.
+ * allowed servers, wherever they are. A server that isn't allowed and was
+ * selected for some users isn't said to be closed; nor is somebody with
+ * servers selected for them (`userId`) told only that this isn't one.
  */
-export function serverRefusal(guildId: string | null | undefined): Refusal {
+export function serverRefusal(guildId: string | null | undefined, userId?: string | null): Refusal {
   if (!guildId) return { code: "guild-not-permitted", error: `You are not a member of a Discord server that is authorized to use this activity. ${ASK}` };
   const somebody = someMayOpen(guildId);
   const join = "You can join once an authorized user starts it, or contact the owner to request access.";
   if (!serverListed(guildId)) {
+    if (someSelected(guildId, access)) {
+      return { code: "user-not-permitted", error: "Only selected users can start this activity in this server. You can join once one of them starts it, or contact the owner to request access." };
+    }
+    if (userId && access.userServers.has(userId)) {
+      return { code: "user-not-permitted", error: `Your access to this activity does not include this server. ${somebody ? join : "Please start it in a server where you have access, or contact the owner."}` };
+    }
     return { code: "guild-not-permitted", error: `This Discord server is not authorized to use this activity. ${somebody ? join : ASK}` };
   }
   return {
@@ -222,14 +232,14 @@ export function unknownMembershipRefusal(): Refusal {
  * it there, or it is open for them to join, so that is all that keeps them
  * out; else it is said of the place, where that keeps them out too.
  */
-export function placeRefusal(guildId: string | null, may = false): Refusal {
-  if (!may && (guildId ? !serverListed(guildId) : !openToAll(null))) return guildId ? serverRefusal(guildId) : personalChatRefusal();
+export function placeRefusal(guildId: string | null, may = false, userId?: string | null): Refusal {
+  if (!may && (guildId ? !serverListed(guildId) : !openToAll(null))) return guildId ? serverRefusal(guildId, userId) : personalChatRefusal();
   return { code: "membership-unverified", error: `Discord could not confirm that you are in this ${guildId ? "server" : "chat"}. Please close the activity and start it again.` };
 }
 
 /** Of one that ended because everybody left, for somebody who comes back to it and may not start it. */
-export function leftRefusal(guildId: string | null): Refusal {
-  if (!someMayOpen(guildId)) return guildId ? serverRefusal(guildId) : personalChatRefusal();
+export function leftRefusal(guildId: string | null, userId?: string | null): Refusal {
+  if (!someMayOpen(guildId)) return guildId ? serverRefusal(guildId, userId) : personalChatRefusal();
   return { code: "session-ended", error: "This session ended after everyone left. You can join again once an authorized user restarts it." };
 }
 
@@ -241,10 +251,12 @@ export function leftRefusal(guildId: string | null): Refusal {
 export function endedRefusal(guildId: string | null, why: "server" | "opener" | "limit"): Refusal {
   const then = someMayOpen(guildId) ? "An authorized user must start it again." : ASK;
   const said = (error: string): Refusal => ({ code: "access-ended", error });
-  if (guildId && (why === "server" || (why === "limit" && !serverListed(guildId)))) return said(`This Discord server no longer has access to this activity. ${then}`);
+  // Some users keep it where the server was selected for them: it is limited to those, not closed.
+  const closed = !!guildId && !serverListed(guildId) && !someSelected(guildId, access);
+  if (closed && why !== "opener") return said(`This Discord server no longer has access to this activity. ${then}`);
   if (!guildId && access.personal === "off") return said(`This activity is no longer available in personal chats. Please start it from ${inAServer()}.`);
   const where = guildId ? "in this server" : "in personal chats";
-  if (why !== "limit") return said(`The user who started this session no longer has access ${where}. ${then}`);
+  if (why === "opener") return said(`The user who started this session no longer has access ${where}. ${then}`);
   const to = guildId || !membersMay(access) || someMembersOnly(access) ? "selected users" : `members of authorized Discord servers${access.personalUsers.size ? " and selected users" : ""}`;
   return said(`Access to this activity ${where} is now limited to ${to}. ${then}`);
 }

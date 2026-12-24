@@ -112,6 +112,11 @@ check("  a limit turned on leaves personal chats as the page had them", start(la
 check("compose may give each of them, in its own words for off",
   start(folder(), { SERVER_USER_IDS: `${LIST}: 500000000000000001 , 500000000000000002; 100000000000000002:`, PERSONAL_CHATS: "false" }, "return [process.env.LIMIT_SERVERS ?? null, view('SERVER_USER_IDS').value, process.env.PERSONAL_CHATS, view('PERSONAL_CHATS').value]"),
   [null, `${LIST}:500000000000000001,500000000000000002;100000000000000002:`, "off", "off"]);
+{
+  const users = Array.from({ length: 501 }, (_, i) => `${500000000000000000n + BigInt(i)}:${LIST}`).join(";");
+  check("too many of each is said the right way round", start(folder(), {}, `return ['SERVER_USER_IDS', 'USER_SERVER_IDS'].map((n) => s.saveSettings({ [n]: '${users}' }).errors[n]).concat(s.saveSettings({ USER_SERVER_IDS: 'a:b:c' }).errors.USER_SERVER_IDS)`),
+    ["Up to 500 servers, with 500 users each, can be listed", "Up to 500 users, with 500 servers each, can be listed", "Give each user as their ID, a colon, and the IDs of their servers"]);
+}
 check("a server limited to its users: personal chats off with it where nothing says, as with any limit", start(folder(), { SERVER_USER_IDS: `${LIST}:` }, access), [null, null, "off"]);
 
 console.log("\n— a file that can't be read —");

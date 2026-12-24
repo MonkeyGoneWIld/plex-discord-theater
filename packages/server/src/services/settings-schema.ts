@@ -61,7 +61,7 @@ export type SettingDef = Common & (
   /** Libraries, collections or titles in Plex, by key, one after another. */
   | { type: "plex"; of: "library" | "collection" | "title" }
   /** Servers, and for each the users of its own list: "server:user,user;server:". */
-  | { type: "serverUsers"; wrong?: string }
+  | { type: "serverUsers"; wrong?: string; tooMany?: string }
   /** A size with a unit in the environment ("10G"), gigabytes on the page. */
   | { type: "size"; standard: number; min: number; max: number }
   /** Pairs of paths: "from=>to", comma separated. */
@@ -155,7 +155,7 @@ export const SETTINGS: readonly SettingDef[] = [
   },
   {
     name: "USER_SERVER_IDS", group: "access", label: "Additional access to selected servers", type: "serverUsers", only: somethingLimited,
-    wrong: "Give each user as their ID, a colon, and the IDs of their servers",
+    wrong: "Give each user as their ID, a colon, and the IDs of their servers", tooMany: "Up to 500 users, with 500 servers each, can be listed",
     whenEmpty: "No users have additional access to selected servers",
     help: "The servers in which each user can start the activity, in addition to where the rules above allow it.",
   },
@@ -591,7 +591,7 @@ export function readSetting(def: SettingDef, given: unknown): SettingCheck {
       const lists = serverUserLists(v);
       const wrong = [...lists].flat(2).find((id) => !/^\d{17,20}$/.test(id));
       if (wrong) return { error: `${wrong.slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };
-      if (lists.size > 500 || [...lists.values()].some((users) => users.length > 500)) return { error: "Up to 500 servers, with 500 users each, can be listed" };
+      if (lists.size > 500 || [...lists.values()].some((users) => users.length > 500)) return { error: def.tooMany ?? "Up to 500 servers, with 500 users each, can be listed" };
       return { value: serverUsersText(lists) };
     }
     case "url": {

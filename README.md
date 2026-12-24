@@ -14,7 +14,7 @@ quality.
 **[Features](#features)** ·
 **[For server owners](#for-server-owners)**
 
-Current release: **v2.4.1** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
+Current release: **v2.4.2** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
 
 > [!WARNING]
 > **This project was built with AI.** It was developed primarily with

@@ -238,8 +238,12 @@ check("the limits turned off, a list kept: anyone, anywhere", [(await arrive(GUE
   for (const w of [m1, s1]) w.ws.terminate();
   saveSettings({ LIMIT_SERVERS: "off", PERSONAL_CHATS: "everyone" });
 }
+const chatBefore = await arrive(GUEST, [OTHER], inChat(24));
+const serverBefore = await arrive(MEMBER, [OTHER], inServer(25, OTHER));
 saveSettings({ PERSONAL_CHATS: "off" });
 check("  but for personal chats, when they are turned off", (await arrive(GUEST, [OTHER], inChat(22))).status, 403);
+check("  and whoever signed in from one before, whose page would open it again; a server's goes on",
+  [chatBefore.status, (await ask(chatBefore.token, "/api/plex/library")).status, (await ask(serverBefore.token, "/api/plex/library")).status], [200, 403, 200]);
 // Registrations are dropped after a day unused; a party going on longer lost
 // its own, and whoever reconnected to it was refused.
 const p = inServer(23, OTHER);

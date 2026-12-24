@@ -388,6 +388,15 @@ function openedAgain(session: SessionEntry, g: SessionGrant): boolean {
 }
 
 /**
+ * With nothing limited, only personal chats can be closed: turned off, that
+ * holds for whoever signed in from one before, and not only for the next to
+ * arrive. Their page would otherwise open the room again as it reconnects.
+ */
+function notShutOut(session: SessionEntry, g: SessionGrant): boolean {
+  return !!g.guildId || openToAll(null) || grantHolds(session, g);
+}
+
+/**
  * Whether a session may use the activity: always where anyone may; with
  * anything limited, only once /register has let it into an instance, and while
  * that one may be used where it is (open-instances.ts).
@@ -395,7 +404,8 @@ function openedAgain(session: SessionEntry, g: SessionGrant): boolean {
 export function sessionPermitted(token: string): boolean {
   const session = getSession(token);
   if (!session) return false;
-  if (!accessRestricted() || internalTokens.has(token)) return true;
+  if (internalTokens.has(token)) return true;
+  if (!accessRestricted()) return !session.grants.length || session.grants.some((g) => notShutOut(session, g));
   return session.grants.some((g) => grantHolds(session, g));
 }
 
@@ -412,7 +422,10 @@ export function sessionRefusal(token: string, guildId?: string): Refusal {
 export function sessionHasInstance(token: string, instanceId: string): boolean {
   const session = getSession(token);
   if (!session) return false;
-  if (!accessRestricted()) return true;
+  if (!accessRestricted()) {
+    const own = session.grants.find((g) => g.instanceId === instanceId);
+    return !own || notShutOut(session, own);
+  }
   return session.grants.some((g) => g.instanceId === instanceId && grantHolds(session, g));
 }
 

@@ -51,7 +51,8 @@ export function proxyAuthRequired(): boolean {
   return required;
 }
 
-const EXEMPT = [/^\/api\/health$/, /^\/api\/presence\/artwork(\/|$)/, /^\/api\/integrations\/qbt-manager(\/|$)/];
+/** Asked for by something that isn't a viewer, and never signed. */
+export const NOT_FOR_VIEWERS = [/^\/api\/health$/, /^\/api\/presence\/artwork(\/|$)/, /^\/api\/integrations\/qbt-manager(\/|$)/];
 /** The page's build files: Vite's hashed bundles under /assets, and the files at the top beside the page. */
 const BUILD_FILE = /^\/(?:assets\/[^/]+|[^/]+\.(?:js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|svg|ico|webp|avif|webmanifest))$/i;
 /** Signing in and joining, before a session has anything of its own. */
@@ -191,7 +192,8 @@ function noteRefusal(reason: string, path: string, headers: IncomingHttpHeaders,
 
 export type ProxyCheck =
   | { ok: true; payload: ProxyPayload | null }
-  | { ok: false; status: number; reason: string; code?: string; error?: string };
+  /** `payload`: refused, but signed by Discord for whoever it names. */
+  | { ok: false; status: number; reason: string; code?: string; error?: string; payload?: ProxyPayload };
 
 /**
  * Check a request's proxy headers. `token` is the session it carries, if
@@ -253,7 +255,10 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
   // the guild Discord names (11 December: application_id, user_id, guild_id,
   // channel_id, surface…) holds every request to that, not only the launch.
   // Where not everybody may start one, that is an activity somebody who may
-  // opened there, and signing in, on the way to opening or joining one.
+  // opened there, and signing in, on the way to opening or joining one. Signing
+  // in is let through wherever it is: /register turns away whoever may not be
+  // there, in the same words, and the dashboard can then say who it was by
+  // name, which only the sign-in tells (25 December).
   const appId = by.app;
   if (appId && typeof payload.application_id === "string" && payload.application_id !== appId) {
     return { ok: false, status: 401, reason: "signed for another application" };
@@ -261,14 +266,13 @@ export function checkProxyHeaders(headers: IncomingHttpHeaders, token?: string, 
   const signedGuild = typeof payload.guild_id === "string" && payload.guild_id ? payload.guild_id : null;
   if (signedGuild && !openToAll(signedGuild)) {
     const somebodyMay = someMayOpen(signedGuild);
-    const joining = SIGN_IN.test(path) && somebodyMay;
-    if (!joining && !(token && sessionOpenIn(token, signedGuild))) {
+    if (!SIGN_IN.test(path) && !(token && sessionOpenIn(token, signedGuild))) {
       const who = payloadUserId(payload);
       // The dashboard shows who was turned away, and where, to be let in from
       // there. Where one may be open for them to join, this can be the page of
       // somebody on their way into it, and /register says who was turned away.
       if (who && !somebodyMay) adminHooks.refused({ at: now, userId: who, username: null, guildId: signedGuild });
-      return { ok: false, status: 403, reason: "server not permitted", ...(token ? sessionRefusal(token, signedGuild) : serverRefusal(signedGuild, who)) };
+      return { ok: false, status: 403, reason: "server not permitted", payload, ...(token ? sessionRefusal(token, signedGuild) : serverRefusal(signedGuild, who)) };
     }
   }
 
@@ -317,7 +321,7 @@ function unsignedButSigned(check: ProxyCheck, token: string | undefined, path: s
 }
 
 export function proxyAuth(req: Request, res: Response, next: NextFunction): void {
-  if (EXEMPT.some((re) => re.test(req.path))) {
+  if (NOT_FOR_VIEWERS.some((re) => re.test(req.path))) {
     next();
     return;
   }
@@ -342,6 +346,8 @@ export function proxyAuth(req: Request, res: Response, next: NextFunction): void
 
 function checked(req: Request, res: Response, next: NextFunction, token: string | undefined): void {
   const check = checkProxyHeaders(req.headers, token, Date.now(), req.path);
+  // Turned away or not, who Discord says it is: for the dashboard's visits only (services/visits.ts).
+  if (!check.ok && check.payload) res.locals.discordSaid = check.payload;
   // The page's own scripts, styles and fonts, unsigned: the same for
   // everybody and nothing of the library (see the top).
   if (!check.ok && check.reason === "not through Discord" && (req.method === "GET" || req.method === "HEAD") && BUILD_FILE.test(req.path)) {
@@ -362,6 +368,8 @@ function checked(req: Request, res: Response, next: NextFunction, token: string 
   if (!check.ok) {
     noteRefusal(check.reason, req.path, req.headers, req.ip);
     const { code, error } = check.error ? { code: check.code ?? "not-through-discord", error: check.error } : inWords(check);
+    // For the dashboard, where the answer is only words.
+    res.locals.refusedAs = code;
     if (req.path.startsWith("/api/")) {
       res.status(check.status).json({ code, error });
     } else {

@@ -106,6 +106,7 @@ check("…and a base64 one", checkProxyHeaders(signed({ created_at: nowS(), expi
   const there = (path: string) => { const r = checkProxyHeaders(fresh({ guild_id: ALLOWED, user_id: "500000000000000003" }) as never, undefined, Date.now(), path); return [r.ok, r.ok ? null : r.code ?? null]; };
   saveSettings({ SERVER_USER_IDS: `${ALLOWED}:` });
   check("in an allowed server where nobody is listed: refused, and noted", [there("/"), noted.length], [[false, "user-not-permitted"], 1]);
+  check("  signing in is let through even so, for /register to say, once it is known who it is", [there("/api/token"), there("/api/register"), there("/api/plex/library")[0]], [[true, null], [true, null], false]);
   saveSettings({ SERVER_USER_IDS: `${ALLOWED}:500000000000000001` });
   check("  with somebody listed: signing in is let through, for /register to say", there("/api/token"), [true, null]);
   saveSettings({ SERVER_USER_IDS: "" });

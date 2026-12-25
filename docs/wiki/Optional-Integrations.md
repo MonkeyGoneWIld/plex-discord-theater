@@ -18,11 +18,11 @@ Plex Discover and TMDB are worth setting up for everybody. Both are free.
 
 ## Plex Discover
 
-Search finds titles outside your library. Opening one needs your plex.tv account
-token, because Plex's online service doesn't accept the server token. Without it,
+Search finds titles outside your library. Opening one needs the Plex account
+token, because Plex's online service doesn't accept the Plex token. Without it,
 those pages have no description or cast.
 
-To get it, see [Plex Setup](Plex-Setup#2-get-the-account-token-recommended).
+To get it, see [Plex Setup](Plex-Setup#3-get-the-plex-account-token-recommended).
 
 ## TMDB
 
@@ -55,9 +55,13 @@ Leave **TheTVDB PIN** empty unless you have a subscriber key.
    container reaches it, for example `http://192.168.1.20:5055`.
 3. Save, and select **Test**.
 
-Theater signs in to it as you, so no API key is needed. Every request is made from
-your account. Limits for each person don't apply, but the dashboard's **Requests**
-page shows who asked.
+Theater signs in to it with the account of the **Plex account token**, so no API key is
+needed. If that is the [bot's own account](Plex-Setup#1-create-a-plex-account-for-the-bot),
+add it in Overseerr or Jellyseerr first: under **Users**, select **Import Plex Users**, then
+give it the **Request** permission, and **Auto-Approve** if requests shouldn't wait for you.
+
+Every request is made from that account. Limits for each person don't apply, but the
+dashboard's **Requests** page shows who asked.
 
 See [Requesting Titles](Requesting-Titles) for what your viewers see.
 

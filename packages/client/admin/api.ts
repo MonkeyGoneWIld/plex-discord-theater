@@ -1,6 +1,6 @@
 import type { RuleChanges } from "./rules";
 import type {
-  AccessList, AccessLists, CachesResult, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow,
+  AccessList, AccessLists, CachesResult, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow, VisitPage,
 } from "./types";
 import { timeZone } from "./format";
 
@@ -82,6 +82,7 @@ export const api = {
   person: (id: string) => call<PersonDetail>(`/api/people/${encodeURIComponent(id)}`),
   places: () => call<{ guilds: PlaceGuild[] }>("/api/places"),
   usage: (q: { before?: number; limit?: number }) => call<{ usage: UsageRow[] }>(`/api/usage${qs(q)}`),
+  visits: (q: { q?: string; before?: number; limit?: number } & HistoryFilters) => call<VisitPage>(`/api/visits${qs({ ...q })}`),
   requests: (q: { q?: string; before?: number; limit?: number }) => call<{ requests: TitleRequest[] }>(`/api/requests${qs(q)}`),
   caches: () => call<CachesResult>("/api/caches"),
   /** By the day, hour and weekday of this browser's time zone. */
@@ -102,7 +103,9 @@ export const api = {
 /** The history's filters, by name, as the server takes them: see HistoryQuery there. */
 export type HistoryFilters = Record<string, string | number | undefined>;
 
-/** A list as a file to download: history, people, usage or requests, as CSV or JSON, honouring a search and the history's filters. */
-export function exportUrl(kind: "history" | "people" | "usage" | "requests", format: "csv" | "json", q?: string, filters: HistoryFilters = {}): string {
+/** The lists that can be downloaded. */
+export type ListKind = "history" | "people" | "usage" | "visits" | "requests";
+/** A list as a file to download, as CSV or JSON, honouring a search and the list's filters. */
+export function exportUrl(kind: ListKind, format: "csv" | "json", q?: string, filters: HistoryFilters = {}): string {
   return `/api/export/${kind}.${format}${qs({ q, ...filters })}`;
 }

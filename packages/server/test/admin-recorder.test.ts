@@ -841,7 +841,7 @@ console.log("\n— loading the start, buffering, a seek; the host changing the a
       m.events.filter((e) => e.kind === "subtitles" && !(e.detail as Any).byHost).length], [["1:0", null], 0]);
   mended.close();
   const again = new Database(nPath, { readonly: true });
-  check("  once: the history file says it was", again.pragma("user_version", { simple: true }), 2);
+  check("  once: the history file says it was", again.pragma("user_version", { simple: true }), 3);
   again.close();
 }
 

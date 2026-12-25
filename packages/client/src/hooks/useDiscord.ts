@@ -3,6 +3,7 @@ import { DiscordSDK, Common } from "@discord/embedded-app-sdk";
 import { ApiError, apiPost, setSessionToken } from "../lib/api";
 import { initClientLogging, logEvent } from "../lib/log";
 import { checkCacheStorage } from "../lib/storageCheck";
+import { reportVisitProblem, visitQuery } from "../lib/visit";
 import { createPresenceSender } from "../lib/presence";
 import type { PresenceInput, PresenceSender } from "../lib/presence";
 
@@ -202,6 +203,8 @@ export function useDiscord(): DiscordState {
     if (!mountedRef.current) return;
     console.error("Discord SDK init failed:", JSON.stringify(err, null, 2), err);
     const message = err instanceof Error ? err.message : JSON.stringify(err);
+    // What the server answered itself, it knows. The rest as App shows it.
+    if (!(err instanceof ApiError)) reportVisitProblem(`Unable to connect: ${message}`);
     setState((prev) => ({ ...prev, error: message, errorCode: err instanceof ApiError ? err.code : null, retrying: false }));
   }, []);
   // The page isn't loaded again for it: that signs in anew each time, which
@@ -302,7 +305,7 @@ export function useDiscord(): DiscordState {
         const { access_token, session_token } = await apiPost<{
           access_token: string;
           session_token: string;
-        }>("/api/token", { code, instanceId: sdk.instanceId, guildId: sdk.guildId ?? null }, ticket ? { discord_proxy_ticket: ticket } : undefined);
+        }>("/api/token", { code, instanceId: sdk.instanceId, guildId: sdk.guildId ?? null }, { ...visitQuery(), ...(ticket ? { discord_proxy_ticket: ticket } : {}) });
         if (session_token) {
           setSessionToken(session_token);
           // Only now can shipped logs authenticate, so this is the earliest
@@ -331,6 +334,7 @@ export function useDiscord(): DiscordState {
               // the same server can run independent watch parties.
               channelId: sdk.channelId ?? null,
             },
+            visitQuery(),
           );
 
           // Identity for every later log line — one file holds the whole room, so

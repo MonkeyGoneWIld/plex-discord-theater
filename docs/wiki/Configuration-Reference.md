@@ -61,9 +61,9 @@ To use another port on your server, change only the left side of the mapping, fo
 | **Discord client secret** | `DISCORD_CLIENT_SECRET` | Required. From the Developer Portal, **OAuth2**. |
 | **Public address** | `REDIRECT_URI` | Required. Your public address with `https://`. The same as the URL mapping and the redirect in the Developer Portal. |
 | **Additional allowed addresses** | `ALLOWED_ORIGINS` | Other addresses that may call the server, separated by commas. Rarely needed. |
-| **Plex address** | `PLEX_URL` | Required. Plex's address as the container reaches it. Never `localhost`. See [Plex Setup](Plex-Setup#3-find-your-plex-address). |
-| **Plex server token** | `PLEX_TOKEN` | Required. See [Plex Setup](Plex-Setup#1-get-the-server-token). |
-| **Plex account token** | `PLEX_ACCOUNT_TOKEN` | For titles outside your library and for Seerr. See [Plex Setup](Plex-Setup#2-get-the-account-token-recommended). |
+| **Plex address** | `PLEX_URL` | Required. Plex's address as the container reaches it. Never `localhost`. See [Plex Setup](Plex-Setup#4-find-your-plex-address). |
+| **Plex token** | `PLEX_TOKEN` | Required. For your library. Use an account made for the bot, not the owner's. See [Plex Setup](Plex-Setup#1-create-a-plex-account-for-the-bot). |
+| **Plex account token** | `PLEX_ACCOUNT_TOKEN` | From the same account. For titles outside your library and for Seerr. See [Plex Setup](Plex-Setup#3-get-the-plex-account-token-recommended). |
 
 ## Access
 

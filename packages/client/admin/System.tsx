@@ -86,7 +86,7 @@ function HistoryFile({ onError }: { onError: (e: unknown) => void }) {
         <dt>Contents</dt>
         <dd>
           {summary.plays} sessions ({summary.open} in progress), {summary.events} timeline events,
-          {" "}{summary.usage} launches and joins, {summary.requests} requests, {summary.people} users
+          {" "}{summary.usage} launches and joins, {summary.visits} visits, {summary.requests} requests, {summary.people} users
         </dd>
         <dt>Period covered</dt><dd>{summary.first ? `${dayTime(summary.first)} – ${dayTime(summary.last)}` : "No data yet"}</dd>
       </dl>

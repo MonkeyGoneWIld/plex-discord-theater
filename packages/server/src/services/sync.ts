@@ -2,6 +2,7 @@ import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "http";
 import { countAsSigned, isValidSession, getSessionGuildIds, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal, proxyAuthRequired, proxyKeyOnItsWay } from "../middleware/proxy-auth.js";
+import { noteSocket } from "./visits.js";
 import { ACCESS_SETTINGS, instanceLocation, mayOpen, type Access } from "./guild-access.js";
 import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
@@ -2746,6 +2747,12 @@ export function checkRoomsAccess(): void {
     const host = clients.find((c) => c.isHost && c.isWatching);
     if (host) persistProgress(room, host, "always");
     sendToAll(room, { type: "access-ended", code: refusal.code, message: refusal.error });
+    if (adminHooks.on) {
+      for (const c of clients) {
+        adminHooks.visit({ at: Date.now(), step: "ended", via: "discord", visitId: null, userId: c.userId, username: c.username, guildId, channelId: null, roomId,
+          status: 403, code: refusal.code, message: refusal.error, ip: null, country: null, agent: null, path: null });
+      }
+    }
     if (room.emptyHold) clearTimeout(room.emptyHold);
     room.emptyHold = undefined;
     endRoomStream(room, roomId, "access ended, killing transcode", host?.username ?? "everyone");
@@ -2874,10 +2881,12 @@ export function attachWebSocketServer(server: Server): void {
     function open(): void {
       // Through Discord's proxy only, when DISCORD_PROXY_AUTH asks for it.
       if (proxyAuthRefusal(req.headers, url.searchParams.get("token") ?? undefined)) {
+        noteSocket(req);
         socket.destroy();
         return;
       }
       if (url.pathname !== "/ws") {
+        noteSocket(req);
         socket.destroy();
         return;
       }
@@ -2892,6 +2901,7 @@ export function attachWebSocketServer(server: Server): void {
       // a WebSocket for unauthenticated connections.
       const wsToken = url.searchParams.get("token");
       if (!wsToken || !sessionPermitted(wsToken)) {
+        noteSocket(req);
         socket.destroy();
         return;
       }

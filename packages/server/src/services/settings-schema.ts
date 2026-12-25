@@ -35,6 +35,8 @@ interface Common {
   label: string;
   /** Shown when asked for: what it does, and where to get it. */
   help: string;
+  /** How to get its value, one step after another, shown under `help`. */
+  steps?: readonly string[];
   link?: { text: string; url: string };
   required?: boolean;
   /** What is used when it is empty, in words, for the field to show. */
@@ -70,6 +72,7 @@ export type SettingDef = Common & (
 
 const DAY_MS = 86_400_000;
 const PORTAL = { text: "Discord Developer Portal", url: "https://discord.com/developers/applications" };
+const WIKI = "https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki";
 const engine = { name: "PLAYBACK_ENGINE", is: "ffmpeg" };
 const lucky = { name: "LUCKY_BUTTON", is: "on" };
 const luckyFrom = (is: string): When => ({ all: [lucky, { name: "LUCKY_PLAYS", is }] });
@@ -118,15 +121,26 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "Address at which this container reaches the Plex server, typically its local network address on port 32400. Localhost refers to the container itself and is not supported.",
   },
   {
-    name: "PLEX_TOKEN", group: "connection", label: "Plex server token", type: "secret", required: true, check: "plex",
-    help: "Grants access to the Plex library. In Plex Web, open any title, select Get Info, then View XML, and copy the token at the end of the address.",
-    link: { text: "Finding a Plex token", url: "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" },
+    name: "PLEX_TOKEN", group: "connection", label: "Plex token", type: "secret", required: true, check: "plex",
+    help: "Lets the bot browse your Plex library and play from it. Use a separate Plex account made for the bot and added to your Plex Home, not the owner's account. What is played is then recorded in the bot's watch history instead of yours, and Skip Intro and Skip Credits still work.",
+    steps: [
+      "In a private browser window, sign in at app.plex.tv with the bot's account.",
+      "Open the browser's developer tools (F12), select Network, and enter plex.direct in the filter.",
+      "Open a film or episode from your library, then select one of the requests in the list.",
+      "Under Headers, copy the value of X-Plex-Token. In some requests it is at the end of the address instead.",
+    ],
+    link: { text: "Setting up the bot's account and its tokens", url: `${WIKI}/Plex-Setup#1-create-a-plex-account-for-the-bot` },
   },
   {
     name: "PLEX_ACCOUNT_TOKEN", group: "connection", label: "Plex account token", type: "secret", check: "plexAccount",
-    whenEmpty: "The server token",
-    help: "The server owner's plex.tv token. Required for details of titles outside the library and for signing in to Seerr, neither of which accepts the server token.",
-    link: { text: "Finding a Plex token", url: "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" },
+    whenEmpty: "The Plex token",
+    help: "Signs the bot in to Plex's online service, which does not accept the Plex token above. Required for the details of titles outside your library and for requests through Seerr. Take it from the same account as the Plex token.",
+    steps: [
+      "In the same window, keep Network open and enter provider.plex.tv in the filter.",
+      "Search Plex for a title that is not in your library and open its page.",
+      "Select one of the requests in the list. Under Headers, copy the value of X-Plex-Token.",
+    ],
+    link: { text: "Getting the Plex account token", url: `${WIKI}/Plex-Setup#3-get-the-plex-account-token-recommended` },
   },
 
   // ── Access ────────────────────────────────────────────────────

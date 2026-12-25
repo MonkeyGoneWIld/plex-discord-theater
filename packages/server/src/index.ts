@@ -30,6 +30,7 @@ import { requireAuth, closeSessionDb } from "./middleware/auth.js";
 import { proxyAuth, proxyAuthRequired, loadProxyAuthKey } from "./middleware/proxy-auth.js";
 import { hlsLimiters } from "./middleware/hls-limit.js";
 import { fromThisMachine } from "./middleware/local-request.js";
+import { noteVisits, visitReport, withVisitId } from "./services/visits.js";
 import { knownPerson, perPerson } from "./middleware/per-person.js";
 import * as thumbCache from "./services/thumb-cache.js";
 import { startCacheWarmer, stopCacheWarmer } from "./services/cache-warmer.js";
@@ -117,6 +118,10 @@ app.use(
     frameguard: false, // Allow Discord iframe embedding (X-Frame-Options superseded by frame-ancestors)
   }),
 );
+
+// Who opens the activity, for the dashboard: first, to hear every answer (services/visits.ts).
+app.use(noteVisits);
+app.post("/api/visit", ...visitReport);
 
 // Discord's signed proxy headers, before anything is answered — see proxy-auth.ts.
 void loadProxyAuthKey();
@@ -341,7 +346,9 @@ app.get("*", (req, res) => {
     res.status(404).end();
     return;
   }
-  res.type("html").send(cachedIndex);
+  // Each load has an id of its own in it, so none may be kept for the next.
+  res.setHeader("Cache-Control", "no-cache");
+  res.type("html").send(withVisitId(cachedIndex, res));
 });
 app.use(answerFailures);
 

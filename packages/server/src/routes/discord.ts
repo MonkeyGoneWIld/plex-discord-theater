@@ -20,6 +20,7 @@ import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
 import { adminHooks } from "../services/admin-hooks.js";
+import { noteVisitor } from "../services/visits.js";
 
 const router = Router();
 
@@ -249,6 +250,7 @@ router.post("/token", async (req: Request, res: Response) => {
     }
     const discordUserId = me.id;
     if (me.username) keepName(userNames, me.id, me.username);
+    noteVisitor(res, { userId: me.id, username: me.username });
 
     // Which guilds this user is actually in.
     //
@@ -263,18 +265,20 @@ router.post("/token", async (req: Request, res: Response) => {
     // "couldn't verify" — see /register.
     const verifiedGuildIds = await fetchUserGuildIds(data.access_token);
 
+    // Where they are: by what Discord's proxy signed, or as the page says,
+    // for a server Discord confirmed them to be in. Older pages don't say.
+    const signedGuild = (res.locals.discordProxy as ProxyPayload | null | undefined)?.guild_id;
+    const from = typeof signedGuild === "string" && signedGuild ? signedGuild
+      : typeof guildId === "string" && verifiedGuildIds?.includes(guildId) ? guildId
+      : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
+    noteVisitor(res, { guildId: from, guildName: from ? guildNames.get(from) ?? null : null });
+
     // In none of the allowed servers, and nothing can be open anywhere else:
     // no session at all, and words that say why. (Unknown membership still
     // gets one; /register refuses it until it's known. So does anyone where
     // somebody may have opened the activity: /register knows whether one is.)
     if (onlyInListedServers() && verifiedGuildIds !== null && !verifiedGuildIds.some((g) => serverListed(g))) {
       console.warn("[Discord] sign-in refused — in no allowed server", { userId: discordUserId });
-      // Where they were: by what Discord's proxy signed, or as the page says,
-      // for a server Discord confirmed them to be in. Older pages don't say.
-      const signed = (res.locals.discordProxy as ProxyPayload | null | undefined)?.guild_id;
-      const from = typeof signed === "string" && signed ? signed
-        : typeof guildId === "string" && verifiedGuildIds.includes(guildId) ? guildId
-        : guildId === null && typeof instanceId === "string" && !instanceLocation(instanceId) ? null : undefined;
       noteTurnedAway(discordUserId, from);
       res.status(403).json(from === null ? personalChatRefusal() : from ? placeRefusal(from) : serverRefusal(null));
       return;
@@ -448,6 +452,11 @@ router.post("/register", async (req: Request, res: Response) => {
   const verifiedGuildIds = getSessionGuildIds(token);
   const guildIsVerified =
     verifiedGuildIds !== null && !!normalizedGuildId && verifiedGuildIds.includes(normalizedGuildId);
+  noteVisitor(res, {
+    userId, username: userNames.get(userId) ?? null, channelId: normalizedChannelId, roomId: instanceId,
+    guildId: !normalizedGuildId ? null : guildIsVerified ? normalizedGuildId : undefined,
+    guildName: guildIsVerified ? guildNames.get(normalizedGuildId) ?? null : null,
+  });
 
   // Whether this person may be in this activity, where it is.
   //

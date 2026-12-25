@@ -8,6 +8,7 @@ apart from the hardware you already have.
 | You need | Details | Where it is covered |
 |---|---|---|
 | A Plex Media Server | Any recent version. You need to be its owner. | [Plex Setup](Plex-Setup) |
+| A Plex account for the bot | A free account of its own, so that watch parties don't end up in your watch history | [Plex Setup](Plex-Setup#1-create-a-plex-account-for-the-bot) |
 | Docker with Compose v2 | The `docker compose` command, or a stack manager such as Portainer, Dockge or Dockhand. The image is built for `linux/amd64`, so an Intel or AMD processor. | [Installation](Installation) |
 | A public HTTPS address | Discord loads Activities only over HTTPS. A Cloudflare Tunnel is enough, and needs no open ports. | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) |
 | A Discord application | Created in the Discord Developer Portal | [Discord Application Setup](Discord-Application-Setup) |

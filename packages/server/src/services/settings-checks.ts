@@ -42,10 +42,10 @@ export function askPlex(env: Setting, path: string): Promise<Response> {
 
 const checks: Record<CheckName, (env: Setting) => Promise<CheckResult>> = {
   async plex(env) {
-    if (!env("PLEX_URL") || !env("PLEX_TOKEN")) return bad("Enter both the Plex address and the server token");
+    if (!env("PLEX_URL") || !env("PLEX_TOKEN")) return bad("Enter both the Plex address and the Plex token");
     try {
       const res = await askPlex(env, "/");
-      if (res.status === 401 || res.status === 403) return bad("Plex answered, but rejected the server token");
+      if (res.status === 401 || res.status === 403) return bad("Plex answered, but rejected the Plex token");
       if (!res.ok) return bad(`Plex answered with an error (${res.status})`);
       const body = (await res.json()) as { MediaContainer?: { friendlyName?: string; version?: string } };
       const { friendlyName, version } = body.MediaContainer ?? {};
@@ -56,10 +56,10 @@ const checks: Record<CheckName, (env: Setting) => Promise<CheckResult>> = {
   },
   async plexAccount(env) {
     const token = env("PLEX_ACCOUNT_TOKEN");
-    if (!token) return bad("No account token is set");
+    if (!token) return bad("No Plex account token is set");
     try {
       const res = await get("https://plex.tv/api/v2/user", { "X-Plex-Token": token, "X-Plex-Client-Identifier": "plex-discord-theater" });
-      if (res.status === 401 || res.status === 403) return bad("Plex rejected this account token");
+      if (res.status === 401 || res.status === 403) return bad("Plex rejected the Plex account token");
       if (!res.ok) return bad(`Plex answered with an error (${res.status})`);
       const user = (await res.json()) as { username?: string; title?: string };
       return good(`Signed in to Plex as ${user.username || user.title || "this account"}`);

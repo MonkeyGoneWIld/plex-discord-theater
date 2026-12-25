@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { exportUrl, type HistoryFilters } from "./api";
+import { exportUrl, type HistoryFilters, type ListKind } from "./api";
 import type { CacheUse, Notes, ViewerData } from "./types";
 import { bytes, clock, duration, rate, short } from "./format";
 import { ChannelIcon, Icon } from "./icons";
@@ -157,7 +157,7 @@ export function Where({ guildId, channelId }: { guildId: string | null; channelI
 }
 
 /** A list as a file: CSV for a spreadsheet, JSON for a script; the search's results, or everything. */
-export function Downloads({ kind, q, filters }: { kind: "history" | "people" | "usage" | "requests"; q?: string; filters?: HistoryFilters }) {
+export function Downloads({ kind, q, filters }: { kind: ListKind; q?: string; filters?: HistoryFilters }) {
   const narrowed = Boolean(q) || Object.values(filters ?? {}).some((v) => v !== undefined && v !== "");
   return (
     <span className="downloads">

@@ -97,6 +97,41 @@ export interface LetInEvent {
   guildId: string | null;
 }
 
+/**
+ * What part of a visit it is (services/visits.ts): the page loaded, signing in,
+ * joining, being asked whether they still may, any other request (only of
+ * somebody not coming through Discord), what the page itself reported, and
+ * being put out while watching.
+ */
+export type VisitStep = "page" | "sign-in" | "join" | "access" | "request" | "problem" | "ended";
+/** Discord's by its own signature, by what the request says of itself, or not Discord's. */
+export type VisitVia = "signed" | "discord" | "direct";
+
+/** Somebody opening the activity, one step of it: let through, or what they were told instead. */
+export interface VisitEvent {
+  at: number;
+  step: VisitStep;
+  via: VisitVia;
+  /** The page load it belongs to; null where none was said. */
+  visitId: string | null;
+  userId: string | null;
+  username: string | null;
+  /** The server, as Discord confirmed it; null in a personal chat, undefined where it isn't known. */
+  guildId: string | null | undefined;
+  guildName?: string | null;
+  channelId: string | null;
+  roomId: string | null;
+  /** The answer's status, 0 for what the page reported, and what it said when it wasn't a yes. */
+  status: number;
+  code: string | null;
+  message: string | null;
+  /** Where it came from: the visitor's own only when they didn't come through Discord. */
+  ip: string | null;
+  country: string | null;
+  agent: string | null;
+  path: string | null;
+}
+
 /** What the bot's port sent since the last one (services/upload-meter.ts). */
 export interface SentEvent {
   at: number;
@@ -188,6 +223,7 @@ export interface AdminHooks {
   place(e: PlaceEvent): void;
   refused(e: RefusedEvent): void;
   letIn(e: LetInEvent): void;
+  visit(e: VisitEvent): void;
   sent(e: SentEvent): void;
   processing(e: ProcessingEvent): void;
 }
@@ -223,6 +259,7 @@ export const adminHooks = {
   place: (e: PlaceEvent) => call("place", e),
   refused: (e: RefusedEvent) => call("refused", e),
   letIn: (e: LetInEvent) => call("letIn", e),
+  visit: (e: VisitEvent) => call("visit", e),
   sent: (e: SentEvent) => call("sent", e),
   processing: (e: ProcessingEvent) => call("processing", e),
 };

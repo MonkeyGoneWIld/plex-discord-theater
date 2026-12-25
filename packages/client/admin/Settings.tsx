@@ -210,7 +210,7 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const besideFor = (s: SettingField) => besideOf(s, { field, valueOf, draft, errors, change });
   const visible = (s: SettingField) => inUse(s) && !shownElsewhere(s, valueOf);
   // One shown with another is found by its name too.
-  const matches = (s: SettingField) => [s, ...[besideFor(s)?.field ?? []].flat()].some((x) => `${x.label} ${x.name} ${x.help}`.toLowerCase().includes(words));
+  const matches = (s: SettingField) => [s, ...[besideFor(s)?.field ?? []].flat()].some((x) => `${x.label} ${x.name} ${x.help} ${x.steps?.join(" ") ?? ""}`.toLowerCase().includes(words));
   const row = (s: SettingField) => (
     <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} beside={besideFor(s)} beyond={beyondOf(valueOf)} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
@@ -389,7 +389,9 @@ export function Row({ s, help, under, beside, beyond, draft, error, onChange, on
       </div>
       {info && (
         <div className={`set-help${own ? " opened" : ""}`} id={`${id}-info`}>
-          <p>{s.help}{s.link && <> <a href={s.link.url} target="_blank" rel="noreferrer noopener">{s.link.text}</a></>}</p>
+          <p>{s.help}{s.link && !s.steps && <> <SettingLink link={s.link} /></>}</p>
+          {s.steps && <ol className="set-help-steps">{s.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
+          {s.steps && s.link && <p><SettingLink link={s.link} /></p>}
           <p className="set-help-more">
             {standard && !s.required && s.type !== "ids" && s.type !== "plex" && s.type !== "serverUsers" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
             Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">{beside.field.name}</span> for the {s.of === "user" ? "servers of each user" : "users of each server"}</>}.
@@ -406,6 +408,10 @@ export function Row({ s, help, under, beside, beyond, draft, error, onChange, on
       )}
     </div>
   );
+}
+
+function SettingLink({ link }: { link: NonNullable<SettingField["link"]> }) {
+  return <a href={link.url} target="_blank" rel="noreferrer noopener">{link.text}</a>;
 }
 
 function Control({ id, s, beside, beyond, value, draft, onChange, onUndo, onEnter }: {
@@ -624,7 +630,7 @@ function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
   if (!summary) return null;
   const n = Number(days);
   const valid = Number.isInteger(n) && n >= 1 && n <= MAX_DAYS;
-  const nothing = preview && preview.plays + preview.events + preview.usage + preview.requests + preview.people === 0;
+  const nothing = preview && preview.plays + preview.events + preview.usage + preview.visits + preview.requests + preview.people === 0;
   return (
     <section className="card">
       <h3>Delete old history</h3>
@@ -653,7 +659,7 @@ function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
               <p>
                 This deletes everything older than {n} {n === 1 ? "day" : "days"}, recorded before {dateTime(preview.before)}: <strong>{preview.plays} sessions</strong> with
                 their viewers, streams and {preview.events} timeline events; {preview.usage} launches and joins;
-                {" "}{preview.requests} requests; and {preview.people} users not seen since. Sessions in progress are kept.
+                {" "}{preview.visits} visits; {preview.requests} requests; and {preview.people} users not seen since. Sessions in progress are kept.
               </p>
               <p><strong>This cannot be undone.</strong> Download the database first if you want to keep a copy.</p>
               <div className="confirm-actions">
@@ -662,7 +668,7 @@ function DeleteHistory({ onError }: { onError: (e: unknown) => void }) {
                   setWrong(null);
                   api.trim(n).then((r) => {
                     setPreview(null);
-                    setDone(`Deleted ${r.plays} sessions, ${r.events} timeline events, ${r.usage} launches and joins, ${r.requests} requests `
+                    setDone(`Deleted ${r.plays} sessions, ${r.events} timeline events, ${r.usage} launches and joins, ${r.visits} visits, ${r.requests} requests `
                       + `and ${r.people} users. The database file was reduced from ${bytes(r.bytesBefore)} to ${bytes(r.bytesAfter)}.`);
                     return load();
                   }).catch(fail).finally(() => setBusy(false));

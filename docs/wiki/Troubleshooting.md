@@ -47,9 +47,9 @@ docker compose logs --tail 50
 The health check asks whether Theater reaches Plex. A new container is
 `healthy` while it waits to be set up. If it is `unhealthy` after that, the Plex address is wrong or Plex is off.
 
-Select **Test** beside **Plex server token** in the dashboard. It says what went wrong.
+Select **Test** beside **Plex token** in the dashboard. It says what went wrong.
 Remember that `localhost` is the container itself. See
-[Find your Plex address](Plex-Setup#3-find-your-plex-address).
+[Find your Plex address](Plex-Setup#4-find-your-plex-address).
 
 ### `host.docker.internal` can't be reached
 
@@ -135,7 +135,8 @@ Search for its name in the App Launcher if the list is long.
 | **Too many attempts** | Wait a few minutes |
 | **Open on another device** | You opened it somewhere else. **Try again** continues here. |
 
-The owner's side of this is explained in [Access Control](Access-Control).
+The owner's side of this is explained in [Access Control](Access-Control). The dashboard's
+[Visits](Dashboard#visits) page shows who saw which of these messages, and when.
 
 ### Unable to connect
 
@@ -183,14 +184,16 @@ it happens to everybody at once, your proxy may hide who is who. See
 
 ### The library is empty
 
-1. In the dashboard, select **Test** beside **Plex server token**.
-2. The token has to belong to the owner of the Plex server. See
-   [Get the server token](Plex-Setup#1-get-the-server-token).
+1. In the dashboard, select **Test** beside **Plex token**.
+2. Theater shows the libraries that the token's account can see. If it is an account made for
+   the bot, share your libraries with it. See
+   [Create a Plex account for the bot](Plex-Setup#1-create-a-plex-account-for-the-bot).
 
 ### The home page is empty
 
 It shows the rows Plex promotes to Home. In Plex, open a library's **Manage
-Recommendations** and turn rows on for **Home**.
+Recommendations** and turn rows on for **Home** and, if the bot has a Plex account of its own,
+for **Friends' Home**.
 
 ### Couldn't load…, with Retry
 
@@ -201,7 +204,7 @@ Select **Retry**. If it happens often, look at the load of your Plex server.
 
 | Missing | What to do |
 |---|---|
-| Description and cast of a title you don't have | Enter the [Plex account token](Plex-Setup#2-get-the-account-token-recommended) |
+| Description and cast of a title you don't have | Enter the [Plex account token](Plex-Setup#3-get-the-plex-account-token-recommended) |
 | **More Like This**, pages for actors | Enter a [TMDB key](Optional-Integrations#tmdb) |
 | The **Request** button | Connect [Seerr](Optional-Integrations#seerr) |
 | The **Watchlist** button | Link your Plex account. Some titles outside the library can't be on a watchlist. |
@@ -415,7 +418,7 @@ of seconds under **Stream preparation**.
 ### A stream isn't in Plex's dashboard or in Tautulli
 
 **Report streams to Plex** has to be on. Look for the player **Plex Discord Theater** under
-the server owner's account.
+the account the **Plex token** belongs to.
 
 ---
 

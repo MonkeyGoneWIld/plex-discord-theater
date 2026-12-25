@@ -29,7 +29,7 @@ Follow these pages in order. Each one ends with a link to the next.
 | 1 | [Requirements](Requirements) | Check your server, your network and your upload speed |
 | 2 | [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy) | Choose the public address Discord will use |
 | 3 | [Discord Application Setup](Discord-Application-Setup) | Create the Discord application and add your viewers |
-| 4 | [Plex Setup](Plex-Setup) | Get your Plex tokens and check a few Plex settings |
+| 4 | [Plex Setup](Plex-Setup) | Make a Plex account for the bot, get its tokens and check a few Plex settings |
 | 5 | [Installation](Installation) | Start the container and enter everything in its dashboard |
 | 6 | [First Launch](First-Launch) | Open the Activity in Discord and play something |
 

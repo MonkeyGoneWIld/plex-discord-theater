@@ -1,11 +1,12 @@
 import type { HistoryQuery, Recorder } from "./recorder.js";
+import type { VisitQuery } from "./visits.js";
 
 /**
  * The admin page's lists as files: CSV for a spreadsheet, JSON for a script.
  * Each honours the list's search, and holds all of it, not a page.
  */
 
-export const EXPORTS = ["history", "people", "usage", "requests"] as const;
+export const EXPORTS = ["history", "people", "usage", "visits", "requests"] as const;
 export type ExportKind = (typeof EXPORTS)[number];
 
 const PAGE = 500;
@@ -96,7 +97,7 @@ function* map<T, U>(it: Iterable<T>, f: (t: T) => U): Generator<U> {
  * go, a thousand sessions held up every room's video for seven seconds.
  */
 export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" | "json", q: unknown,
-  filters: Omit<HistoryQuery, "q" | "before" | "limit"> = {}): AsyncGenerator<string> {
+  filters: Omit<HistoryQuery & VisitQuery, "q" | "before" | "limit"> = {}): AsyncGenerator<string> {
   const query = typeof q === "string" && q.trim() ? q.trim() : null;
   switch (kind) {
     case "history": {
@@ -129,6 +130,14 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
       if (format === "json") return json("usage", usage, null);
       return csv(["id", "at_utc", "what", "user_id", "username", "server_id", "channel_id", "room"],
         map(usage, (u) => [u.id, iso(u.at), u.kind, u.userId, u.username, u.guildId, u.channelId, u.roomId]));
+    }
+    case "visits": {
+      const visits = byId((before) => recorder.visitList({ ...filters, q: query, before, limit: PAGE }));
+      if (format === "json") return json("visits", visits, query);
+      return csv(["id", "opened_utc", "last_seen_utc", "result", "user_id", "username", "server_id", "personal_chat", "channel_id", "outside_discord", "message", "message_code",
+        "message_utc", "times_told", "watched_s", "titles", "client", "address", "country", "requests", "paths"],
+      map(visits, (v) => [v.id, iso(v.at), iso(v.lastAt), v.result, v.userId, v.username, v.guildId, v.personal ? 1 : 0, v.channelId, v.direct ? 1 : 0, v.message, v.code,
+        iso(v.saidAt), v.tries, v.watchedS, v.titles.map((t) => t.title).join("; "), v.agent, v.ip, v.country, v.requests || null, v.paths.join(" ")]));
     }
     case "requests": {
       const requests = byId((before) => recorder.requests({ q: query, before, limit: PAGE }));

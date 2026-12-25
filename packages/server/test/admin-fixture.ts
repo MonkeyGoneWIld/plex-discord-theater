@@ -117,6 +117,31 @@ for (const [id, name, guildId] of [["999000111000000001", "Film Club", null], ["
 // Two who aren't on the lists of who may use it, and tried: one in a server of their own, one in a personal chat.
 for (const e of [{ userId: "402115789012345690", username: "sam", guildId: "333000444000000001", guildName: "Weekend Watchers" },
   { userId: "402115789012345691", username: "noor", guildId: null }]) recorder.refused({ at: Date.now() - 25 * 60_000, ...e });
+// Who opened it: some turned away, one error, one who never signed in, and three who didn't come through Discord.
+{
+  const ago = (min: number) => Date.now() - min * 60_000;
+  const DISCORD = AGENTS.desktop;
+  const heard: Array<Parameters<typeof recorder.visit>[0]> = [];
+  const visit = (o: Record<string, unknown>) => heard.push({ step: "join", via: "signed", visitId: null, userId: null, username: null, guildId: undefined, channelId: null, roomId: null,
+    status: 200, code: null, message: null, ip: null, country: null, agent: DISCORD, path: "/", ...o } as never);
+  const SAM = { userId: "402115789012345690", username: "sam", guildId: "333000444000000001", guildName: "Weekend Watchers", channelId: "444111555000000001" };
+  const NOT_HERE = { status: 403, code: "guild-not-permitted", message: "This Discord server is not authorized to use this activity. Please contact the owner to request access." };
+  for (const min of [27, 26, 25]) visit({ at: ago(min), ...SAM, ...NOT_HERE });
+  visit({ at: ago(25), userId: "402115789012345691", username: "noor", guildId: null, channelId: "444111555000000002", status: 403, code: "user-not-permitted", agent: AGENTS.iphone,
+    message: "You are not on the list of users who can start this activity in personal chats. You can join once an authorized user starts it." });
+  visit({ at: ago(190), userId: "402115789012345692", username: "ivy", guildId: "999000111000000001", channelId: "888000111000000001", step: "page", agent: AGENTS.android });
+  visit({ at: ago(320), userId: "402115789012345693", username: "theo", guildId: "999000111000000001", channelId: "888000111000000001", step: "sign-in", status: 400, message: "Token exchange failed" });
+  visit({ at: ago(44), userId: "402115789012345679", username: "jo", guildId: "999000111000000001", channelId: "888000111000000001", agent: AGENTS.firefox, status: 403, code: "user-not-permitted",
+    message: "You are not on this server's list of users who can start this activity. You can join once an authorized user starts it, or contact the owner to request access." });
+  const outside = (min: number, ip: string, country: string | null, agent: string, paths: string[], status = 401) => {
+    paths.forEach((p, i) => visit({ at: ago(min) + i * 20_000, step: "request", via: "direct", ip, country, agent, path: p, status,
+      ...(status >= 400 ? { code: "not-through-discord", message: "This activity can only be opened in Discord. Please start it from a Discord server or chat." } : {}) }));
+  };
+  outside(75, "203.0.113.42", "CA", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0", ["/", "/api/plex/sections"]);
+  outside(400, "198.51.100.23", "NL", "python-requests/2.32.3", ["/", "/.env", "/wp-login.php", "/admin", "/api/v1/users", "/config.json", "/login"]);
+  outside(1_500, "192.168.1.40", null, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36", ["/"], 200);
+  for (const e of heard.sort((x, y) => x.at - y.at)) recorder.visit(e);
+}
 const access = new AdminPassword(process.env.THUMB_CACHE_DIR, (text) => console.log(`[Admin] ${text}`), password);
 access.offerSetup(`http://localhost:${port}`);
 const server = http.createServer(createAdminApp({ password: access, recorder, titles: fixtureTitles, choices: fixtureChoices,

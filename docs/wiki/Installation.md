@@ -9,7 +9,7 @@ Have these at hand:
 |---|---|
 | Your public address | [Step 2](HTTPS-and-Reverse-Proxy) |
 | Application ID and client secret | [Step 3](Discord-Application-Setup) |
-| Plex address and server token, and ideally the account token | [Step 4](Plex-Setup) |
+| Plex address and Plex token, and ideally the Plex account token | [Step 4](Plex-Setup) |
 
 ## 1. Create the compose file
 
@@ -81,7 +81,7 @@ beside each field explains where its value comes from.
 | Step | You enter | Notes |
 |---|---|---|
 | **Discord** | Application ID, client secret and public address | Enter the address with `https://`, exactly as in the Developer Portal |
-| **Plex** | Plex address and server token | For Plex on the same machine: `http://host.docker.internal:32400` |
+| **Plex** | Plex address and Plex token | For Plex on the same machine: `http://host.docker.internal:32400` |
 | **Recommended** | TMDB key, Plex account token, Seerr address | Optional. See [Optional Integrations](Optional-Integrations). |
 | **Access** | Who can start the Activity | Open to everybody at first. See [Access Control](Access-Control). |
 
@@ -100,7 +100,7 @@ Open `https://watch.example.com/api/health` in a browser, with your own address:
 | What you see | Meaning |
 |---|---|
 | `"plex":"reachable"` | Everything is connected |
-| `"plex":"unreachable"` | The address works, but Theater can't reach Plex. Check the [Plex address](Plex-Setup#3-find-your-plex-address). |
+| `"plex":"unreachable"` | The address works, but Theater can't reach Plex. Check the [Plex address](Plex-Setup#4-find-your-plex-address). |
 | `"status":"setup"` | The address works, but the setup isn't complete. Open the dashboard and select **Continue setup** under **Settings**. |
 | An error page, or nothing | The tunnel or proxy doesn't reach the container. See [HTTPS and Reverse Proxy](HTTPS-and-Reverse-Proxy). |
 

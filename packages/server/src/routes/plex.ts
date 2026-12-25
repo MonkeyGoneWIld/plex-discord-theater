@@ -4945,7 +4945,7 @@ async function terminatePlexSession(plexKey: string): Promise<void> {
         console.warn(
           `[HLS] Plex refused to list sessions (${message.includes("401") ? "401" : "403"}),`,
           "so finished ones linger in Now Playing and the orphan reaper cannot run.",
-          "PLEX_TOKEN needs to be the server owner's token for those two calls.",
+          "Plex answers those two calls only for the server owner's token; with an account of the bot's own this is expected.",
           "Playback is unaffected; transcodes still stop normally.",
         );
       }

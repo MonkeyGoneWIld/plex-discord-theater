@@ -14,6 +14,7 @@ Open it at `http://<your server>:3730`. It works on a phone as well:
 |---|---|
 | [Activity](#activity) | What is playing now? Is everyone watching smoothly? |
 | [History](#history) | What happened in a session, and why? |
+| [Visits](#visits) | Who opened it, who was turned away and why, and who tried without Discord? |
 | [Statistics](#statistics) | How much is watched, by whom, and what does it cost my upload? |
 | [Users and Discord Servers](#users-and-discord-servers) | Who uses it, where, and who may start it? |
 | [Requests](#requests) | What did people ask for? |
@@ -143,6 +144,40 @@ delivered, and each player's sync, buffer and dropped frames.
 - Hatched parts of a viewer's row mean that they were away from Discord, with the Activity
   hidden. Blue stripes mean loading. The key under the rows names each colour.
 
+## Visits
+
+Everyone who opened the Activity, newest first, whether or not they watched something.
+History lists sessions, so somebody who only looked around, or was never let in, is found
+here.
+
+![The Visits page](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-visits.png)
+
+Each visit shows who it was, the Discord server and channel, how long they stayed, what
+they watched and on which device. The buttons over the list show one kind at a time:
+
+| Result | Meaning |
+|---|---|
+| **Watched** | They came in and watched something |
+| **Did not watch** | They came in and left without watching anything |
+| **Refused** | They were turned away, for example because their server isn't allowed. The message they saw is shown. If your access settings kept them out, **Allow** lets them in from here. |
+| **Error** | Something went wrong before they were in. The message they saw is shown. |
+| **Not completed** | They opened the Activity and left before they were signed in |
+| **Outside Discord** | Somebody requested your server's address without coming through Discord |
+
+- Opening the Activity again within ten minutes counts as the same visit, and so does
+  **Try again**.
+- **Outside Discord** lists addresses instead of users: the IP address, the country if your proxy
+  passes it on, what was requested and with which program. Most of these are automatic scanners, which
+  visit every address on the internet. **Blocked** means that nothing was sent. **Page sent** means
+  that the page was, although it can't start without Discord. To have the server refuse these
+  as well, turn on
+  [Require Discord proxy authentication](Access-Control#accept-only-requests-that-come-through-discord).
+- With that setting on, Discord vouches for every visit. Without it, Theater goes by what the
+  request says about itself, and a name is known only once somebody has signed in.
+- A person's own visits are on their page under **Users** as well.
+- People who joined before this page existed are listed. Those who were turned away before then
+  aren't, because it wasn't recorded.
+
 ## Statistics
 
 Trends for the last day, week, month, year, or a period you choose.
@@ -236,10 +271,13 @@ data folder:
 - what was played, where in Discord, who hosted it and how it ended,
 - who watched, for how long, on what kind of device, and how well it played,
 - every play, pause, seek and change, with who made it,
-- each launch and each request, and
+- each launch and each request,
+- everyone who opened the Activity, with the message they saw if they were turned away,
+- the IP address and browser of whoever requested the server's address outside Discord, and
 - the server's load and upload.
 
-Discord user IDs and names are part of it. It stays on your server, and nothing is
+Discord user IDs and names are part of it. IP addresses of people who come through Discord
+aren't, because Discord doesn't pass them on. It stays on your server, and nothing is
 sent anywhere. Delete what you no longer need with **Delete old history**.
 
 ## Next

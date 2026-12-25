@@ -179,6 +179,8 @@ export interface SettingField {
   group: string;
   label: string;
   help: string;
+  /** How to get its value, one step after another. */
+  steps?: string[];
   link?: { text: string; url: string };
   required?: boolean;
   whenEmpty?: string;
@@ -491,6 +493,51 @@ export interface UsageRow {
   channelId: string | null;
 }
 
+/** What came of a visit: let in and watched something, or nothing; turned away; an error; gone before they were in; or not through Discord. */
+export type VisitResult = "watched" | "idle" | "refused" | "failed" | "unfinished" | "outside";
+
+/** Somebody opening the activity (packages/server/src/admin/visits.ts). */
+export interface Visit {
+  id: number;
+  at: number;
+  lastAt: number;
+  enteredAt: number | null;
+  result: VisitResult;
+  /** In a room now. */
+  here: boolean;
+  /** Not through Discord. */
+  direct: boolean;
+  signedIn: boolean;
+  userId: string | null;
+  username: string | null;
+  /** Whether the Users page has them. */
+  known: boolean;
+  guildId: string | null;
+  personal: boolean;
+  channelId: string | null;
+  roomId: string | null;
+  /** The last thing they were told instead of being let in, or as they were put out. */
+  code: string | null;
+  message: string | null;
+  saidAt: number | null;
+  tries: number;
+  agent: string | null;
+  ip: string | null;
+  country: string | null;
+  requests: number;
+  served: boolean;
+  paths: string[];
+  watchedS: number;
+  titles: Array<{ playId: number; title: string | null; watchedS: number }>;
+}
+export interface VisitPage {
+  visits: Visit[];
+  /** By the other filters. */
+  results: Record<VisitResult, number>;
+  servers: Array<{ guildId: string; visits: number }>;
+  users: Array<{ userId: string; username: string | null; visits: number }>;
+}
+
 export interface CacheItem {
   name: string;
   title: string | null;
@@ -632,6 +679,7 @@ export interface HistorySummary {
   open: number;
   events: number;
   usage: number;
+  visits: number;
   requests: number;
   people: number;
   first: number | null;
@@ -643,6 +691,7 @@ export interface TrimCounts {
   plays: number;
   events: number;
   usage: number;
+  visits: number;
   requests: number;
   people: number;
 }

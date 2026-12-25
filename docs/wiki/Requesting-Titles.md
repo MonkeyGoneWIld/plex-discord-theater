@@ -42,7 +42,7 @@ The request goes to the owner's Overseerr or Jellyseerr and follows the rules se
 there. It may be approved at once or wait for the owner. When the title arrives in
 Plex, it plays like any other.
 
-Every request is made from the owner's account, so quotas for each person don't
+Every request is made from the bot's account, so quotas for each person don't
 apply. The owner can see who asked for what on the dashboard's **Requests** page.
 
 ## If it doesn't work

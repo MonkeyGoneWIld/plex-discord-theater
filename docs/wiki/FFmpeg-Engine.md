@@ -184,7 +184,7 @@ is in the player's statistics and in the log.
 ## Plex's own dashboard, Tautulli and Tracearr
 
 Theater tells Plex about the streams it makes, so they appear there under the account of
-the server token.
+the Plex token.
 
 - Plex calls them **Direct Play**, even if they are transcoded. It doesn't know better.
 - They can't be stopped there. Stop them in the Activity.

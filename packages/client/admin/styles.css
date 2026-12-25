@@ -224,6 +224,29 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
   .channel-table { display: none; }
   .channel-cards { display: block; }
 }
+/* Visits: who opened the activity, and what came of it. What somebody was told has the room; a phone has a card for each. */
+.visit-views { display: flex; flex-wrap: wrap; gap: 6px; }
+.visit-count { margin-left: 7px; font-variant-numeric: tabular-nums; opacity: .7; }
+.visit-filters .filter-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.table.visits td { padding-top: 10px; padding-bottom: 10px; }
+.visit-user { display: flex; align-items: center; gap: 9px; }
+.visit-user .mono { display: block; white-space: nowrap; }
+.visit-result { max-width: 58ch; }
+.visit-result p { margin: 4px 0 0; }
+.visit-message { text-wrap: pretty; }
+.visit-result .access-control { margin-top: 6px; }
+.visit-titles { list-style: none; margin: 0; padding: 0; max-width: 44ch; }
+.visit-titles li + li { margin-top: 2px; }
+.visit-paths { max-width: 46ch; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .table.visits, .table.visits tbody { display: block; overflow: visible; }
+  .table.visits thead { display: none; }
+  .table.visits tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .table.visits tr:last-child { border-bottom: 0; }
+  .table.visits td { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 12px; padding: 4px 0; border: 0; }
+  .table.visits td > * { grid-column: 2; }
+  .table.visits td::before { content: attr(data-name); grid-column: 1; grid-row: 1 / span 3; color: var(--muted); font-size: 12px; padding-top: 1px; }
+}
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
 .dot.good { background: var(--good); }
 .dot.warn { background: var(--warn); }
@@ -1384,6 +1407,10 @@ button.set-info:hover, button.set-info[aria-expanded="true"] { color: var(--acce
 /* Opened by its own icon: not each time a page with all of them open is drawn. */
 .set-help.opened { animation: help-in .16s ease-out; }
 .set-help p { margin: 0; max-width: 92ch; text-wrap: pretty; }
+.set-help .set-help-steps { margin: 6px 0; padding-left: 20px; max-width: 92ch; }
+.set-help .set-help-steps li { padding-left: 2px; }
+.set-help .set-help-steps li + li { margin-top: 3px; }
+.set-help .set-help-steps li::marker { color: var(--text); font-weight: 600; }
 .set-help .set-help-more { margin-top: 3px; font-size: 12px; opacity: .8; }
 .set-help .set-help-more .mono { font-size: 11.5px; }
 @keyframes help-in { from { opacity: 0; transform: translateY(-3px); } }

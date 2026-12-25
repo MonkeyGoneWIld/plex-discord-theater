@@ -5,6 +5,7 @@ import { bytes, clock, dayTime, hoursMinutes } from "./format";
 import { BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Where } from "./parts";
 import { MiniChart, PersonTrends } from "./lazy";
 import { RequestRows } from "./Requests";
+import { PersonVisits } from "./Visits";
 import { clientName, formatsText } from "./clients";
 import { AccessNote, SeveralButton, TurnedAway, useAccess, UserAccess, type AccessState } from "./access";
 
@@ -146,7 +147,7 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
         </div>
       </section>
 
-      <SectionNav sections={[["trends", "Trends"], ["sessions", "Sessions"], ["clients", "Clients"], ["places", "Servers and channels"],
+      <SectionNav sections={[["trends", "Trends"], ["sessions", "Sessions"], ["visits", "Visits"], ["clients", "Clients"], ["places", "Servers and channels"],
         ["requests", "Requests"]]} />
 
       {plays.length > 0 && <div id="sec-trends"><PersonTrends plays={plays} /></div>}
@@ -179,6 +180,8 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
           </div>
         )}
       </section>
+
+      <PersonVisits id={id} onError={onError} />
 
       <section className="card" id="sec-clients">
         <h3>Clients ({data.clients?.length ?? 0})</h3>

@@ -41,7 +41,8 @@ from there on. **Sync now** in the same panel does it at once.
 - In a watch party, everyone who has linked an account gets the progress in their
   own.
 - A title is marked as watched when its credits begin. If Plex hasn't marked the credits,
-  that happens at Plex's **Video played threshold**, 90% by default.
+  that happens at 90% of the title. With the owner's own Plex token, it is Plex's **Video
+  played threshold**.
 
 ![The Watchlist tab](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/watchlist.jpg)
 

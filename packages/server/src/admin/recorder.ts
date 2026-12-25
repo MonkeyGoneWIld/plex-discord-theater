@@ -5,17 +5,19 @@ import Database from "better-sqlite3";
 import { overview, type ClientView, type Overview, type RoomView, type StreamView, type ViewerData } from "./data.js";
 import { instanceHosts } from "../routes/discord.js";
 import type {
-  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, LetInEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent,
+  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, LetInEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent, VisitEvent,
 } from "../services/admin-hooks.js";
 import { sharesCache } from "../services/cache-links.js";
 import { zoneClock } from "./zone.js";
 import { systemSampler, type SystemSample } from "./system.js";
+import { VisitLog, type VisitQuery } from "./visits.js";
 
 /**
  * The admin page's history (admin.sqlite): every play of a title in a room,
  * who watched it and for how long, each stream it made and why, the data each
  * viewer got and from where, their buffering, and everything that changed on
- * the way; and who launched the Activity where, and who asked for which title.
+ * the way; who launched the Activity where, and who asked for which title; and
+ * everybody who opened it, let in or not (visits.ts).
  *
  * Recorded only while the admin page is on. It watches the rooms every
  * RECORD_EVERY_MS (what the Now playing page shows) and hears the room's
@@ -785,6 +787,7 @@ export class Recorder {
   private readonly userRoom = new Map<string, string>();
   private readonly names = new Map<string, { username: string | null; written: number }>();
   private readonly launched = new Set<string>();
+  private readonly visits: VisitLog;
   /** Workarounds said of a title before its play opened (streamIssue). */
   private pendingIssues: StreamIssueEvent[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -815,7 +818,9 @@ export class Recorder {
     // The subtitles each viewer used, with the time watched with each (ViewerTotals.subtitles); null before December 2026.
     if (!has("play_viewers", "subtitles")) this.db.exec("ALTER TABLE play_viewers ADD COLUMN subtitles TEXT");
     if (Number(this.db.pragma("user_version", { simple: true })) < 2) this.db.transaction(() => mendHistory(this.db))();
-    this.db.pragma("user_version = 2");
+    this.visits = new VisitLog(this.db, (e) => this.place(e));
+    if (Number(this.db.pragma("user_version", { simple: true })) < 3) this.visits.backfill();
+    this.db.pragma("user_version = 3");
     // A play the last run never saw end ended where it was last seen.
     this.db.exec(`
       UPDATE play_streams SET ended_at = (SELECT updated_at FROM plays WHERE plays.id = play_streams.play_id)
@@ -855,6 +860,7 @@ export class Recorder {
     const at = this.now();
     this.db.transaction(() => {
       for (const roomId of [...this.open.keys()]) this.closePlay(roomId, at, reason, null);
+      this.visits.flush(at, true);
     })();
     this.closed = true;
     this.db.close();
@@ -896,6 +902,7 @@ export class Recorder {
       if (watching || feeds) this.traffic(at, { viewers: watching, streams: feeds, feedKbps });
       this.load(at, ov.rooms, watching);
       for (const play of this.open.values()) this.flushViewers(play);
+      this.visits.flush(at);
       for (const [key, p] of this.players) if (at - p.lastAt > PLAYER_FORGET_MS) this.players.delete(key);
     })();
   }
@@ -959,6 +966,7 @@ export class Recorder {
     for (const c of connected) {
       this.userRoom.set(c.userId, room.id);
       this.remember(c.userId, c.username, at);
+      this.visits.seen(at, { roomId: room.id, userId: c.userId, username: c.username, guildId: room.discord.guildId, channelId: room.discord.channelId, device: c.device ?? null });
     }
 
     if (play) {
@@ -1646,6 +1654,17 @@ export class Recorder {
   letIn(e: LetInEvent): void {
     if (this.closed) return;
     this.st("DELETE FROM turned_away WHERE user_id = ? AND guild_id IN (?, '?')").run(e.userId, e.guildId ?? "");
+  }
+
+  /** Somebody opening the activity, one step of it. */
+  visit(e: VisitEvent): void {
+    if (!this.closed) this.visits.heard(e);
+  }
+  visitList(o: VisitQuery = {}) {
+    return this.visits.list(o, this.now());
+  }
+  visitCounts(o: VisitQuery = {}) {
+    return this.visits.counts(o);
   }
 
   /** Those turned away since `since`, most recently first. */
@@ -2704,6 +2723,7 @@ export class Recorder {
       open: count("SELECT COUNT(*) AS n FROM plays WHERE ended_at IS NULL"),
       events: count("SELECT COUNT(*) AS n FROM events"),
       usage: count("SELECT COUNT(*) AS n FROM usage"),
+      visits: count("SELECT COUNT(*) AS n FROM visits"),
       requests: count("SELECT COUNT(*) AS n FROM requests"),
       people: count("SELECT COUNT(*) AS n FROM people"),
       first: span.first ?? null,
@@ -2724,6 +2744,7 @@ export class Recorder {
       plays: one(`SELECT COUNT(*) AS n FROM plays p WHERE ${OLD_PLAY}`),
       events: one(`SELECT COUNT(*) AS n FROM events e WHERE ${OLD_EVENT}`),
       usage: one("SELECT COUNT(*) AS n FROM usage WHERE at < @before"),
+      visits: one("SELECT COUNT(*) AS n FROM visits WHERE last_at < @before"),
       requests: one("SELECT COUNT(*) AS n FROM requests WHERE at < @before"),
       people: one(`SELECT COUNT(*) AS n FROM people pe WHERE ${OLD_PERSON}`),
     };
@@ -2732,6 +2753,7 @@ export class Recorder {
   /** Remove the history from before `before` (see trimPreview), then shrink the file. */
   trim(before: number): TrimCounts & { bytesBefore: number; bytesAfter: number } {
     const bytesBefore = this.summary().bytes;
+    this.visits.flush(this.now(), true);
     const counts = this.trimPreview(before);
     this.db.transaction(() => {
       // People first: who is left with nothing is judged on what is still there.
@@ -2751,6 +2773,7 @@ export class Recorder {
       this.st(`DELETE FROM play_streams WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM plays WHERE id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st("DELETE FROM usage WHERE at < @before").run({ before });
+      this.st("DELETE FROM visits WHERE last_at < @before").run({ before });
       this.st("DELETE FROM requests WHERE at < @before").run({ before });
     })();
     // Names written recently are written again only after a while: those
@@ -2894,6 +2917,7 @@ export interface HistorySummary {
   open: number;
   events: number;
   usage: number;
+  visits: number;
   requests: number;
   people: number;
   first: number | null;
@@ -2905,6 +2929,7 @@ export interface TrimCounts {
   plays: number;
   events: number;
   usage: number;
+  visits: number;
   requests: number;
   people: number;
 }

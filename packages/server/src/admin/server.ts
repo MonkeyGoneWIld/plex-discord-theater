@@ -515,6 +515,12 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   app.get("/api/requests", admin, recorded, async (req: Request, res: Response) => {
     res.json({ requests: await withCurrent(recorder!.requests({ limit: req.query.limit, before: req.query.before, q: req.query.q })) });
   });
+  // Everybody who opened the activity, let in or not, and whoever came to the
+  // server's own address: each of the filters is read where it is used (visits.ts).
+  app.get("/api/visits", admin, recorded, (req: Request, res: Response) => {
+    const { limit, before, ...asked } = req.query;
+    res.json({ visits: recorder!.visitList({ ...asked, limit, before }), ...recorder!.visitCounts(asked) });
+  });
   app.get("/api/people", admin, recorded, (req: Request, res: Response) => {
     res.json({ people: recorder!.people({ q: req.query.q, limit: req.query.limit, offset: req.query.offset }) });
   });
@@ -562,11 +568,11 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     }
     const removed = recorder!.trim(Date.now() - days * 86_400_000);
     console.log(`[Admin] History older than ${days} days removed: ${removed.plays} plays, ${removed.events} lines, `
-      + `${removed.usage} launches and joins, ${removed.requests} requests, ${removed.people} people; `
+      + `${removed.usage} launches and joins, ${removed.visits} visits, ${removed.requests} requests, ${removed.people} people; `
       + `${removed.bytesBefore} → ${removed.bytesAfter} bytes`);
     res.json(removed);
   });
-  // The lists as files: history, people, usage or requests, .csv or .json,
+  // The lists as files: history, people, usage, visits or requests, .csv or .json,
   // honouring ?q=; and the whole history as admin.sqlite.
   app.get("/api/export/:file", admin, recorded, (req: Request, res: Response) => {
     const file = String(req.params.file);

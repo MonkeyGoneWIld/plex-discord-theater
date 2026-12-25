@@ -64,7 +64,7 @@ const login = (password: string) => fetch(`${origin}/api/login`, {
 });
 
 console.log("\n— nothing without signing in —");
-for (const p of ["/api/overview", "/api/live", "/api/logs", "/api/logs/files", "/api/settings", "/api/config", "/api/history", "/api/history/1", "/api/usage",
+for (const p of ["/api/overview", "/api/live", "/api/logs", "/api/logs/files", "/api/settings", "/api/config", "/api/history", "/api/history/1", "/api/usage", "/api/visits",
   "/api/requests", "/api/people", "/api/people/111", "/api/places", "/api/names", "/api/caches", "/api/graphs", "/api/history-file",
   "/api/export/history.csv", "/api/export/admin.sqlite", "/api/titles?keys=1", "/api/poster/1"]) {
   const res = await fetch(origin + p);
@@ -236,6 +236,8 @@ console.log("\n— the history, from the live room —");
     [200, "image/png", "private, max-age=86400", 3]);
   check("  none for a title without one, or what isn't an item", [(await hget("/api/poster/99")).status, (await hget("/api/poster/abc")).status], [404, 404]);
   const usage = (await (await hget("/api/usage")).json()) as { usage: Array<{ kind: string; userId: string; guildId: string }> };
+  const visits = (await (await hget("/api/visits")).json()) as { visits: Array<{ userId: string; result: string; guildId: string }>; results: Record<string, number> };
+  check("  and each of them is a visit", [visits.visits.map((v) => [v.userId, v.guildId]).sort(), Object.values(visits.results).reduce((a, b) => a + b, 0)], [[["111", "999000"], ["222", "999000"]], 2]);
   check("  who came, where", usage.usage.map((u) => [u.kind, u.userId, u.guildId]).sort(), [["join", "111", "999000"], ["join", "222", "999000"]]);
   check("  and title requests, none yet", await (await hget("/api/requests")).json(), { requests: [] });
   type People = { people: Array<{ userId: string; username: string; plays: number; hosted: number }> };
@@ -315,7 +317,7 @@ console.log("\n— the history, from the live room —");
   const preview = ((await (await hget("/api/history-file?days=1")).json()) as F).trim;
   check("  and what removing what's older than a day would remove: none of it",
     [preview && Math.abs(preview.before - (askedAt - 86_400_000)) < 5_000, { ...preview, before: 0 }],
-    [true, { before: 0, plays: 0, events: 0, usage: 0, requests: 0, people: 0 }]);
+    [true, { before: 0, plays: 0, events: 0, usage: 0, visits: 0, requests: 0, people: 0 }]);
   const post = (body: string) => fetch(`${at}/api/history-file/trim`, { method: "POST", headers: { Cookie: c, "Content-Type": "application/json" }, body });
   const bad = await Promise.all(["{}", "{\"days\":0}", "{\"days\":\"x\"}", "{\"days\":1.5}", "{\"days\":4000}"].map(post));
   check("removing old history: only with how many days to keep, 1 to 3650",

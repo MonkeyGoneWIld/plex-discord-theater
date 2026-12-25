@@ -190,8 +190,10 @@ host, add the same address as a **Redirect** under OAuth2, and copy the
 
 ### 2. Get your Plex token
 
-Follow Plex's
-[authentication token guide](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
+Create a separate Plex account for the bot, add it to your Plex Home, and take the
+token from that account. What the bot plays then stays out of your own watch history,
+and Skip Intro and Skip Credits still work.
+[Step by step →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Plex-Setup)
 
 ### 3. Deploy with Docker Compose
 

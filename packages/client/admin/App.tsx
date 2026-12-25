@@ -11,16 +11,18 @@ import { History } from "./History";
 import { People } from "./People";
 import { Places } from "./Places";
 import { Requests } from "./Requests";
+import { Visits } from "./Visits";
 import { Caches } from "./Caches";
 import { GraphsTab } from "./lazy";
 import { timeOfDay } from "./format";
 import { liveFeed } from "./live";
 import { Icon, Logo } from "./icons";
 
-type Tab = "activity" | "history" | "graphs" | "people" | "places" | "requests" | "caches" | "logs" | "system" | "settings";
+type Tab = "activity" | "history" | "visits" | "graphs" | "people" | "places" | "requests" | "caches" | "logs" | "system" | "settings";
 const TABS: Array<{ id: Tab; label: string; group: "Monitor" | "Library" | "System" }> = [
   { id: "activity", label: "Activity", group: "Monitor" },
   { id: "history", label: "History", group: "Monitor" },
+  { id: "visits", label: "Visits", group: "Monitor" },
   { id: "graphs", label: "Statistics", group: "Monitor" },
   { id: "people", label: "Users", group: "Library" },
   { id: "places", label: "Discord Servers", group: "Library" },
@@ -160,9 +162,10 @@ export function App() {
             <Icon name="alert" size={16} /> {problem} <button className="link" onClick={() => setProblem(null)}>Dismiss</button>
           </div>
         )}
-        <main className={`content${tab === "history" && !id ? " wide" : ""}`}>
+        <main className={`content${(tab === "history" && !id) || tab === "visits" ? " wide" : ""}`}>
           {tab === "activity" && <NowPlaying data={data} />}
           {tab === "history" && <History key={id ?? ""} id={id} onError={onError} />}
+          {tab === "visits" && <Visits onError={onError} />}
           {tab === "graphs" && <GraphsTab onError={onError} />}
           {tab === "people" && <People key={id ?? ""} id={id} onError={onError} />}
           {tab === "places" && <Places onError={onError} />}

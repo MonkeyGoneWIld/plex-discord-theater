@@ -20,6 +20,7 @@ import { PROCESSING_HELP, processingName, stepDetail } from "./processing";
 import { healthSummary, type HealthSummary } from "./lanes";
 import { sessionLogsHref } from "./Logs";
 import { chosenText, FilterChips, FilterRow, PickDates, PickMany, PickOne, PickRange, rangeText, type FilterOption, type RangeOf } from "./filters";
+import { periodQuery, periodText, WHEN } from "./period";
 
 const PAGE = 50;
 
@@ -128,40 +129,9 @@ const NO_FILTERS = {
 };
 type Filters = typeof NO_FILTERS;
 
-const DAY_MS = 86_400_000;
-
-/** A yyyy-mm-dd from a date field as local midnight, or that of so many days after. */
-function localDay(value: string, after = 0): number | undefined {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + after).getTime() : undefined;
-}
-/** The two days the right way round, whichever was typed where. */
-const inOrder = (from: string, to: string): [string, string] => (from && to && from > to ? [to, from] : [from, to]);
-
 /** The filters as the server takes them, the period worked out as they were chosen. */
 function asQuery({ when, from, to, ...rest }: Filters): HistoryFilters {
-  const out: HistoryFilters = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v || undefined]));
-  const day = (back: number) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime(); };
-  if (when === "today") out.since = day(0);
-  else if (when === "yesterday") [out.since, out.until] = [day(1), day(0)];
-  else if (when === "between") {
-    const [first, last] = inOrder(from, to);
-    out.since = localDay(first);
-    // To the next midnight: a day isn't always 24 hours.
-    out.until = localDay(last, 1);
-  } else if (when) out.since = Date.now() - Number(when) * DAY_MS;
-  return out;
-}
-
-const WHEN: FilterOption[] = [
-  { value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7", label: "Last 7 days" },
-  { value: "30", label: "Last 30 days" }, { value: "90", label: "Last 90 days" }, { value: "365", label: "Last 12 months" },
-];
-/** A range of dates in a few words: "1 Dec to 15 Dec", "From 1 Dec", "Until 15 Dec". */
-function whenText({ when, from, to }: Filters): string {
-  if (when !== "between") return WHEN.find((o) => o.value === when)?.label ?? "";
-  const [a, b] = inOrder(from, to).map((d) => localDay(d)).map((d) => (d === undefined ? null : dayDate(d)));
-  return a && b ? (a === b ? a : `${a} to ${b}`) : a ? `From ${a}` : b ? `Until ${b}` : "";
+  return { ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v || undefined])), ...periodQuery({ when, from, to }) };
 }
 
 const TYPES: FilterOption[] = [{ value: "movie", label: "Movies" }, { value: "episode", label: "Episodes" }];
@@ -248,7 +218,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
   };
   const { servers, users } = known.current;
   const inWords: Record<string, (v: string) => string> = {
-    when: () => whenText(filters), guild: (v) => chosenText(v, servers),
+    when: () => periodText(filters), guild: (v) => chosenText(v, servers),
     user: (v) => `${chosenText(v, users)}${filters.role ? ` as ${filters.role === "host" ? "host" : "viewer"}` : ""}`,
     type: (v) => chosenText(v, TYPES), engagement: (v) => chosenText(v, PROGRESS), ended: (v) => chosenText(v, ENDED), stream: (v) => chosenText(v, STREAMS),
     resolution: (v) => chosenText(v, RESOLUTIONS), range: (v) => chosenText(v, DYNAMIC), subtitles: (v) => chosenText(v, SUBTITLES), errors: (v) => chosenText(v, ERRORS),
@@ -294,7 +264,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
           </form>
           <div className={`filter-bar${open ? " open" : ""}`}>
             <FilterRow name="Session">
-              <PickDates label="Date" any="Any date" value={filters.when} text={whenText(filters)} options={WHEN} from={filters.from} to={filters.to}
+              <PickDates label="Date" any="Any date" value={filters.when} text={periodText(filters)} options={WHEN} from={filters.from} to={filters.to}
                 onChange={(when) => change({ when, from: "", to: "" })} onDates={(from, to) => change({ when: from || to ? "between" : "", from, to })} />
               <PickMany label="Server" any="All servers" value={filters.guild} options={servers} onChange={set("guild")} />
               <PickMany label="User" any="All users" value={filters.user} options={users} onChange={(user) => change({ user, ...(user ? {} : { role: "" }) })}>

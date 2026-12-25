@@ -25,7 +25,7 @@
  * limited there, and what they can do about it: the refusals at the end.
  */
 import { liveSettings } from "./live-settings.js";
-import { idList, personalChatsWord, serverUserLists, type PersonalChats } from "./settings-schema.js";
+import { idList, personalChatsWord, serverHours, serverUserLists, type PersonalChats } from "./settings-schema.js";
 
 /** Who may start the activity, and where, as the settings have it. A list whose limit is off is empty here. */
 export interface Access {
@@ -43,9 +43,19 @@ export interface Access {
   personalUsers: ReadonlySet<string>;
   /** For `members`: the servers whose members may, the ones on their list whether servers are limited or not. One with users of its own lends it to those only (startsIn). */
   memberServers: ReadonlySet<string>;
-  /** How long one may run in a server that isn't on the list, or in a personal chat with people who may not start it there. */
-  limitMs: number;
+  /**
+   * How long one may run, by where it is: null for as long as anybody likes.
+   * `user`: in a server that isn't on the list, where only somebody with
+   * additional access can have started it (ALLOWED_USER_SESSION_HOURS).
+   * `chat`: in a personal chat that isn't everybody's, with people in it who
+   * may not start it there (PERSONAL_CHAT_SESSION_HOURS). `servers`: in one
+   * with users of its own, each its own (SERVER_SESSION_HOURS).
+   */
+  limits: { user: number | null; chat: number | null; servers: ReadonlyMap<string, number> };
 }
+/** No time limit, whichever word a compose file has for it. */
+const NO_LIMIT = ["off", "0", "no", "none", "false"];
+
 export function readAccess(setting: (name: string) => string | undefined): Access {
   const list = (name: string) => idList(setting(name) ?? "");
   const limited = (name: string, of: string[]) => {
@@ -56,7 +66,13 @@ export function readAccess(setting: (name: string) => string | undefined): Acces
   const limitServers = limited("LIMIT_SERVERS", servers);
   const serverUsers = new Map([...serverUserLists(setting("SERVER_USER_IDS") ?? "")].map(([server, users]) => [server, new Set(users)] as const));
   const personal = personalChatsWord(setting("PERSONAL_CHATS")) ?? (limitServers || serverUsers.size > 0 ? "off" : "everyone");
-  const hours = Number(setting("ALLOWED_USER_SESSION_HOURS")?.trim() || 72);
+  const HOUR = 3_600_000;
+  const limit = (name: string, standard: number): number | null => {
+    const said = setting(name)?.trim().toLowerCase() || String(standard);
+    if (NO_LIMIT.includes(said)) return null;
+    const hours = Number(said);
+    return (Number.isFinite(hours) ? Math.max(1, hours) : standard) * HOUR;
+  };
   // Kept while a limit is off, for turning it on again, and gone by nowhere.
   const when = (on: boolean, ids: string[]) => new Set(on ? ids : []);
   return {
@@ -66,7 +82,10 @@ export function readAccess(setting: (name: string) => string | undefined): Acces
       ? [...serverUserLists(setting("USER_SERVER_IDS") ?? "")].filter(([, theirs]) => theirs.length > 0).map(([user, theirs]) => [user, new Set(theirs)] as const) : []),
     personal, personalUsers: when(personal === "users" || personal === "members", list("PERSONAL_CHAT_USER_IDS")),
     memberServers: when(personal === "members", servers),
-    limitMs: (Number.isFinite(hours) ? Math.max(1, hours) : 72) * 3_600_000,
+    limits: {
+      user: limit("ALLOWED_USER_SESSION_HOURS", 72), chat: limit("PERSONAL_CHAT_SESSION_HOURS", 24),
+      servers: new Map([...serverHours(setting("SERVER_SESSION_HOURS") ?? "")].map(([server, hours]) => [server, hours * HOUR] as const)),
+    },
   };
 }
 let access: Access;
@@ -74,7 +93,7 @@ let access: Access;
 /** What decides who may use the activity: whoever keeps count of that goes by these too. */
 export const ACCESS_SETTINGS = [
   "LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "ALLOWED_USER_SESSION_HOURS",
-  "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS",
+  "SERVER_SESSION_HOURS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "PERSONAL_CHAT_SESSION_HOURS",
 ] as const;
 liveSettings(ACCESS_SETTINGS, () => {
   access = readAccess((name) => process.env[name]);
@@ -149,9 +168,15 @@ export function onlyInListedServers(a: Access = access): boolean {
     && ![...a.userServers.values()].some((theirs) => [...theirs].some((g) => !a.servers.has(g)));
 }
 
-/** How long one may run in a server that isn't on the list, or shared in a personal chat. */
-export function otherServerLimitMs(): number {
-  return access.limitMs;
+/**
+ * How long one may run there; null for no limit, as wherever everybody may
+ * start it. It goes by the place alone: in a server with users of its own,
+ * its own limit is for whoever started it, with additional access too.
+ */
+export function limitMsIn(guildId: string | null, a: Access = access): number | null {
+  if (openToAll(guildId, a)) return null;
+  if (!guildId) return a.limits.chat;
+  return serverListed(guildId, a) ? a.limits.servers.get(guildId) ?? null : a.limits.user;
 }
 
 /** Who may start it, for the line in the log as the server starts. */
@@ -262,10 +287,12 @@ export function endedRefusal(guildId: string | null, why: "server" | "opener" | 
 }
 
 export function timedOutRefusal(guildId: string | null): Refusal {
-  const hours = Math.round(access.limitMs / 3_600_000);
+  // Lifted or changed since, what it was isn't known any more.
+  const limit = limitMsIn(guildId);
+  const hours = limit === null ? null : Math.round(limit / 3_600_000);
   return {
     code: "session-timed-out",
-    error: `This session timed out after ${hours} hour${hours === 1 ? "" : "s"}, the limit in ${guildId ? "this server" : "personal chats"}. An authorized user must restart the activity to continue.`,
+    error: `This session timed out${hours === null ? "" : ` after ${hours} hour${hours === 1 ? "" : "s"}, the limit in ${guildId ? "this server" : "personal chats"}`}. An authorized user must restart the activity to continue.`,
   };
 }
 

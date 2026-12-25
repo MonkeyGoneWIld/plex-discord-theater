@@ -4,12 +4,12 @@
  * started by somebody who may (guild-access.ts).
  *
  * Whoever is there may join one of these and carry on with it, the one who
- * started it gone or not, until everyone has left. In a server off the list it also
- * ends after ALLOWED_USER_SESSION_HOURS, 72 unless set, however full it is:
- * everyone in it is told that it timed out and has to be started again. An
- * allowed server has no such limit. A personal chat has it while somebody is
- * there who may not start it themselves, from when the first of them came
- * (25 December): for the people it is meant for there is none.
+ * started it gone or not, until everyone has left. It also ends once it has
+ * run as long as one may where it is (guild-access.ts limitMsIn), however full
+ * it is: everyone in it is told that it timed out and has to be started again.
+ * In a server that counts from when it was opened. In a personal chat it
+ * counts from when somebody came who may not start it there (25 December): for
+ * the people it is meant for there is no limit.
  *
  * Kept in the data folder, so a restart doesn't end what people are watching.
  * What time it was started is never moved: joining doesn't renew it, not even
@@ -19,7 +19,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  accessNow, ACCESS_SETTINGS, endedRefusal, leftRefusal, mayOpen, openToAll, otherServerLimitMs, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
+  accessNow, ACCESS_SETTINGS, endedRefusal, leftRefusal, limitMsIn, mayOpen, openToAll, personalChatRefusal, serverListed, serverRefusal, timedOutRefusal,
   type Access, type Refusal,
 } from "./guild-access.js";
 import { onSettings } from "./live-settings.js";
@@ -116,7 +116,7 @@ function end(i: OpenInstance, why: EndedWhy, now: number): void {
   i.endedAt = now;
   i.ended = why;
   put(i);
-  logEvent("Access", why === "timeout" ? (i.guildId ? "an activity outside the allowed servers timed out" : "an activity shared in a personal chat timed out")
+  logEvent("Access", why === "timeout" ? "an activity reached the time limit there"
     : why === "left" ? "an activity started by somebody with access ended: everyone had left"
     : why === "server" ? "an activity ended: its server is no longer an allowed one"
     : "an activity ended: whoever started it no longer may", {
@@ -125,10 +125,10 @@ function end(i: OpenInstance, why: EndedWhy, now: number): void {
   });
 }
 
-/** From when its time counts, or null where there is no limit. An allowed server has none, one added to the list since included. */
-function limitedSince(i: OpenInstance, now: number): number | null {
-  if (i.guildId) return serverListed(i.guildId) ? null : i.openedAt;
-  return !openToAll(null) && i.guestSince !== null && now - i.guestAt! < EMPTY_FOR_MS ? i.guestSince : null;
+/** From when its time counts, or null while it doesn't: in a personal chat, with nobody in it but those who may start it there. */
+function countedFrom(i: OpenInstance, now: number): number | null {
+  if (i.guildId) return i.openedAt;
+  return i.guestSince !== null && now - i.guestAt! < EMPTY_FOR_MS ? i.guestSince : null;
 }
 
 /** How it stands: open, why it ended, or null for one never opened here. */
@@ -136,8 +136,8 @@ export function instanceState(instanceId: string, now = Date.now()): "open" | En
   const i = instances.get(instanceId);
   if (!i) return null;
   if (i.ended) return i.ended;
-  const since = limitedSince(i, now);
-  if (since !== null && now - since >= otherServerLimitMs()) end(i, "timeout", now);
+  const [limit, since] = [limitMsIn(i.guildId), countedFrom(i, now)];
+  if (limit !== null && since !== null && now - since >= limit) end(i, "timeout", now);
   else if (now - i.seenAt >= EMPTY_FOR_MS) end(i, "left", now);
   return i.ended ?? "open";
 }
@@ -163,10 +163,9 @@ export function wouldBePermitted(
   if (openToAll(guildId, next)) return true;
   const i = instances.get(instanceId);
   if (i && !i.ended && mayOpen(i.openedBy, guildId, i.viaGuild ? [i.viaGuild] : [], next)) {
-    // In a server allowed until now its time starts with the change (onSettings below).
-    if (guildId) return serverListed(guildId, next) || serverListed(guildId) || now - i.openedAt < next.limitMs;
-    const since = limitedSince(i, now);
-    return since === null || now - since < next.limitMs;
+    // With no limit there until now, its time starts with the change (onSettings below).
+    const [limit, since] = [limitMsIn(guildId, next), countedFrom(i, now)];
+    return limit === null || limitMsIn(guildId) === null || since === null || now - since < limit;
   }
   return people.some((p) => mayOpen(p.userId, guildId, p.servers, next));
 }
@@ -263,17 +262,16 @@ let had = accessNow();
 onSettings(ACCESS_SETTINGS, () => {
   const now = Date.now();
   for (const i of instances.values()) {
-    if (!i.guildId) {
-      // Whoever was there as a guest may be allowed now: unless one is seen again at once, there is nobody to count the time for.
-      if (!i.ended && i.guestAt !== null) i.guestAt = Math.min(i.guestAt, now - EMPTY_FOR_MS + 30_000);
-      continue;
-    }
-    const listed = serverListed(i.guildId);
-    // Its server taken off the list: the time it may run there starts now, not when it was opened with no limit.
-    if (!i.ended && !listed && serverListed(i.guildId, had)) i.openedAt = now;
-    // Its server put on the list since its time was up: nothing there times out, and nothing is to be said of it.
-    else if (i.ended === "timeout" && listed) { forgetEnded(i.instanceId); continue; }
-    else continue;
+    const limit = limitMsIn(i.guildId);
+    // Its time was up, and there is no limit there now: nothing is to be said of it.
+    if (i.ended === "timeout" && limit === null) { forgetEnded(i.instanceId); continue; }
+    if (i.ended) continue;
+    // Whoever was there as a guest may be allowed now: unless one is seen again at once, there is nobody to count the time for.
+    if (i.guestAt !== null) i.guestAt = Math.min(i.guestAt, now - EMPTY_FOR_MS + 30_000);
+    // A limit where there was none: the time it may run starts now, not when it was opened without one.
+    if (limit === null || limitMsIn(i.guildId, had) !== null) continue;
+    if (i.guildId) i.openedAt = now;
+    else if (i.guestSince !== null) i.guestSince = now;
     put(i);
   }
   const was = had;

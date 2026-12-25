@@ -7,7 +7,7 @@
 import { applies, whoCanStart, withChoices } from "../admin/who";
 import type { SettingField } from "../admin/types";
 import { mayOpen, openToAll, readAccess } from "../../server/src/services/guild-access";
-import { changeRules, readRules, rulesText } from "../admin/rules";
+import { changeHours, changeRules, hoursText, hoursWrong, readHours, readRules, rulesText } from "../admin/rules";
 import { SETTINGS, serverUserLists, serverUsersText, shownSetting } from "../../server/src/services/settings-schema";
 
 let pass = 0;
@@ -26,7 +26,7 @@ const text = (v: Record<string, string>) => whoCanStart(given(v), (id) => names[
 check("nothing limited", text({ LIMIT_SERVERS: "off", PERSONAL_CHATS: "everyone", ALLOWED_GUILD_IDS: HERE }),
   ["Any Discord server: Everyone in the server", "Personal chats: Everyone"]);
 check("servers limited, one person in every server", text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, ANY_SERVER_USER_IDS: A, PERSONAL_CHATS: "members", PERSONAL_CHAT_USER_IDS: A }),
-  ["Film Club and Late Shows: Everyone in the server", "All other servers: 1 user, for up to 72 hours at a time", "Personal chats: Members of the allowed servers, and 1 user, for up to 72 hours at a time once others join"]);
+  ["Film Club and Late Shows: Everyone in the server", "All other servers: 1 user, for up to 72 hours at a time", "Personal chats: Members of the allowed servers, and 1 user, for up to 24 hours at a time once others join"]);
 check("each server on its own: one everybody's, one its users', somebody on two lists counted once",
   text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, SERVER_USER_IDS: `${OTHER}:${A},${B}`, ANY_SERVER_USER_IDS: A, PERSONAL_CHATS: "off", ALLOWED_USER_SESSION_HOURS: "1" }),
   ["Film Club: Everyone in the server", "Late Shows: 2 users", "All other servers: 1 user, for up to 1 hour at a time", "Personal chats: No one"]);
@@ -47,7 +47,7 @@ check("  a server's users stay unsaid while it isn't an allowed one", text({ LIM
 
 const membersOf = (lists: string, more: Record<string, string> = {}) => text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, SERVER_USER_IDS: lists, PERSONAL_CHATS: "members", ...more }).at(-1);
 check("personal chats for members, of a server with users of its own: only those who can start it there", [membersOf(`${HERE}:${A}`), membersOf(`${HERE}:;${OTHER}:`), membersOf(`${HERE}:;${OTHER}:`, { ANY_SERVER_USER_IDS: A })],
-  ["Personal chats: Members of the allowed servers who can start it there, for up to 72 hours at a time once others join", "Personal chats: No one (Add a user to a server's list, or change the personal chat access.)", "Personal chats: Members of the allowed servers who can start it there, for up to 72 hours at a time once others join"]);
+  ["Personal chats: Members of the allowed servers who can start it there, for up to 24 hours at a time once others join", "Personal chats: No one (Add a user to a server's list, or change the personal chat access.)", "Personal chats: Members of the allowed servers who can start it there, for up to 24 hours at a time once others join"]);
 
 let wrong: string[] = [];
 let ways = 0;
@@ -94,9 +94,23 @@ check("  the limit brings its list; the time limit comes with somebody it is for
 check("  with somebody in some servers as well", access({ LIMIT_SERVERS: "on", USER_SERVER_IDS: `${A}:${OTHER}` }).includes("ALLOWED_USER_SESSION_HOURS"), true);
 check("  the exceptions come with either; the servers' list stays while personal chats go by it",
   [access({ SERVER_USER_IDS: `${HERE}:` }), access({ PERSONAL_CHATS: "members" })],
-  [["LIMIT_SERVERS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "ALLOWED_USER_SESSION_HOURS"]]);
-check("  the time limit comes with personal chats that aren't everybody's, too", [access({ PERSONAL_CHATS: "users" }), access({ PERSONAL_CHATS: "off" })].map((x) => x.includes("ALLOWED_USER_SESSION_HOURS")), [true, false]);
-check("personal chats for selected users: how long, once others are there", text({ PERSONAL_CHATS: "users", PERSONAL_CHAT_USER_IDS: `${A},${B}`, ALLOWED_USER_SESSION_HOURS: "24" }).at(-1), "Personal chats: 2 users, for up to 24 hours at a time once others join");
+  [["LIMIT_SERVERS", "SERVER_USER_IDS", "SERVER_SESSION_HOURS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "PERSONAL_CHATS"], ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "PERSONAL_CHAT_SESSION_HOURS"]]);
+check("  personal chats have a limit of their own, where they aren't everybody's", [access({ PERSONAL_CHATS: "users" }), access({ PERSONAL_CHATS: "off" })].map((x) => [x.includes("PERSONAL_CHAT_SESSION_HOURS"), x.includes("ALLOWED_USER_SESSION_HOURS")]), [[true, false], [false, false]]);
+const inChats = (hours: string) => text({ PERSONAL_CHATS: "users", PERSONAL_CHAT_USER_IDS: `${A},${B}`, ALLOWED_USER_SESSION_HOURS: "5", PERSONAL_CHAT_SESSION_HOURS: hours }).at(-1);
+check("personal chats for selected users: how long, once others are there; or without a limit", [inChats("48"), inChats("off")], ["Personal chats: 2 users, for up to 48 hours at a time once others join", "Personal chats: 2 users"]);
+{
+  const own = (hours: string, lists = `${HERE}:${A}`) => text({ LIMIT_SERVERS: "on", ALLOWED_GUILD_IDS: `${HERE},${OTHER}`, SERVER_USER_IDS: lists, SERVER_SESSION_HOURS: hours, ANY_SERVER_USER_IDS: "", PERSONAL_CHATS: "off" });
+  check("a server's own limit is said of it, and there is none until it is given one", [own("")[1], own(`${HERE}:24`)[1], own(`${HERE}:1`)[1]], ["Film Club: 1 user", "Film Club: 1 user, for up to 24 hours at a time", "Film Club: 1 user, for up to 1 hour at a time"]);
+  check("  one saved for a server that is everybody's isn't", own(`${OTHER}:24`)[0], "Late Shows: Everyone in the server");
+  check("  of several: how many have one", [own(`${HERE}:24`, `${HERE}:${A};${OTHER}:${B}`)[0], own(`${HERE}:24;${OTHER}:6`, `${HERE}:${A};${OTHER}:${B}`)[0]], ["Film Club and Late Shows: The users selected for each server, with a time limit in 1 of them", "Film Club and Late Shows: The users selected for each server, with a time limit in each"]);
+  check("users with additional access, without a limit", text({ LIMIT_SERVERS: "on", ANY_SERVER_USER_IDS: A, ALLOWED_USER_SESSION_HOURS: "off", PERSONAL_CHATS: "off" })[0], "Any Discord server: 1 user");
+}
+{
+  const hours = readHours(`${HERE}:24;${OTHER}:6`);
+  check("the servers' limits, changed from another page", [hoursText(changeHours(hours, { [HERE]: { hours: 12 } })), hoursText(changeHours(hours, { [HERE]: { hours: null } })), hoursText(changeHours(hours, { [OTHER]: { limit: false } })), hoursText(changeHours(hours, { [HERE]: { add: [A] } }))],
+    [`${HERE}:12;${OTHER}:6`, `${OTHER}:6`, `${HERE}:24`, `${HERE}:24;${OTHER}:6`]);
+  check("  what isn't a number of hours is said before it is saved", ["", "0", "721", "1.5", "a", "1", "720"].map(hoursWrong), [true, true, true, true, true, false, false]);
+}
 const chats = fields.find((s) => s.name === "PERSONAL_CHATS")!;
 const choices = (v: Record<string, string>) => withChoices(chats, given(v)).choices!.map((c) => c.value);
 check("members of the allowed servers can be chosen where servers are limited, and is shown where it was",

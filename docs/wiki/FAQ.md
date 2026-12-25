@@ -95,7 +95,7 @@ Yes, for each server separately, and separately for personal chats.
 
 Yes. Add them under **Additional access for users** and choose the server, or **Every
 server**. Others there can join them. In a server that isn't on your list, it ends after 72 hours and has to be started
-again. The same goes for a personal chat with people who can't start it there. See
+again. You can change that, and set limits for personal chats and for single servers too. See
 [How long a session can run](Access-Control#how-long-a-session-can-run).
 
 ### Can it be used in a server I haven't added it to?

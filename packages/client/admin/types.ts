@@ -190,7 +190,7 @@ export interface SettingField {
   /** The heading it stands under within its group; one without goes on under the last. */
   section?: string;
   check?: string;
-  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "plex" | "serverUsers" | "size" | "paths";
+  type: "text" | "url" | "secret" | "number" | "switch" | "choice" | "ids" | "plex" | "serverUsers" | "serverHours" | "size" | "paths";
   placeholder?: string;
   unit?: string;
   min?: number;
@@ -211,6 +211,8 @@ export interface AccessLists {
   servers: string[] | null;
   /** The servers limited to users of their own, and who they are. */
   serverUsers: Record<string, string[]>;
+  /** For how many hours one may run in each of those that has a limit. */
+  serverHours: Record<string, number>;
   /** In every server, whatever is limited: there while anything is. */
   everyServer: string[] | null;
   /** For a user, the servers they may start it in besides, whatever is limited there. */

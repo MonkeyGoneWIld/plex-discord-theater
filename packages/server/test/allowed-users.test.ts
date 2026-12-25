@@ -38,7 +38,7 @@ const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb, instanceHosts, setOpeningWaitForTests } = await import("../src/routes/discord.js");
 const { createSession, requireAuth } = await import("../src/middleware/auth.js");
 const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances, seenInstance } = await import("../src/services/open-instances.js");
-const { mayOpen, readAccess } = await import("../src/services/guild-access.js");
+const { limitMsIn, mayOpen, readAccess } = await import("../src/services/guild-access.js");
 const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer, roomsEndedBy } = await import("../src/services/sync.js");
 const { setAdminHooks } = await import("../src/services/admin-hooks.js");
 const { WebSocket } = await import("ws");
@@ -198,7 +198,7 @@ check("  one of them can, and the other can then join",
 backdate(c.instanceId, "opened_at", 100 * HOUR);
 check("  with no limit on how long, while only those who may start it are there", instanceState(c.instanceId), "open");
 {
-  // Shared with people who may not start it there: the same limit as in a server that isn't allowed (25 December).
+  // Shared with people who may not start it there: a limit of its own, a day unless set (25 December).
   const shared = inChat(130);
   const v = await arrive(VIP, [], shared);
   const wv = await watch(v.token, VIP, shared.instanceId);
@@ -209,16 +209,16 @@ check("  with no limit on how long, while only those who may start it are there"
   const wg = await watch(g1.token, GUEST, shared.instanceId);
   checkRoomsAccess();
   check("  it counts from when a guest is there, not from its start", [typeof guestSince(shared.instanceId), instanceState(shared.instanceId)], ["number", "open"]);
-  backdate(shared.instanceId, "guest_since", 71 * HOUR);
+  backdate(shared.instanceId, "guest_since", 23 * HOUR);
   checkRoomsAccess();
   await sleep(50);
-  check("  71 hours of that: still going", [instanceState(shared.instanceId), wg.closed()], ["open", null]);
-  check("  a guest away for less than ten minutes hasn't gone: the time goes on", (seenInstance(shared.instanceId, Date.now() + EMPTY_FOR_MS - 5_000, true), Date.now() - guestSince(shared.instanceId)! > 70 * HOUR), true);
-  backdate(shared.instanceId, "guest_since", 72 * HOUR);
+  check("  23 hours of that: still going", [instanceState(shared.instanceId), wg.closed()], ["open", null]);
+  check("  a guest away for less than ten minutes hasn't gone: the time goes on", (seenInstance(shared.instanceId, Date.now() + EMPTY_FOR_MS - 5_000, true), Date.now() - guestSince(shared.instanceId)! > 22 * HOUR), true);
+  backdate(shared.instanceId, "guest_since", 24 * HOUR);
   checkRoomsAccess();
   await sleep(100);
-  check("  72: it ends for everybody, in words of its own", [wv.ended()?.code, wg.ended()?.message, wv.closed(), wg.closed()],
-    ["session-timed-out", "This session timed out after 72 hours, the limit in personal chats. An authorized user must restart the activity to continue.", 4403, 4403]);
+  check("  24: it ends for everybody, in words of its own", [wv.ended()?.code, wg.ended()?.message, wv.closed(), wg.closed()],
+    ["session-timed-out", "This session timed out after 24 hours, the limit in personal chats. An authorized user must restart the activity to continue.", 4403, 4403]);
   check("  a guest can't bring it back, and somebody allowed can", [(await arrive(GUEST, [], shared)).code, (await arrive(VIP, [], shared)).status, instanceState(shared.instanceId), guestSince(shared.instanceId)],
     ["session-timed-out", 200, "open", null]);
 
@@ -245,6 +245,47 @@ saveSettings({ PERSONAL_CHATS: "users" });
 await sleep(100);
 check("back to selected users while they watch: it ends there and then", [w3.ended()?.code, w3.closed()], ["access-ended", 4403]);
 check("  the selected user's carries on", instanceState(c.instanceId), "open");
+
+console.log("\n— a limit for each: servers, users, personal chats —");
+{
+  const words = (hours: number, where: string) => `This session timed out after ${hours} hour${hours === 1 ? "" : "s"}, the limit in ${where}. An authorized user must restart the activity to continue.`;
+  // The same allowed server, for one user of its own: no limit unless it is given one.
+  saveSettings({ SERVER_USER_IDS: `${LISTED}:${MEMBER}` });
+  const own = inServer(140, LISTED);
+  const w = await watch((await arrive(MEMBER, [LISTED], own)).token, MEMBER, own.instanceId);
+  backdate(own.instanceId, "opened_at", 500 * HOUR);
+  checkRoomsAccess();
+  check("a server with users of its own has no limit of itself", [limitMsIn(LISTED), instanceState(own.instanceId)], [null, "open"]);
+  check("  saving one wouldn't end what has run longer: its time starts then", roomsEndedBy(readAccess((n) => (n === "SERVER_SESSION_HOURS" ? `${LISTED}:12` : process.env[n]))).length, 0);
+  saveSettings({ SERVER_SESSION_HOURS: `${LISTED}:12` });
+  await sleep(50);
+  check("  nor does it", [limitMsIn(LISTED)! / HOUR, instanceState(own.instanceId), w.closed()], [12, "open", null]);
+  backdate(own.instanceId, "opened_at", 13 * HOUR);
+  checkRoomsAccess();
+  await sleep(100);
+  check("  12 hours after that, it ends, with its own number", [w.ended()?.message, w.closed()], [words(12, "this server"), 4403]);
+  check("  neither of the other two is changed by it", [limitMsIn(OTHER)! / HOUR, limitMsIn(null)! / HOUR], [72, 24]);
+  check("  somebody with additional access there has the server's, not their own", mayOpen(VIP, LISTED, []) !== null && limitMsIn(LISTED) === 12 * HOUR, true);
+  saveSettings({ SERVER_SESSION_HOURS: "" });
+  check("  taken away again, nothing is said to have timed out", instanceState(own.instanceId), null);
+  saveSettings({ SERVER_SESSION_HOURS: `${LISTED}:12`, SERVER_USER_IDS: "" });
+  check("everybody's again, it has none, whatever is still saved for it", limitMsIn(LISTED), null);
+
+  saveSettings({ SERVER_SESSION_HOURS: "", ALLOWED_USER_SESSION_HOURS: "48", PERSONAL_CHAT_SESSION_HOURS: "6" });
+  check("users' and personal chats', each set on its own", [limitMsIn(OTHER)! / HOUR, limitMsIn(null)! / HOUR], [48, 6]);
+  saveSettings({ ALLOWED_USER_SESSION_HOURS: "off", PERSONAL_CHAT_SESSION_HOURS: "off" });
+  const long = inServer(141, OTHER);
+  await arrive(VIP, [OTHER], long);
+  backdate(long.instanceId, "opened_at", 1_000 * HOUR);
+  const chat = inChat(142);
+  await arrive(VIP, [], chat);
+  seenInstance(chat.instanceId, Date.now(), true);
+  backdate(chat.instanceId, "guest_since", 1_000 * HOUR);
+  check("either can be turned off", [limitMsIn(OTHER), limitMsIn(null), instanceState(long.instanceId), instanceState(chat.instanceId)], [null, null, "open", "open"]);
+  saveSettings({ ALLOWED_USER_SESSION_HOURS: "", PERSONAL_CHAT_SESSION_HOURS: "" });
+  check("  and on again, with the time from then", [instanceState(long.instanceId), instanceState(chat.instanceId), limitMsIn(OTHER)! / HOUR, limitMsIn(null)! / HOUR], ["open", "open", 72, 24]);
+  check("a number less than one, or no number: what it is unless set", ["ALLOWED_USER_SESSION_HOURS", "PERSONAL_CHAT_SESSION_HOURS"].map((k) => { const { limits } = readAccess((n) => (n === k ? "soon" : "")); return [limits.user! / HOUR, limits.chat! / HOUR]; }), [[72, 24], [72, 24]]);
+}
 
 console.log("\n— the lists, changed while it runs —");
 const g = await arrive(GUEST, [OTHER], b);

@@ -421,6 +421,19 @@ check("  one is everybody's again, and another limited with nobody on its list y
   (await change({ serverUsers: { [CLUB]: { limit: false }, "555000333000000001": { limit: true } } })).lists.serverUsers, { "555000333000000001": [], [GROUP]: [] });
 await change({ serverUsers: { [GROUP]: { limit: false }, "555000333000000001": { limit: false } } });
 {
+  // How long a session may run in a server with users of its own, changed beside it.
+  const hoursOf = async (serverUsers: Record<string, unknown>) => { const r = await change({ serverUsers }); return r.status === 200 ? (r.lists as unknown as { serverHours: Record<string, number> }).serverHours : r.status; };
+  check("a server's own time limit: none, given one with its users, changed on its own, and taken away",
+    [await hoursOf({ [CLUB]: { limit: true, add: [KIT] } }), await hoursOf({ [CLUB]: { hours: 24 } }), process.env.SERVER_SESSION_HOURS, await hoursOf({ [CLUB]: { hours: 6 } }), await hoursOf({ [CLUB]: { add: ["500000000000000001"] } }), await hoursOf({ [CLUB]: { hours: null } })],
+    [{}, { [CLUB]: 24 }, `${CLUB}:24`, { [CLUB]: 6 }, { [CLUB]: 6 }, {}]);
+  check("  gone once it is everybody's", [await hoursOf({ [CLUB]: { hours: 24 } }), await hoursOf({ [CLUB]: { limit: false } })], [{ [CLUB]: 24 }, {}]);
+  check("  only whole hours, from 1 to 720", [await hoursOf({ [CLUB]: { hours: 0 } }), await hoursOf({ [CLUB]: { hours: 721 } }), await hoursOf({ [CLUB]: { hours: 1.5 } }), await hoursOf({ [CLUB]: { hours: "24" } })], [400, 400, 400, 400]);
+  const saved = async (v: string) => { const r = await send("/api/config", { settings: { SERVER_SESSION_HOURS: v }, confirmed: true }); return r.status === 200 ? process.env.SERVER_SESSION_HOURS ?? "" : r.body.errors?.SERVER_SESSION_HOURS; };
+  check("  from the settings page: kept in one order, and said what is wrong with it",
+    [await saved(`${GROUP}:6; ${CLUB}:24`), await saved(`${CLUB}:0`), await saved(`${CLUB}:`), await saved("7:24"), await saved("")],
+    [[`${CLUB}:24`, `${GROUP}:6`].sort().join(";"), "Enter a time limit from 1 to 720 hours for each server", "Enter a time limit from 1 to 720 hours for each server", "7 is not a Discord ID. An ID is 17 to 20 digits", ""]);
+}
+{
   // Twenty people in a hundred servers: some 50 KB, where a request had 4.
   const people = Array.from({ length: 20 }, (_, i) => String(500000000000000000n + BigInt(i)));
   const servers = Array.from({ length: 100 }, (_, i) => String(600000000000000000n + BigInt(i)));

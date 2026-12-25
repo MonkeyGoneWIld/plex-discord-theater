@@ -69,7 +69,7 @@ export function useAccess(onError: (e: unknown) => void): AccessState {
     <>
       {!open || !lists ? null
         : open.what === "user" ? <Choose {...open} lists={lists} busy={busy !== null} onSave={(change) => put(change, open.name)} onClose={close} />
-          : open.what === "server" ? <OneServer server={open.id} name={open.name} rules={rulesOf(lists)} beyond={beyondIn(lists.everyServer ?? [], usersOf(lists))(open.id)} busy={busy !== null} onSave={(serverUsers) => put({ serverUsers }, open.name)} onClose={close} />
+          : open.what === "server" ? <OneServer server={open.id} name={open.name} rules={rulesOf(lists)} hours={lists.serverHours[open.id]} beyond={beyondIn(lists.everyServer ?? [], usersOf(lists))(open.id)} busy={busy !== null} onSave={(serverUsers) => put({ serverUsers }, open.name)} onClose={close} />
             : <SeveralServers servers={lists.servers ?? [...new Set([...names.guilds(), ...Object.keys(lists.serverUsers)])]} rules={rulesOf(lists)} nameOf={names.guild} apply="Save" busy={busy !== null}
                 onApply={(serverUsers) => put({ serverUsers }, "these servers")} onClose={close} />}
       {ask && (
@@ -185,12 +185,13 @@ export function ServerAccess({ access, id, name }: { access: AccessState; id: st
   const users = a.serverUsers[id];
   // Those with additional access can, on its own list or not.
   const besides = [...(a.everyServer ?? []), ...Object.keys(a.userServers).filter((u) => a.userServers[u].includes(id))];
+  const hours = users && on !== false ? a.serverHours[id] : undefined;
   const n = users || on === false ? new Set([...(on === false ? [] : users), ...besides]).size : null;
   return (
     <span className="access-control" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {on !== null && (on ? <span className="badge good"><Icon name="check" size={13} /> Allowed</span> : <span className="badge muted">Not allowed</span>)}
       {(on !== false || !!n) && (
-        <span className={`with-icon small ${n === 0 ? "warn-text" : "muted"}`}><Icon name="users" size={14} />{n === null ? "Everyone can start the activity" : n === 0 ? "No one can start the activity" : `${n} ${n === 1 ? "user" : "users"} can start the activity`}</span>
+        <span className={`with-icon small ${n === 0 ? "warn-text" : "muted"}`}><Icon name="users" size={14} />{n === null ? "Everyone can start the activity" : n === 0 ? "No one can start the activity" : `${n} ${n === 1 ? "user" : "users"} can start the activity${hours ? `, for up to ${hours} ${hours === 1 ? "hour" : "hours"} at a time` : ""}`}</span>
       )}
       {on !== false && <button type="button" className="ghost small-button" disabled={waiting} onClick={() => access.manage(id, name)}>Manage access</button>}
       {on !== null && (

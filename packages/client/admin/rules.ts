@@ -14,8 +14,23 @@ export type Rules = ReadonlyMap<string, readonly string[]>;
  */
 export const beyondIn = (everyServer: readonly string[], userServers: Rules) => (server: string): boolean =>
   everyServer.length > 0 || [...userServers.values()].some((theirs) => theirs.includes(server));
-/** For each server: who is added to its list, or taken off it, and whether it has one at all. Adding somebody gives it one. */
-export type RuleChanges = Record<string, { add?: string[]; remove?: string[]; limit?: boolean }>;
+/** For each server: who is added to its list, or taken off it, whether it has one at all, and for how many hours one may run there (null: any number). Adding somebody gives it one. */
+export type RuleChanges = Record<string, { add?: string[]; remove?: string[]; limit?: boolean; hours?: number | null }>;
+
+/** How long one may run in each server with users of its own (SERVER_SESSION_HOURS): "server:hours;". Kept as it was typed, for the server to check. */
+export type Hours = ReadonlyMap<string, string>;
+export const readHours = (value: string): Hours => new Map(value.split(";").filter(Boolean).map((part) => { const [server, hours = ""] = part.split(":"); return [server, hours] as const; }));
+export const hoursText = (hours: Hours): string => [...hours].sort(([a], [b]) => (a < b ? -1 : 1)).map(([server, n]) => `${server}:${n}`).join(";");
+export function changeHours(hours: Hours, changes: RuleChanges): Hours {
+  const all = new Map(hours);
+  for (const [server, { limit, hours: n }] of Object.entries(changes)) {
+    if (limit === false || n === null) all.delete(server);
+    else if (n !== undefined) all.set(server, String(n));
+  }
+  return all;
+}
+/** A number of hours as the page takes it: 1 to 720, whole. */
+export const hoursWrong = (hours: string): boolean => !/^\d{1,3}$/.test(hours) || Number(hours) < 1 || Number(hours) > 720;
 
 export function readRules(value: string): Rules {
   return new Map(value.split(";").filter(Boolean).map((part) => {

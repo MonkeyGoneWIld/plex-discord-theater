@@ -6,7 +6,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { Ids, useKnown } from "./ids";
-import { between, changeRules, type RuleChanges, type Rules } from "./rules";
+import { between, changeRules, hoursWrong, type Hours, type RuleChanges, type Rules } from "./rules";
 
 const many = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -32,6 +32,27 @@ export function Segments<T extends string>({ label, value, options, onChange }: 
 }
 const WHO = [{ value: "everyone" as const, label: "Everyone" }, { value: "users" as const, label: "Selected users" }];
 
+/** What the switch begins with, for the number to be changed. */
+const FIRST_HOURS = "72";
+/** How long a session may run in a server with users of its own: not limited, until it is switched on. */
+function TimeLimit({ name, hours, onChange }: { name: string; hours: string | undefined; onChange: (hours: string | undefined) => void }) {
+  const on = hours !== undefined;
+  return (
+    <div className="server-limit">
+      <span><strong>Session time limit</strong><span className="muted small">{on ? "Sessions end after this time and must be restarted." : "Sessions in this server have no time limit."}</span></span>
+      {on && (
+        <span className="set-number">
+          <input inputMode="numeric" value={hours} aria-label={`Session time limit in ${name}, in hours`} aria-invalid={hoursWrong(hours) || undefined} onChange={(e) => onChange(e.target.value.trim())} />
+          <span className="muted">hours</span>
+        </span>
+      )}
+      <button type="button" role="switch" aria-checked={on} aria-label={`Session time limit in ${name}`} className={`switch${on ? " on" : ""}`} onClick={() => onChange(on ? undefined : FIRST_HOURS)}>
+        <span className="switch-knob" /><span className="switch-word">{on ? "On" : "Off"}</span>
+      </button>
+    </div>
+  );
+}
+
 const noUsers = (beyond: boolean) => (beyond ? "No users yet. Only users with additional access can start the activity in this server."
   : "No users yet. No one can start the activity in this server until you add one.");
 
@@ -44,8 +65,10 @@ const SEARCH_FROM = 8;
  * its users'. Without that the list is of the servers that have users of
  * their own, and every other is everybody's.
  */
-export function ServerList({ id, servers, limited, rules, beyond, empty, onServers, onRules }: {
+export function ServerList({ id, servers, limited, rules, hours, beyond, empty, onServers, onRules, onHours }: {
   id: string; servers: string[]; limited: boolean; rules: Rules; empty?: string;
+  /** How long one may run in each server with users of its own; one that isn't in it has no limit. */
+  hours: Hours; onHours: (hours: Hours) => void;
   /** Whether anybody can start it there with a list that has nobody on it: with additional access. */
   beyond: (server: string) => boolean;
   onServers: (servers: string[]) => void; onRules: (rules: Rules) => void;
@@ -55,15 +78,29 @@ export function ServerList({ id, servers, limited, rules, beyond, empty, onServe
   const [several, setSeveral] = useState(false);
   /** Who was on a list before it was opened to everybody: there again if that is taken back. */
   const before = useRef(new Map<string, readonly string[]>());
+  const timeBefore = useRef(new Map<string, string>());
   const nameOf = (server: string) => known.find((k) => k.id === server)?.name ?? null;
   // The search stays for as long as there is something in it.
   const search = servers.length >= SEARCH_FROM || !!find;
   const words = find.trim().toLowerCase();
   const shown = servers.filter((s) => !words || s.includes(words) || (nameOf(s) ?? "").toLowerCase().includes(words));
+  const time = (server: string, n: string | undefined) => {
+    const next = new Map(hours);
+    if (n === undefined) next.delete(server); else next.set(server, n);
+    onHours(next);
+  };
   const put = (server: string, users: readonly string[] | null) => {
     const next = new Map(rules);
-    if (users) next.set(server, users);
-    else { before.current.set(server, rules.get(server) ?? []); next.delete(server); }
+    if (users) {
+      next.set(server, users);
+      if (!rules.has(server) && timeBefore.current.has(server)) time(server, timeBefore.current.get(server));
+    } else {
+      before.current.set(server, rules.get(server) ?? []);
+      next.delete(server);
+      // Everybody's, it has no limit: there again with its users if that is taken back.
+      const n = hours.get(server);
+      if (n !== undefined) { timeBefore.current.set(server, n); time(server, undefined); }
+    }
     onRules(next);
   };
   return (
@@ -95,6 +132,7 @@ export function ServerList({ id, servers, limited, rules, beyond, empty, onServe
                   <div className="server-users">
                     <Ids id={`${id}-${server}`} of="user" value={users.join(",")} empty={noUsers(beyond(server))}
                       onChange={(v) => put(server, v.split(",").filter(Boolean))} />
+                    <TimeLimit name={name} hours={hours.get(server)} onChange={(n) => time(server, n)} />
                   </div>
                 )}
               </li>
@@ -257,27 +295,33 @@ export function SeveralServers({ servers, rules, nameOf, apply, busy, onApply, o
 }
 
 /** One server's own: everyone, or which users. */
-export function OneServer({ server, name, rules, beyond, busy, onSave, onClose }: {
-  server: string; name: string; rules: Rules; beyond: boolean; busy: boolean; onSave: (changes: RuleChanges) => void; onClose: () => void;
+export function OneServer({ server, name, rules, hours, beyond, busy, onSave, onClose }: {
+  server: string; name: string; rules: Rules; hours: number | undefined; beyond: boolean; busy: boolean; onSave: (changes: RuleChanges) => void; onClose: () => void;
 }) {
   const was = rules.get(server);
   const [who, setWho] = useState<"everyone" | "users">(was ? "users" : "everyone");
   const [users, setUsers] = useState(was?.join(",") ?? "");
+  const [time, setTime] = useState(hours === undefined ? undefined : String(hours));
   const id = useId();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   const now = users.split(",").filter(Boolean);
   const { add, remove } = between(was ?? [], now);
-  const changed = who === "everyone" ? !!was : !was || add.length > 0 || remove.length > 0;
+  const wrong = who === "users" && time !== undefined && hoursWrong(time);
+  const timed = time !== (hours === undefined ? undefined : String(hours));
+  const changed = who === "everyone" ? !!was : !was || add.length > 0 || remove.length > 0 || timed;
   return (
     <dialog ref={ref} className="ask wide" aria-labelledby={`${id}-title`} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <strong id={`${id}-title`}>Access in {name}</strong>
       <p>Choose who can start the activity in this server. Once started, it is open to everyone in the same channel.</p>
       <div className="ask-who"><Segments label="Who can start the activity" value={who} options={WHO} onChange={setWho} /></div>
       {who === "users" && <Ids id={`${id}-users`} of="user" value={users} empty={noUsers(beyond)} onChange={setUsers} />}
+      {who === "users" && <TimeLimit name={name} hours={time} onChange={setTime} />}
+      {wrong && <p className="error small" role="alert">Enter a time limit from 1 to 720 hours</p>}
       <div className="set-asks-buttons">
         <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" disabled={busy || !changed} onClick={() => onSave({ [server]: who === "everyone" ? { limit: false } : { limit: true, add, remove } })}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" disabled={busy || !changed || wrong}
+          onClick={() => onSave({ [server]: who === "everyone" ? { limit: false } : { limit: true, add, remove, ...(timed ? { hours: time === undefined ? null : Number(time) } : {}) } })}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </dialog>
   );

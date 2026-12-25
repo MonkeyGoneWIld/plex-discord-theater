@@ -32,6 +32,9 @@ packages/client/.vite/
 packages/client/test/.gop-stream/
 packages/client/test/.heavy-stream/
 
+# Posters for the pictures of the dashboard — see packages/server/test/admin-fixture.ts
+packages/server/test/.posters/
+
 # Server data (thumbnail cache, etc.)
 packages/server/data/
 bun.lock

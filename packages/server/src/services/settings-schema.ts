@@ -64,6 +64,8 @@ export type SettingDef = Common & (
   | { type: "plex"; of: "library" | "collection" | "title" }
   /** Servers, and for each the users of its own list: "server:user,user;server:". */
   | { type: "serverUsers"; wrong?: string; tooMany?: string }
+  /** Servers, and for each a number of hours: "server:hours;server:hours". */
+  | { type: "serverHours" }
   /** A size with a unit in the environment ("10G"), gigabytes on the page. */
   | { type: "size"; standard: number; min: number; max: number }
   /** Pairs of paths: "from=>to", comma separated. */
@@ -162,16 +164,28 @@ export const SETTINGS: readonly SettingDef[] = [
     help: `Restricts who can start the activity in individual servers. Each server has its own list of users, and servers without a list are open to all of their members. Once started, the activity is open to everyone in the same channel. ${COPY_ID} the server or user and select Copy ID.`,
   },
   {
+    // Shown with each server's own users, where it has any.
+    name: "SERVER_SESSION_HOURS", group: "access", label: "Session time limits by server", type: "serverHours", only: { name: "SERVER_USER_IDS", filled: true },
+    whenEmpty: "No server has a time limit",
+    help: "Maximum duration of a session in a server that is restricted to selected users. Each server has its own limit, and none unless it is enabled. When the limit is reached, participants are notified that the session has timed out and must be restarted.",
+  },
+  {
     // USER_SERVER_IDS is shown with it: one list of people, each in every server or in some.
     name: "ANY_SERVER_USER_IDS", group: "access", label: "Additional access for users", type: "ids", of: "user", only: somethingLimited,
     whenEmpty: "No users have additional access",
-    help: "Lets individual users start the activity where the rules above would not. For each user, choose every server or only the servers you select. This only adds access. It does not remove access from anyone, and does not restrict any server. Others in the channel can join, and the session continues until the last participant leaves.",
+    help: "Lets individual users start the activity where the rules above would not. For each user, choose every server or only the servers you select. This only adds access. It does not remove access from anyone, and does not restrict any server. Others in the channel can join, and the session continues until the last participant leaves or the time limit is reached.",
   },
   {
     name: "USER_SERVER_IDS", group: "access", label: "Additional access to selected servers", type: "serverUsers", only: somethingLimited,
     wrong: "Give each user as their ID, a colon, and the IDs of their servers", tooMany: "Up to 500 users, with 500 servers each, can be listed",
     whenEmpty: "No users have additional access to selected servers",
     help: "The servers in which each user can start the activity, in addition to where the rules above allow it.",
+  },
+  {
+    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Session time limit for these users", type: "number", unit: "hours", nested: true,
+    min: 1, max: 720, whole: true, standard: 72, words: { off: "No limit" },
+    only: { all: [serversLimited, { any: [{ name: "ANY_SERVER_USER_IDS", filled: true }, { name: "USER_SERVER_IDS", filled: true }] }] },
+    help: "Maximum duration of a session that these users start in a server that is not allowed. When the limit is reached, participants are notified that the session has timed out and must be restarted. In allowed servers, the time limit of the server applies, if it has one.",
   },
   {
     name: "PERSONAL_CHATS", group: "access", section: "Personal chats", label: "Personal chat access", type: "choice", standard: "everyone",
@@ -189,10 +203,9 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "Users permitted to start the activity in direct messages and group calls. This list is independent of the users allowed in servers.",
   },
   {
-    name: "ALLOWED_USER_SESSION_HOURS", group: "access", section: "Time limit", label: "Session time limit", type: "number", unit: "hours",
-    min: 1, max: 720, whole: true, standard: 72,
-    only: { any: [{ all: [serversLimited, { any: [{ name: "ANY_SERVER_USER_IDS", filled: true }, { name: "USER_SERVER_IDS", filled: true }] }] }, { name: "PERSONAL_CHATS", is: ["users", "members"] }] },
-    help: "Maximum duration of a session in a server that is not allowed, and of a session in a personal chat that others have joined. In a personal chat, the time starts when the first user who cannot start the activity there joins. While only authorized users take part, there is no limit. When the limit is reached, participants are notified that the session has timed out and must be restarted. Allowed servers have no limit.",
+    name: "PERSONAL_CHAT_SESSION_HOURS", group: "access", label: "Session time limit in personal chats", type: "number", unit: "hours", nested: true,
+    min: 1, max: 720, whole: true, standard: 24, words: { off: "No limit" }, only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
+    help: "Maximum duration of a session in a personal chat once others have joined it. The time starts when the first user who cannot start the activity there joins. While only authorized users take part, there is no limit. When the limit is reached, participants are notified that the session has timed out and must be restarted.",
   },
   {
     name: "HOST_REQUESTS", group: "access", section: "Host and security", label: "Host requests", type: "switch", on: "on", off: "off", standard: true,
@@ -540,6 +553,7 @@ export function shownSetting(def: SettingDef, value: string): string {
     case "ids":
     case "plex": return idList(v).join(",");
     case "serverUsers": return serverUsersText(serverUserLists(v));
+    case "serverHours": return serverHoursText(serverHours(v));
     default: return v;
   }
 }
@@ -556,6 +570,16 @@ export function serverUserLists(value: string): Map<string, string[]> {
 /** In one order, whichever a server was added in: the same lists are the same text. */
 export const serverUsersText = (lists: ReadonlyMap<string, readonly string[]>): string => [...lists].sort(([a], [b]) => (a < b ? -1 : 1)).map(([server, users]) => `${server}:${users.join(",")}`).join(";");
 
+/** Each server's own number of hours, from "server:hours;server:hours". One without a number of 1 or more has none. */
+export function serverHours(value: string): Map<string, number> {
+  return new Map(value.split(";").flatMap((part) => {
+    const [server, hours] = part.split(":").map((x) => x.trim());
+    return server && Number(hours) >= 1 ? [[server, Number(hours)] as const] : [];
+  }));
+}
+export const serverHoursText = (hours: ReadonlyMap<string, number>): string => [...hours].sort(([a], [b]) => (a < b ? -1 : 1)).map(([server, n]) => `${server}:${n}`).join(";");
+export const MAX_SESSION_HOURS = 720;
+
 export function idList(value: string): string[] {
   return [...new Set(value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
 }
@@ -566,7 +590,7 @@ export type SettingCheck = { value: string } | { error: string };
 export function readSetting(def: SettingDef, given: unknown): SettingCheck {
   if (typeof given !== "string") return { error: "This value is not valid" };
   const v = given.trim();
-  if (v.length > (def.type === "ids" || def.type === "plex" ? 16_000 : def.type === "serverUsers" ? 200_000 : 4000) || /[\r\n\0]/.test(v)) return { error: "This value is too long" };
+  if (v.length > (def.type === "ids" || def.type === "plex" ? 16_000 : def.type === "serverUsers" || def.type === "serverHours" ? 200_000 : 4000) || /[\r\n\0]/.test(v)) return { error: "This value is too long" };
   if (!v) return def.required ? { error: "This setting is required" } : { value: "" };
   switch (def.type) {
     case "switch":
@@ -608,6 +632,16 @@ export function readSetting(def: SettingDef, given: unknown): SettingCheck {
       if (wrong) return { error: `${wrong.slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };
       if (lists.size > 500 || [...lists.values()].some((users) => users.length > 500)) return { error: def.tooMany ?? "Up to 500 servers, with 500 users each, can be listed" };
       return { value: serverUsersText(lists) };
+    }
+    case "serverHours": {
+      const parts = v.split(";").filter((part) => part.trim()).map((part) => part.split(":").map((x) => x.trim()));
+      if (parts.length > 500) return { error: "Up to 500 servers can have a time limit" };
+      const wrong = parts.find(([server]) => !/^\d{17,20}$/.test(server ?? ""));
+      if (wrong) return { error: `${String(wrong[0]).slice(0, 24)} is not a Discord ID. An ID is 17 to 20 digits` };
+      if (parts.some(([, hours, more]) => more !== undefined || !/^\d{1,4}$/.test(hours ?? "") || Number(hours) < 1 || Number(hours) > MAX_SESSION_HOURS)) {
+        return { error: `Enter a time limit from 1 to ${MAX_SESSION_HOURS} hours for each server` };
+      }
+      return { value: serverHoursText(new Map(parts.map(([server, hours]) => [server!, Number(hours)] as const))) };
     }
     case "url": {
       let url: URL;

@@ -4,7 +4,7 @@
  * Access, and the introduction). The rules themselves are the server's
  * (services/guild-access.ts mayOpen); these are the same ones, said.
  */
-import { beyondIn, readRules } from "./rules";
+import { beyondIn, readHours, readRules } from "./rules";
 import type { SettingField, When } from "./types";
 
 export interface WhoRow {
@@ -30,13 +30,22 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   const besides = (servers: readonly string[]) => some.filter(([, theirs]) => theirs.some((s) => servers.includes(s))).map(([user]) => user);
   const inChats = ids(valueOf("PERSONAL_CHAT_USER_IDS"));
   const rows: WhoRow[] = [];
-  const hours = Number(valueOf("ALLOWED_USER_SESSION_HOURS")) || 72;
-  const atATime = `, for up to ${hours} ${hours === 1 ? "hour" : "hours"} at a time`;
+  // How long at a time: in words, or nothing where there is no limit.
+  const upTo = (hours: string | undefined, standard?: number) => {
+    const n = hours === "off" ? 0 : Number(hours) || standard || 0;
+    return n ? `, for up to ${n} ${n === 1 ? "hour" : "hours"} at a time` : "";
+  };
+  const atATime = upTo(valueOf("ALLOWED_USER_SESSION_HOURS"), 72);
+  const hours = readHours(valueOf("SERVER_SESSION_HOURS"));
 
   // The servers by who may start it in them; up to two are named.
   const inWords = (servers: string[], several: string) => {
     const names = servers.map(nameOf);
     return servers.length <= 2 && names.every(Boolean) ? names.join(" and ") : several;
+  };
+  const timed = (servers: string[]) => {
+    const n = servers.filter((s) => upTo(hours.get(s))).length;
+    return n === 0 ? "" : `, with a time limit in ${n === servers.length ? "each" : `${n} of them`}`;
   };
   const own = limited ? allowed.filter((s) => rules.has(s)) : [...rules.keys()];
   const closed = own.filter((s) => !rules.get(s)!.length && !beyond(s));
@@ -46,7 +55,7 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   if (listed.length) {
     // Those with additional access count with the ones on the list.
     rows.push({ place: "users", where: inWords(listed, `${listed.length} restricted ${listed.length === 1 ? "server" : "servers"}`),
-      who: listed.length === 1 ? users(new Set([...rules.get(listed[0])!, ...everywhere, ...besides(listed)]).size) : "The users selected for each server" });
+      who: listed.length === 1 ? users(new Set([...rules.get(listed[0])!, ...everywhere, ...besides(listed)]).size) + upTo(hours.get(listed[0])) : `The users selected for each server${timed(listed)}` });
   }
   if (closed.length) {
     rows.push({ place: "closed", where: inWords(closed, `${closed.length} restricted ${closed.length === 1 ? "server" : "servers"}`), who: "No one",
@@ -64,7 +73,8 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
 
   const chats = valueOf("PERSONAL_CHATS");
   // Others may join them there, and then it is for so long.
-  const shared = `${atATime} once others join`;
+  const chatTime = upTo(valueOf("PERSONAL_CHAT_SESSION_HOURS"), 24);
+  const shared = chatTime && `${chatTime} once others join`;
   const row = (who: string, fix?: string): WhoRow => ({ place: "chat", where: "Personal chats", who, ...(fix ? { fix } : {}) });
   if (chats === "off") rows.push(row("No one"));
   else if (chats === "users") rows.push(inChats.length ? row(users(inChats.length) + shared) : row("No one", "Add a user to the personal chats list."));

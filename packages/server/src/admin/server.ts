@@ -24,7 +24,7 @@ import { clearEveryDevicesCodecMarks } from "../services/sync.js";
 import { answerFailures } from "../services/async-routes.js";
 import { accessNow, mayOpen, openToAll } from "../services/guild-access.js";
 import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
-import { CONTAINER_SETTINGS, idList, serverUserLists, serverUsersText } from "../services/settings-schema.js";
+import { CONTAINER_SETTINGS, idList, MAX_SESSION_HOURS, serverHours, serverHoursText, serverUserLists, serverUsersText } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
 import { settingsEffects } from "../services/settings-effects.js";
 import { askAdded } from "../services/server-installs.js";
@@ -317,6 +317,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
       servers: list("servers", a.limitServers), everyServer: list("everyServer", a.limitServers || a.serverUsers.size > 0),
       personal: list("personal", a.personal === "users" || a.personal === "members"), personalChats: a.personal,
       serverUsers: Object.fromEntries(serverUserLists(process.env.SERVER_USER_IDS ?? "")),
+      serverHours: Object.fromEntries(serverHours(process.env.SERVER_SESSION_HOURS ?? "")),
       userServers: Object.fromEntries(serverUserLists(process.env.USER_SERVER_IDS ?? "")),
     };
     const onAny = (id: string) => [lists.everyServer, lists.personal, ...Object.values(lists.serverUsers)].some((l) => l?.includes(id)) || !!lists.userServers[id]?.length;
@@ -335,8 +336,9 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   /**
    * What a change comes to, in settings; or what is wrong with it. `lists`:
    * which of them `id` is to be on. `serverUsers`: for each server, who is
-   * added to its list and taken off it, and whether it is limited at all;
-   * adding somebody limits it. `userServers`: for each user, the servers they
+   * added to its list and taken off it, whether it is limited at all, and for
+   * how many hours one may run there (null: any number); adding somebody
+   * limits it. `userServers`: for each user, the servers they
    * may start it in besides, added and taken away. Said as changes, so that
    * what another page did since this one was opened stays.
    */
@@ -358,15 +360,22 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     }));
     if (servers.length) {
       const all = new Map(Object.entries(current.serverUsers));
+      const hours = new Map(Object.entries(current.serverHours));
       for (const [server, change] of servers) {
         const [add, remove] = plain(change) ? [idsOf(change.add), idsOf(change.remove)] : [null, null];
         const limit = plain(change) ? change.limit : null;
         if (!DISCORD_ID.test(server) || !add || !remove || (limit !== undefined && typeof limit !== "boolean")) return { error: "This is not a Discord user or server" };
+        const time = plain(change) ? change.hours : undefined;
+        if (time !== undefined && time !== null && !(Number.isInteger(time) && Number(time) >= 1 && Number(time) <= MAX_SESSION_HOURS)) return { error: `Enter a time limit from 1 to ${MAX_SESSION_HOURS} hours` };
+        // Everybody's again, there is nothing a limit would be for.
+        if (time === null || limit === false) hours.delete(server);
+        else if (typeof time === "number") hours.set(server, time);
         if (limit === false) all.delete(server);
         // Taken off a list there isn't, nothing changes: not even that there isn't one.
         else if (limit || add.length || all.has(server)) all.set(server, [...new Set([...(all.get(server) ?? []), ...add])].filter((u) => !remove.includes(u)));
       }
       given.SERVER_USER_IDS = serverUsersText(all);
+      if (serverHoursText(hours) !== serverHoursText(new Map(Object.entries(current.serverHours)))) given.SERVER_SESSION_HOURS = serverHoursText(hours);
     }
     if (users.length) {
       const all = new Map(Object.entries(current.userServers));

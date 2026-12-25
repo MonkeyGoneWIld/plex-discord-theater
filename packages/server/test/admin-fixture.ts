@@ -85,10 +85,14 @@ const FIXTURE_TITLES: Record<string, [string, string, number, string | null, num
   "173951": ["movie", "The Long Goodbye", 112, null, null, null], "95397": ["episode", "Good News About Hell", 57, "Severance", 1, 1],
   "129": ["movie", "Spirited Away", 125, null, null, null], "80004": ["movie", "Millennium Actress", 87, null, null, null],
 };
+/** In the years they came out: with their posters in, any other looks wrong. */
+const YEARS: Record<string, number> = { "Perfect Blue": 1997, "Paprika": 2006, "Tokyo Godfathers": 2003, "The Long Goodbye": 1973, "Spirited Away": 2001, "Millennium Actress": 2001 };
+/** For the wiki's pictures: real posters, "<title>.jpg", where this folder has them. It stays out of the repository; without it the cards are drawn. */
+const POSTERS = path.join(import.meta.dirname, ".posters");
 const fixtureTitles = {
   info: async (ratingKey: string) => {
     const f = FIXTURE_TITLES[ratingKey];
-    return f ? { ratingKey, type: f[0], title: f[1], show: f[3], season: f[4], episode: f[5], year: f[0] === "movie" ? 1990 + (Number(ratingKey) % 30) : null,
+    return f ? { ratingKey, type: f[0], title: f[1], show: f[3], season: f[4], episode: f[5], year: f[0] === "movie" ? YEARS[f[1]] ?? 1990 + (Number(ratingKey) % 30) : null,
       durationS: f[2] * 60, poster: true,
       tracks: { 1: "English (AAC Stereo)", 2: "Japanese (AC3 5.1)", 3: "English (SRT)", 4: "English (SDH, PGS)" } } : null;
   },
@@ -96,6 +100,8 @@ const fixtureTitles = {
     const f = FIXTURE_TITLES[ratingKey];
     if (!f) return null;
     const name = f[3] ?? f[1];
+    const real = path.join(POSTERS, `${name}.jpg`);
+    if (fs.existsSync(real)) return { type: "image/jpeg", body: fs.readFileSync(real) };
     const hue = (Number(ratingKey) * 47) % 360;
     const letters = name.split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 450"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">`
@@ -110,7 +116,7 @@ const FIXTURE_CHOICES = {
   library: [["1", "Movies", "Movies"], ["2", "TV Shows", "TV shows"], ["3", "Anime Movies", "Movies"], ["4", "Anime", "TV shows"]],
   collection: [["7001", "A24", "Movies · 41 titles"], ["7002", "Christmas Classics", "Movies · 18 titles"], ["7003", "Halloween Night", "Movies · 26 titles"],
     ["7004", "Satoshi Kon", "Anime Movies · 4 titles"], ["7005", "Studio Ghibli", "Anime Movies · 23 titles"], ["7006", "Weekend Binge", "TV Shows · 9 titles"]],
-  title: [...Object.entries(FIXTURE_TITLES).filter(([, t]) => t[0] === "movie").map(([k, t]) => [k, t[1], `${1990 + (Number(k) % 30)} · Movie`]),
+  title: [...Object.entries(FIXTURE_TITLES).filter(([, t]) => t[0] === "movie").map(([k, t]) => [k, t[1], `${YEARS[t[1]] ?? 1990 + (Number(k) % 30)} · Movie`]),
     ["91001", "Severance", "2022 · TV show"], ["91002", "Ghost Stories", "2000 · TV show"], ["91003", "The Lord of the Rings: The Fellowship of the Ring", "2001 · Movie"]],
 } as Record<"library" | "collection" | "title", string[][]>;
 const fixtureChoices = {

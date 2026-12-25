@@ -9,7 +9,7 @@ import { NewPassword } from "./SignIn";
 import { applies, whoCanStart, withChoices } from "./who";
 import { Ids } from "./ids";
 import { PlexItems } from "./plex-items";
-import { beyondIn, changeRules, readRules, rulesText, type RuleChanges } from "./rules";
+import { changeHours, hoursText, readHours, type Hours, beyondIn, changeRules, readRules, rulesText, type RuleChanges } from "./rules";
 import { ServerList, UserList } from "./servers";
 
 /** The page's own group, beside the server's: what concerns the dashboard itself. */
@@ -35,6 +35,7 @@ export function listChanged(id: string, lists: Partial<Record<AccessList, boolea
 
 /** The same of the servers' own lists of users. `saved`: as they are now, for a server the draft had opened to everyone. */
 export function rulesChanged(changes: RuleChanges, saved: Record<string, string[]>): void {
+  if (unsaved.SERVER_SESSION_HOURS !== undefined) unsaved = { ...unsaved, SERVER_SESSION_HOURS: hoursText(changeHours(readHours(unsaved.SERVER_SESSION_HOURS), changes)) };
   if (unsaved.SERVER_USER_IDS === undefined) return;
   const draft = new Map(readRules(unsaved.SERVER_USER_IDS));
   for (const server of Object.keys(changes)) if (!draft.has(server) && saved[server]) draft.set(server, saved[server]);
@@ -49,15 +50,20 @@ export function userServersChanged(changes: RuleChanges): void {
 /** The setting shown and changed with this one, in the same place: the allowed servers' own users, and the servers of those with additional access. */
 const besideName = (s: SettingField, valueOf: (name: string) => string) =>
   (s.name === "ALLOWED_GUILD_IDS" && valueOf("LIMIT_SERVERS") === "on" ? "SERVER_USER_IDS" : s.name === "ANY_SERVER_USER_IDS" ? "USER_SERVER_IDS" : null);
+/** Each server's time limit is with its own users, wherever those are shown. */
+const HOURS_BY_SERVER = "SERVER_SESSION_HOURS";
+const withHours = (s: SettingField, valueOf: (name: string) => string) => s.name === (valueOf("LIMIT_SERVERS") === "on" ? "ALLOWED_GUILD_IDS" : "SERVER_USER_IDS");
 /** Not on a line of its own: the servers' own users are with the allowed servers, where only those are. */
 export const shownElsewhere = (s: SettingField, valueOf: (name: string) => string) =>
-  s.name === "USER_SERVER_IDS" || (s.name === "SERVER_USER_IDS" && valueOf("LIMIT_SERVERS") === "on");
+  s.name === "USER_SERVER_IDS" || s.name === HOURS_BY_SERVER || (s.name === "SERVER_USER_IDS" && valueOf("LIMIT_SERVERS") === "on");
 export interface Beside { field: SettingField; value: string; draft: string | undefined; error: string | undefined; onChange: (value: string) => void }
-export function besideOf(s: SettingField, of: {
+interface Of {
   field: (name: string) => SettingField | undefined; valueOf: (name: string) => string;
   draft: Record<string, string>; errors: Record<string, string>; change: (s: SettingField, value: string) => void;
-}): Beside | undefined {
-  const name = besideName(s, of.valueOf);
+}
+export const besideOf = (s: SettingField, of: Of) => shownWith(besideName(s, of.valueOf), of);
+export const hoursOf = (s: SettingField, of: Of) => shownWith(withHours(s, of.valueOf) ? HOURS_BY_SERVER : null, of);
+function shownWith(name: string | null, of: Of): Beside | undefined {
   const field = name ? of.field(name) : undefined;
   return field && { field, value: of.valueOf(field.name), draft: of.draft[field.name], error: of.errors[field.name], onChange: (v) => of.change(field, v) };
 }
@@ -207,12 +213,12 @@ export function Settings({ onError, route }: { onError: (e: unknown) => void; ro
   const groups = [...config.groups.map(({ id, title, about }) => ({ id, title, about })), DASHBOARD];
   const group = groups.find((g) => g.id === route)?.id ?? groups[0].id;
   const words = find.trim().toLowerCase();
-  const besideFor = (s: SettingField) => besideOf(s, { field, valueOf, draft, errors, change });
+  const of = { field, valueOf, draft, errors, change };
   const visible = (s: SettingField) => inUse(s) && !shownElsewhere(s, valueOf);
   // One shown with another is found by its name too.
-  const matches = (s: SettingField) => [s, ...[besideFor(s)?.field ?? []].flat()].some((x) => `${x.label} ${x.name} ${x.help} ${x.steps?.join(" ") ?? ""}`.toLowerCase().includes(words));
+  const matches = (s: SettingField) => [s, besideOf(s, of)?.field ?? [], hoursOf(s, of)?.field ?? []].flat().some((x) => `${x.label} ${x.name} ${x.help} ${x.steps?.join(" ") ?? ""}`.toLowerCase().includes(words));
   const row = (s: SettingField) => (
-    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} beside={besideFor(s)} beyond={beyondOf(valueOf)} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
+    <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!words && !!s.nested} beside={besideOf(s, of)} hours={hoursOf(s, of)} beyond={beyondOf(valueOf)} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)} onUndo={() => undo(s.name)}
       onEnter={() => { if (changes && !busy) save(); }}
       test={s.check && checkAt.get(s.check) === s.name && all.some((o) => o.check === s.check && o.set)
         ? { result: tried[s.check], waiting: all.some((o) => o.check === s.check && draft[o.name] !== undefined), run: () => tryOut(s.check!) } : undefined} />
@@ -341,13 +347,15 @@ export function WhoCanStart({ valueOf }: { valueOf: (name: string) => string }) 
   );
 }
 
-export function Row({ s, help, under, beside, beyond, draft, error, onChange, onUndo, onEnter, test }: {
+export function Row({ s, help, under, beside, hours, beyond, draft, error, onChange, onUndo, onEnter, test }: {
   s: SettingField;
   /** Every explanation is shown; this one's own button still closes it. */
   help: boolean;
   /** Belongs to the switch over it, and stands in under it. */
   under?: boolean;
   beside?: Beside;
+  /** The servers' own time limits, for the setting they are shown with. */
+  hours?: Beside;
   /** Whether anybody can start it in a server beyond its own list. */
   beyond: (server: string) => boolean;
   draft: string | undefined;
@@ -369,10 +377,10 @@ export function Row({ s, help, under, beside, beyond, draft, error, onChange, on
   const id = `set-${s.name}`;
   const standard = standardOf(s);
   const wide = s.type === "ids" || s.type === "plex" || s.type === "paths" || s.type === "serverUsers";
-  const wrong = error ?? beside?.error;
+  const wrong = error ?? beside?.error ?? hours?.error;
   const result = test?.result;
   return (
-    <div className={`set-row${wide ? " wide" : s.type === "switch" ? " short" : ""}${under ? " under" : ""}${draft !== undefined || beside?.draft !== undefined ? " changed" : ""}`}>
+    <div className={`set-row${wide ? " wide" : s.type === "switch" ? " short" : ""}${under ? " under" : ""}${[draft, beside?.draft, hours?.draft].some((d) => d !== undefined) ? " changed" : ""}`}>
       <div className="set-label">
         <label htmlFor={id}>{s.label}{s.required && !s.set && draft === undefined && <span className="badge warn">Required</span>}</label>
         <button type="button" className="set-info" aria-expanded={info} aria-controls={`${id}-info`} aria-label={`Description of ${s.label}`}
@@ -381,7 +389,7 @@ export function Row({ s, help, under, beside, beyond, draft, error, onChange, on
         </button>
       </div>
       <div className="set-control">
-        <Control id={id} s={s} beside={beside} beyond={beyond} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
+        <Control id={id} s={s} beside={beside} hours={hours} beyond={beyond} value={draft ?? s.value} draft={draft} onChange={onChange} onUndo={onUndo} onEnter={onEnter} />
         {test?.run && (
           <button type="button" className="ghost small-button" disabled={test.waiting || (result?.busy ?? false)} onClick={test.run}
             title={test.waiting ? "Save the changes first" : undefined}>{result?.busy ? "Testing…" : "Test"}</button>
@@ -394,7 +402,7 @@ export function Row({ s, help, under, beside, beyond, draft, error, onChange, on
           {s.steps && s.link && <p><SettingLink link={s.link} /></p>}
           <p className="set-help-more">
             {standard && !s.required && s.type !== "ids" && s.type !== "plex" && s.type !== "serverUsers" && <>{s.type === "switch" || s.type === "choice" ? "Default" : "When empty"}: {standard}. </>}
-            Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">{beside.field.name}</span> for the {s.of === "user" ? "servers of each user" : "users of each server"}</>}.
+            Compose variable: <span className="mono">{s.name}</span>{beside && <>, with <span className="mono">{beside.field.name}</span> for the {s.of === "user" ? "servers of each user" : "users of each server"}</>}{hours && <>{beside ? " and " : ", with "}<span className="mono">{hours.field.name}</span> for the time limit of each server</>}.
             {s.compose === "used" && " Your compose file also sets this. Once it is changed here, the value saved here is used, and the line can be removed."}
             {s.compose === "overridden" && " Your compose file sets a different value, which is no longer used. The line can be removed."}
           </p>
@@ -414,12 +422,13 @@ function SettingLink({ link }: { link: NonNullable<SettingField["link"]> }) {
   return <a href={link.url} target="_blank" rel="noreferrer noopener">{link.text}</a>;
 }
 
-function Control({ id, s, beside, beyond, value, draft, onChange, onUndo, onEnter }: {
-  id: string; s: SettingField; beside?: Beside; beyond: (server: string) => boolean; value: string; draft: string | undefined;
+function Control({ id, s, beside, hours, beyond, value, draft, onChange, onUndo, onEnter }: {
+  id: string; s: SettingField; beside?: Beside; hours?: Beside; beyond: (server: string) => boolean; value: string; draft: string | undefined;
   onChange: (value: string) => void; onUndo: () => void; onEnter: () => void;
 }) {
   const enter = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); onEnter(); } };
   const standard = standardOf(s);
+  const times = { hours: readHours(hours?.value ?? ""), onHours: (h: Hours) => hours?.onChange(hoursText(h)) };
   switch (s.type) {
     case "switch":
       return <Switch id={id} on={value === "on"} onChange={(on) => onChange(on ? "on" : "off")} />;
@@ -436,7 +445,7 @@ function Control({ id, s, beside, beyond, value, draft, onChange, onUndo, onEnte
       );
     case "serverUsers": {
       const rules = readRules(value);
-      return <ServerList id={id} servers={[...rules.keys()]} limited={false} rules={rules} beyond={beyond} empty={s.whenEmpty} onServers={() => {}} onRules={(r) => onChange(rulesText(r))} />;
+      return <ServerList id={id} servers={[...rules.keys()]} limited={false} rules={rules} {...times} beyond={beyond} empty={s.whenEmpty} onServers={() => {}} onRules={(r) => onChange(rulesText(r))} />;
     }
     case "ids":
       if (beside && s.of === "user") {
@@ -448,16 +457,18 @@ function Control({ id, s, beside, beyond, value, draft, onChange, onUndo, onEnte
       }
       if (beside) {
         const [servers, rules, saved] = [value.split(",").filter(Boolean), readRules(beside.value), readRules(beside.field.value)];
-        return <ServerList id={id} servers={servers} limited rules={rules} beyond={beyond} empty={s.whenEmpty} onRules={(r) => beside.onChange(rulesText(r))}
+        return <ServerList id={id} servers={servers} limited rules={rules} {...times} beyond={beyond} empty={s.whenEmpty} onRules={(r) => beside.onChange(rulesText(r))}
           onServers={(ids) => {
             onChange(ids.join(","));
             // Taken off, what was changed of its own users goes with it: nothing the page doesn't show is left to be saved.
-            const next = new Map(rules);
+            const [next, time, savedTime] = [new Map(rules), new Map(times.hours), readHours(hours?.field.value ?? "")];
             for (const gone of servers.filter((x) => !ids.includes(x))) {
-              const was = saved.get(gone);
+              const [was, n] = [saved.get(gone), savedTime.get(gone)];
               if (was) next.set(gone, was); else next.delete(gone);
+              if (n) time.set(gone, n); else time.delete(gone);
             }
             if (rulesText(next) !== rulesText(rules)) beside.onChange(rulesText(next));
+            if (hoursText(time) !== hoursText(times.hours)) times.onHours(time);
           }} />;
       }
       return <Ids id={id} of={s.of === "user" ? "user" : "server"} value={value} empty={s.whenEmpty} onChange={onChange} />;

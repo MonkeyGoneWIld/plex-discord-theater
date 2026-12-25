@@ -562,7 +562,6 @@ function ProcessingTable({ steps, streams }: { steps: ProcessingStep[]; streams:
   const first = streams[0]?.hlsSessionId ?? null;
   const startup = ["probe", "stream setup", "first segment"].map((k) => steps.find((s) => s.kind === k && s.ok && (k === "probe" || s.hlsSessionId === first)));
   const startupMs = startup.every(Boolean) ? startup.reduce((sum, s) => sum + s!.ms, 0) : null;
-  const sorted = [...steps].sort((a, b) => a.at - b.at || a.id - b.id);
   return (
     <>
       {startupMs !== null && (
@@ -579,7 +578,7 @@ function ProcessingTable({ steps, streams }: { steps: ProcessingStep[]; streams:
         <table className="table">
           <thead><tr><th>Time</th><th>Step</th><th>Applies to</th><th className="num">Duration</th><th>Result</th><th>Details</th></tr></thead>
           <tbody>
-            {sorted.map((s) => (
+            {newestFirst(steps).map((s) => (
               <tr key={s.id}>
                 <td className="nowrap mono">{timeOfDay(s.at)}</td>
                 <td className="nowrap">{processingName(s.kind, typeof s.detail?.encode === "boolean" ? s.detail.encode : null)}</td>

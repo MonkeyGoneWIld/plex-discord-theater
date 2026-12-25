@@ -1345,6 +1345,12 @@ h5 + .choose-places { margin-top: 0; }
 .server-remove:hover { background: var(--surface-3); color: var(--bad); }
 .server-users { padding: 2px 14px 13px 40px; }
 .server-rules .server-none { padding: 11px 14px; }
+/* How long a session may run in a server with users of its own, under them. */
+.server-limit { display: flex; align-items: center; gap: 10px 14px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--border); }
+.server-limit > span:first-child { flex: 1; min-width: 0; display: grid; gap: 1px; font-size: 13.5px; }
+.server-limit strong { font-weight: 600; }
+.server-limit input { width: 72px; }
+.server-limit input[aria-invalid] { border-color: var(--bad); }
 .server-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
 .server-tools .set-ids { flex: 1 1 300px; width: auto; }
 .server-tools > button { display: inline-flex; align-items: center; gap: 7px; }
@@ -1526,6 +1532,9 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   .server-rule .server-name { flex: 1 1 calc(100% - 44px); }
   .server-rule .segments { order: 3; margin-left: 26px; }
   .server-users { padding-left: 14px; }
+  .server-limit { flex-wrap: wrap; }
+  .server-limit > span:first-child { flex-basis: 100%; }
+  .server-limit .switch { margin-left: auto; }
   .set-setup { flex-wrap: wrap; }
   .set-setup > div { flex-basis: calc(100% - 30px); }
   .set-setup > button { flex: 1; justify-content: center; }

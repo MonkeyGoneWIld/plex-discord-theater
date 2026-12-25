@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, NeedsConfirming, NotSaved, SignedOut } from "./api";
 import type { ConfigView, SettingField } from "./types";
 import { Icon, Logo } from "./icons";
-import { AllHelp, Row, useAllHelp, WhoCanStart, type Tried, besideOf, beyondOf, shownElsewhere } from "./Settings";
+import { AllHelp, Row, useAllHelp, WhoCanStart, type Tried, besideOf, beyondOf, hoursOf, shownElsewhere } from "./Settings";
 import { applies, withChoices } from "./who";
 
 /**
@@ -28,7 +28,7 @@ const STEPS: Step[] = [
   { id: "recommended", title: "Recommended", about: "These settings are optional. They add title details, similar titles and requests.", optional: true,
     fields: ["TMDB_API_KEY", "PLEX_ACCOUNT_TOKEN", "SEERR_URL"] },
   { id: "access", title: "Access", about: "Everyone can start the activity until you restrict access. You can change this at any time.", optional: true,
-    fields: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "ALLOWED_USER_SESSION_HOURS"] },
+    fields: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "SERVER_SESSION_HOURS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "ALLOWED_USER_SESSION_HOURS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "PERSONAL_CHAT_SESSION_HOURS"] },
 ];
 
 export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
@@ -74,7 +74,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
     setEffects(null);
     setProblem(null);
   };
-  const besideFor = (s: SettingField) => besideOf(s, { field: (name) => all.get(name), valueOf, draft, errors, change });
+  const of = { field: (name: string) => all.get(name), valueOf, draft, errors, change };
   const next = async (confirmed = false) => {
     if (anyway) { setAnyway(false); setAt(at + 1); return; }
     setBusy(true);
@@ -149,7 +149,7 @@ export function Setup({ onSignedOut }: { onSignedOut: () => void }) {
             {step.id === "access" && <WhoCanStart valueOf={valueOf} />}
             <div className="setup-fields">
               {fields.filter((s) => !shownElsewhere(s, valueOf)).map((s) => (
-                <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!!s.nested} beside={besideFor(s)} beyond={beyondOf(valueOf)} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)}
+                <Row key={s.name} s={withChoices(s, valueOf)} help={help} under={!!s.nested} beside={besideOf(s, of)} hours={hoursOf(s, of)} beyond={beyondOf(valueOf)} draft={draft[s.name]} error={errors[s.name]} onChange={(v) => change(s, v)}
                   onUndo={() => change(s, s.value)} onEnter={() => { if (!busy && !empty.length) void next(); }}
                   test={s.check && answers.get(s.check) === s.name && tried[s.check] ? { result: tried[s.check], waiting: false } : undefined} />
               ))}

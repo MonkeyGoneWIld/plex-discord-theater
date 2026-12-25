@@ -126,7 +126,7 @@ Search for its name in the App Launcher if the list is long.
 | **Access required** | Only selected people can start it here, and you aren't on the list. You can join once one of them has started it. |
 | **Not available in personal chats** | The owner has turned it off in direct messages and group chats |
 | **Session ended** | Everybody had left. Somebody with access has to start it again. |
-| **Session timed out** | The time limit has passed. It applies in a server that isn't on the owner's list, and in a personal chat with people who can't start it there. Whoever started it can start it again. |
+| **Session timed out** | The [time limit](Access-Control#how-long-a-session-can-run) of that server or of personal chats has passed. Somebody who can start it there can start it again. |
 | **Access ended** | The owner changed who has access while you were watching |
 | **Membership not confirmed** | Discord didn't say which servers you are in. Close the Activity and open it again. |
 | **Discord required** | The page was opened outside Discord. If it happens in Discord too, **Require Discord proxy authentication** is on in the dashboard, but **Proxy Authentication** is off in the Developer Portal. |

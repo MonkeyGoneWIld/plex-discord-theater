@@ -74,11 +74,13 @@ To use another port on your server, change only the left side of the mapping, fo
 | **Restrict by server** | `LIMIT_SERVERS` | Off | On: the Activity can be started only in allowed servers. It is on by default if your compose file has a list of servers. |
 | **Allowed servers** | `ALLOWED_GUILD_IDS` | None | The servers, each for everyone or for selected users |
 | **User restrictions by server** | `SERVER_USER_IDS` | None | The users who can start it in each server that has a list. Only shown by itself while **Restrict by server** is off. |
+| **Session time limit** of a server | `SERVER_SESSION_HOURS` | None | How long a session can run in a server with a list of users, each with its own, as `server:hours;server:hours` |
 | **Additional access for users** | `ANY_SERVER_USER_IDS` | None | People who can start it in every server |
 | **Additional access for users**, set to **Selected servers** | `USER_SERVER_IDS` | None | People who can also start it in the servers chosen for them, as `user:server,server;user:server` |
+| **Session time limit for these users** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long a session that they start can run in a server that isn't allowed. `off` for no limit. See [How long a session can run](Access-Control#how-long-a-session-can-run). |
 | **Personal chat access** | `PERSONAL_CHATS` | `everyone` | `everyone`, `members`, `users` or `off`. It is `off` by default if your compose file has a list of servers. |
 | **Allowed users in personal chats** | `PERSONAL_CHAT_USER_IDS` | None | People who can start it in personal chats |
-| **Session time limit** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long a session can run in a server that isn't allowed, and in a personal chat with somebody who can't start it there. See [How long a session can run](Access-Control#how-long-a-session-can-run). |
+| **Session time limit in personal chats** | `PERSONAL_CHAT_SESSION_HOURS` | 24 hours | How long a session can run in a personal chat with somebody who can't start it there. `off` for no limit. |
 | **Host requests** | `HOST_REQUESTS` | On | Lets anyone ask an absent host for the role |
 | **Require Discord proxy authentication** | `DISCORD_PROXY_AUTH` | Off | Accepts only requests signed by Discord. Turn on **Proxy Authentication** in the Developer Portal first. |
 | **Discord public key** | `DISCORD_PUBLIC_KEY` | Fetched from Discord | Needed only if the server can't reach Discord |

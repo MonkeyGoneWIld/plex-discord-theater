@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./api";
-import type { PlaceGuild, UsageRow } from "./types";
+import type { InstallPeriod, PlaceGuild, UsageRow } from "./types";
 import { dayTime, hoursMinutes } from "./format";
-import { Downloads, PlaceName, useLoad, Who } from "./parts";
+import { BotAdded, Downloads, PlaceName, useLoad, Who } from "./parts";
 import { MiniChart } from "./lazy";
 import { Avatar } from "./viz";
 import { AccessNote, SeveralButton, ServerAccess, TurnedAway, useAccess, type AccessState } from "./access";
@@ -12,7 +12,10 @@ const PAGE = 50;
 
 /** Where the bot is used: each Discord server, its channels, and who launched or joined it. */
 export function Places({ onError }: { onError: (e: unknown) => void }) {
-  const { data, busy } = useLoad(() => api.places(), [], onError);
+  // Added to a server, or removed, while the page is open: its card says so.
+  const changes = usePlaceNames().installChanges();
+  const { data, busy, reload } = useLoad(() => api.places(), [], onError);
+  useEffect(() => { if (changes) reload(); }, [changes, reload]);
   const guilds = data?.guilds ?? [];
   const access = useAccess(onError);
   return (
@@ -41,7 +44,7 @@ function GuildCard({ g, access }: { g: PlaceGuild; access: AccessState }) {
     <section className="card">
       <header className="room-head">
         <div>
-          <h3>{g.guildId ? <PlaceName kind="guild" id={g.guildId} /> : "Direct message or group chat"}</h3>
+          <h3>{g.guildId ? <PlaceName kind="guild" id={g.guildId} /> : "Direct message or group chat"} <BotAdded guildId={g.guildId} /></h3>
           {g.guildId && <div className="muted small mono">Server ID {g.guildId}</div>}
           <div className="room-meta">
             <span>{g.channels.length} {g.channels.length === 1 ? "channel" : "channels"}</span>
@@ -49,6 +52,7 @@ function GuildCard({ g, access }: { g: PlaceGuild; access: AccessState }) {
             <span>{g.people} {g.people === 1 ? "user" : "users"}</span>
             <span>{g.plays} {g.plays === 1 ? "session" : "sessions"} · {hoursMinutes(g.playedS)} played</span>
           </div>
+          <Installs periods={g.installs} />
           {g.guildId && <ServerAccess access={access} id={g.guildId} name={names.guild(g.guildId) ?? g.guildId} />}
         </div>
         <dl className="room-ids">
@@ -92,6 +96,37 @@ function GuildCard({ g, access }: { g: PlaceGuild; access: AccessState }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** When the bot was added to the server, and what was opened in it before and since. */
+function Installs({ periods }: { periods: InstallPeriod[] }) {
+  if (periods.length === 0) return null;
+  const now = periods[0]!;
+  const exact = (p: InstallPeriod) => p.since !== null && p.from !== null && p.from - p.since < 60_000;
+  /** When it changed: Discord said, or between the last look and the one that found it. */
+  const changed = (p: InstallPeriod) => (exact(p) ? `on ${dayTime(p.from)}` : `between ${dayTime(p.since)} and ${dayTime(p.from)}`);
+  const known = periods.filter((p) => p.added !== null);
+  const text = now.added
+    ? now.since === null ? `The bot was already added when this was first recorded, on ${dayTime(now.from)}.` : `The bot was added ${changed(now)}.`
+    : now.since === null ? "The bot is not added to this server. Members who have the app on their own Discord account can use it here."
+      : `The bot was removed ${changed(now)}. Members who have the app on their own Discord account can still use it here.`;
+  const n = (count: number, one: string) => `${count.toLocaleString("en")} ${count === 1 ? one : `${one}s`}`;
+  return (
+    <div className="installs small">
+      <p className="muted">{text}</p>
+      {periods.length > 1 && (
+        <ul>
+          {periods.map((p) => (
+            <li key={p.from ?? "first"}>
+              <span className={p.added === null ? "muted" : undefined}><strong>{p.added === null ? "Not recorded" : p.added ? "Added" : "Not added"}</strong></span>
+              <span>{p.from === null ? `Until ${dayTime(p.to)}` : p.to === null ? `Since ${dayTime(p.from)}` : `${dayTime(p.from)} to ${dayTime(p.to)}`}</span>
+              <span className="muted">{n(p.visits, "visit")}, {n(p.sessions, "session")}{p.since !== null && !exact(p) && p !== now && known.length > 1 ? ` · changed ${changed(p)}` : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -145,7 +180,7 @@ function Launches({ onError }: { onError: (e: unknown) => void }) {
                   <td>{kindName(u.kind)}</td>
                   <td><Who id={u.userId} name={u.username} /></td>
                   <td className="mono">{u.userId ?? "—"}</td>
-                  <td><PlaceName kind="guild" id={u.guildId} /></td>
+                  <td><PlaceName kind="guild" id={u.guildId} /> <BotAdded guildId={u.guildId} at={u.at} /></td>
                   <td><PlaceName kind="channel" id={u.channelId} /></td>
                   <td className="mono">{u.roomId ?? "—"}</td>
                 </tr>

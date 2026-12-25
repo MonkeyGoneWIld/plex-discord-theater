@@ -172,7 +172,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 
 .room-head { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 .room-meta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 6px; color: var(--muted); }
-.room-ids { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 0; font-size: 13px; }
+.room-ids { display: grid; grid-template-columns: auto auto; align-content: start; gap: 2px 12px; margin: 0; font-size: 13px; }
 .room-ids dt { color: var(--muted); }
 .room-ids dd { margin: 0; }
 .room-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 12px; color: var(--muted); font-size: 13px; }
@@ -227,7 +227,6 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 /* Visits: who opened the activity, and what came of it. What somebody was told has the room; a phone has a card for each. */
 .visit-views { display: flex; flex-wrap: wrap; gap: 6px; }
 .visit-count { margin-left: 7px; font-variant-numeric: tabular-nums; opacity: .7; }
-.visit-filters .filter-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .table.visits td { padding-top: 10px; padding-bottom: 10px; }
 .visit-user { display: flex; align-items: center; gap: 9px; }
 .visit-user .mono { display: block; white-space: nowrap; }
@@ -244,7 +243,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
   .table.visits tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--border); }
   .table.visits tr:last-child { border-bottom: 0; }
   .table.visits td { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 12px; padding: 4px 0; border: 0; }
-  .table.visits td > * { grid-column: 2; }
+  .table.visits td > * { grid-column: 2; justify-self: start; }
   .table.visits td::before { content: attr(data-name); grid-column: 1; grid-row: 1 / span 3; color: var(--muted); font-size: 12px; padding-top: 1px; }
 }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
@@ -329,6 +328,21 @@ a:hover { text-decoration: underline; }
 .tabs { overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .tab { white-space: nowrap; }
 .where, .table td.mono { white-space: nowrap; overflow-wrap: normal; }
+/* Whether the bot was added to the server, beside its name. */
+.badge.bot-added { gap: 3px; padding: 0 7px; font-size: 11.5px; color: var(--muted); vertical-align: bottom; }
+.badge.bot-added.not { border-style: dashed; }
+.badge.bot-added svg { color: var(--good); }
+.where .bot-added, .fact .bot-added { margin-left: 6px; }
+/* …and since when, on the server's card. */
+.installs { margin-top: 8px; max-width: 720px; }
+.installs + .access-control { margin-top: 10px; }
+.installs p { margin: 0; }
+.installs ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: auto auto 1fr; gap: 3px 16px; }
+.installs li { display: contents; }
+@media (max-width: 760px) {
+  .installs ul { display: block; }
+  .installs li { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 4px 0; border-top: 1px solid var(--border); }
+}
 /* A channel's name with Discord's icon for its kind (voice, text, stage) before it. */
 .with-icon { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: bottom; }
 .channel-icon { flex: none; color: var(--muted); }
@@ -577,6 +591,13 @@ a.fact, .fact a { color: var(--accent); }
 .filter-row + .filter-row { border-top: 1px solid var(--border); }
 .filter-row-name { display: flex; align-items: center; padding: 0 0 0 14px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .filter-fields { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* One more than the other rows: seven beside each other, or four and three. */
+.filter-fields:has(> .filter:nth-child(7)) { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 1400px) {
+  .filter-fields:has(> .filter:nth-child(7)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .filter-fields:has(> .filter:nth-child(7)) .filter:nth-child(n + 5) { border-top: 1px solid var(--border); }
+}
+.visit-filters .filter-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .filter-bar:not(.open) .filter-row.more { display: none; }
 .filter { position: relative; min-width: 0; border-left: 1px solid var(--border); }
 .filter-field {
@@ -664,7 +685,7 @@ a.fact, .fact a { color: var(--accent); }
 @media (max-width: 1240px) {
   .filter-row { grid-template-columns: minmax(0, 1fr); }
   .filter-row-name { padding: 9px 14px 3px; }
-  .filter-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .filter-fields, .filter-fields:has(> .filter:nth-child(7)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .filter:nth-child(3n + 1) { border-left: 0; }
   .filter:nth-child(n + 4) { border-top: 1px solid var(--border); }
   .filter:nth-child(n) .filter-menu { left: 0; right: auto; }
@@ -814,7 +835,7 @@ a.fact, .fact a { color: var(--accent); }
   .filters-toggle .on-phone { display: inline; }
   .filters-toggle .filters-count.on-phone { display: inline-grid; }
   .filter-bar:not(.open) { display: none; }
-  .filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filter-fields, .filter-fields:has(> .filter:nth-child(7)), .visit-filters .filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter:nth-child(n) { border-left: 0; border-top: 0; }
   .filter:nth-child(2n) { border-left: 1px solid var(--border); }
   .filter:nth-child(n + 3) { border-top: 1px solid var(--border); }

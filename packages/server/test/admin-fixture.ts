@@ -7,6 +7,7 @@
  * is a server just installed, with no password and nothing filled in, and
  * FIXTURE_LOST=1 one whose saved settings couldn't be read.
  */
+import Database from "better-sqlite3";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -59,7 +60,21 @@ const { backfill, AGENTS } = await import("./admin-fixture-history.js");
 // Its history, recorded as on a real server, into the fixture's own folder:
 // six weeks of it made up first, for the graphs.
 await backfill(adminDbPath(), Date.now());
-const recorder = new Recorder({ dbPath: adminDbPath() });
+// Which servers the bot was added to: one three weeks ago and used before that, one never, one already when it was first looked at.
+const FILM_CLUB = "999000111000000001";
+const recorder = new Recorder({ dbPath: adminDbPath(), askAdded: async (id) => ({ added: id === FILM_CLUB || id === "777000222000000001", at: null }) });
+{
+  const db = new Database(adminDbPath());
+  const DAY = 86_400_000;
+  const put = db.prepare("INSERT OR IGNORE INTO server_installs (guild_id, at, added, since) VALUES (?, ?, ?, ?)");
+  const found = Date.now() - 21 * DAY;
+  put.run(FILM_CLUB, Date.now() - 38 * DAY, 0, null);
+  put.run(FILM_CLUB, found, 1, found - 9 * 60_000);
+  put.run("555000333000000001", Date.now() - 38 * DAY, 0, null);
+  put.run("333000444000000001", Date.now() - DAY, 0, null);
+  put.run("777000222000000001", Date.now() - 12 * DAY, 1, null);
+  db.close();
+}
 setAdminHooks(recorder);
 recorder.start();
 // Posters and running times, made up: a coloured card with the title's first letters.

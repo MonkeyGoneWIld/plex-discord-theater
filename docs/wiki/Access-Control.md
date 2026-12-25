@@ -66,10 +66,8 @@ server becomes restricted by it.
 You can also do this from the **Users** page, with **Allow** or **Change** beside a
 person.
 
-In a server that isn't on your list, such a session ends after 72 hours, and
-everyone is told that it must be started again. You can change this under
-**Session limit in other servers**. There is no limit in allowed servers and
-personal chats.
+In a server that isn't on your list, such a session has a
+[time limit](#how-long-a-session-can-run).
 
 ## In personal chats
 
@@ -81,6 +79,26 @@ personal chats.
 | **Members of allowed servers** | Offered while **Restrict by server** is on. Whoever can start it in one of your allowed servers. If a server is set to **Selected users**, only those users count. You can add more people to a list below. |
 | **Selected users only** | Only the people on the list below. It is separate from the lists for servers. |
 | **No one** | Nobody |
+
+Whoever starts it can be joined by everyone in the chat. If those people couldn't have
+started it themselves, the session has a time limit.
+
+## How long a session can run
+
+Some sessions are open to people you haven't given access to: they came in through somebody
+who has it. **Session time limit** ends those after 72 hours, or whatever you set:
+
+| Where | Limit |
+|---|---|
+| An allowed server | None |
+| A server that isn't on your list, opened by somebody with additional access | 72 hours from when it was started |
+| A personal chat, with only people who can start it there | None |
+| A personal chat, with somebody who can't start it there | 72 hours from when the first of them joined |
+| A personal chat, with **Personal chat access** set to **Everyone** | None |
+
+Everyone in it is told that the session has timed out. Somebody with access can start it again
+right away, and the others can join again. In a personal chat, the time begins anew once all
+guests have been gone for ten minutes.
 
 ## Find an ID
 

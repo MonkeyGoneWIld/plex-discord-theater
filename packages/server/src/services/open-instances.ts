@@ -7,7 +7,9 @@
  * started it gone or not, until everyone has left. In a server off the list it also
  * ends after ALLOWED_USER_SESSION_HOURS, 72 unless set, however full it is:
  * everyone in it is told that it timed out and has to be started again. An
- * allowed server has no such limit, and nor does a personal chat.
+ * allowed server has no such limit. A personal chat has it while somebody is
+ * there who may not start it themselves, from when the first of them came
+ * (25 December): for the people it is meant for there is none.
  *
  * Kept in the data folder, so a restart doesn't end what people are watching.
  * What time it was started is never moved: joining doesn't renew it, not even
@@ -42,6 +44,9 @@ export interface OpenInstance {
   viaGuild: string | null;
   openedAt: number;
   seenAt: number;
+  /** In a personal chat: since when somebody has been in it who may not start it there, and when one last was. */
+  guestSince: number | null;
+  guestAt: number | null;
   endedAt: number | null;
   ended: EndedWhy | null;
 }
@@ -65,16 +70,21 @@ db.exec(`
     ended TEXT
   )
 `);
+for (const column of ["guest_since", "guest_at"]) {
+  // Idempotent: a database made since has them.
+  const has = (db.prepare("PRAGMA table_info(open_instances)").all() as Array<{ name: string }>).some((c) => c.name === column);
+  if (!has) db.exec(`ALTER TABLE open_instances ADD COLUMN ${column} INTEGER`);
+}
 const putStmt = db.prepare(`INSERT OR REPLACE INTO open_instances
-  (instance_id, guild_id, channel_id, opened_by, via_guild, opened_at, seen_at, ended_at, ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-const seenStmt = db.prepare("UPDATE open_instances SET seen_at = ? WHERE instance_id = ?");
+  (instance_id, guild_id, channel_id, opened_by, via_guild, opened_at, seen_at, guest_since, guest_at, ended_at, ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+const seenStmt = db.prepare("UPDATE open_instances SET seen_at = ?, guest_since = ?, guest_at = ? WHERE instance_id = ?");
 const dropStmt = db.prepare("DELETE FROM open_instances WHERE instance_id = ?");
 
 const instances = new Map<string, OpenInstance & { writtenAt: number }>();
 
 function put(i: OpenInstance): void {
   try {
-    putStmt.run(i.instanceId, i.guildId, i.channelId, i.openedBy, i.viaGuild, i.openedAt, i.seenAt, i.endedAt, i.ended);
+    putStmt.run(i.instanceId, i.guildId, i.channelId, i.openedBy, i.viaGuild, i.openedAt, i.seenAt, i.guestSince, i.guestAt, i.endedAt, i.ended);
   } catch {
     // Kept in memory; only a restart would forget it.
   }
@@ -85,7 +95,7 @@ export function loadOpenInstances(now = Date.now()): void {
   instances.clear();
   const rows = db.prepare("SELECT * FROM open_instances").all() as Array<{
     instance_id: string; guild_id: string | null; channel_id: string | null; opened_by: string; via_guild: string | null;
-    opened_at: number; seen_at: number; ended_at: number | null; ended: string | null;
+    opened_at: number; seen_at: number; guest_since: number | null; guest_at: number | null; ended_at: number | null; ended: string | null;
   }>;
   for (const r of rows) {
     if (r.ended_at !== null && now - r.ended_at > REMEMBER_MS) {
@@ -95,6 +105,7 @@ export function loadOpenInstances(now = Date.now()): void {
     instances.set(r.instance_id, {
       instanceId: r.instance_id, guildId: r.guild_id, channelId: r.channel_id, openedBy: r.opened_by, viaGuild: r.via_guild,
       openedAt: r.opened_at, seenAt: r.ended_at === null ? now : r.seen_at, writtenAt: r.seen_at,
+      guestSince: r.guest_since, guestAt: r.guest_since !== null && r.ended_at === null ? now : r.guest_at,
       endedAt: r.ended_at, ended: r.ended as EndedWhy | null,
     });
   }
@@ -105,7 +116,7 @@ function end(i: OpenInstance, why: EndedWhy, now: number): void {
   i.endedAt = now;
   i.ended = why;
   put(i);
-  logEvent("Access", why === "timeout" ? "an activity outside the allowed servers timed out"
+  logEvent("Access", why === "timeout" ? (i.guildId ? "an activity outside the allowed servers timed out" : "an activity shared in a personal chat timed out")
     : why === "left" ? "an activity started by somebody with access ended: everyone had left"
     : why === "server" ? "an activity ended: its server is no longer an allowed one"
     : "an activity ended: whoever started it no longer may", {
@@ -114,13 +125,19 @@ function end(i: OpenInstance, why: EndedWhy, now: number): void {
   });
 }
 
+/** From when its time counts, or null where there is no limit. An allowed server has none, one added to the list since included. */
+function limitedSince(i: OpenInstance, now: number): number | null {
+  if (i.guildId) return serverListed(i.guildId) ? null : i.openedAt;
+  return !openToAll(null) && i.guestSince !== null && now - i.guestAt! < EMPTY_FOR_MS ? i.guestSince : null;
+}
+
 /** How it stands: open, why it ended, or null for one never opened here. */
 export function instanceState(instanceId: string, now = Date.now()): "open" | EndedWhy | null {
   const i = instances.get(instanceId);
   if (!i) return null;
   if (i.ended) return i.ended;
-  // An allowed server has no limit, one added to the list since included.
-  if (i.guildId && !serverListed(i.guildId) && now - i.openedAt >= otherServerLimitMs()) end(i, "timeout", now);
+  const since = limitedSince(i, now);
+  if (since !== null && now - since >= otherServerLimitMs()) end(i, "timeout", now);
   else if (now - i.seenAt >= EMPTY_FOR_MS) end(i, "left", now);
   return i.ended ?? "open";
 }
@@ -147,7 +164,9 @@ export function wouldBePermitted(
   const i = instances.get(instanceId);
   if (i && !i.ended && mayOpen(i.openedBy, guildId, i.viaGuild ? [i.viaGuild] : [], next)) {
     // In a server allowed until now its time starts with the change (onSettings below).
-    return !guildId || serverListed(guildId, next) || serverListed(guildId) || now - i.openedAt < next.limitMs;
+    if (guildId) return serverListed(guildId, next) || serverListed(guildId) || now - i.openedAt < next.limitMs;
+    const since = limitedSince(i, now);
+    return since === null || now - since < next.limitMs;
   }
   return people.some((p) => mayOpen(p.userId, guildId, p.servers, next));
 }
@@ -156,7 +175,7 @@ export function wouldBePermitted(
 export function refusalFor(instanceId: string, guildId: string | null, userId?: string | null): Refusal {
   const standing = () => (guildId ? serverRefusal(guildId, userId) : personalChatRefusal());
   switch (instanceState(instanceId)) {
-    case "timeout": return timedOutRefusal();
+    case "timeout": return timedOutRefusal(guildId);
     case "left": return leftRefusal(guildId, userId);
     case "server": return guildId && !serverListed(guildId) ? endedRefusal(guildId, "server") : standing();
     case "access": {
@@ -188,7 +207,7 @@ export function openInstance(
   if (instanceOpen(o.instanceId, now)) return;
   const i = {
     instanceId: o.instanceId, guildId: o.guildId, channelId: o.channelId, openedBy: o.openedBy, viaGuild: o.viaGuild ?? null,
-    openedAt: now, seenAt: now, writtenAt: now, endedAt: null, ended: null,
+    openedAt: now, seenAt: now, writtenAt: now, guestSince: null, guestAt: null, endedAt: null, ended: null,
   };
   instances.set(o.instanceId, i);
   put(i);
@@ -198,15 +217,22 @@ export function openInstance(
   });
 }
 
-/** Somebody is in it now. */
-export function seenInstance(instanceId: string, now = Date.now()): void {
+/**
+ * Somebody is in it now. `guests`: among them, in a personal chat, are people
+ * who may not start it there. Gone for as long as it takes everybody to have
+ * left, the next of them begins another time.
+ */
+export function seenInstance(instanceId: string, now = Date.now(), guests = false): void {
   const i = instances.get(instanceId);
   if (i?.ended && openToAll(i.guildId)) forgetEnded(instanceId);
   if (!i || i.ended) return;
   i.seenAt = now;
-  if (now - i.writtenAt < SEEN_EVERY_MS) return;
+  const first = guests && (i.guestSince === null || now - i.guestAt! >= EMPTY_FOR_MS);
+  if (first) i.guestSince = now;
+  if (guests) i.guestAt = now;
+  if (!first && now - i.writtenAt < SEEN_EVERY_MS) return;
   i.writtenAt = now;
-  try { seenStmt.run(now, instanceId); } catch { /* the next one is written instead */ }
+  try { seenStmt.run(now, i.guestSince, i.guestAt, instanceId); } catch { /* the next one is written instead */ }
 }
 
 /** Opened by somebody a moment from now, perhaps: a guest's page can be quicker than the page of the one who started it. */
@@ -237,7 +263,11 @@ let had = accessNow();
 onSettings(ACCESS_SETTINGS, () => {
   const now = Date.now();
   for (const i of instances.values()) {
-    if (!i.guildId) continue;
+    if (!i.guildId) {
+      // Whoever was there as a guest may be allowed now: unless one is seen again at once, there is nobody to count the time for.
+      if (!i.ended && i.guestAt !== null) i.guestAt = Math.min(i.guestAt, now - EMPTY_FOR_MS + 30_000);
+      continue;
+    }
     const listed = serverListed(i.guildId);
     // Its server taken off the list: the time it may run there starts now, not when it was opened with no limit.
     if (!i.ended && !listed && serverListed(i.guildId, had)) i.openedAt = now;

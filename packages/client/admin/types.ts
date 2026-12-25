@@ -480,6 +480,20 @@ export interface PlaceChannel {
 
 export interface PlaceGuild extends Omit<PlaceChannel, "channelId" | "names"> {
   channels: PlaceChannel[];
+  /** When the bot was added to it, and when not, newest first; empty where that isn't known. */
+  installs: InstallPeriod[];
+}
+/** How it was in a server for a time (packages/server/src/admin/installs.ts). */
+export interface InstallPeriod {
+  /** Null is since ever, and `to` null until now. */
+  from: number | null;
+  to: number | null;
+  /** Null: from before it was first looked at. */
+  added: boolean | null;
+  /** When it was last known to be otherwise: the same as `from` where Discord said the time. */
+  since: number | null;
+  visits: number;
+  sessions: number;
 }
 
 export interface UsageRow {
@@ -670,6 +684,8 @@ export interface PlaceNames {
   channels: Record<string, string>;
   /** Channels' Discord types, where an Activity in them said: 0 text, 2 voice, 13 stage, … */
   channelTypes?: Record<string, number>;
+  /** By server, each time the bot was found added to it or not, oldest first: when, whether added from then on, and when it was last known to be otherwise. */
+  installs?: Record<string, Array<[at: number, added: 0 | 1, since: number | null]>>;
 }
 
 export interface HistorySummary {

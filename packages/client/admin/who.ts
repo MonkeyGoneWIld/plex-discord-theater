@@ -30,6 +30,8 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
   const besides = (servers: readonly string[]) => some.filter(([, theirs]) => theirs.some((s) => servers.includes(s))).map(([user]) => user);
   const inChats = ids(valueOf("PERSONAL_CHAT_USER_IDS"));
   const rows: WhoRow[] = [];
+  const hours = Number(valueOf("ALLOWED_USER_SESSION_HOURS")) || 72;
+  const atATime = `, for up to ${hours} ${hours === 1 ? "hour" : "hours"} at a time`;
 
   // The servers by who may start it in them; up to two are named.
   const inWords = (servers: string[], several: string) => {
@@ -56,23 +58,23 @@ export function whoCanStart(valueOf: (name: string) => string, nameOf: (server: 
     // With nobody but people allowed in every server, that is what was asked for.
     const others = [...new Set(some.flatMap(([, theirs]) => theirs))].filter((s) => !allowed.includes(s));
     if (!allowed.length && !everywhere.length && !others.length) rows.push({ place: "none", where: "Allowed servers", who: "No one", fix: "Add a server, or disable the restriction by server." });
-    const hours = Number(valueOf("ALLOWED_USER_SESSION_HOURS")) || 72;
-    const atATime = `, for up to ${hours} ${hours === 1 ? "hour" : "hours"} at a time`;
     if (others.length) rows.push({ place: "users", where: inWords(others, `${others.length} other ${others.length === 1 ? "server" : "servers"}`), who: users(new Set([...everywhere, ...besides(others)]).size) + atATime });
     rows.push({ place: "other", where: allowed.length || others.length || !everywhere.length ? "All other servers" : "Any Discord server", who: everywhere.length ? users(everywhere.length) + atATime : "No one" });
   }
 
   const chats = valueOf("PERSONAL_CHATS");
+  // Others may join them there, and then it is for so long.
+  const shared = `${atATime} once others join`;
   const row = (who: string, fix?: string): WhoRow => ({ place: "chat", where: "Personal chats", who, ...(fix ? { fix } : {}) });
   if (chats === "off") rows.push(row("No one"));
-  else if (chats === "users") rows.push(inChats.length ? row(users(inChats.length)) : row("No one", "Add a user to the personal chats list."));
+  else if (chats === "users") rows.push(inChats.length ? row(users(inChats.length) + shared) : row("No one", "Add a user to the personal chats list."));
   else if (chats === "members") {
     const more = inChats.length ? users(inChats.length) : "";
     // Of a server with users of its own, only they.
     const lending = allowed.filter((s) => rules.get(s)?.length !== 0 || beyond(s));
     const who = `Members of the allowed servers${allowed.some((s) => rules.has(s)) ? " who can start it there" : ""}`;
-    rows.push(lending.length ? row(`${who}${more && `, and ${more}`}`)
-      : more ? row(more) : row("No one", allowed.length ? "Add a user to a server's list, or change the personal chat access." : "Add a server, or change the personal chat access."));
+    rows.push(lending.length ? row(`${who}${more && `, and ${more}`}${shared}`)
+      : more ? row(more + shared) : row("No one", allowed.length ? "Add a user to a server's list, or change the personal chat access." : "Add a server, or change the personal chat access."));
   } else rows.push(row("Everyone"));
   return rows;
 }

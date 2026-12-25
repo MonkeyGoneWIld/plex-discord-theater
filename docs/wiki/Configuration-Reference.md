@@ -76,13 +76,13 @@ To use another port on your server, change only the left side of the mapping, fo
 | **User restrictions by server** | `SERVER_USER_IDS` | None | The users who can start it in each server that has a list. Only shown by itself while **Restrict by server** is off. |
 | **Additional access for users** | `ANY_SERVER_USER_IDS` | None | People who can start it in every server |
 | **Additional access for users**, set to **Selected servers** | `USER_SERVER_IDS` | None | People who can also start it in the servers chosen for them, as `user:server,server;user:server` |
-| **Session limit in other servers** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long such a session can run in a server that isn't allowed |
 | **Personal chat access** | `PERSONAL_CHATS` | `everyone` | `everyone`, `members`, `users` or `off`. It is `off` by default if your compose file has a list of servers. |
 | **Allowed users in personal chats** | `PERSONAL_CHAT_USER_IDS` | None | People who can start it in personal chats |
+| **Session time limit** | `ALLOWED_USER_SESSION_HOURS` | 72 hours | How long a session can run in a server that isn't allowed, and in a personal chat with somebody who can't start it there. See [How long a session can run](Access-Control#how-long-a-session-can-run). |
 | **Host requests** | `HOST_REQUESTS` | On | Lets anyone ask an absent host for the role |
 | **Require Discord proxy authentication** | `DISCORD_PROXY_AUTH` | Off | Accepts only requests signed by Discord. Turn on **Proxy Authentication** in the Developer Portal first. |
 | **Discord public key** | `DISCORD_PUBLIC_KEY` | Fetched from Discord | Needed only if the server can't reach Discord |
-| **Discord bot token** | `DISCORD_BOT_TOKEN` | None | Lets the server check each launch with Discord |
+| **Discord bot token** | `DISCORD_BOT_TOKEN` | None | Lets the server check each launch with Discord, and shows when the bot was added to each server |
 
 In a compose file, servers and people are lists of IDs separated by commas. Users for each
 server are written as the server's ID, a colon and the users, with a semicolon between

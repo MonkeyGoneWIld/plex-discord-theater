@@ -18,6 +18,10 @@ export interface FilterOption {
   tone?: string;
 }
 
+/** Whether the bot was added to the server then: a filter of the sessions and of the visits. */
+export const ADDED: FilterOption[] = [{ value: "yes", label: "Added" }, { value: "no", label: "Not added" }, { value: "unknown", label: "Not recorded", tone: "hollow" }];
+export const ABOUT_ADDED = "Whether the bot was added to the server at the time, or only used there by members who have the app on their own Discord account. Personal chats are not included.";
+
 /** What a range is of: its unit in words, and how many of what is kept one of it is. */
 export interface RangeOf {
   unit: string;

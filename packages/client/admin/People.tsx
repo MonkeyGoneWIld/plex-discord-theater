@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "./api";
 import type { PersonSummary } from "./types";
 import { bytes, clock, dayTime, hoursMinutes } from "./format";
-import { BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Where } from "./parts";
+import { BotAdded, BufferingCell, DataCell, Downloads, PlaceName, SectionNav, useLoad, Where } from "./parts";
 import { MiniChart, PersonTrends } from "./lazy";
 import { RequestRows } from "./Requests";
 import { PersonVisits } from "./Visits";
@@ -167,7 +167,7 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
                     <tr key={pl.id} className="link-row" onClick={open} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") open(); }}>
                       <td className="nowrap">{dayTime(pl.startedAt)}</td>
                       <td className="title-cell"><a href={`#history/${pl.id}`} onClick={(e) => e.stopPropagation()}><strong>{pl.title ?? pl.ratingKey}</strong></a></td>
-                      <td><Where guildId={pl.guildId} channelId={pl.channelId} /></td>
+                      <td><Where guildId={pl.guildId} channelId={pl.channelId} at={pl.startedAt} /></td>
                       <td>{roleName(pl.role)}</td>
                       <td className="nowrap">{clock(pl.watchedS)}</td>
                       <td><DataCell d={pl} /></td>
@@ -214,7 +214,7 @@ function PersonPage({ id, onError }: { id: string; onError: (e: unknown) => void
               <tbody>
                 {places.map((pl) => (
                   <tr key={`${pl.guildId}/${pl.channelId}`}>
-                    <td><PlaceName kind="guild" id={pl.guildId} /></td>
+                    <td><PlaceName kind="guild" id={pl.guildId} /> <BotAdded guildId={pl.guildId} /></td>
                     <td><PlaceName kind="channel" id={pl.channelId} /></td>
                     <td>{pl.launches || "—"}</td>
                     <td>{pl.joins || "—"}</td>

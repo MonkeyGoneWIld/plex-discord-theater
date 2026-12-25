@@ -28,7 +28,7 @@ const STEPS: Step[] = [
   { id: "recommended", title: "Recommended", about: "These settings are optional. They add title details, similar titles and requests.", optional: true,
     fields: ["TMDB_API_KEY", "PLEX_ACCOUNT_TOKEN", "SEERR_URL"] },
   { id: "access", title: "Access", about: "Everyone can start the activity until you restrict access. You can change this at any time.", optional: true,
-    fields: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "ALLOWED_USER_SESSION_HOURS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS"] },
+    fields: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "ALLOWED_USER_SESSION_HOURS"] },
 ];
 
 export function Setup({ onSignedOut }: { onSignedOut: () => void }) {

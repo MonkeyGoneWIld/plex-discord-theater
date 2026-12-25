@@ -27,6 +27,7 @@ import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } 
 import { CONTAINER_SETTINGS, idList, serverUserLists, serverUsersText } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
 import { settingsEffects } from "../services/settings-effects.js";
+import { askAdded } from "../services/server-installs.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -534,6 +535,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     res.json({ ...person, requests: await withCurrent(person.requests) });
   });
   app.get("/api/places", admin, recorded, (_req: Request, res: Response) => {
+    recorder!.lookAtServers();
     res.json({ guilds: recorder!.places() });
   });
   // Graphs: the history by day, over the last ?days= days (0: all of it).
@@ -672,7 +674,7 @@ export function startAdminServer(mainPort: number): AdminHandle | null {
   delete process.env.ADMIN_PASSWORD;
   let recorder: Recorder | null = null;
   try {
-    recorder = new Recorder({ dbPath: adminDbPath() });
+    recorder = new Recorder({ dbPath: adminDbPath(), askAdded });
     setAdminHooks(recorder);
     recorder.start();
   } catch (err) {

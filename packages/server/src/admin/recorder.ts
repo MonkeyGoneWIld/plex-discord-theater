@@ -11,6 +11,8 @@ import { sharesCache } from "../services/cache-links.js";
 import { zoneClock } from "./zone.js";
 import { systemSampler, type SystemSample } from "./system.js";
 import { VisitLog, type VisitQuery } from "./visits.js";
+import { addedFilterSql, ADDED_VALUES, ServerInstalls, type InstallChange, type InstallPeriod } from "./installs.js";
+import type { Added } from "../services/server-installs.js";
 
 /**
  * The admin page's history (admin.sqlite): every play of a title in a room,
@@ -89,6 +91,8 @@ export interface RecorderOptions {
   instances?: () => ReadonlyMap<string, Instance>;
   /** The server's load, sampled once a minute (system.ts); null records none. */
   system?: () => SystemSample | null;
+  /** Whether the bot is added to a Discord server, as Discord says (services/server-installs.ts); without it, that isn't recorded. */
+  askAdded?: (guildId: string) => Promise<Added | null>;
 }
 
 interface ViewerTotals {
@@ -672,6 +676,8 @@ export interface HistoryQuery {
   stream?: unknown;
   /** Server ids, or personal for personal chats. */
   guild?: unknown;
+  /** Whether the bot was added to the server then: yes, no or unknown. */
+  added?: unknown;
   user?: unknown;
   /** playing, finished, stopped, next, left, server or other. */
   ended?: unknown;
@@ -729,6 +735,7 @@ function historyFilters(o: HistoryQuery) {
     engagement: someOf(o.engagement, ["watching", "watched", "engaged", "sampled", "abandoned", "unknown"]),
     stream: someOf(o.stream, ["direct", "transcode", "none"]),
     guild: someOf(o.guild, /^(\d{1,25}|personal)$/),
+    added: someOf(o.added, ADDED_VALUES),
     user: someOf(o.user, /^\d{1,25}$/),
     ended: someOf(o.ended, ["playing", "finished", "stopped", "next", "left", "server", "other"]),
     resolution: someOf(o.resolution, ["4k", "1440", "1080", "720", "sd"]),
@@ -788,6 +795,7 @@ export class Recorder {
   private readonly names = new Map<string, { username: string | null; written: number }>();
   private readonly launched = new Set<string>();
   private readonly visits: VisitLog;
+  private readonly installs: ServerInstalls;
   /** Workarounds said of a title before its play opened (streamIssue). */
   private pendingIssues: StreamIssueEvent[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -818,7 +826,8 @@ export class Recorder {
     // The subtitles each viewer used, with the time watched with each (ViewerTotals.subtitles); null before December 2026.
     if (!has("play_viewers", "subtitles")) this.db.exec("ALTER TABLE play_viewers ADD COLUMN subtitles TEXT");
     if (Number(this.db.pragma("user_version", { simple: true })) < 2) this.db.transaction(() => mendHistory(this.db))();
-    this.visits = new VisitLog(this.db, (e) => this.place(e));
+    this.installs = new ServerInstalls(this.db, opts.askAdded ?? null, this.now);
+    this.visits = new VisitLog(this.db, (e) => this.place(e), (guildId, asOf) => void this.installs.look(guildId, asOf));
     if (Number(this.db.pragma("user_version", { simple: true })) < 3) this.visits.backfill();
     this.db.pragma("user_version = 3");
     // A play the last run never saw end ended where it was last seen.
@@ -850,6 +859,7 @@ export class Recorder {
       }
     }, everyMs);
     this.timer.unref();
+    this.installs.start();
   }
 
   /** Every play still open ends with the server, and the database closes. */
@@ -857,6 +867,7 @@ export class Recorder {
     if (this.closed) return;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.installs.stop();
     const at = this.now();
     this.db.transaction(() => {
       for (const roomId of [...this.open.keys()]) this.closePlay(roomId, at, reason, null);
@@ -1232,6 +1243,7 @@ export class Recorder {
     const guildId = room?.discord.guildId ?? inst?.guildId ?? null;
     const channelId = room?.discord.channelId ?? inst?.channelId ?? null;
     const hostUserId = room?.discord.hostUserId ?? inst?.hostUserId ?? null;
+    if (guildId) void this.installs.look(guildId, at);
     const id = Number(this.st(`INSERT INTO plays (room_id, rating_key, title, guild_id, channel_id, host_user_id,
                started_at, updated_at, start_pos_s, last_pos_s)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1700,14 +1712,23 @@ export class Recorder {
   }
 
   /** The names of Discord servers and channels, by id. */
-  placeNames(): { guilds: Record<string, string>; channels: Record<string, string>; channelTypes: Record<string, number> } {
-    const out = { guilds: {} as Record<string, string>, channels: {} as Record<string, string>, channelTypes: {} as Record<string, number> };
+  placeNames(): { guilds: Record<string, string>; channels: Record<string, string>; channelTypes: Record<string, number>; installs: Record<string, InstallChange[]> } {
+    const out = { guilds: {} as Record<string, string>, channels: {} as Record<string, string>, channelTypes: {} as Record<string, number>, installs: this.installs.all() };
     for (const r of this.st("SELECT id, kind, name, channel_type FROM places").all() as
       Array<{ id: string; kind: string; name: string; channel_type: number | null }>) {
       (r.kind === "guild" ? out.guilds : out.channels)[r.id] = r.name;
       if (r.kind === "channel" && r.channel_type !== null) out.channelTypes[r.id] = r.channel_type;
     }
     return out;
+  }
+
+  /** Whether the bot was added to a Discord server at a time: null where that isn't known, or in a personal chat. */
+  botAdded(guildId: string | null, at: number): boolean | null {
+    return this.installs.at(guildId, at);
+  }
+  /** Look at which servers it is added to now, unless that was done a moment ago. */
+  lookAtServers(): void {
+    this.installs.lookSoon();
   }
 
   private playerError(userId: string, entry: ClientLogEntry): void {
@@ -1914,6 +1935,7 @@ export class Recorder {
         AND (@since IS NULL OR p.started_at >= @since) AND (@until IS NULL OR p.started_at < @until)
         AND (@ids IS NULL OR p.id IN (SELECT value FROM json_each(@ids)))
         AND ${some("guild", "COALESCE(p.guild_id, 'personal')")}
+        AND ${addedFilterSql("p.guild_id", "p.started_at")}
         AND (@type IS NULL OR (@type = 'episode') = (p.title GLOB '*— S[0-9?]*E[0-9?]*'))
         AND (@user IS NULL OR EXISTS (SELECT 1 FROM play_viewers v WHERE v.play_id = p.id AND v.user_id IN (SELECT value FROM json_each(@user))
              -- The one it began with, or who had the role last: either is called its host in the dashboard.
@@ -2330,12 +2352,13 @@ export class Recorder {
       if (ch.names.length < 30) ch.names.push({ userId: String(r.user_id), username: (r.name as string | null) ?? null });
     }
     const guilds = new Map<string, PlaceGuild>();
+    const installs = this.installs.periods();
     for (const ch of channels.values()) {
       const g = ch.guildId ?? "";
       let guild = guilds.get(g);
       if (!guild) {
         guild = { guildId: ch.guildId, launches: 0, joins: 0, people: guildPeople.get(g) ?? 0, plays: 0, playedS: 0,
-          first: null, last: null, channels: [] };
+          first: null, last: null, channels: [], installs: installs.get(g) ?? [] };
         guilds.set(g, guild);
       }
       guild.launches += ch.launches;
@@ -3013,6 +3036,8 @@ export interface PlaceChannel {
 
 export interface PlaceGuild extends Omit<PlaceChannel, "channelId" | "names"> {
   channels: PlaceChannel[];
+  /** When the bot was added to it, and when not, newest first; empty where that isn't known. */
+  installs: InstallPeriod[];
 }
 
 function cacheSums(r: Record<string, number>) {

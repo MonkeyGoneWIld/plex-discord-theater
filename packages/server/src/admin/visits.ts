@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { PlaceEvent, VisitEvent } from "../services/admin-hooks.js";
+import { addedFilterSql, ADDED_VALUES } from "./installs.js";
 
 /**
  * Everybody who opened the activity, and what came of it (admin.sqlite, table
@@ -115,6 +116,8 @@ export interface VisitQuery {
   /** Server ids, or personal. */
   guild?: unknown;
   user?: unknown;
+  /** Whether the bot was added to the server then: of ADDED_VALUES, any of several. */
+  added?: unknown;
 }
 
 interface Row {
@@ -136,6 +139,7 @@ const NAME = `COALESCE(t.username, (SELECT pe.username FROM people pe WHERE pe.u
 const FILTERS = `(@since IS NULL OR t.last_at >= @since) AND (@until IS NULL OR t.at < @until)
   AND (@user IS NULL OR t.user_id IN (SELECT value FROM json_each(@user)))
   AND (@guild IS NULL OR CASE t.guild_id WHEN '' THEN 'personal' ELSE t.guild_id END IN (SELECT value FROM json_each(@guild)))
+  AND ${addedFilterSql("t.guild_id", "t.at")}
   AND (@like IS NULL OR ${NAME} LIKE @like ESCAPE '\\' OR t.user_id = @q OR t.message LIKE @like ESCAPE '\\' OR t.ip LIKE @like ESCAPE '\\'
     OR t.country = UPPER(@q) OR t.paths LIKE @like ESCAPE '\\' OR t.channel_id = @q OR t.guild_id = @q
     OR EXISTS (SELECT 1 FROM places pl WHERE pl.id IN (t.guild_id, t.channel_id) AND pl.name LIKE @like ESCAPE '\\'))`;
@@ -153,6 +157,7 @@ function filtersOf(o: VisitQuery) {
   return {
     q, like: q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null, since: msOf(o.since), until: msOf(o.until),
     user: listOf(o.user, (x) => /^\d{1,25}$/.test(x)), guild: listOf(o.guild, (x) => /^(\d{1,25}|personal)$/.test(x)),
+    added: listOf(o.added, (x) => (ADDED_VALUES as readonly string[]).includes(x)),
   };
 }
 
@@ -170,7 +175,9 @@ export class VisitLog {
   private readonly outside = new Map<string, Outside>();
   private readonly statements = new Map<string, Database.Statement>();
 
-  constructor(private readonly db: Database.Database, private readonly place: (e: PlaceEvent) => void) {
+  constructor(private readonly db: Database.Database, private readonly place: (e: PlaceEvent) => void,
+    /** Somebody opens it in a server: whether the bot is added there is looked at (installs.ts). */
+    private readonly look: (guildId: string, asOf: number) => void = () => {}) {
     db.exec(SCHEMA);
   }
 
@@ -228,6 +235,11 @@ export class VisitLog {
       }
       case "request":
         break;
+    }
+    if (e.guildId && e.via !== "direct") {
+      // As of when they opened it: the page may be a moment older than what says where it is.
+      const at = this.byPage(e)?.at ?? e.at;
+      this.look(e.guildId, e.at - at < 60_000 ? at : e.at);
     }
   }
 

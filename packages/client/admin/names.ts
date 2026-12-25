@@ -40,6 +40,10 @@ export interface Names {
   channel(id: string | null | undefined): string | null;
   /** A channel's kind, as Discord marks it with an icon; null until an Activity in it has said. */
   channelKind(id: string | null | undefined): ChannelKind | null;
+  /** Whether the bot was added to a server, now or at a time; null where that isn't known. */
+  added(id: string | null | undefined, at?: number): boolean | null;
+  /** Another number once it was added to a server, or removed from one. */
+  installChanges(): number;
 }
 
 export type ChannelKind = "voice" | "stage" | "text" | "announcement" | "thread" | "forum";
@@ -83,5 +87,10 @@ export function usePlaceNames(): Names {
     guilds: () => Object.keys(known.guilds),
     channel: (id) => name(known.channels, id),
     channelKind: (id) => (id ? channelKindOf(known.channelTypes?.[id]) : null),
+    added: (id, at = Date.now()) => {
+      const last = (id ? known.installs?.[id] ?? [] : []).filter(([from]) => from <= at).at(-1);
+      return last ? last[1] === 1 : null;
+    },
+    installChanges: () => Object.values(known.installs ?? {}).reduce((n, changes) => n + changes.length, 0),
   };
 }

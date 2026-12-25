@@ -4,7 +4,7 @@ import { usePlaceNames } from "./names";
 import type { Engagement, HealthPoint, PlayEvent, PlayStream, PlaySummary, PlayViewer, ProcessingStep, SubtitleUse } from "./types";
 import { bytes, clock, dateTime, dayDate, dayTime, duration, seconds, short, shortTime, timeOfDay } from "./format";
 import {
-  BlockHead, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, CacheGroups, CacheKpi, cacheOfPossible, cachePct, cacheShare, groupOf, PlaceName, SectionNav, useEvenColumns, useLoad, Where, Who,
+  BlockHead, BotAdded, BufferingCell, bufferingTone, DataCell, Downloads, eventText, eventTone, GROUP_LABELS, CacheGroups, CacheKpi, cacheOfPossible, cachePct, cacheShare, groupOf, PlaceName, SectionNav, useEvenColumns, useLoad, Where, Who,
   type EventGroup,
 } from "./parts";
 import { StreamCard } from "./streams";
@@ -19,7 +19,7 @@ import { awayOf, loadTimes, pausesByPerson, pausesOf, type LoadStats } from "./s
 import { PROCESSING_HELP, processingName, stepDetail } from "./processing";
 import { healthSummary, type HealthSummary } from "./lanes";
 import { sessionLogsHref } from "./Logs";
-import { chosenText, FilterChips, FilterRow, PickDates, PickMany, PickOne, PickRange, rangeText, type FilterOption, type RangeOf } from "./filters";
+import { ABOUT_ADDED, ADDED, chosenText, FilterChips, FilterRow, PickDates, PickMany, PickOne, PickRange, rangeText, type FilterOption, type RangeOf } from "./filters";
 import { periodQuery, periodText, WHEN } from "./period";
 
 const PAGE = 50;
@@ -123,7 +123,7 @@ export function History({ id, onError }: { id: string | null; onError: (e: unkno
 const NO_FILTERS = {
   /** today, yesterday, 7, 30, 90 or 365 (days back), or between (from and to below). */
   when: "", from: "", to: "",
-  guild: "", user: "", role: "", type: "", engagement: "", ended: "",
+  guild: "", added: "", user: "", role: "", type: "", engagement: "", ended: "",
   length: "", duration: "", stream: "", resolution: "", range: "", subtitles: "",
   viewers: "", buffering: "", errors: "", data: "", bitrate: "", cache: "",
 };
@@ -167,7 +167,7 @@ const RANGES: Record<"length" | "duration" | "viewers" | "buffering" | "data" | 
     { value: "90-", label: "90% or more", tone: "good" }, { value: "50-89", label: "50% to 89%", tone: "warn" }, { value: "-49", label: "Below 50%", tone: "bad" }] },
 };
 const NAMES: Partial<Record<keyof Filters, string>> = {
-  when: "Date", guild: "Server", user: "User", type: "Title type", engagement: "Progress", ended: "Ended",
+  when: "Date", guild: "Server", added: "Bot in server", user: "User", type: "Title type", engagement: "Progress", ended: "Ended",
   length: "Time played", duration: "Title length", stream: "Stream", resolution: "Source resolution", range: "Source dynamic range", subtitles: "Subtitles",
   viewers: "Viewers", buffering: "Buffering", errors: "Playback errors", data: "Data received", bitrate: "Bitrate", cache: "Cache effectiveness",
 };
@@ -218,7 +218,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
   };
   const { servers, users } = known.current;
   const inWords: Record<string, (v: string) => string> = {
-    when: () => periodText(filters), guild: (v) => chosenText(v, servers),
+    when: () => periodText(filters), guild: (v) => chosenText(v, servers), added: (v) => chosenText(v, ADDED),
     user: (v) => `${chosenText(v, users)}${filters.role ? ` as ${filters.role === "host" ? "host" : "viewer"}` : ""}`,
     type: (v) => chosenText(v, TYPES), engagement: (v) => chosenText(v, PROGRESS), ended: (v) => chosenText(v, ENDED), stream: (v) => chosenText(v, STREAMS),
     resolution: (v) => chosenText(v, RESOLUTIONS), range: (v) => chosenText(v, DYNAMIC), subtitles: (v) => chosenText(v, SUBTITLES), errors: (v) => chosenText(v, ERRORS),
@@ -267,6 +267,7 @@ function PlayList({ onError }: { onError: (e: unknown) => void }) {
               <PickDates label="Date" any="Any date" value={filters.when} text={periodText(filters)} options={WHEN} from={filters.from} to={filters.to}
                 onChange={(when) => change({ when, from: "", to: "" })} onDates={(from, to) => change({ when: from || to ? "between" : "", from, to })} />
               <PickMany label="Server" any="All servers" value={filters.guild} options={servers} onChange={set("guild")} />
+              <PickMany label="Bot in server" any="Added or not" value={filters.added} options={ADDED} onChange={set("added")} about={ABOUT_ADDED} />
               <PickMany label="User" any="All users" value={filters.user} options={users} onChange={(user) => change({ user, ...(user ? {} : { role: "" }) })}>
                 <div className="filter-role" role="group" aria-label="Role of the selected users">
                   {[["", "Any role"], ["host", "Host"], ["viewer", "Viewer"]].map(([value, label]) => (
@@ -363,7 +364,7 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
           <span className="play-sub wraps">
             {sub ? `${sub} · ` : ""}<span className="nowrap">Host: {p.hostName ?? p.hostUserId ?? "unknown"}</span>
           </span>
-          <span className="play-sub"><Where guildId={p.guildId} channelId={p.channelId} /></span>
+          <span className="play-sub"><Where guildId={p.guildId} channelId={p.channelId} at={p.startedAt} /></span>
         </span>
         <span className="play-col viewers-col">
           <span className="avatars">
@@ -446,7 +447,7 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
             <div className="facts">
               <span className="fact"><Icon name="users" size={14} />Host <strong><Who id={play.hostUserId} name={play.hostName} /></strong></span>
               <span className="fact"><Icon name="clock" size={14} />{dayTime(play.startedAt)}{play.endedAt ? ` – ${new Date(play.endedAt).toDateString() === new Date(play.startedAt).toDateString() ? shortTime(play.endedAt) : dayTime(play.endedAt)}` : " – now"}</span>
-              <span className="fact"><Icon name="places" size={14} />Server <strong><PlaceName kind="guild" id={play.guildId} /></strong></span>
+              <span className="fact"><Icon name="places" size={14} />Server <strong><PlaceName kind="guild" id={play.guildId} /></strong><BotAdded guildId={play.guildId} at={play.startedAt} /></span>
               <span className="fact">Channel <strong><PlaceName kind="channel" id={play.channelId} /></strong></span>
               <span className="fact">Room <span className="mono">{short(play.roomId, 14)}</span></span>
               <span className="fact">Plex item <span className="mono">{play.ratingKey}</span></span>

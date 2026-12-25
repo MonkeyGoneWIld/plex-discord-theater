@@ -3,6 +3,7 @@ import { api, NeedsConfirming, SignedOut } from "./api";
 import type { AccessList, AccessLists } from "./types";
 import { dayTime } from "./format";
 import { Icon } from "./icons";
+import { BotAdded } from "./parts";
 import { usePlaceNames } from "./names";
 import { beyondIn, type RuleChanges, type Rules } from "./rules";
 import { OneServer, SeveralServers } from "./servers";
@@ -260,7 +261,7 @@ export function TurnedAway({ access, kind }: { access: AccessState; kind: "user"
         {[...rows.values()].slice(0, 20).map((r) => (
           <li key={r.id}>
             <div>
-              <strong>{r.name ?? (kind === "user" ? "Unknown user" : "Unknown server")}</strong> <span className="mono muted small">{r.id}</span>
+              <strong>{r.name ?? (kind === "user" ? "Unknown user" : "Unknown server")}</strong> <span className="mono muted small">{r.id}</span>{kind === "server" && <> <BotAdded guildId={r.id} /></>}
               <div className="muted small">{kind === "server" ? `Opened by ${several(r.about)}` : r.about.size ? `Tried in ${several(r.about)}` : "Last tried"} · {dayTime(r.lastAt)}</div>
             </div>
             {kind === "user" ? <UserAccess access={access} id={r.id} name={r.name ?? r.id} tried={[...r.tried]} /> : <ServerAccess access={access} id={r.id} name={r.name ?? r.id} />}

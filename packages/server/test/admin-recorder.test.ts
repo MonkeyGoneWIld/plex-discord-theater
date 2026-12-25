@@ -739,7 +739,7 @@ console.log("\n— loading the start, buffering, a seek; the host changing the a
   say("722", { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: C, guildId: G, name: "Movie Night", type: 2 } },
     { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: "423456789012345678", guildId: G, name: "Elsewhere" } });
   check("the names of servers and channels: cleaned; nothing for a bad ID, an empty name, or a channel no Activity runs in; a voice channel known as one",
-    nr.placeNames(), { guilds: { [G]: "Film Club" }, channels: { [C]: "Movie Night" }, channelTypes: { [C]: 2 } });
+    nr.placeNames(), { guilds: { [G]: "Film Club" }, channels: { [C]: "Movie Night" }, channelTypes: { [C]: 2 }, installs: {} });
   say("722", { t: n, level: "LOG", tag: "Discord", msg: "channel", data: { channelId: C, guildId: G, name: "Movie Night" } });
   check("  its type kept when a later look doesn't say it", nr.placeNames().channelTypes, { [C]: 2 });
 

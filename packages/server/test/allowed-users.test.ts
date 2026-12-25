@@ -6,7 +6,8 @@
  * In a personal chat: nobody, everybody, members of the allowed servers, or
  * only the people on its list. Whoever is there may join what somebody who may
  * has started, and carry on, with them or without, until everyone has left; in
- * a server off the list it also ends after 72 hours, and everyone in it is
+ * a server off the list, or a personal chat shared with somebody who may not
+ * start it there, it also ends after 72 hours, and everyone in it is
  * told so. All of it is changed while running.
  */
 import Database from "better-sqlite3";
@@ -36,7 +37,7 @@ const { saveSettings } = await import("../src/services/settings-store.js");
 const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb, instanceHosts, setOpeningWaitForTests } = await import("../src/routes/discord.js");
 const { createSession, requireAuth } = await import("../src/middleware/auth.js");
-const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances } = await import("../src/services/open-instances.js");
+const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances, seenInstance } = await import("../src/services/open-instances.js");
 const { mayOpen, readAccess } = await import("../src/services/guild-access.js");
 const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer, roomsEndedBy } = await import("../src/services/sync.js");
 const { setAdminHooks } = await import("../src/services/admin-hooks.js");
@@ -87,13 +88,18 @@ async function watch(token: string, userId: string, instanceId: string) {
   return { ws, seen, closed: () => closed, ended: () => seen.find((m) => m.type === "access-ended") ?? null };
 }
 /** As if it had been started, or last been in, so long ago. */
-function backdate(instanceId: string, column: "opened_at" | "seen_at", byMs: number, now = Date.now()) {
+function backdate(instanceId: string, column: "opened_at" | "seen_at" | "guest_since", byMs: number, now = Date.now()) {
   const db = new Database(path.join(dir, "open-instances.sqlite"));
   db.prepare(`UPDATE open_instances SET ${column} = ${column} - ? WHERE instance_id = ?`).run(byMs, instanceId);
   db.close();
   loadOpenInstances(now);
 }
 const HOUR = 3_600_000;
+/** Since when somebody has been in it who may not start it there. */
+function guestSince(instanceId: string): number | null {
+  const db = new Database(path.join(dir, "open-instances.sqlite"), { readonly: true });
+  try { return (db.prepare("SELECT guest_since AS g FROM open_instances WHERE instance_id = ?").get(instanceId) as { g: number | null }).g; } finally { db.close(); }
+}
 
 /** What the dashboard is told of who was turned away. */
 const away: Array<[string, string | null | undefined]> = [];
@@ -190,7 +196,44 @@ check("for selected users: a member of an allowed server can't start it there", 
 check("  one of them can, and the other can then join",
   [(await arrive(VIP, [], c)).status, (await arrive(GUEST, [], c)).status], [200, 200]);
 backdate(c.instanceId, "opened_at", 100 * HOUR);
-check("  with no limit on how long", instanceState(c.instanceId), "open");
+check("  with no limit on how long, while only those who may start it are there", instanceState(c.instanceId), "open");
+{
+  // Shared with people who may not start it there: the same limit as in a server that isn't allowed (25 December).
+  const shared = inChat(130);
+  const v = await arrive(VIP, [], shared);
+  const wv = await watch(v.token, VIP, shared.instanceId);
+  backdate(shared.instanceId, "opened_at", 100 * HOUR);
+  checkRoomsAccess();
+  check("shared in a personal chat: alone in it, no time counts", [guestSince(shared.instanceId), instanceState(shared.instanceId)], [null, "open"]);
+  const g1 = await arrive(GUEST, [], shared);
+  const wg = await watch(g1.token, GUEST, shared.instanceId);
+  checkRoomsAccess();
+  check("  it counts from when a guest is there, not from its start", [typeof guestSince(shared.instanceId), instanceState(shared.instanceId)], ["number", "open"]);
+  backdate(shared.instanceId, "guest_since", 71 * HOUR);
+  checkRoomsAccess();
+  await sleep(50);
+  check("  71 hours of that: still going", [instanceState(shared.instanceId), wg.closed()], ["open", null]);
+  check("  a guest away for less than ten minutes hasn't gone: the time goes on", (seenInstance(shared.instanceId, Date.now() + EMPTY_FOR_MS - 5_000, true), Date.now() - guestSince(shared.instanceId)! > 70 * HOUR), true);
+  backdate(shared.instanceId, "guest_since", 72 * HOUR);
+  checkRoomsAccess();
+  await sleep(100);
+  check("  72: it ends for everybody, in words of its own", [wv.ended()?.code, wg.ended()?.message, wv.closed(), wg.closed()],
+    ["session-timed-out", "This session timed out after 72 hours, the limit in personal chats. An authorized user must restart the activity to continue.", 4403, 4403]);
+  check("  a guest can't bring it back, and somebody allowed can", [(await arrive(GUEST, [], shared)).code, (await arrive(VIP, [], shared)).status, instanceState(shared.instanceId), guestSince(shared.instanceId)],
+    ["session-timed-out", 200, "open", null]);
+
+  const two = inChat(131);
+  await arrive(VIP, [], two);
+  const t0 = Date.now();
+  seenInstance(two.instanceId, t0, true);
+  backdate(two.instanceId, "guest_since", 80 * HOUR);
+  const later = t0 + EMPTY_FOR_MS + 1_000;
+  // backdate() reads the file again: seen since then by somebody allowed only.
+  seenInstance(two.instanceId, later, false);
+  check("  the guests gone for good: no limit again", instanceState(two.instanceId, later), "open");
+  seenInstance(two.instanceId, later + 5_000, true);
+  check("  and the next one there begins another time", [guestSince(two.instanceId), instanceState(two.instanceId, later + 6_000)], [later + 5_000, "open"]);
+}
 saveSettings({ PERSONAL_CHATS: "members" });
 const d = inChat(11);
 check("for members of the allowed servers: one can start it, and their friend join",

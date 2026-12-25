@@ -3,7 +3,7 @@ import type { Client, Overview, PlayDetail, Room, Stream } from "./types";
 import { api } from "./api";
 import { BUFFER_TOP_S, drift, SessionTimeline } from "./timeline";
 import { ago, bytes, clock, dayTime, duration, quality, rate, seconds, zoneLabel } from "./format";
-import { BlockHead, BufferingCell, bufferingTone, CacheKpi, DataCell, DecisionBadge, decisionOf, PlaceName, useEvenColumns } from "./parts";
+import { BlockHead, BotAdded, BufferingCell, bufferingTone, CacheKpi, DataCell, DecisionBadge, decisionOf, PlaceName, useEvenColumns } from "./parts";
 import { switchedText, trackName } from "./events";
 import { clientName, formatsText } from "./clients";
 import { StreamCard, type StreamInfo } from "./streams";
@@ -369,7 +369,7 @@ function Facts({ room, watching }: { room: Room; watching: number }) {
       <span className="fact"><Icon name="people" size={14} />{room.ratingKey
         ? <><strong>{watching}</strong> of {room.clients.length} watching</>
         : <><strong>{room.clients.filter((c) => c.connected).length}</strong> connected</>}</span>
-      <span className="fact"><Icon name="places" size={14} />Server <strong><PlaceName kind="guild" id={room.discord.guildId} /></strong></span>
+      <span className="fact"><Icon name="places" size={14} />Server <strong><PlaceName kind="guild" id={room.discord.guildId} /></strong><BotAdded guildId={room.discord.guildId} /></span>
       <span className="fact">Channel <strong><PlaceName kind="channel" id={room.discord.channelId} /></strong></span>
       <span className="fact"><Icon name="clock" size={14} />Opened {dayTime(room.discord.startedAt)}</span>
     </div>

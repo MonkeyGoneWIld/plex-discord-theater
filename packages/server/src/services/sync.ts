@@ -3,7 +3,7 @@ import type { Server } from "http";
 import { countAsSigned, isValidSession, getSessionGuildIds, getSessionUserId, sessionPermitted, sessionHasInstance } from "../middleware/auth.js";
 import { proxyAuthRefusal, proxyAuthRequired, proxyKeyOnItsWay } from "../middleware/proxy-auth.js";
 import { noteSocket } from "./visits.js";
-import { ACCESS_SETTINGS, instanceLocation, mayOpen, type Access } from "./guild-access.js";
+import { ACCESS_SETTINGS, instanceLocation, mayOpen, openToAll, type Access } from "./guild-access.js";
 import { settingsLost } from "./settings-store.js";
 import { onSettings } from "./live-settings.js";
 import { endEmptyInstances, instancePermitted, instanceState, openInstance, endingRefusal, seenInstance, wouldBePermitted } from "./open-instances.js";
@@ -2730,14 +2730,15 @@ const ACCESS_CHECK_MS = 10_000;
  */
 export function checkRoomsAccess(): void {
   for (const [roomId, room] of [...rooms]) {
+    const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
     if (room.clients.size > 0) {
-      seenInstance(roomId);
+      // In a personal chat its time counts while somebody is there who may not start it (open-instances.ts).
+      seenInstance(roomId, undefined, !guildId && !openToAll(null) && [...room.clients].some((c) => !mayOpen(c.userId, null, serversOf(c))));
       // In use, so not stale: a party of more than a day nobody new had come
       // into lost its registration, and whoever reconnected was refused.
       touchInstance(roomId);
       giveRoomAHost(room, roomId);
     }
-    const guildId = instanceHosts.get(roomId)?.guildId ?? instanceLocation(roomId)?.guildId ?? null;
     if (instancePermitted(roomId, guildId)) continue;
     const refusal = endingRefusal(roomId, guildId);
     logEvent("Sync", "the room ends: it may no longer be used where it is", {

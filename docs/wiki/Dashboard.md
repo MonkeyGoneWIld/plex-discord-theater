@@ -97,7 +97,7 @@ On a phone, **Filters** shows them all.
 
 | Group | Filters |
 |---|---|
-| Session | Date, server or personal chats, user, title type, progress, how it ended |
+| Session | Date, server or personal chats, whether the bot was added to the server, user, title type, progress, how it ended |
 | Playback | Time played, title length, stream, resolution and dynamic range, subtitles |
 | Delivery | Viewers, buffering, errors, data, bitrate, cache effectiveness |
 
@@ -152,7 +152,8 @@ here.
 
 ![The Visits page](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-visits.png)
 
-Each visit shows who it was, the Discord server and channel, how long they stayed, what
+Each visit shows who it was, the Discord server and channel, whether the bot was
+[added to that server](#added-to-a-server-or-only-used-there), how long they stayed, what
 they watched and on which device. The buttons over the list show one kind at a time:
 
 | Result | Meaning |
@@ -213,6 +214,29 @@ server. While access is restricted, **Allow** and **Change** are beside each per
 tried in the last 30 days and couldn't. [Access Control](Access-Control) explains
 the choices.
 
+### Added to a server, or only used there
+
+There are two ways to have the bot in Discord. Somebody who manages a server can add it to that
+server. Or people add it to their own account, and can then use it in every server they are in,
+even if the bot was never added there.
+
+**Bot added** and **Bot not added** say which it was. They are beside the server in the live
+Activity page, the history, the visits, the launches and on each person's page. On what is past, they
+say how it was at the time, and not how it is now: if the bot was added to a server in
+December, sessions from November stay **Bot not added**.
+
+On **Discord Servers**, each server also says when the bot was added or removed, and how many
+visits and sessions there were before and after. **Bot in server** filters the history and the
+visits by it.
+
+- The dashboard asks Discord whenever somebody opens the Activity in a server, and every ten minutes. This
+  needs no setting.
+- Discord doesn't tell when the bot was added. The dashboard gives the time it found out, or the
+  two times between which it happened. With a **Discord bot token** under **Settings**, **Access**, it
+  shows the exact time, also for servers it was added to earlier. If the bot was removed and added
+  again before the dashboard kept track of it, only the last time is known.
+- What is older than the first check has no label. The filter calls it **Not recorded**.
+
 ## Requests
 
 Everything that was requested through Overseerr or Jellyseerr, by whom, and what
@@ -272,6 +296,7 @@ data folder:
 - who watched, for how long, on what kind of device, and how well it played,
 - every play, pause, seek and change, with who made it,
 - each launch and each request,
+- when the bot was added to a Discord server or removed from it,
 - everyone who opened the Activity, with the message they saw if they were turned away,
 - the IP address and browser of whoever requested the server's address outside Discord, and
 - the server's load and upload.

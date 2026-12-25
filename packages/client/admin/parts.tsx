@@ -146,12 +146,26 @@ export function PlaceName({ kind, id }: { kind: "guild" | "channel"; id: string 
     : <span className={`mono${icon ? " with-icon" : ""}`} title={`${what} ID ${id}`}>{icon}{short(id, 10)}</span>;
 }
 
-/** Where a session or a launch was: "Movie Night · Film Club", by name where known. */
-export function Where({ guildId, channelId }: { guildId: string | null; channelId: string | null }) {
+/**
+ * Whether the bot was added to a server, at the time of what is shown or now:
+ * the activity can be used in one it was never added to, by somebody who has
+ * the app on their own account. Nothing where it isn't known.
+ */
+export function BotAdded({ guildId, at }: { guildId: string | null | undefined; at?: number }) {
+  const added = usePlaceNames().added(guildId, at);
+  if (added === null) return null;
+  const then = at === undefined ? "is" : "was";
+  return added
+    ? <span className="badge outline bot-added" title={`The bot ${then} added to this server${at === undefined ? "" : " at the time"}`}><Icon name="check" size={12} />Bot added</span>
+    : <span className="badge outline bot-added not" title={`The bot ${then} not added to this server${at === undefined ? "" : " at the time"}. Members who have the app on their own Discord account can use it there.`}>Bot not added</span>;
+}
+
+/** Where a session or a launch was: "Movie Night · Film Club", by name where known; and with `at`, whether the bot was added there then. */
+export function Where({ guildId, channelId, at }: { guildId: string | null; channelId: string | null; at?: number }) {
   if (!guildId && !channelId) return <span className="muted">Unknown</span>;
   return (
     <span className="where">
-      <PlaceName kind="channel" id={channelId} /> · <PlaceName kind="guild" id={guildId} />
+      <PlaceName kind="channel" id={channelId} /> · <PlaceName kind="guild" id={guildId} />{at !== undefined && <BotAdded guildId={guildId} at={at} />}
     </span>
   );
 }

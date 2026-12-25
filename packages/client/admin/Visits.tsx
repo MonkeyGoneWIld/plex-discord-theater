@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type HistoryFilters } from "./api";
 import type { Visit, VisitResult } from "./types";
 import { dayDate, dayTime, hoursMinutes, shortTime } from "./format";
-import { Downloads, PlaceName, useLoad } from "./parts";
+import { BotAdded, Downloads, PlaceName, useLoad } from "./parts";
 import { UserAccess, useAccess, type AccessState } from "./access";
-import { chosenText, FilterChips, FilterRow, PickDates, PickMany, type FilterOption } from "./filters";
+import { ABOUT_ADDED, ADDED, chosenText, FilterChips, FilterRow, PickDates, PickMany, type FilterOption } from "./filters";
 import { ANY_DATE, periodQuery, periodText, WHEN } from "./period";
 import { usePlaceNames } from "./names";
 import { clientName } from "./clients";
@@ -61,6 +61,7 @@ function PlaceCell({ v }: { v: Visit }) {
     <>
       {v.personal ? "Personal chat" : v.guildId ? <PlaceName kind="guild" id={v.guildId} /> : <span className="muted">Not confirmed</span>}
       {v.channelId && !v.personal && <div className="muted small"><PlaceName kind="channel" id={v.channelId} /></div>}
+      {v.guildId && <div><BotAdded guildId={v.guildId} at={v.at} /></div>}
       {v.direct && v.result !== "outside" && <div className="warn-text small">Not through Discord</div>}
     </>
   );
@@ -158,7 +159,7 @@ export function VisitRows({ visits, access, outside = false, showWho = true }: {
   );
 }
 
-const NO_FILTERS = { ...ANY_DATE, guild: "", user: "" };
+const NO_FILTERS = { ...ANY_DATE, guild: "", added: "", user: "" };
 type Filters = typeof NO_FILTERS;
 /** The list as it was left, for coming back to it from one of its users or sessions. */
 let left: { q: string; view: View; filters: Filters; pages: Array<number | undefined> } = { q: "", view: "discord", filters: NO_FILTERS, pages: [undefined] };
@@ -178,7 +179,7 @@ export function Visits({ onError }: { onError: (e: unknown) => void }) {
     return () => clearTimeout(t);
   }, [q, query]);
   const before = pages[pages.length - 1];
-  const asked: HistoryFilters = useMemo(() => ({ guild: filters.guild || undefined, user: filters.user || undefined, ...periodQuery(filters), result: view === "discord" ? IN_DISCORD.join(",") : view }), [filters, view]);
+  const asked: HistoryFilters = useMemo(() => ({ guild: filters.guild || undefined, added: filters.added || undefined, user: filters.user || undefined, ...periodQuery(filters), result: view === "discord" ? IN_DISCORD.join(",") : view }), [filters, view]);
   const { data, busy, reload } = useLoad(() => api.visits({ q: query, before, limit: PAGE, ...asked }), [query, before, asked], onError);
   useEffect(() => {
     if (before !== undefined) return;
@@ -203,6 +204,7 @@ export function Visits({ onError }: { onError: (e: unknown) => void }) {
   const chips = [
     ...(filters.when ? [{ key: "when", label: "Date", text: periodText(filters), onClear: () => change(ANY_DATE) }] : []),
     ...(filters.guild ? [{ key: "guild", label: "Server", text: chosenText(filters.guild, servers), onClear: () => change({ guild: "" }) }] : []),
+    ...(filters.added ? [{ key: "added", label: "Bot in server", text: chosenText(filters.added, ADDED), onClear: () => change({ added: "" }) }] : []),
     ...(filters.user ? [{ key: "user", label: "User", text: chosenText(filters.user, users), onClear: () => change({ user: "" }) }] : []),
   ];
   const narrowed = !!query || chips.length > 0;
@@ -232,6 +234,7 @@ export function Visits({ onError }: { onError: (e: unknown) => void }) {
               <PickDates label="Date" any="Any date" value={filters.when} text={periodText(filters)} options={WHEN} from={filters.from} to={filters.to}
                 onChange={(when) => change({ when, from: "", to: "" })} onDates={(from, to) => change({ when: from || to ? "between" : "", from, to })} />
               <PickMany label="Server" any="All servers" value={filters.guild} options={servers} onChange={(guild) => change({ guild })} />
+              <PickMany label="Bot in server" any="Added or not" value={filters.added} options={ADDED} onChange={(added) => change({ added })} about={ABOUT_ADDED} />
               <PickMany label="User" any="All users" value={filters.user} options={users} onChange={(user) => change({ user })} />
             </FilterRow>
           </div>

@@ -54,6 +54,9 @@ function cell(v: unknown): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** Whether the bot was added to the server then; empty where that isn't known, or in a personal chat. */
+const yesNo = (v: boolean | null) => (v === null ? null : v ? "yes" : "no");
+
 const pause = () => new Promise<void>((go) => setImmediate(go));
 
 /** A CSV file: a byte-order mark, so a spreadsheet reads it as UTF-8, then the rows. */
@@ -102,15 +105,15 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
   switch (kind) {
     case "history": {
       const plays = byId((before) => recorder.history({ ...filters, q: query, before, limit: PLAYS_PAGE }), PLAYS_PAGE);
-      if (format === "json") return json("plays", map(plays, (p) => ({ ...p, ...recorder.playLists(p.id, p.hostUserId) })), query);
+      if (format === "json") return json("plays", map(plays, (p) => ({ ...p, ...recorder.playLists(p.id, p.hostUserId), botAdded: recorder.botAdded(p.guildId, p.startedAt) })), query);
       return csv(
         ["id", "started_utc", "ended_utc", "title", "plex_item", "server_id", "channel_id", "room", "host_id", "host_name",
           "viewers", "viewer_names", "played_s", "from_s", "to_s", "most_watching", "streams", "reencoded", "bytes",
-          "stalls", "end_reason", "ended_by", "title_length_s", "progress_pct", "engagement"],
+          "stalls", "end_reason", "ended_by", "title_length_s", "progress_pct", "engagement", "bot_added"],
         map(plays, (p) => [p.id, iso(p.startedAt), iso(p.endedAt), p.title, p.ratingKey, p.guildId, p.channelId, p.roomId,
           p.hostUserId, p.hostName, p.viewers, p.names.join("; "), Math.round(p.playedS), p.startPosS, p.lastPosS,
           p.peakViewers, p.streams, p.reencoded, p.bytes, p.stalls, p.endReason, p.endBy, p.durationS,
-          p.progress === null ? null : Math.round(p.progress * 100), p.engagement]),
+          p.progress === null ? null : Math.round(p.progress * 100), p.engagement, yesNo(recorder.botAdded(p.guildId, p.startedAt))]),
       );
     }
     case "people": {
@@ -127,17 +130,17 @@ export function exportFile(recorder: Recorder, kind: ExportKind, format: "csv" |
     }
     case "usage": {
       const usage = byId((before) => recorder.usage({ before, limit: PAGE }));
-      if (format === "json") return json("usage", usage, null);
-      return csv(["id", "at_utc", "what", "user_id", "username", "server_id", "channel_id", "room"],
-        map(usage, (u) => [u.id, iso(u.at), u.kind, u.userId, u.username, u.guildId, u.channelId, u.roomId]));
+      if (format === "json") return json("usage", map(usage, (u) => ({ ...u, botAdded: recorder.botAdded(u.guildId, u.at) })), null);
+      return csv(["id", "at_utc", "what", "user_id", "username", "server_id", "channel_id", "room", "bot_added"],
+        map(usage, (u) => [u.id, iso(u.at), u.kind, u.userId, u.username, u.guildId, u.channelId, u.roomId, yesNo(recorder.botAdded(u.guildId, u.at))]));
     }
     case "visits": {
       const visits = byId((before) => recorder.visitList({ ...filters, q: query, before, limit: PAGE }));
-      if (format === "json") return json("visits", visits, query);
+      if (format === "json") return json("visits", map(visits, (v) => ({ ...v, botAdded: recorder.botAdded(v.guildId, v.at) })), query);
       return csv(["id", "opened_utc", "last_seen_utc", "result", "user_id", "username", "server_id", "personal_chat", "channel_id", "outside_discord", "message", "message_code",
-        "message_utc", "times_told", "watched_s", "titles", "client", "address", "country", "requests", "paths"],
+        "message_utc", "times_told", "watched_s", "titles", "client", "address", "country", "requests", "paths", "bot_added"],
       map(visits, (v) => [v.id, iso(v.at), iso(v.lastAt), v.result, v.userId, v.username, v.guildId, v.personal ? 1 : 0, v.channelId, v.direct ? 1 : 0, v.message, v.code,
-        iso(v.saidAt), v.tries, v.watchedS, v.titles.map((t) => t.title).join("; "), v.agent, v.ip, v.country, v.requests || null, v.paths.join(" ")]));
+        iso(v.saidAt), v.tries, v.watchedS, v.titles.map((t) => t.title).join("; "), v.agent, v.ip, v.country, v.requests || null, v.paths.join(" "), yesNo(recorder.botAdded(v.guildId, v.at))]));
     }
     case "requests": {
       const requests = byId((before) => recorder.requests({ q: query, before, limit: PAGE }));

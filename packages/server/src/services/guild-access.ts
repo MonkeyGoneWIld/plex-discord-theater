@@ -43,7 +43,7 @@ export interface Access {
   personalUsers: ReadonlySet<string>;
   /** For `members`: the servers whose members may, the ones on their list whether servers are limited or not. One with users of its own lends it to those only (startsIn). */
   memberServers: ReadonlySet<string>;
-  /** How long one may run in a server that isn't on the list. */
+  /** How long one may run in a server that isn't on the list, or in a personal chat with people who may not start it there. */
   limitMs: number;
 }
 export function readAccess(setting: (name: string) => string | undefined): Access {
@@ -149,7 +149,7 @@ export function onlyInListedServers(a: Access = access): boolean {
     && ![...a.userServers.values()].some((theirs) => [...theirs].some((g) => !a.servers.has(g)));
 }
 
-/** How long one may run in a server that isn't on the list. */
+/** How long one may run in a server that isn't on the list, or shared in a personal chat. */
 export function otherServerLimitMs(): number {
   return access.limitMs;
 }
@@ -261,11 +261,11 @@ export function endedRefusal(guildId: string | null, why: "server" | "opener" | 
   return said(`Access to this activity ${where} is now limited to ${to}. ${then}`);
 }
 
-export function timedOutRefusal(): Refusal {
+export function timedOutRefusal(guildId: string | null): Refusal {
   const hours = Math.round(access.limitMs / 3_600_000);
   return {
     code: "session-timed-out",
-    error: `This session timed out after ${hours} hour${hours === 1 ? "" : "s"}, the limit in this server. An authorized user must restart the activity to continue.`,
+    error: `This session timed out after ${hours} hour${hours === 1 ? "" : "s"}, the limit in ${guildId ? "this server" : "personal chats"}. An authorized user must restart the activity to continue.`,
   };
 }
 

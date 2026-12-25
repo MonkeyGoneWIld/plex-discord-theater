@@ -174,11 +174,6 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "The servers in which each user can start the activity, in addition to where the rules above allow it.",
   },
   {
-    name: "ALLOWED_USER_SESSION_HOURS", group: "access", label: "Session limit in other servers", type: "number", unit: "hours", nested: true,
-    min: 1, max: 720, whole: true, standard: 72, only: { all: [serversLimited, { any: [{ name: "ANY_SERVER_USER_IDS", filled: true }, { name: "USER_SERVER_IDS", filled: true }] }] },
-    help: "Maximum duration of a session in a server that is not allowed. When the limit is reached, participants are notified that the session has timed out and must be restarted. Allowed servers and personal chats have no limit.",
-  },
-  {
     name: "PERSONAL_CHATS", group: "access", section: "Personal chats", label: "Personal chat access", type: "choice", standard: "everyone",
     choices: [
       { value: "everyone", label: "Everyone" },
@@ -192,6 +187,12 @@ export const SETTINGS: readonly SettingDef[] = [
     name: "PERSONAL_CHAT_USER_IDS", group: "access", label: "Allowed users in personal chats", type: "ids", of: "user", nested: true, only: { name: "PERSONAL_CHATS", is: ["users", "members"] },
     whenEmpty: "No users are allowed yet",
     help: "Users permitted to start the activity in direct messages and group calls. This list is independent of the users allowed in servers.",
+  },
+  {
+    name: "ALLOWED_USER_SESSION_HOURS", group: "access", section: "Time limit", label: "Session time limit", type: "number", unit: "hours",
+    min: 1, max: 720, whole: true, standard: 72,
+    only: { any: [{ all: [serversLimited, { any: [{ name: "ANY_SERVER_USER_IDS", filled: true }, { name: "USER_SERVER_IDS", filled: true }] }] }, { name: "PERSONAL_CHATS", is: ["users", "members"] }] },
+    help: "Maximum duration of a session in a server that is not allowed, and of a session in a personal chat that others have joined. In a personal chat, the time starts when the first user who cannot start the activity there joins. While only authorized users take part, there is no limit. When the limit is reached, participants are notified that the session has timed out and must be restarted. Allowed servers have no limit.",
   },
   {
     name: "HOST_REQUESTS", group: "access", section: "Host and security", label: "Host requests", type: "switch", on: "on", off: "off", standard: true,
@@ -210,7 +211,7 @@ export const SETTINGS: readonly SettingDef[] = [
   },
   {
     name: "DISCORD_BOT_TOKEN", group: "access", label: "Discord bot token", type: "secret", check: "bot",
-    help: "Optional. Allows the server to verify with Discord that a session is genuine and that the user is a participant. In the Developer Portal, open Bot and select Reset Token to generate one.",
+    help: "Optional. Allows the server to verify with Discord that a session is genuine and that the user is a participant, and to show on the Discord Servers page when the bot was added to each server. In the Developer Portal, open Bot and select Reset Token to generate one.",
     link: PORTAL,
   },
 

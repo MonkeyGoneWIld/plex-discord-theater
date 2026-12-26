@@ -25,6 +25,17 @@ with what it has loaded, reconnects, and continues on a new stream.
 **Afterwards:** `docker compose ps` should show `healthy` within a minute. Anybody
 who has the Activity open gets the new version when they close it and open it again.
 
+### Updating from version 2.4.2 or earlier
+
+Nothing has to be changed. Your settings and tokens stay as they are.
+
+| What | What happens |
+|---|---|
+| **Personal chats** | If they are limited to certain users or members, a session there now ends after 24 hours once somebody has joined who can't start it there. Change it, or turn it off, with **Session time limit in personal chats** under **Settings**, **Access**. See [How long a session can run](Access-Control#how-long-a-session-can-run). |
+| **Servers with selected users** | Each can now have a time limit of its own. It is off until you turn it on. |
+| **The two Plex tokens** | They are now called **Plex token** and **Plex account token**. If they are from your own account, [move to an account for the bot](Plex-Setup#moving-from-the-owners-account) to keep watch parties out of your watch history. |
+| **Visits** | The new [Visits](Dashboard#visits) page also shows who opened the Activity before the update. Refusals, and whether the bot was added to a server, are recorded from the update on. |
+
 ### Updating from version 2.4.0 or earlier
 
 Version 2.4.1 moves the settings into the dashboard. Your compose file and `.env`
@@ -125,7 +136,7 @@ Everything is in the data folder, `/data` in the container.
 | `admin-auth.json` | The dashboard's password, in a form that can't be read back | **Yes** |
 | `plex-accounts.sqlite` | Linked Plex accounts, encrypted | **Yes** |
 | `watch-history.sqlite` | Watch history | **Yes** |
-| `admin.sqlite` | The dashboard's history | If you want to keep it |
+| `admin.sqlite` | The dashboard's history and visits | If you want to keep it |
 | `sessions.sqlite`, `instances.sqlite`, `open-instances.sqlite` | Who is signed in, and what is open | No |
 | `settings.copy.json` | A copy of the settings, used if the original is damaged | No |
 | `detail-cache.sqlite`, `thumb-cache.sqlite` | Title details, posters and other artwork | No |

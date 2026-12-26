@@ -63,6 +63,11 @@ bot's account:
    value. In requests for pictures it isn't there, but at the end of the address, after
    `X-Plex-Token=`.
 
+The dashboard shows the same steps beside the field, during the introduction and
+later under **Settings**, **Connection**:
+
+![The introduction's Plex step, with the steps for the Plex token](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-setup-plex.png)
+
 If nothing is ever listed, your server has a custom address. Type that address in the
 filter, or `32400`.
 

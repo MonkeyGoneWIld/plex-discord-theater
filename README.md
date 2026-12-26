@@ -14,7 +14,7 @@ quality.
 **[Features](#features)** ·
 **[For server owners](#for-server-owners)**
 
-Current release: **v2.4.2** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
+Current release: **v2.4.3** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
 
 > [!WARNING]
 > **This project was built with AI.** It was developed primarily with
@@ -139,12 +139,19 @@ statistics on titles, people, servers, upload and playback quality.
 
 ![The history with its filters](docs/screenshots/dashboard-history.png)
 
+**Visits** lists everyone who opened the Activity, even if they watched nothing. It
+shows who was turned away and the message they got, and requests that did not come
+through Discord. Each server shows whether the bot was added to it or is only used
+there.
+
+![The Visits page: who opened the Activity, who was turned away and why](docs/screenshots/dashboard-visits.png)
+
 ### Access control
 
 Limit the Activity to your own Discord servers, and each server to everyone or
 to selected people. Some people can be allowed everywhere, and personal chats
 have a setting of their own. Whoever is in the channel can join once somebody
-with access has started it.
+with access has started it. Sessions can also have a time limit.
 [More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Access-Control)
 
 ![The access settings: allowed servers, each for everyone or selected users](docs/screenshots/dashboard-access.png)
@@ -273,8 +280,9 @@ covers your first watch party.
 
 Your Plex token stays on the server, which proxies every Plex request and all
 video. Viewers who link a Plex account sign in on Plex's own page, and their
-tokens are encrypted at rest. Sessions, watch history and cached artwork are
-kept in SQLite on the data volume. See
+tokens are encrypted at rest. Sessions, watch history, visits and cached artwork are
+kept in SQLite on the data volume. For requests that did not come through Discord, the
+visits include the IP address. See
 [Updating and Backups](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Updating-and-Backups)
 for what is stored and what to back up.
 

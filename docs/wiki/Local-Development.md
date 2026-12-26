@@ -137,8 +137,8 @@ Some checks use the real components in a browser. Start the client with
 
 ## Releases
 
-A tag such as `v2.4.2` starts `.github/workflows/release.yml`. It runs the tests, builds the image and
-publishes it as `2.4.2`, `2.4`, `2` and `latest`. It can also be started by hand with a tag.
+A tag such as `v2.4.3` starts `.github/workflows/release.yml`. It runs the tests, builds the image and
+publishes it as `2.4.3`, `2.4`, `2` and `latest`. It can also be started by hand with a tag.
 
 ## Contributing
 

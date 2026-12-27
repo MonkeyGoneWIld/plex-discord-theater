@@ -1,8 +1,8 @@
 /**
- * When each of the cast is listed: from when they are first seen in a scene
- * until the scene is over, or a good while after they were last seen in it. So
- * a conversation lists both sides of it, whoever the camera is on, and
- * somebody who puts a helmet on or turns away is still there.
+ * When each of the cast is listed: in each scene from when they are first seen
+ * to when they are last seen. So a conversation lists both sides of it, whoever
+ * the camera is on, somebody who puts a helmet on and takes it off again is
+ * there all along, and somebody who has left is not.
  *
  * That a cut with much the same view on both sides of it is inside a scene is
  * jellyfin-xray's (GPL-3.0). Here so is one with somebody on both sides of it.
@@ -48,6 +48,14 @@ export function alike(a: Look, b: Look): number {
   let apart = 0;
   for (let i = 0; i < a.tiles.length; i += 1) apart += (a.tiles[i]! - b.tiles[i]!) ** 2;
   return (same / 255 - LAYOUT * Math.sqrt(apart / a.tiles.length)) / 255;
+}
+
+/** Black, or as good as: most of it is, whatever is written on it. */
+const BLACK = 3;
+export function isBlack({ tiles }: Look): boolean {
+  let dark = 0;
+  for (let i = 0; i < tiles.length; i += 3) if (Math.max(tiles[i]!, tiles[i + 1]!, tiles[i + 2]!) <= BLACK) dark += 1;
+  return dark * 3 > tiles.length * 0.6;
 }
 
 /** A picture's time and colours, as it is and lit: two dark places only differ in the second. */
@@ -152,8 +160,8 @@ const OPENING_S = 15;
 /** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
 export interface Glimpse { at: number; reach: number }
 
-/** When somebody seen then is listed: in each scene from when they come to when they go. */
-export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number, cuts: readonly number[] = []): Span[] {
+/** When somebody seen then is listed: in each scene from when they come to when they go, and not over a black picture before or after it. */
+export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number, cuts: readonly number[] = [], black: readonly number[] = []): Span[] {
   const next = (of: readonly number[], at: number) => of[firstAt(of, at + 0.01)] ?? end;
   const out: Span[] = [];
   let from: Glimpse | null = null;
@@ -162,9 +170,10 @@ export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end
   const close = () => {
     if (!from || !last) return;
     const opened = starts[firstAt(starts, from.at + 0.01) - 1] ?? 0;
-    const first = seconds > GLIMPSED_S && from.at - opened <= OPENING_S ? opened : from.at - from.reach;
+    const lit = Math.max(opened, (black[firstAt(black, from.at) - 1] ?? -Infinity) + from.reach);
+    const first = seconds > GLIMPSED_S && from.at - opened <= OPENING_S ? Math.min(lit, from.at - from.reach) : from.at - from.reach;
     const gone = last.at + last.reach;
-    const to = Math.max(gone + LEAST_AFTER_S, Math.min(gone + REST_OF_SHOT_S, next(cuts, last.at)));
+    const to = Math.max(gone + LEAST_AFTER_S, Math.min(gone + REST_OF_SHOT_S, next(cuts, last.at), next(black, last.at)));
     out.push([Math.max(0, first), Math.min(end, Math.max(last.at + 0.1, Math.min(to, next(starts, last.at))))]);
   };
   for (const g of [...seen].sort((a, b) => a.at - b.at)) {

@@ -65,7 +65,7 @@ async function cast() {
   button("Cast").click(); await wait(50);
   checks.push(["off to begin with, for this viewer only", button("Off").getAttribute("aria-checked") === "true" && shown().includes("Changes apply to you only.") && !shown().includes("Icon in the top right corner")]);
   button("Enable for this session").click(); await wait(50);
-  checks.push(["enabled for this session, and says how it stands", castShown() && localStorage.getItem(CAST_KEY) === "this-one" && button("Enable").getAttribute("aria-checked") === "true" && shown().includes(q.get("now") ?? "Icon in the top right corner")]);
+  checks.push(["enabled for this session, and says how it stands", castShown() && JSON.parse(localStorage.getItem(CAST_KEY) ?? "{}").s === "this-one" && button("Enable").getAttribute("aria-checked") === "true" && shown().includes(q.get("now") ?? "Icon in the top right corner")]);
   if (q.get("tab") !== "Cast") {
     button("Off").click(); await wait(50);
     checks.push(["and off again", !castShown() && localStorage.getItem(CAST_KEY) === null]);

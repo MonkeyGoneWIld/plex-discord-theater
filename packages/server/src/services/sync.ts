@@ -618,6 +618,8 @@ interface Room {
    * person, not to the connection.
    */
   coHostIds: Set<string>;
+  /** "Cast in this scene" as the host last set it, for everybody here, and when; null until they have. */
+  cast: { on: boolean; at: number } | null;
   /**
    * Who stands in as host while the host is away (handOverRoom), and whether
    * they were a co-host before: when the host comes back and takes the room
@@ -1621,6 +1623,7 @@ function getOrCreateRoom(instanceId: string): Room {
         hostSubtitleId: 0,
       },
       coHostIds: new Set(),
+      cast: null,
       lastForcedPersistAt: 0,
       members: new Set(),
       away: new Map(),
@@ -3299,6 +3302,8 @@ export function attachWebSocketServer(server: Server): void {
           lastCommandAt: room.state.updatedAt,
           transportRevision: room.state.transportRevision,
           browseContext: room.state.browseContext,
+          // The host's choice of "Cast in this scene", which is everybody's.
+          cast: room.cast,
           queue: room.state.queue,
           hostUsername: hostClient?.username ?? null,
           participants: participantsOf(room),
@@ -4385,6 +4390,15 @@ export function attachWebSocketServer(server: Server): void {
           room.state.browseContext =
             typeof msg.context === "string" && msg.context.length <= 300 ? msg.context : null;
           broadcast(room, ws, { type: "browse", context: room.state.browseContext });
+          break;
+        }
+        // "Cast in this scene", turned on or off by the host for everybody in
+        // the room and whoever joins later (client lib/castInScene). Only the
+        // host's own: a co-host drives the film, not what others see over it.
+        case "cast": {
+          if (!client.isHost || typeof msg.on !== "boolean") break;
+          room.cast = { on: msg.on, at: Math.max(Date.now(), (room.cast?.at ?? 0) + 1) };
+          sendToAll(room, { type: "cast", ...room.cast });
           break;
         }
         // Every queue mutation answers with the server's copy, to everyone

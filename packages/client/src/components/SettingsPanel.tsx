@@ -15,7 +15,7 @@ import {
 } from "../lib/trackPrefs";
 import { chooseVolume as rememberVolume, loadVolume } from "../lib/volume";
 import { MARKS_CLEARED_EVENT, MARK_NAMES, clearCodecMarks, codecMarks, type CodecMark } from "../lib/codecMarks";
-import { setCastShown, useCastOffered, useCastShown } from "../lib/castInScene";
+import { setCastShown, useCastForAll, useCastFromHost, useCastOffered, useCastShown } from "../lib/castInScene";
 import { TEN_BIT_EVENT, setTenBitTranscoded, tenBitTranscoded } from "../lib/tenBit";
 import { SUBTITLE_FONT_SCALE, subtitleBottomPercent, subtitleTextStyle } from "./SubtitleLayer";
 import { SubtitleLookControls } from "./SubtitleLook";
@@ -327,6 +327,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 function CastChoice() {
   const on = useCastShown();
   const offered = useCastOffered();
+  const forAll = useCastForAll();
+  const fromHost = useCastFromHost();
   if (!offered) return null;
   return (
     <section style={styles.section}>
@@ -344,6 +346,7 @@ function CastChoice() {
         Adds an icon to the top right corner of the player that shows which actors are in the current scene and who
         they play. Select an actor to open their page while the title continues to play. Not available for animated
         titles. It turns off again by itself when everyone has left the activity.
+        {forAll ? " As the host, you set it for everyone in the activity." : fromHost ? " The host has enabled it for everyone. You can turn it off for yourself." : ""}
       </p>
     </section>
   );

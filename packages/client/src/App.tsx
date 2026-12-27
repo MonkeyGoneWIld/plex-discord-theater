@@ -14,7 +14,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PeoplePanel } from "./components/PeoplePanel";
 import { HostRequestOverlay } from "./components/HostRequestOverlay";
 import { useActivityAway } from "./lib/away";
-import { castSession } from "./lib/castInScene";
+import { castHost, castSession } from "./lib/castInScene";
 import { InviteButton } from "./components/InviteButton";
 import { PlexAccountButton } from "./components/PlexAccountButton";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -140,6 +140,9 @@ export function App() {
   const effectiveIsHost = syncState.isHost ?? isHost;
   // Away from the activity: a request for a host's role counts down from 1 minute (lib/away).
   useActivityAway((away) => syncActions.sendActivityAway(away));
+  // What the host sets of "Cast in this scene" is for everybody in the room.
+  const { sendCast } = syncActions;
+  useEffect(() => { castHost(syncState.isHost ? sendCast : null); }, [syncState.isHost, sendCast]);
 
   // Toast when promoted to host: on a genuine handover only, and only while
   // it is so (lib/usePromotedToast).

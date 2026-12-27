@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { fetchMeta, versionOf, type StreamTrack } from "../lib/api";
 import { rememberTitleTracks, saveAudioPref, saveSubtitlePref, type TitleRef } from "../lib/trackPrefs";
 import { QUALITY_LEVELS_KBPS, qualityLabel } from "../lib/quality";
-import { setCastShown, useCastOffered, useCastShown } from "../lib/castInScene";
+import { setCastShown, useCastForAll, useCastFromHost, useCastOffered, useCastShown } from "../lib/castInScene";
 
 import type { ZoomMode } from "../lib/videoZoom";
 
@@ -66,6 +66,8 @@ export function TrackSwitcher({
   const [chosenTab, setTab] = useState<"audio" | "subtitles" | "quality" | "zoom" | "cast">("audio");
   const castOffered = useCastOffered();
   const castOn = useCastShown();
+  const castForAll = useCastForAll();
+  const castFromHost = useCastFromHost();
   const tab = chosenTab === "cast" && !castOffered ? "audio" : chosenTab;
   const [audioTracks, setAudioTracks] = useState<StreamTrack[]>([]);
   const [subtitleTracks, setSubtitleTracks] = useState<StreamTrack[]>([]);
@@ -184,6 +186,8 @@ export function TrackSwitcher({
           <div className="settings-scroll" style={styles.trackList} role="radiogroup" aria-label="Cast in this scene">
             {([[false, "Off"], [true, "Enable for this session"]] as const).map(([value, label]) => {
               const on = castOn === value;
+              // Whom it is for, or from, and how it stands with this title.
+              const about = !value ? "" : [castForAll ? "For everyone in the activity" : castFromHost ? "Enabled by the host" : "", on ? castNow ?? "" : ""].filter(Boolean).join(" · ");
               return (
                 <button className="btn"
                   key={label}
@@ -195,7 +199,7 @@ export function TrackSwitcher({
                 >
                   <div>
                     <div style={{ color: on ? "#f0f0f0" : "#ccc", fontSize: 13 }}>{label}</div>
-                    {value && on && castNow && <div role="status" style={{ color: "#888", fontSize: 11 }}>{castNow}</div>}
+                    {about && <div role="status" style={{ color: on ? "#888" : "#666", fontSize: 11 }}>{about}</div>}
                   </div>
                   {on && <span style={styles.checkmark}>{"\u2713"}</span>}
                 </button>

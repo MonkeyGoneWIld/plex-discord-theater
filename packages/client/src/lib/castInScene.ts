@@ -18,7 +18,15 @@ import { coverageText } from "./subtitleStatus";
 export const CAST_KEY = "pdt:cast-in-scene";
 /** Dispatched on the window when it changes: a player may be up, in its picture in picture. */
 export const CAST_EVENT = "pdt:cast-in-scene-changed";
-let chosen: boolean | null = null;
+
+/** What the host has set for everybody in the room, and when by the server's clock; `at` 0 is not yet told to it. */
+export interface RoomCast { on: boolean; at: number }
+/**
+ * `own`: chosen by this viewer for themselves, since the host last set it for
+ * everybody (`room`); null while they haven't.
+ */
+interface Choice { own: boolean | null; room: RoomCast | null }
+let choice: Choice | null = null;
 
 /**
  * For those who asked for it, and only for as long as this session goes on:
@@ -28,39 +36,88 @@ let chosen: boolean | null = null;
  * that it survives a pop-out or a reload and nothing else.
  */
 let session: string | null = null;
-export function castSession(id: string): void {
-  if (session === id) return;
-  session = id;
-  chosen = null;
-  try { if (localStorage.getItem(CAST_KEY) !== id) localStorage.removeItem(CAST_KEY); } catch { /* nothing kept, then */ }
-  said();
-}
-export function castShown(): boolean {
-  if (chosen !== null) return chosen;
-  try { return session !== null && localStorage.getItem(CAST_KEY) === session; } catch { return false; }
-}
-export function setCastShown(on: boolean): void {
-  chosen = on;
+function kept(): Choice | null {
   try {
-    if (on && session) localStorage.setItem(CAST_KEY, session);
+    const { s, own = null, room = null } = JSON.parse(localStorage.getItem(CAST_KEY) ?? "{}") as Partial<Choice> & { s?: string };
+    return s !== undefined && s === session ? { own, room } : null;
+  } catch { return null; }
+}
+const chosen = (): Choice => (choice ??= kept() ?? { own: null, room: null });
+function choose(next: Choice): void {
+  choice = next;
+  try {
+    if (session && (next.own || next.room)) localStorage.setItem(CAST_KEY, JSON.stringify({ s: session, ...next }));
     else localStorage.removeItem(CAST_KEY);
   } catch {
     // No storage in this frame: kept until it is reloaded, above.
   }
   said();
 }
+export function castSession(id: string): void {
+  if (session === id) return;
+  session = id;
+  choice = null;
+  if (!kept()) try { localStorage.removeItem(CAST_KEY); } catch { /* nothing kept, then */ }
+  said();
+}
+export function castShown(): boolean {
+  const { own, room } = chosen();
+  return own ?? room?.on ?? false;
+}
+/** The host sets it for everybody, and everybody else for themselves. */
+export function setCastShown(on: boolean): void {
+  const { room } = chosen();
+  choose(tell ? { own: null, room: { on, at: 0 } } : { own: on, room });
+  tell?.(on);
+}
+
+/** Says it to the room: only while this viewer is the host. */
+let tell: ((on: boolean) => void) | null = null;
+/** What the room last said; undefined until it has said anything. */
+let heard: RoomCast | null | undefined;
+/** A room that doesn't know what its host has set: the host was offline just then, or the server has started again since. */
+function sayAgain(): void {
+  const { room } = chosen();
+  if (tell && room && heard !== undefined && (heard === null || room.at === 0)) tell(room.on);
+}
+export function castHost(say: ((on: boolean) => void) | null): void {
+  const was = !!tell;
+  tell = say;
+  sayAgain();
+  if (was !== !!tell) said();
+}
+/**
+ * From the room: what its host has set. `joined` with everything else on
+ * joining it, where what this viewer has chosen since still stands; or else
+ * just now, which is for everybody (27 December).
+ */
+export function castFromRoom(room: RoomCast | null, joined: boolean): void {
+  heard = room;
+  const had = chosen();
+  if (joined && (!room || (tell && had.room?.at === 0))) { sayAgain(); return; }
+  if (room && room.at !== had.room?.at) choose({ own: null, room });
+}
+
 function said(): void {
   try { window.dispatchEvent(new Event(CAST_EVENT)); } catch { /* no window: a test */ }
 }
-export function useCastShown(): boolean {
-  const [on, setOn] = useState(castShown);
+function useSaid<T>(read: () => T): T {
+  const [value, setValue] = useState(read);
+  const now = useRef(read);
+  now.current = read;
   useEffect(() => {
-    const read = () => setOn(castShown());
-    window.addEventListener(CAST_EVENT, read);
-    return () => window.removeEventListener(CAST_EVENT, read);
+    const again = () => setValue(() => now.current());
+    again();
+    window.addEventListener(CAST_EVENT, again);
+    return () => window.removeEventListener(CAST_EVENT, again);
   }, []);
-  return on;
+  return value;
 }
+/** Whether what is chosen here is for everybody. */
+export const useCastForAll = (): boolean => useSaid(() => !!tell);
+/** It is on because the host turned it on. */
+export const useCastFromHost = (): boolean => useSaid(() => { const { own, room } = chosen(); return !tell && own === null && !!room?.on; });
+export const useCastShown = (): boolean => useSaid(castShown);
 
 /** Whether the server has it on at all. */
 const fetchCastOn = (): Promise<{ on: boolean }> => apiGet("/api/cast");

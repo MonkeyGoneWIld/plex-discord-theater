@@ -7,6 +7,7 @@ import { hdrScreenQuery, playerCaps, type Cap } from "../lib/codecs";
 import { MARKS_CLEARED_EVENT, forgetMarksBefore } from "../lib/codecMarks";
 import { TEN_BIT_EVENT } from "../lib/tenBit";
 import { adoptSitting, preferredQuality, setSittingSink } from "../lib/quality";
+import { castFromRoom, type RoomCast } from "../lib/castInScene";
 import { logEvent, logWarn } from "../lib/log";
 import { takePlayCause, takeSeekCause } from "../lib/commandCause";
 import { answersSent, transportReply, type SentTransport } from "../lib/transportFence";
@@ -504,6 +505,8 @@ export interface SyncActions {
   sendHeartbeat: (position: number, playing: boolean, waiting?: boolean, switching?: Switching | null, moving?: boolean, catchingUp?: boolean) => void;
   acknowledgeTransport: (revision: number) => void;
   sendBrowse: (context: string) => void;
+  /** The host's choice of "Cast in this scene", for everybody in the room (lib/castInScene). */
+  sendCast: (on: boolean) => void;
   sendQueueAdd: (item: QueueItem) => void;
   sendQueueRemove: (ratingKey: string) => void;
   sendQueueClear: () => void;
@@ -945,6 +948,7 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
       sendHand: (colo: string | null, session: string | null, sn: number | null, inHandS?: number, got?: GotSegment[]) =>
         send({ type: "hand", colo, session, sn, ...(inHandS !== undefined ? { inHandS } : {}), ...(got?.length ? { got } : {}) }),
       sendBrowse: (context: string) => send({ type: "browse", context }),
+      sendCast: (on: boolean) => send({ type: "cast", on }),
       sendQueueAdd: (item: QueueItem) => send({ type: "queue-add", item }),
       sendQueueRemove: (ratingKey: string) => send({ type: "queue-remove", ratingKey }),
       sendQueueClear: () => send({ type: "queue-clear" }),
@@ -1127,6 +1131,8 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
           }
           case "state": {
             if (msg.sitting) adoptSitting(msg.sitting);
+            // What the host has set for everybody, before this one came.
+            castFromRoom((msg.cast as RoomCast | null | undefined) ?? null, true);
             // Every device's codec marks cleared on the server since this one
             // last heard: what it was kept off, the room may give it again.
             if (typeof msg.codecMarksResetAt === "number") restoreCodecs(forgetMarksBefore(msg.codecMarksResetAt), "the server cleared every device's");
@@ -1553,6 +1559,9 @@ export function useSync({ instanceId, userId, username, enabled }: UseSyncOption
             });
             break;
           }
+          case "cast":
+            castFromRoom({ on: msg.on === true, at: Number(msg.at) || 0 }, false);
+            break;
           case "browse":
             setState((prev) => ({
               ...prev,

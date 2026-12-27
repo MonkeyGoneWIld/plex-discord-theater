@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   window: { dispatchEvent: (e: Event) => { events.push(e.type); return true; }, addEventListener() {}, removeEventListener() {} },
 });
-const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castSession, castShown, castFound, castNow, castSummary, listedAt, nothingKept, sceneAt, setCastShown } = await import("../src/lib/castInScene");
+const { CAST_EVENT, CAST_KEY, castDetails, castFromRoom, castHealth, castHost, castSession, castShown, castFound, castNow, castSummary, listedAt, nothingKept, sceneAt, setCastShown } = await import("../src/lib/castInScene");
 type CastStatus = import("../src/lib/castInScene").CastStatus;
 
 let pass = 0;
@@ -116,18 +116,53 @@ castSession("one");
 check("off until they turn it on", castShown(), false);
 events.length = 0;
 setCastShown(true);
-check("on, kept for this session, and said to a player that is up", [castShown(), store.get(CAST_KEY), events], [true, "one", [CAST_EVENT]]);
+check("on, kept for this session, and said to a player that is up", [castShown(), JSON.parse(store.get(CAST_KEY)!), events], [true, { s: "one", own: true, room: null }, [CAST_EVENT]]);
 castSession("one");
 check("the same session again, after a pop-out: still on", castShown(), true);
 castSession("two");
 check("everyone left, and another one began: off, with nothing left behind", [castShown(), store.has(CAST_KEY)], [false, false]);
-store.set(CAST_KEY, "two");
+store.set(CAST_KEY, JSON.stringify({ s: "two", own: true, room: null }));
 castSession("three");
 castSession("two");
 check("one from long ago doesn't come back", castShown(), false);
 setCastShown(true);
 setCastShown(false);
 check("turned off again, with nothing left behind", [castShown(), store.has(CAST_KEY)], [false, false]);
+
+console.log("\n— set by the host, for everybody —");
+const toRoom: boolean[] = [];
+castSession("viewer");
+castFromRoom(null, true);
+check("nothing set by the host: off", castShown(), false);
+castFromRoom({ on: true, at: 100 }, false);
+check("the host turns it on: on here too, and kept over a reload", [castShown(), JSON.parse(store.get(CAST_KEY)!).room], [true, { on: true, at: 100 }]);
+setCastShown(false);
+check("off for this viewer alone, and nobody else is told", [castShown(), toRoom.length], [false, 0]);
+castFromRoom({ on: true, at: 100 }, true);
+check("back after a lost connection: still off for them", castShown(), false);
+castFromRoom({ on: false, at: 200 }, false);
+castFromRoom({ on: true, at: 300 }, false);
+check("the host turns it on once more: on for everybody again", castShown(), true);
+castFromRoom({ on: false, at: 400 }, false);
+check("and off for everybody", castShown(), false);
+castSession("late");
+castFromRoom({ on: true, at: 500 }, true);
+check("somebody who joins later has it on", castShown(), true);
+castSession("host");
+castFromRoom(null, true);
+castHost((on) => toRoom.push(on));
+check("becoming the host says nothing by itself", toRoom, []);
+setCastShown(true);
+check("what the host sets goes to the room", [castShown(), toRoom], [true, [true]]);
+castFromRoom({ on: true, at: 600 }, false);
+check("and what comes back is it", [castShown(), toRoom.length], [true, 1]);
+castFromRoom(null, true);
+check("the server started again and has forgotten: told once more", [castShown(), toRoom], [true, [true, true]]);
+castFromRoom({ on: true, at: 700 }, false);
+setCastShown(false);
+castFromRoom({ on: true, at: 700 }, true);
+check("set while the connection was lost: said when it is back", [castShown(), toRoom.at(-1)], [false, false]);
+castHost(null);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

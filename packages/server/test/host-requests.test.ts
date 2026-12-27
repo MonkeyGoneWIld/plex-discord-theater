@@ -209,6 +209,27 @@ console.log("\n— handing over, co-hosts, and the host leaving, for the history
   await sleep(60);
 }
 
+console.log("\n— \"Cast in this scene\", which the host sets for everybody —");
+{
+  const [host, bea] = await room("cast-1", ["host", "bea"]);
+  check("not set by the host yet", bea.last("state")!.cast, null);
+  bea.send({ type: "cast", on: true });
+  await sleep(60);
+  check("only the host sets it for the room", [host.last("cast"), bea.last("cast")], [undefined, undefined]);
+  host.send({ type: "cast", on: true });
+  await sleep(60);
+  check("everybody hears it", [host.last("cast")!.on, bea.last("cast")!.on], [true, true]);
+  const late = new Client("u-dan", "dan");
+  await late.connect("cast-1");
+  check("and whoever comes later", [late.last("state")!.cast.on, late.last("state")!.cast.at === bea.last("cast")!.at], [true, true]);
+  host.send({ type: "cast", on: false });
+  host.send({ type: "cast", on: "yes" });
+  await sleep(60);
+  check("off again for everybody, each time a new one, and nothing that isn't yes or no", [late.last("cast")!.on, bea.last("cast")!.at > late.last("state")!.cast.at, bea.seen.filter((m) => m.type === "cast").length], [false, true, 2]);
+  for (const c of [host, bea, late]) c.close();
+  await sleep(60);
+}
+
 console.log("\n— HOST_REQUESTS=off —");
 {
   process.env.HOST_REQUESTS = "off";

@@ -372,5 +372,12 @@ console.log("— read ahead, on a title's page —");
 }
 store.close();
 plex.close();
+console.log("— what the scan's own process is given —");
+{
+  const { ownEnv } = await import("../src/services/cast/face-process.js");
+  process.env.PLEX_TOKEN ??= "a token";
+  const env = ownEnv();
+  check("ONNX Runtime reports nothing to Microsoft, and no key or token goes along", [env.ORT_DISABLE_TELEMETRY, env.PLEX_TOKEN ?? null], ["1", null]);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

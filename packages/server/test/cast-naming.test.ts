@@ -79,6 +79,14 @@ console.log("— stills: the character in costume —");
   const drawn = nameGroups(groupFaces([...dark, ...known]), [magnet, ...others]).find((n) => n.group.sightings[0]!.picture < 10)!;
   check("one that is like anybody in the film names nobody surely", [drawn.likeness > 0.4, drawn.sure < 0.6], [true, true]);
   check("where a photo agrees, the still counts in full", named([...penguin.map((f) => ({ ...f, vector: mix({ 40: 1, 60: 0.9, 1: 0.8 }, 0.05) })), ...known], [his, ...others]).find((n) => n.person === 0)!.sure > 0.6, true);
+  // Beast in blue: his still is like the blue Mystique too, but nobody else comes near this face.
+  const blue: Portrait = { person: 0, vectors: [mix({ 1: 1 })], stills: [mix({ 40: 1, 2: 0.5, 3: 0.5, 4: 0.5, 5: 0.5, 6: 0.5 })] };
+  const beast = Array.from({ length: 5 }, (_, n) => face(n, mix({ 40: 1 }, 0.05), 0.1));
+  const his2 = nameGroups(groupFaces([...beast, ...known]), [blue, ...others]).find((n) => n.group.sightings[0]!.picture < 10)!;
+  check("much like one, and like nobody else: enough while the scan is under way", [his2.person, his2.sure >= 0.65], [0, true]);
+  // The same face twice in a picture: a mirror, or a few faces in the wrong group.
+  const twice = [...Array.from({ length: 20 }, (_, n) => face(n, mix({ 1: 1 }, 0.05))), ...Array.from({ length: 20 }, (_, n) => face(10 + n, mix({ 1: 1, 50: 1.1 }, 0.05)))];
+  check("plainly them, twice in a picture: both", nameGroups(groupFaces(twice), [{ person: 0, vectors: [mix({ 1: 1 })] }, ...others]).filter((n) => n.group.pictures.size > 5).map((n) => n.person), [0, 0]);
   check("nobody but the one with the still: nothing breaks", named(penguin, [{ person: 0, vectors: [], stills: his.stills! }]).length, 1);
 }
 

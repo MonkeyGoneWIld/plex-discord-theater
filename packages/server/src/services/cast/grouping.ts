@@ -180,8 +180,8 @@ function stillsLimit(photo: number, others: number, still: number, clear: number
 const PLAINLY = 0.5;
 const PLAINLY_BY = 0.2;
 
-/** The very face of a still, and nobody else's near it: the child who plays a blue Raven, on screen for half a minute. */
-const THE_STILL = { like: 0.8, by: 0.35, sure: 0.65 };
+/** Much like a still, and nobody else anywhere near: Beast, in the first minute he is seen, or the child who plays a blue Raven. */
+const THE_STILL = { like: 0.6, by: 0.25, sure: 0.65 };
 
 /** Each group with whoever in the cast it is, or nobody. */
 export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]): Named[] {

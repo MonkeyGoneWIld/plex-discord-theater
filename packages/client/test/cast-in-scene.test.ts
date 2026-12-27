@@ -43,7 +43,12 @@ check("before the first answer", sceneAt(null, 5), { known: false, people: [] })
 const answerOf = (read: number, ...cast: Array<[string, number, number]>): CastStatus => status({
   progress: { ...progress, source: "film" }, data: { people: cast.map(([n]) => person(n)), credited: 9, cast: cast.map(([, a, b], i): [number, Array<[number, number]>] => [i, [[a, b]]]), covered: [[0, 7200]], film: [[0, read]] },
 });
-const listOf = (kept: ReturnType<typeof nothingKept>, s: CastStatus, at: number, clock: number) => listedAt(s, at, clock * 1000, kept).people.map((p) => p.name).join();
+/** As the player looks: a few times a second, from where it last was unless that was a skip. */
+const listOf = (kept: ReturnType<typeof nothingKept>, s: CastStatus, at: number, clock: number) => {
+  const since = kept.now ? clock - kept.now / 1000 : 0;
+  if (Math.abs(at - kept.at - since) < 0.01) for (let ago = since - 0.4; ago > 0; ago -= 0.4) listedAt(s, at - ago, (clock - ago) * 1000, kept);
+  return listedAt(s, at, clock * 1000, kept).people.map((p) => p.name).join();
+};
 {
   const kept = nothingKept();
   const [ada, bo, cy]: Array<[string, number, number]> = [["Ada", 0, 105], ["Bo", 0, 300], ["Cy", 0, 300]];
@@ -52,7 +57,8 @@ const listOf = (kept: ReturnType<typeof nothingKept>, s: CastStatus, at: number,
   ], ["Ada,Bo,Cy", "Ada,Bo,Cy", "Ada,Bo,Cy"]);
   check("and is gone for good after that", [listOf(kept, answerOf(130, bo, cy), 111, 12), listOf(kept, answerOf(140, bo, cy), 112, 13)], ["Bo,Cy", "Bo,Cy"]);
   check("found again meanwhile: there all along", [listOf(kept, answerOf(140, ["Ada", 113, 115], bo, cy), 114, 15), listOf(kept, answerOf(140, ["Ada", 113, 115], bo, cy), 116, 17), listOf(kept, answerOf(150, ["Ada", 113, 140], bo, cy), 118, 19)], ["Ada,Bo,Cy", "Ada,Bo,Cy", "Ada,Bo,Cy"]);
-  check("somebody new above them: each still in their place", listOf(kept, answerOf(160, ["Zoe", 0, 300], bo, cy), 120, 21), "Zoe,Ada,Bo,Cy");
+  check("somebody new above them: each in their place in the credits", listOf(kept, answerOf(170, ["Zoe", 0, 300], ["Ada", 900, 950], bo, cy), 120, 21), "Zoe,Ada,Bo,Cy");
+  check("and in the same place once they are found again", listOf(kept, answerOf(170, ["Zoe", 0, 300], ["Ada", 113, 140], bo, cy), 121, 22), "Zoe,Ada,Bo,Cy");
 }
 {
   const kept = nothingKept();

@@ -158,12 +158,18 @@ export function listedAt(status: CastStatus, at: number, now: number, kept: List
   const read = (status.progress.source === "film" ? data?.film : data?.covered)?.find(([from, to]) => at >= from && at < to)?.[1] ?? at;
   const people = [...here];
   if (status.state === "scanning" && read - at < READ_AHEAD_S) {
-    // Where they were in the list: after whoever was above them and is there.
+    // In the order of the credits, where they are anywhere else in the film; or else where they were, after whoever was above them.
+    const credits = new Map(data?.people.map((p, i) => [p.name, i]));
     let above = 0;
     for (const p of kept.drawn) {
       const place = people.findIndex((x) => x.name === p.name);
-      if (place >= 0) above = place + 1;
-      else if (now - (kept.seen.get(p.name) ?? -Infinity) <= STAYS_MS) { people.splice(above, 0, p); above += 1; }
+      if (place >= 0) { above = place + 1; continue; }
+      if (now - (kept.seen.get(p.name) ?? -Infinity) > STAYS_MS) continue;
+      const billed = credits.get(p.name);
+      const next = billed === undefined ? above : people.findIndex((x) => (credits.get(x.name) ?? -1) > billed);
+      above = next < 0 ? people.length : next;
+      people.splice(above, 0, p);
+      above += 1;
     }
   }
   Object.assign(kept, { at, now, drawn: people });

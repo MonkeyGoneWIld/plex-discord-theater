@@ -145,7 +145,7 @@ function firstAt(times: readonly number[], at: number): number {
 
 /** Seen again later in the same scene, for no longer than this, they were there in between; and so with a change of scene in between, only this long. */
 const GAP_S = 60;
-const GAP_BETWEEN_S = 25;
+const GAP_BETWEEN_S = 35;
 /**
  * After they were last seen in a scene they are gone with that shot, which may
  * go on over their back, and never past the scene. Nobody who has left is kept

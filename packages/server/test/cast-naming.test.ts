@@ -7,6 +7,9 @@
  */
 import { assign, dot, groupFaces, nameGroups, type Portrait, type Sighting } from "../src/services/cast/grouping.js";
 import { inCostume, trusted } from "../src/services/cast/photos.js";
+import { deserialize, serialize } from "node:v8";
+import { filmArgs, PpmReader } from "../src/services/cast/film.js";
+import { follow, shared } from "../src/services/cast/tracks.js";
 import { Pictures } from "../src/services/cast/pictures.js";
 import { joined, lookOf, sceneStarts, staysOf } from "../src/services/cast/timeline.js";
 import { TitleScan } from "../src/services/cast/title-scan.js";
@@ -91,38 +94,82 @@ console.log("— photos to go by —");
   check("one that is like nobody is the costume", inCostume(mix({ 33: 1 }), own, [[mix({ 2: 1 })]]), true);
 }
 
+console.log("— one face through a shot —");
+{
+  const at = (n: number, v: Float32Array, x = 0.4, quality = 0.8) => ({ picture: n, at: n / 2, vector: v, quality, box: [x, 0.2, 0.1, 0.2] as [number, number, number, number] });
+  const [front, side] = [mix({ 1: 1 }), mix({ 1: 0.25, 2: 1 })];
+  check("a head that turns away is still the same one", follow([at(0, front), at(1, front, 0.41), at(2, side, 0.42)]).map((t) => t.length), [3]);
+  check("somebody else in the same place after a cut isn't", follow([at(0, front), at(1, side)], () => true).map((t) => t.length), [1, 1]);
+  check("nor is somebody else altogether", follow([at(0, front), at(1, mix({ 5: 1 }))]).map((t) => t.length), [1, 1]);
+  check("two people, each their own", follow([at(0, front, 0.1), at(0, mix({ 5: 1 }), 0.7), at(1, mix({ 5: 1 }), 0.68), at(1, front, 0.12)]).map((t) => t.length), [2, 2]);
+  check("missed once, and found again; not after longer", [follow([at(0, front), at(2, front)]).length, follow([at(0, front), at(9, front)]).length], [1, 2]);
+  check("how much of two places is shared", [shared([0, 0, 1, 1], [0, 0, 1, 1]), shared([0, 0, 1, 1], [2, 2, 1, 1])], [1, 0]);
+}
+
+console.log("— the film's own pictures —");
+{
+  const picture = (w: number, h: number, v: number) => Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), Buffer.alloc(w * h * 3, v)]);
+  const all = Buffer.concat([picture(16, 9, 1), picture(16, 9, 2), picture(16, 9, 3)]);
+  const reader = new PpmReader();
+  const got = [];
+  for (let i = 0; i < all.length; i += 100) got.push(...reader.push(all.subarray(i, i + 100)));
+  check("out of ffmpeg's stream, however it is cut up", got.map((p) => [p.width, p.height, p.data.length, p.data[0], p.data.at(-1)]), [[16, 9, 432, 1, 1], [16, 9, 432, 2, 2], [16, 9, 432, 3, 3]]);
+  let why = "";
+  try { new PpmReader().push(Buffer.from("no picture at all, really")); } catch (err) { why = (err as Error).message; }
+  check("something else is said to be so", why !== "", true);
+  const args = filmArgs({ ffmpeg: "ffmpeg", input: ["-i", "film.mkv"], hdr: false, threads: 4 }, 40, 20, "scale=1280:-2");
+  check("two of every second, from where it was asked", [args[args.indexOf("-ss") + 1], args.indexOf("-ss") < args.indexOf("-i"), args[args.indexOf("-t") + 1], args[args.indexOf("-vf") + 1]], ["40.000", true, "20.000", "fps=2:start_time=0,scale=1280:-2"]);
+}
+
 console.log("— when they are listed —");
 {
-  check("all through a scene they come and go in", staysOf([10, 14, 40], [0, 100], 2, 200), [[8, 50]]);
-  check("not on into the next scene", staysOf([90, 98], [0, 100], 2, 200), [[88, 100]]);
-  check("gone for longer: listed twice", staysOf([10, 100], [0], 2, 200), [[8, 20], [98, 110]]);
-  check("never past the end", staysOf([198], [0], 2, 200), [[196, 200]]);
+  const stays = (at: number[], starts: number[], end: number) => staysOf(at.map((x) => ({ at: x, reach: 2 })), starts, end);
+  check("all through a scene they come and go in", stays([10, 14, 60], [0, 100], 200), [[8, 100]]);
+  check("not on into the next scene", stays([90, 98], [0, 100], 200), [[88, 100]]);
+  check("the helmet goes on: a good while longer, in a long scene", stays([10], [0], 200), [[8, 57]]);
+  check("gone for longer: listed twice", stays([10, 150], [0], 400), [[8, 57], [148, 197]]);
+  check("another scene in between: listed twice", stays([10, 40], [0, 20, 30], 200), [[8, 20], [38, 87]]);
+  check("never past the end", stays([198], [0], 200), [[196, 200]]);
   check("spans that touch are one", joined([[4, 8], [0, 4], [20, 30], [25, 40]]), [[0, 8], [20, 40]]);
   const flat = (r: number, g: number, b: number) => ({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => [r, g, b][i % 3]!), width: 320, height: 180 });
   const [day, night] = [lookOf(flat(210, 200, 180) as never), lookOf(flat(10, 12, 40) as never)];
-  check("another view is a new scene, the same one isn't", sceneStarts([0, 4, 8, 12, 16], [day, day, night, night, night]), [0, 8]);
-  check("a cut away and back is one scene", sceneStarts([0, 4, 8, 12], [day, night, day, day]), [0]);
+  const views = (...of: Array<typeof day>) => of.map((look, i) => ({ at: i * 4, look, lit: look }));
+  check("another view is a new scene, the same one isn't", sceneStarts(views(day, day, night, night, night)), [0, 8]);
+  check("a cut away and back is one scene", sceneStarts(views(day, night, day, day)), [0]);
+  check("from the shot it starts with", sceneStarts(views(day, day, night, night), [], [0, 5, 6.5, 9]), [0, 6.5]);
+  const dusk = lookOf({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => (i % 960 < 860 ? [210, 200, 180] : [10, 12, 40])[i % 3]!), width: 320, height: 180 } as never);
+  check("with somebody on both sides of it, it is the same scene", [sceneStarts(views(day, day, dusk, dusk)), sceneStarts(views(day, day, dusk, dusk), [[1, 2, 9, 12]]), sceneStarts(views(day, day, dusk, dusk), [[1, 2, 3], [9, 12]])], [[0, 8], [0], [0, 8]]);
 }
 
 console.log("— a title, as it is looked at —");
 {
   const sight = (v: Float32Array, quality = 0.8, aside = 0) => ({ box: { x: 0.4, y: 0.2, w: 0.1, h: 0.2 }, vector: v, quality, aside, score: 1 }) as never;
+  const looked = (...faces: never[]) => ({ faces: faces.map((face) => ({ face, jpeg: Buffer.from("jpeg") })), look: null, lit: null });
   const cast: Portrait[] = [{ person: 0, vectors: [mix({ 1: 1 })] }, { person: 3, vectors: [mix({ 2: 1 })] }];
   const scan = new TitleScan({ cast, stepS: 4, endS: 400 });
-  for (let n = 50; n < 65; n++) scan.add(n, [sight(mix({ 1: 1 }, 0.05)), ...(n < 55 ? [sight(mix({ 9: 1 }, 0.05))] : [])], null);
+  for (let n = 50; n < 65; n++) scan.addPreview(n, looked(sight(mix({ 1: 1 }, 0.05)), ...(n < 55 ? [sight(mix({ 9: 1 }, 0.05))] : [])));
   const early = scan.result(false);
+  check("nothing of it from the film yet", early.film, []);
   check("known where it was looked at, and nowhere else", early.covered, [[198, 258]]);
   check("and who is there", early.cast.map((c) => c.person), [0]);
-  check("somebody there has no name", early.unknown.length, 1);
   check("who was found is for the end", early.found, undefined);
-  for (let n = 0; n < 50; n++) scan.add(n, n < 10 ? [sight(mix({ 2: 1 }, 0.05)), sight(mix({ 77: 1 }), 0.02), sight(mix({ 78: 1 }), 0.9, 1.4)] : [], null);
+  for (let n = 0; n < 50; n++) scan.addPreview(n, looked(...(n < 10 ? [sight(mix({ 2: 1 }, 0.05)), sight(mix({ 77: 1 }), 0.02), sight(mix({ 78: 1 }), 0.9, 1.4)] : [])));
   const done = scan.result(true);
   check("all of it", [done.covered, done.cast.map((c) => c.person)], [[[0, 400]], [0, 3]]);
   check("a speck and the back of a head are nobody", done.found!.length, 3);
-  check("found: how sure, with places to look at them again", [done.found![0]!.person, done.found![0]!.shown, done.found![0]!.samples.length > 1, done.found![0]!.samples[0]!.box], [0, true, true, [0.4, 0.2, 0.1, 0.2]]);
+  check("found: how sure, with places to look at them again", [done.found![0]!.person, done.found![0]!.shown, done.found![0]!.samples.length > 1, Buffer.from(done.found![0]!.samples[0]!.jpeg).toString()], [0, true, true, "jpeg"]);
   scan.recast(cast, [{ vector: mix({ 9: 1 }), person: 3 }, { vector: mix({ 1: 1 }), person: null }]);
   const fixed = scan.result(true);
   check("put right by hand: this one is them, that one is nobody of the cast", fixed.cast.map((c) => [c.person, c.spans.length]), [[3, 2]]);
+  // The film itself, where the previews saw somebody else: it has the last word.
+  for (let n = 0; n < 40; n++) scan.addFilm(0, n, looked(sight(mix({ 1: 1 }, 0.05))));
+  scan.filmed(0, 20);
+  scan.recast(cast, []);
+  const read = scan.result(false);
+  check("the film takes the previews' place where it is read", [read.film, read.cast.find((c) => c.person === 0)!.spans[0]![0], read.cast.find((c) => c.person === 3)!.spans[0]![0] >= 18], [[[0, 20]], 0, true]);
+  const later = new TitleScan({ cast, stepS: 4, endS: 400 });
+  later.load(deserialize(serialize(scan.save())));
+  check("kept, and gone on from another time", JSON.stringify(later.result(false)) === JSON.stringify(read), true);
 }
 
 console.log("— the previews file —");
@@ -152,9 +199,9 @@ console.log("— what is kept —");
   const v = mix({ 1: 1 }, 0.1);
   check("a vector, there and back", dot(toVector(toText(v)), v) > 0.9999, true);
   check("names, however they are written", [nameKey("Zoë Saldaña"), nameKey("Robert De Niro Jr."), nameKey("송강호")], ["zoesaldana", "robertdenirojr", "송강호".normalize("NFKD")]);
-  store.keepPhoto("a", v);
+  store.keepPhoto("a", { vector: v, aside: 0.25 });
   store.keepPhoto("b", null);
-  check("photos: a face, none in it, never read", [store.photo("a")!.length, store.photo("b"), store.photo("c") === undefined], [128, null, true]);
+  check("photos: a face, none in it, never read", [store.photo("a")!.vector.length, store.photo("a")!.aside, store.photo("b"), store.photo("c") === undefined], [128, 0.25, null, true]);
   for (let i = 0; i < 14; i++) store.keepLook("Ann Example", mix({ [i + 10]: 1 }), i);
   check("ten looks of one person, the most seen", store.looksOf("ann example").length, 10);
   store.keepLook("Ann Example", mix({ 90: 1 }), 0.1, true);
@@ -167,8 +214,12 @@ console.log("— what is kept —");
   store.keepFix("show", "Ann Example", v);
   store.keepFix("show", null, v);
   check("the last word on a face counts", store.fixesFor("show").map((f) => f.person), [null]);
-  const scan = { members: [], covered: [], pictures: 0, stepS: 4, every: 2, found: [], tookMs: 1, morePhotos: true };
-  store.keepTitle({ partId: 5, size: 100, ratingKey: "50", showKey: "7", title: "100% Wolf_" }, scan);
+  const scan = { members: [], covered: [], film: [], source: "film" as const, pictures: 0, found: [], tookMs: 1, morePhotos: true };
+  store.keepUnfinished(5, 100, { previews: [true, false], film: [false], pictures: 15, scan: Buffer.from("so far") });
+  check("a title so far", [store.unfinished(5, 100)!.previews, Buffer.from(store.unfinished(5, 100)!.scan).toString(), store.unfinished(5, 101)], [[true, false], "so far", null]);
+  store.keepTitle({ partId: 5, size: 100, ratingKey: "50", showKey: "7", title: "100% Wolf_" }, scan, [[Buffer.from("a"), Buffer.from("b")]]);
+  check("which goes once it is finished", store.unfinished(5, 100), null);
+  check("small pictures of each face", [store.face(5, 0, 1)!.toString(), store.face(5, 1, 0)], ["b", null]);
   check("a title: of that file, and no other", [!!store.title(5, 100), store.title(5, 101)], [true, null]);
   check("looked for by name, signs and all", [store.titles({ q: "100%" }).length, store.titles({ q: "wolf_" }).length, store.titles({ q: "1_0" }).length, store.count("wolf")], [1, 1, 0, 1]);
   check("a show's episodes", store.episodes("7").map((t) => t.partId), [5]);

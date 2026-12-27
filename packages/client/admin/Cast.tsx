@@ -89,15 +89,17 @@ function Now({ now }: { now: CastTitles["now"] }) {
           <li key={n.partId}>
             <span className="cast-now-head">
               <strong>{n.title || "Preparing"}</strong>
-              <span className="muted small nowrap">{n.of ? `${n.pictures.toLocaleString("en")} of ${n.of.toLocaleString("en")} frames` : "Starting"}{n.watched ? "" : " · in the background"}</span>
+              <span className="muted small nowrap">{n.state === "starting" ? "Starting" : `${Math.floor(n.share * 100)}%`}{n.watched ? "" : " · in the background"}</span>
             </span>
-            <span className="meter"><span style={{ width: `${n.of ? (n.pictures / n.of) * 100 : 0}%` }} /></span>
+            <span className="meter"><span style={{ width: `${n.share * 100}%` }} /></span>
           </li>
         ))}
       </ul>
     </section>
   );
 }
+
+const lasting = (s: number) => (s < 60 ? `${Math.max(1, s)} s` : `${Math.floor(s / 60)} min${s % 60 >= 5 ? ` ${s % 60} s` : ""}`);
 
 function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => void }) {
   const { data, busy, reload } = useLoad(() => api.castOf(part), [part], onError);
@@ -121,7 +123,7 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
     }
   };
   const named = data.found.filter((f) => f.shown && f.person !== null)
-    .sort((a, b) => a.person! - b.person! || b.pictures - a.pictures);
+    .sort((a, b) => a.person! - b.person! || b.seconds - a.seconds);
   const unnamed = data.found.filter((f) => !f.shown && !f.byHand);
   const nobody = data.found.filter((f) => !f.shown && f.byHand);
   const missing = data.members.filter((_, i) => !named.some((f) => f.person === i));
@@ -138,7 +140,7 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
           <Poster ratingKey={data.showKey ?? data.ratingKey} title={data.title} />
           <div>
             <h1>{data.title}</h1>
-            <p className="muted">{data.named} of {data.credited} actors recognized in {data.pictures.toLocaleString("en")} frames. Scanned {dayTime(data.at)}.</p>
+            <p className="muted">{data.named} of {data.credited} actors recognized in {data.pictures.toLocaleString("en")} frames of the {data.source === "film" ? "video" : "preview thumbnails"}. Scanned {dayTime(data.at)}.</p>
             <p className="muted small">A correction applies to every scene of this title{data.showKey ? " and to the other episodes of this show" : ""}. Other titles with the same actor also benefit from it.</p>
           </div>
         </div>
@@ -187,7 +189,7 @@ function Face({ f, title, names, onFix }: { f: CastFace; title: CastOfTitle; nam
       </div>
       <div className="cast-who">
         <strong>{known ? member.name : f.byHand ? "Not in the cast" : "Unnamed"}</strong>
-        <span className="muted small">{known && member.role ? member.role : `${f.pictures} ${f.pictures === 1 ? "frame" : "frames"}${f.from !== null ? `, first at ${clock(Math.round(f.from))}` : ""}`}</span>
+        <span className="muted small">{known && member.role ? member.role : `On screen for ${lasting(f.seconds)}${f.from !== null ? `, first at ${clock(Math.round(f.from))}` : ""}`}</span>
         <span className="cast-badges">
           {f.byHand && <span className="badge info">Corrected</span>}
           {known && !f.byHand && f.sure < LESS_CERTAIN && <span className="badge warn" title="The bot was less certain about this face">Less certain</span>}

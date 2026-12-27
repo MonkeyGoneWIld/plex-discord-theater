@@ -2,18 +2,19 @@
  * What the scan keeps, beside the app's other data (cast.sqlite): who was in
  * each title, so that it is looked at once; what each photo's face looks like;
  * how somebody has looked in the titles seen so far; and what was put right by
- * hand in the dashboard. No pictures: a face is kept as numbers, and shown
- * again from Plex's own previews.
+ * hand in the dashboard. Of its pictures, only a few small ones of each face,
+ * for the dashboard.
  */
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { dot } from "./grouping.js";
 import type { Span } from "./timeline.js";
-import type { Sample } from "./title-scan.js";
 
 /** Raised when the same pictures would be read better: what was kept is then read again the next time it is played. */
 export const RULES = 1;
+/** Titles nobody watched to the end: what was seen of them so far, the ones left last. */
+const MOST_UNFINISHED = 12;
 /** Titles kept, the ones played longest ago going first. */
 const MOST_TITLES = 5_000;
 /** Looks kept of one person, and how alike two of them may be to be worth keeping both. */
@@ -21,22 +22,26 @@ const MOST_LOOKS = 10;
 const SAME_LOOK = 0.8;
 const NOTHING_FOUND_MS = 30 * 24 * 60 * 60_000;
 
+/** The face in a photo, and how far it is turned aside (faces.ts). */
+export interface PhotoFace { vector: Float32Array; aside: number }
 /** One of a title's cast. */
 export interface Member { name: string; role: string | null; thumb: string | null }
-/** Everyone told apart in a title: named or not, the ones seen most first. `vector` is base64. */
-export interface KeptPerson { person: number | null; shown: boolean; sure: number; pictures: number; vector: string; samples: Sample[]; spans: Span[]; byHand?: true }
+/** Everyone told apart in a title: named or not, the ones seen most first. `vector` is base64; `samples`, how many pictures of them there are (face), `at`, when the best is from. */
+export interface KeptPerson { person: number | null; shown: boolean; sure: number; seconds: number; vector: string; samples: number; at: number | null; spans: Span[]; byHand?: true }
 export interface KeptScan {
   members: Member[];
   covered: Span[];
+  film: Span[];
+  /** Read from the film itself, or from previews, and how many pictures that was. */
+  source: "film" | "plex" | "ffmpeg";
   pictures: number;
-  /** Seconds from one picture looked at to the next, and how many of Plex's that is. */
-  stepS: number;
-  every: number;
   found: KeptPerson[];
   tookMs: number;
   /** TMDB or TheTVDB had photos to add. */
   morePhotos: boolean;
 }
+/** A title so far: which stretches are in, and what the scan has of them (title-scan.ts save). */
+export interface Unfinished { previews: boolean[]; film: boolean[]; pictures: number; scan: Uint8Array }
 export interface TitleRow { partId: number; size: number; ratingKey: string; showKey: string | null; title: string; at: number }
 
 export const nameKey = (name: string) => name.normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
@@ -67,7 +72,9 @@ export class CastStore {
         at INTEGER NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (part_id)
       );
       CREATE INDEX IF NOT EXISTS idx_titles_used ON titles (used_at);
-      CREATE TABLE IF NOT EXISTS photos (url TEXT PRIMARY KEY, vector BLOB, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS faces (part_id INTEGER NOT NULL, face INTEGER NOT NULL, sample INTEGER NOT NULL, jpeg BLOB NOT NULL, PRIMARY KEY (part_id, face, sample)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS unfinished (part_id INTEGER PRIMARY KEY, size INTEGER NOT NULL, rules INTEGER NOT NULL, done TEXT NOT NULL, scan BLOB NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS photos (url TEXT PRIMARY KEY, vector BLOB, aside REAL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sources (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS looks (id INTEGER PRIMARY KEY, person TEXT NOT NULL, vector BLOB NOT NULL, by_hand INTEGER NOT NULL, weight REAL NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_looks_person ON looks (person);
@@ -89,12 +96,33 @@ export class CastStore {
     }
   }
 
-  /** `at`: when it was looked at, where that isn't now. */
-  keepTitle(row: Omit<TitleRow, "at"> & { at?: number }, scan: KeptScan): void {
+  /** `at`: when it was looked at, where that isn't now. `faces`: the pictures of everyone found; left as they are when not given. */
+  keepTitle(row: Omit<TitleRow, "at"> & { at?: number }, scan: KeptScan, faces?: readonly (readonly Uint8Array[])[]): void {
     const now = Date.now();
     this.#db.prepare(`INSERT OR REPLACE INTO titles (part_id, size, rules, rating_key, show_key, title, scan, at, used_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.partId, row.size, RULES, row.ratingKey, row.showKey, row.title, JSON.stringify(scan), row.at ?? now, now);
-    this.#db.prepare("DELETE FROM titles WHERE part_id IN (SELECT part_id FROM titles ORDER BY used_at DESC LIMIT -1 OFFSET ?)").run(MOST_TITLES);
+    if (faces) this.#db.transaction(() => {
+      this.#db.prepare("DELETE FROM faces WHERE part_id = ?").run(row.partId);
+      const keep = this.#db.prepare("INSERT INTO faces (part_id, face, sample, jpeg) VALUES (?, ?, ?, ?)");
+      faces.forEach((of, face) => of.forEach((jpeg, sample) => { keep.run(row.partId, face, sample, jpeg); }));
+      this.#db.prepare("DELETE FROM unfinished WHERE part_id = ?").run(row.partId);
+    })();
+    const old = this.#db.prepare("DELETE FROM titles WHERE part_id IN (SELECT part_id FROM titles ORDER BY used_at DESC LIMIT -1 OFFSET ?)").run(MOST_TITLES);
+    if (old.changes) this.#db.exec("DELETE FROM faces WHERE part_id NOT IN (SELECT part_id FROM titles)");
+  }
+
+  /** A small picture of one of those found, for the dashboard. */
+  face(partId: number, face: number, sample: number): Buffer | null {
+    return (this.#db.prepare("SELECT jpeg FROM faces WHERE part_id = ? AND face = ? AND sample = ?").get(partId, face, sample) as { jpeg: Buffer } | undefined)?.jpeg ?? null;
+  }
+
+  unfinished(partId: number, size: number): Unfinished | null {
+    const row = this.#db.prepare("SELECT done, scan FROM unfinished WHERE part_id = ? AND size = ? AND rules = ?").get(partId, size, RULES) as { done: string; scan: Buffer } | undefined;
+    return row ? { ...(JSON.parse(row.done) as Omit<Unfinished, "scan">), scan: row.scan } : null;
+  }
+  keepUnfinished(partId: number, size: number, { scan, ...done }: Unfinished): void {
+    this.#db.prepare("INSERT OR REPLACE INTO unfinished (part_id, size, rules, done, scan, at) VALUES (?, ?, ?, ?, ?, ?)").run(partId, size, RULES, JSON.stringify(done), scan, Date.now());
+    this.#db.prepare("DELETE FROM unfinished WHERE part_id IN (SELECT part_id FROM unfinished ORDER BY at DESC LIMIT -1 OFFSET ?)").run(MOST_UNFINISHED);
   }
 
   /** The ones played last, of the names (`q`) asked for. */
@@ -120,14 +148,14 @@ export class CastStore {
   }
 
   /** Undefined: never read, or nothing was found in it a month ago. Null: no face in it. */
-  photo(url: string): Float32Array | null | undefined {
-    const row = this.#db.prepare("SELECT vector, at FROM photos WHERE url = ?").get(url) as { vector: Buffer | null; at: number } | undefined;
+  photo(url: string): PhotoFace | null | undefined {
+    const row = this.#db.prepare("SELECT vector, aside, at FROM photos WHERE url = ?").get(url) as { vector: Buffer | null; aside: number | null; at: number } | undefined;
     if (!row) return undefined;
-    if (row.vector) return toVector(row.vector);
+    if (row.vector) return { vector: toVector(row.vector), aside: row.aside ?? 0 };
     return Date.now() - row.at < NOTHING_FOUND_MS ? null : undefined;
   }
-  keepPhoto(url: string, vector: Float32Array | null): void {
-    this.#db.prepare("INSERT OR REPLACE INTO photos (url, vector, at) VALUES (?, ?, ?)").run(url, vector ? blob(vector) : null, Date.now());
+  keepPhoto(url: string, face: PhotoFace | null): void {
+    this.#db.prepare("INSERT OR REPLACE INTO photos (url, vector, aside, at) VALUES (?, ?, ?, ?)").run(url, face ? blob(face.vector) : null, face?.aside ?? null, Date.now());
   }
 
   /** What TMDB or TheTVDB answered, for as long as it is good. */
@@ -178,6 +206,7 @@ export class CastStore {
 
   /** To be looked at again the next time it is played; what was put right by hand stays. */
   forgetTitle(partId: number): boolean {
+    for (const of of ["faces", "unfinished"]) this.#db.prepare(`DELETE FROM ${of} WHERE part_id = ?`).run(partId);
     return this.#db.prepare("DELETE FROM titles WHERE part_id = ?").run(partId).changes > 0;
   }
 

@@ -346,8 +346,9 @@ function CastChoice() {
         ))}
       </div>
       <p style={styles.note}>
-        Shows which actors are in the current scene and who they play. Use the icon in the top right corner of the
-        player, and select an actor to open their page while the title continues to play.
+        Adds an icon to the top right corner of the player that shows which actors are in the current scene and who
+        they play. Select an actor to open their page while the title continues to play. Not available for animated
+        titles.
       </p>
     </section>
   );

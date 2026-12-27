@@ -4,14 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import { logEvent } from "../logger.js";
 import { faceModels } from "./models.js";
+import type { Film } from "./film.js";
 import type { Portrait } from "./grouping.js";
+import type { PhotoFace } from "./store.js";
 import type { Fix, ScanResult } from "./title-scan.js";
 import type { FromWorker, ToWorker } from "./worker.js";
 
 const IDLE_MS = 5 * 60_000;
 const START_MS = 60_000;
-/** One answer: a minute of film, or a handful of photos. Past this it is stuck. */
+/** One answer: a stretch of the film, or a handful of photos. Past this it is stuck. */
 const ANSWER_MS = 90_000;
+/** A stretch of the film: ffmpeg gives up by itself when nothing comes any more (film.ts). */
+const FILM_MS = 5 * 60_000;
 const PHOTOS_AT_ONCE = 6;
 
 /** What it needs of the server's environment, which has every key and token in it. */
@@ -19,6 +23,8 @@ function ownEnv(): NodeJS.ProcessEnv {
   const keep = ["PATH", "Path", "HOME", "TEMP", "TMP", "TMPDIR", "SystemRoot", "LANG", "TZ", "LD_LIBRARY_PATH", "NODE_PATH"];
   return { ...Object.fromEntries(keep.flatMap((n) => (process.env[n] === undefined ? [] : [[n, process.env[n]]]))), UV_THREADPOOL_SIZE: "4" };
 }
+
+export interface LookedAt { ms: number; pictures: number; why: string | null; result: ScanResult | null }
 
 type Waiting = { settle: (m: FromWorker) => void; fail: (err: Error) => void; timer: NodeJS.Timeout };
 
@@ -65,7 +71,7 @@ export class FaceProcess {
   }
 
   #heard(m: FromWorker): void {
-    const key = m.kind === "ready" || m.kind === "failed" ? "ready" : m.kind === "photos" ? `photos:${m.id}` : `pictures:${m.key}`;
+    const key = m.kind === "ready" || m.kind === "failed" ? "ready" : m.kind === "photos" ? `photos:${m.id}` : `${m.kind}:${m.key}`;
     const w = this.#waiting.get(key);
     if (!w) return;
     this.#waiting.delete(key);
@@ -94,8 +100,8 @@ export class FaceProcess {
   }
 
   /** A handful at a time, whoever asks, so that pictures of the film are never kept waiting long behind them. */
-  async photos(photos: Array<{ url: string; bytes: Uint8Array }>): Promise<Map<string, Float32Array | null>> {
-    const out = new Map<string, Float32Array | null>();
+  async photos(photos: Array<{ url: string; bytes: Uint8Array }>): Promise<Map<string, PhotoFace | null>> {
+    const out = new Map<string, PhotoFace | null>();
     for (let i = 0; i < photos.length; i += PHOTOS_AT_ONCE) {
       const batch = photos.slice(i, i + PHOTOS_AT_ONCE);
       const turn = this.#photosTurn.then(async () => {
@@ -104,25 +110,40 @@ export class FaceProcess {
         return this.#ask<"photos">(`photos:${id}`, { kind: "photos", id, photos: batch }, ANSWER_MS);
       });
       this.#photosTurn = turn.then(() => {}, () => {});
-      for (const v of (await turn).vectors) out.set(v.url, v.vector);
+      for (const f of (await turn).faces) out.set(f.url, f.face);
       this.#rest();
     }
     return out;
   }
   #photosTurn: Promise<void> = Promise.resolve();
 
-  async title(key: string, cast: Portrait[], fixes: Fix[], stepS: number, endS: number): Promise<void> {
-    (await this.#start()).send({ kind: "title", key, cast, fixes, stepS, endS } satisfies ToWorker);
+  /** `had`: what `save` gave of it before. */
+  async title(key: string, cast: Portrait[], fixes: Fix[], stepS: number, endS: number, had: Uint8Array | null): Promise<void> {
+    (await this.#start()).send({ kind: "title", key, cast, fixes, stepS, endS, had } satisfies ToWorker);
   }
   cast(key: string, cast: Portrait[], fixes: Fix[]): void { this.#child?.send({ kind: "cast", key, cast, fixes } satisfies ToWorker); }
   forget(key: string): void { this.#child?.send({ kind: "forget", key } satisfies ToWorker); }
 
-  /** The next pictures of a title; one title is only ever asked about once at a time. */
-  async pictures(key: string, pictures: Array<{ n: number; bytes: Uint8Array }>, how: { sort: boolean; done: boolean }): Promise<{ ms: number; result: ScanResult | null }> {
+  /** The next previews of a title; one title is only ever asked about once at a time. */
+  async previews(key: string, pictures: Array<{ n: number; bytes: Uint8Array }>, how: { sort: boolean; done: boolean }): Promise<LookedAt> {
     await this.#start();
-    const answer = await this.#ask<"pictures">(`pictures:${key}`, { kind: "pictures", key, pictures, ...how }, ANSWER_MS);
+    const answer = await this.#ask<"looked">(`looked:${key}`, { kind: "previews", key, pictures, ...how }, ANSWER_MS);
     this.#rest();
     return answer;
+  }
+
+  /** A stretch of the film itself. */
+  async film(key: string, film: Film, fromS: number, lengthS: number, sort: boolean): Promise<LookedAt> {
+    await this.#start();
+    const answer = await this.#ask<"looked">(`looked:${key}`, { kind: "film", key, film, fromS, lengthS, sort }, FILM_MS);
+    this.#rest();
+    return answer;
+  }
+
+  /** All that is known of a title so far, to go on from another time. */
+  async save(key: string): Promise<Uint8Array | null> {
+    if (!this.#child) return null;
+    return (await this.#ask<"saved">(`saved:${key}`, { kind: "save", key }, ANSWER_MS)).bytes;
   }
 
   stop(): void {

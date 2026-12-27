@@ -103,7 +103,7 @@ docs/                Pictures, and the source of this wiki
 | Direct stream | `services/direct-stream.ts` | Plex copies the video, and the server builds the playlist and keeps the segments |
 | FFmpeg engine | `services/ffmpeg/` | The server's own FFmpeg reads the files |
 | Loading | `client/src/lib/segmentLoader.ts` | Loads up to 150 seconds ahead, several segments at once, and tries again when one fails |
-| Cast in this scene | `services/cast/` | Finds the faces in Plex's preview pictures, tells them apart and names them. `scanner.ts` decides what is looked at next, and `worker.ts` does it in a process of its own. |
+| Cast in this scene | `services/cast/` | Finds the faces in Plex's preview pictures and in the video, follows them through a shot, tells them apart and names them. `scanner.ts` decides what is looked at next, and `worker.ts` does it in a process of its own. |
 | Settings | `services/settings-schema.ts` | One list of every setting. The dashboard is drawn from it. |
 
 The largest files are `packages/server/src/routes/plex.ts` and

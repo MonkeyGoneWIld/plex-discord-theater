@@ -137,7 +137,7 @@ Everything is in the data folder, `/data` in the container.
 | `plex-accounts.sqlite` | Linked Plex accounts, encrypted | **Yes** |
 | `watch-history.sqlite` | Watch history | **Yes** |
 | `admin.sqlite` | The dashboard's history and visits | If you want to keep it |
-| `cast.sqlite`, `models/` | Which actors are in which scene, and your corrections | If you corrected names |
+| `cast.sqlite`, `models/` | Which actors are in which scene, with small pictures of the faces, and your corrections | If you corrected names |
 | `sessions.sqlite`, `instances.sqlite`, `open-instances.sqlite` | Who is signed in, and what is open | No |
 | `settings.copy.json` | A copy of the settings, used if the original is damaged | No |
 | `detail-cache.sqlite`, `thumb-cache.sqlite` | Title details, posters and other artwork | No |

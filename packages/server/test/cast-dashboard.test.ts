@@ -1,13 +1,12 @@
 /**
  * The dashboard's Cast page (admin/cast.ts): the titles looked at, who was
- * found in one, a face cut out of Plex's own preview, and a name put right.
+ * found in one with small pictures of them, and a name put right.
  */
 import express from "express";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import sharp from "sharp";
 import type { AddressInfo } from "node:net";
 
 process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cast-admin-"));
@@ -22,28 +21,16 @@ function check(name: string, actual: unknown, expected: unknown) {
   else { fail++; console.log(`  FAIL ${name}\n         expected ${e}\n         actual   ${a}`); }
 }
 
-// A preview that is red where the face is, and blue around it.
-const frame = await sharp({ create: { width: 320, height: 180, channels: 3, background: "#0000ff" } })
-  .composite([{ input: await sharp({ create: { width: 40, height: 60, channels: 3, background: "#ff0000" } }).png().toBuffer(), left: 200, top: 40 }]).jpeg({ quality: 95 }).toBuffer();
-const asked: string[] = [];
-const plex = http.createServer((req, res) => {
-  asked.push(new URL(req.url!, "http://plex").pathname);
-  if (/^\/library\/parts\/5\/indexes\/sd\/\d+$/.test(asked[asked.length - 1]!)) res.end(frame);
-  else { res.writeHead(404); res.end(); }
-});
-await new Promise<void>((r) => { plex.listen(0, "127.0.0.1", r); });
-process.env.PLEX_URL = `http://127.0.0.1:${(plex.address() as AddressInfo).port}`;
-
 const { castPages } = await import("../src/admin/cast.js");
 const { castScanner, closeCast } = await import("../src/services/cast/scanner.js");
 const { toText } = await import("../src/services/cast/store.js");
 const vector = (i: number) => { const v = new Float32Array(128); v[i] = 1; return toText(v); };
-const found = (person: number | null, i: number, shown: boolean) => ({ person, shown, sure: shown ? 0.7 : 0.2, pictures: 9, vector: vector(i), samples: [{ picture: 25, box: [0.625, 0.2222, 0.125, 0.3333] as [number, number, number, number] }], spans: [[96, 130]] as Array<[number, number]> });
+const found = (person: number | null, i: number, shown: boolean) => ({ person, shown, sure: shown ? 0.7 : 0.2, seconds: 36, vector: vector(i), samples: 1, at: 100, spans: [[96, 130]] as Array<[number, number]> });
 const scan = {
-  members: [{ name: "Ann", role: "A", thumb: null }, { name: "Bob", role: null, thumb: null }], covered: [[0, 200]] as Array<[number, number]>, pictures: 50, stepS: 4, every: 2, tookMs: 900, morePhotos: true,
+  members: [{ name: "Ann", role: "A", thumb: null }, { name: "Bob", role: null, thumb: null }], covered: [[0, 200]] as Array<[number, number]>, film: [], source: "plex" as const, pictures: 50, tookMs: 900, morePhotos: true,
   found: [found(0, 1, true), found(null, 2, false)],
 };
-castScanner().store.keepTitle({ partId: 5, size: 1, ratingKey: "50", showKey: null, title: "A Film" }, scan);
+castScanner().store.keepTitle({ partId: 5, size: 1, ratingKey: "50", showKey: null, title: "A Film" }, scan, [[Buffer.from("the face")], []]);
 
 const app = express();
 app.use(express.json());
@@ -69,10 +56,8 @@ console.log("— one of them —");
   check("everyone found", (body.found as unknown as Array<Record<string, unknown>>).map((f) => [f.index, f.person, f.shown, f.samples, f.from]), [[0, 0, true, 1, 96], [1, null, false, 1, 96]]);
   check("one that was never looked at", (await get("/api/cast/6")).status, 404);
   const res = await fetch(`${at}/api/cast/5/face/0/0`);
-  const { data, info } = await sharp(Buffer.from(await res.arrayBuffer())).raw().toBuffer({ resolveWithObject: true });
-  const middle = ((info.height / 2) * info.width + info.width / 2) * info.channels;
-  check("a face: cut out of Plex's preview of that moment", [res.headers.get("content-type"), info.width, info.height, data[middle]! > 200, data[middle + 2]! < 60], ["image/jpeg", 144, 144, true, true]);
-  check("asked for at its time", asked.some((p) => p.endsWith("/100000")), true);
+  check("a face", [res.headers.get("content-type"), await res.text()], ["image/jpeg", "the face"]);
+  check("how it was read, and for how long each was seen", [body.source, (body.found as unknown as Array<Record<string, unknown>>)[0]!.seconds], ["plex", 36]);
   check("one that isn't there", [(await get("/api/cast/5/face/9/0")).status, (await get("/api/cast/5/face/0/9")).status], [404, 404]);
 }
 
@@ -93,6 +78,5 @@ check("and nothing done", [await post("/api/cast/5/fix", { index: 0, name: null 
 
 closeCast();
 server.close();
-plex.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

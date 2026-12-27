@@ -125,6 +125,14 @@ export function straightened(pixels: Pixels, marks: readonly number[], into = ne
   return into;
 }
 
+function unit(vector: Float32Array): Float32Array {
+  let length = 0;
+  for (const v of vector) length += v * v;
+  length = Math.sqrt(length) || 1;
+  for (let i = 0; i < vector.length; i += 1) vector[i]! /= length;
+  return vector;
+}
+
 /** How far a face is turned aside: 0 facing the camera, 1 in profile. */
 export function turnedAside(marks: readonly number[]): number {
   const [lx, , rx, , nx] = marks as [number, number, number, number, number];
@@ -132,6 +140,46 @@ export function turnedAside(marks: readonly number[]): number {
   const right = rx - nx;
   const across = Math.abs(left) + Math.abs(right);
   return across > 0 ? Math.min(1, Math.abs(left - right) / across) : 1;
+}
+
+export async function pixelsOf(image: Uint8Array, width: number): Promise<Pixels | null> {
+  try {
+    const { data, info } = await sharp(image, { failOn: "none" }).resize({ width, kernel: "cubic" }).toColourspace("srgb").removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    return info.channels === 3 ? { data, width: info.width, height: info.height } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Mean brightness under which a picture is dark, and what it is brought to; the brightest fiftieth stays within white. */
+const DARK = 60;
+const LIT = 90;
+
+/** A dark picture as if the lights were on; null for one that is light enough. */
+export function lit({ data, width, height }: Pixels, dark = DARK, to = LIT): Pixels | null {
+  const counts = new Uint32Array(256);
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i + 2 < data.length; i += 3 * 7) {
+    const y = (data[i]! * 54 + data[i + 1]! * 183 + data[i + 2]! * 19) >> 8;
+    counts[y]! += 1;
+    sum += y;
+    n += 1;
+  }
+  const mean = sum / (n || 1);
+  if (mean >= dark) return null;
+  let top = 255;
+  for (let left = n / 50; top > 24 && left > 0; top -= 1) left -= counts[top]!;
+  const curve = (g: number) => Uint8Array.from({ length: 256 }, (_, v) => Math.round(255 * Math.min(1, v / top) ** g));
+  // The gentlest curve that is light enough, and never so steep that only noise is left.
+  let table = curve(1);
+  for (let g = 0.95; g >= 0.4; g -= 0.05) {
+    let light = 0;
+    for (let v = 0; v < 256; v += 1) light += table[v]! * counts[v]!;
+    if (light / (n || 1) >= to) break;
+    table = curve(g);
+  }
+  return { data: data.map((v) => table[v]!), width, height };
 }
 
 export class FaceFinder {
@@ -145,7 +193,9 @@ export class FaceFinder {
 
   static async open(models: FaceModels, threads = 1): Promise<FaceFinder> {
     env.logLevel = "error";
-    const options: InferenceSession.SessionOptions = { logSeverityLevel: 3, intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: "all" };
+    const options: InferenceSession.SessionOptions = { logSeverityLevel: 3, intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: "all",
+      // Threads that wait for the next picture asleep, not in circles.
+      extra: { session: { intra_op: { allow_spinning: "0" } } } };
     const open = async (file: string) => InferenceSession.create(weightsNotInputs(await readFile(file)), options);
     const [finder, reader] = await Promise.all([open(models.finder), open(models.reader)]);
     return new FaceFinder(finder, reader);
@@ -153,17 +203,16 @@ export class FaceFinder {
 
   /** The faces in a JPEG or PNG; it is looked at `width` pixels wide, larger than it is if need be. Null when it is no picture. */
   async facesIn(image: Uint8Array, width: number, most = 12, look?: (pixels: Pixels) => void): Promise<Face[] | null> {
-    let pixels: Pixels;
-    try {
-      const { data, info } = await sharp(image, { failOn: "none" }).resize({ width, kernel: "cubic" }).toColourspace("srgb").removeAlpha().raw().toBuffer({ resolveWithObject: true });
-      if (info.channels !== 3) return null;
-      pixels = { data, width: info.width, height: info.height };
-    } catch {
-      return null;
-    }
+    const pixels = await pixelsOf(image, width);
+    if (!pixels) return null;
     look?.(pixels);
+    return this.facesOf(pixels, most);
+  }
+
+  /** Found in one picture, and read from another of the same size: a brightened one shows where they are, and changes how they look. */
+  async facesOf(pixels: Pixels, most = 12, from: Pixels = pixels): Promise<Face[]> {
     const faces: Face[] = [];
-    for (const f of (await this.#find(pixels)).slice(0, most)) faces.push(await this.#read(pixels, f));
+    for (const f of (await this.#find(pixels)).slice(0, most)) faces.push(await this.#read(from, f));
     return faces;
   }
 
@@ -187,13 +236,9 @@ export class FaceFinder {
   }
 
   async #read(pixels: Pixels, f: Found): Promise<Face> {
-    const input = straightened(pixels, f.marks);
-    const out = await this.#reader.run({ [this.#reader.inputNames[0]!]: new Tensor("float32", input, [1, 3, FACE_SIZE, FACE_SIZE]) });
-    const vector = Float32Array.from(out[this.#reader.outputNames[0]!]!.data as Float32Array);
-    let length = 0;
-    for (const v of vector) length += v * v;
-    length = Math.sqrt(length) || 1;
-    for (let i = 0; i < vector.length; i += 1) vector[i]! /= length;
+    const input = new Tensor("float32", straightened(pixels, f.marks), [1, 3, FACE_SIZE, FACE_SIZE]);
+    const out = await this.#reader.run({ [this.#reader.inputNames[0]!]: input });
+    const vector = unit(Float32Array.from(out[this.#reader.outputNames[0]!]!.data as Float32Array));
     const size = Math.min(1, Math.sqrt(f.w * f.h) / FACE_SIZE);
     const aside = turnedAside(f.marks);
     return {

@@ -132,8 +132,8 @@ Yes. Audio, subtitles and their look are everybody's own.
 
 ### Can I see who that actor is?
 
-Yes. The icon in the top right corner of the player shows the
-[cast in this scene](Using-the-Activity#cast-in-this-scene).
+Yes. Turn on **Cast in this scene** in your settings in the activity. An icon in the top right
+corner of the player then [shows who is there](Using-the-Activity#cast-in-this-scene).
 
 ### Does everybody really see the same moment?
 

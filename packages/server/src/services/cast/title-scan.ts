@@ -1,62 +1,85 @@
 /**
- * One title as its pictures are looked at: the faces so far, and who of the
- * cast is listed when, worked out again as more of them come in. The first few
- * minutes are enough for the ones seen clearly; the rest get their names as
- * the bot has seen them more often, and everybody is gone over once more when
- * the whole title is in.
+ * One title as it is looked at: the faces so far, and who of the cast is
+ * listed when, worked out again as more of them come in. Its previews say
+ * quickly, and roughly, who is where; the film itself, two pictures of every
+ * second, then takes their place a stretch at a time. The ones seen clearly
+ * have their names from the first minute; the rest get theirs as the scan has
+ * seen more of them, and everybody is gone over once more when all of it is in.
  */
 import type { Face } from "./faces.js";
-import { dot, groupFaces, nameGroups, type Named, type Portrait, type Sighting } from "./grouping.js";
-import { joined, sceneStarts, staysOf, type Look, type Span } from "./timeline.js";
+import { PER_S } from "./film.js";
+import { dot, groupTracks, nameGroups, type Named, type Portrait, type Sighting } from "./grouping.js";
+import { alike, joined, sceneStarts, staysOf, type Glimpse, type Look, type Span } from "./timeline.js";
+import { follow, type Box } from "./tracks.js";
 
 /** How sure of a name to show it, while pictures are still coming, and once all of them are in. */
 const SURE_SO_FAR = 0.65;
 const SURE = 0.6;
+/** One that has been shown stays while the scan goes on, unless it is less sure than this by now: names don't come and go. */
+const STILL_SURE = 0.45;
 /** A face smaller, or turned further aside, says too little about whose it is. */
-const LEAST_QUALITY = 0.08;
-const MOST_ASIDE = 1;
-/** Somebody without a name is counted once they were in this many pictures, and clearly enough to be one person. */
-const SOMEBODY = 3;
+export const LEAST_QUALITY = 0.08;
+export const MOST_ASIDE = 1;
+/** Somebody without a name is counted once they were there this long, and clearly enough to be one person. */
+const SOMEBODY_S = 4;
 const SOMEBODY_CLEAR = 0.3;
 /** How like the face somebody put right by hand another has to be, to be the same one. */
 const SAME_FACE = 0.7;
 /** Pictures of each person kept for the dashboard, and how far apart. */
 const SAMPLES = 6;
 const SAMPLE_GAP_S = 10;
+/** Two pictures half a second apart less alike than this are two shots. */
+const SAME_SHOT = 0.75;
+/** A scene's changes are looked for in a picture every so many seconds. */
+const LOOK_EVERY_S = 2;
+/** Somebody, named or not, seen this long can say that two shots are one scene. */
+const PRESENT_S = 3;
+/** What a preview, seen once in four seconds, says for: that many of the film's own pictures say as much. */
+const FILM_WEIGHT = 0.25;
 
 /** Put right by hand in the dashboard: this face is that one of the cast, or nobody in it (null). */
 export interface Fix { vector: Float32Array; person: number | null }
-export interface Sample { picture: number; box: [x: number, y: number, w: number, h: number] }
+/** A face as it is shown in the dashboard: when, and a small JPEG of it. */
+export interface Sample { at: number; jpeg: Uint8Array }
 /** Everyone the scan told apart, for the dashboard to put right: the ones seen most first. */
-export interface FoundPerson { person: number | null; shown: boolean; sure: number; pictures: number; weight: number; vector: Float32Array; samples: Sample[]; spans: Span[] }
+export interface FoundPerson { person: number | null; shown: boolean; sure: number; seconds: number; weight: number; vector: Float32Array; samples: Sample[]; spans: Span[] }
 
 export interface ScanResult {
-  /** Where every picture has been looked at. */
+  /** Where it is known who is there, and where from the film itself. */
   covered: Span[];
-  pictures: number;
+  film: Span[];
   /** When each of the cast is listed, by their place in it. */
   cast: Array<{ person: number; spans: Span[] }>;
-  /** When somebody is there who couldn't be named: one entry each. */
-  unknown: Span[][];
   /** Only once the title is done. */
   found?: FoundPerson[];
 }
 
-interface Seen extends Sighting { box: Sample["box"] }
+/** What a picture had in it: the faces, a small JPEG of those worth showing, and its colours, as it is and lit. */
+export interface Looked { faces: Array<{ face: Face; jpeg: Uint8Array | null }>; look: Look | null; lit: Look | null }
+
+export interface Seen extends Sighting { box: Box; jpeg: Uint8Array | null; film: boolean }
+/** `cut`: another shot than the one before it. Its colours are let go once nothing is to be held against them. */
+interface Picture { at: number; film: boolean; cut: boolean; look: Look | null; lit: Look | null }
+
+/** The film's pictures are numbered from here, two to the second; previews from nought. */
+const FILM = 1_000_000;
 
 export class TitleScan {
   #cast: Portrait[];
   #fixes: Fix[];
-  /** Seconds from one picture looked at to the next. */
-  readonly #step: number;
+  /** Seconds from one preview looked at to the next. */
+  readonly step: number;
   readonly #end: number;
-  readonly #looks = new Map<number, Look | null>();
+  readonly #pictures = new Map<number, Picture>();
   #faces: Seen[] = [];
+  #film: Span[] = [];
+  /** Which pictures each of the cast was last shown in. */
+  #had = new Map<number, Set<number>>();
 
   constructor(options: { cast: Portrait[]; fixes?: Fix[]; stepS: number; endS: number }) {
     this.#cast = options.cast;
     this.#fixes = options.fixes ?? [];
-    this.#step = options.stepS;
+    this.step = options.stepS;
     this.#end = options.endS;
   }
 
@@ -66,41 +89,80 @@ export class TitleScan {
     this.#fixes = fixes;
   }
 
-  /** `n` counts the pictures looked at, one step after another. */
-  add(n: number, faces: readonly Face[], look: Look | null): void {
-    if (this.#looks.has(n)) return;
-    this.#looks.set(n, look);
-    for (const f of faces) {
+  /** Preview `n` of those looked at, one step after another; nothing where the film has been read. */
+  addPreview(n: number, looked: Looked): void {
+    const at = n * this.step;
+    if (this.#pictures.has(n) || this.#film.some(([from, to]) => at >= from && at < to)) return;
+    this.#add(n, at, false, looked);
+  }
+
+  /** Picture `n` of a stretch of the film from `from`; `filmed` says that all of it is in. */
+  addFilm(from: number, n: number, looked: Looked): void {
+    const number = FILM + Math.round(from * PER_S) + n;
+    if (!this.#pictures.has(number)) this.#add(number, from + n / PER_S, true, looked);
+  }
+  filmed(from: number, to: number): void {
+    this.#film = joined([...this.#film, [from, to]]);
+    for (const [n, p] of this.#pictures) if (!p.film && p.at >= from && p.at < to) this.#pictures.delete(n);
+    this.#faces = this.#faces.filter((f) => f.film || f.at < from || f.at >= to);
+    const [first, end] = [FILM + Math.round(from * PER_S), FILM + Math.round(to * PER_S)];
+    // The one after it is there already where the film is read out of order.
+    for (let n = first; n <= end; n += 1) this.#cutBefore(n);
+    for (let n = first + 1; n < end - 1; n += 1) {
+      const p = this.#pictures.get(n);
+      if (p && (n - FILM) % (LOOK_EVERY_S * PER_S)) p.look = p.lit = null;
+    }
+  }
+  #cutBefore(n: number): void {
+    const [p, before] = [this.#pictures.get(n), this.#pictures.get(n - 1)];
+    if (p) p.cut = !p.lit || !before?.lit || alike(before.lit, p.lit) < SAME_SHOT;
+  }
+
+  #add(n: number, at: number, film: boolean, { faces, look, lit }: Looked): void {
+    this.#pictures.set(n, { at, film, cut: true, look, lit });
+    for (const { face: f, jpeg } of faces) {
       if (f.quality < LEAST_QUALITY || f.aside > MOST_ASIDE) continue;
-      this.#faces.push({ picture: n, at: n * this.#step, vector: f.vector, quality: f.quality, box: [f.box.x, f.box.y, f.box.w, f.box.h] });
+      this.#faces.push({ picture: n, at, vector: f.vector, quality: f.quality, box: [f.box.x, f.box.y, f.box.w, f.box.h], jpeg, film });
     }
   }
 
   result(done: boolean): ScanResult {
-    const numbers = [...this.#looks.keys()].sort((a, b) => a - b);
-    const times = numbers.map((n) => n * this.#step);
-    const reach = this.#step / 2;
-    const starts = sceneStarts(times, numbers.map((n) => this.#looks.get(n) ?? null));
-    const covered = joined(times.map((t): Span => [Math.max(0, t - reach), Math.min(this.#end, t + reach)]));
-    const named = this.#fixed(nameGroups(groupFaces(this.#faces), this.#cast));
-    const least = done ? SURE : SURE_SO_FAR;
-    const shown = (n: Named) => n.person !== null && n.sure >= least;
-    const somebody = (n: Named) => n.group.pictures.size >= SOMEBODY && n.group.weight / n.group.sightings.length >= SOMEBODY_CLEAR;
-
-    const seen = new Map<number, Set<number>>();
-    for (const n of named) {
-      if (!shown(n)) continue;
-      const at = seen.get(n.person!) ?? new Set<number>();
-      for (const s of n.group.sightings) at.add(s.at);
-      seen.set(n.person!, at);
+    const pictures = [...this.#pictures.values()].sort((a, b) => a.at - b.at);
+    const reachOf = (film: boolean) => (film ? 0.5 / PER_S : this.step / 2);
+    const covered = joined(pictures.map((p): Span => [Math.max(0, p.at - reachOf(p.film)), Math.min(this.#end, p.at + reachOf(p.film))]), 0.5);
+    const cut = (a: number, b: number) => {
+      for (let n = a + 1; n <= b; n += 1) if (this.#pictures.get(n)?.cut !== false) return true;
+      return false;
+    };
+    const tracks = follow([...this.#faces].sort((a, b) => a.at - b.at || a.picture - b.picture), cut);
+    const groups = groupTracks(tracks);
+    for (const g of groups) g.weight = g.sightings.reduce((sum, s) => sum + s.quality * ((s as Seen).film ? FILM_WEIGHT : 1), 0);
+    const named = this.#fixed(nameGroups(groups, this.#cast));
+    const held = new Set<Named>();
+    if (!done) for (const n of named) {
+      const had = n.person !== null && n.sure >= STILL_SURE && n.sure < SURE_SO_FAR ? this.#had.get(n.person) : undefined;
+      if (had && n.group.sightings.filter((s) => had.has(s.picture)).length * 2 >= n.group.sightings.length) held.add(n);
     }
-    const stays = (at: Iterable<number>) => staysOf([...at], starts, reach, this.#end).map(([a, b]): Span => [round(a), round(b)]);
+    const shown = (n: Named) => n.person !== null && (n.sure >= (done ? SURE : SURE_SO_FAR) || held.has(n));
+    this.#had = new Map();
+    for (const n of named) if (shown(n)) this.#had.set(n.person!, new Set([...(this.#had.get(n.person!) ?? []), ...n.group.pictures]));
+    const secondsOf = (n: Named) => (n.group.sightings as Seen[]).reduce((s, f) => s + 2 * reachOf(f.film), 0);
+    const somebody = (n: Named) => secondsOf(n) >= SOMEBODY_S && n.group.sightings.reduce((q, s) => q + s.quality, 0) / n.group.sightings.length >= SOMEBODY_CLEAR;
+    const seenIn = (n: Named) => (n.group.sightings as Seen[]).map((s): Glimpse => ({ at: s.at, reach: reachOf(s.film) }));
+
+    let last = -Infinity;
+    const views = pictures.filter((p) => p.look && p.at - last >= LOOK_EVERY_S - 0.01 && ((last = p.at), true));
+    const people = named.filter((n) => shown(n) || secondsOf(n) >= PRESENT_S).map((n) => n.group.sightings.map((s) => s.at).sort((a, b) => a - b));
+    const starts = sceneStarts(views, people, pictures.filter((p) => p.film && p.cut).map((p) => p.at));
+
+    const seen = new Map<number, Glimpse[]>();
+    for (const n of named) if (shown(n)) seen.set(n.person!, [...(seen.get(n.person!) ?? []), ...seenIn(n)]);
+    const stays = (seen: Glimpse[]) => staysOf(seen, starts, this.#end).map(([a, b]): Span => [round(a), round(b)]);
     return {
       covered: done ? [[0, round(this.#end)]] : covered.map(([a, b]): Span => [round(a), round(b)]),
-      pictures: numbers.length,
+      film: this.#film.map(([a, b]): Span => [round(a), round(Math.min(b, this.#end))]),
       cast: [...seen].sort((a, b) => a[0] - b[0]).map(([person, at]) => ({ person, spans: stays(at) })),
-      unknown: named.filter((n) => !shown(n) && somebody(n)).map((n) => stays(n.group.sightings.map((s) => s.at))),
-      ...(done ? { found: named.filter((n) => shown(n) || somebody(n)).map((n) => this.#foundPerson(n, shown(n), stays(n.group.sightings.map((s) => s.at)))) } : {}),
+      ...(done ? { found: named.filter((n) => shown(n) || somebody(n)).map((n) => this.#foundPerson(n, shown(n), secondsOf(n), stays(seenIn(n)))) } : {}),
     };
   }
 
@@ -114,16 +176,24 @@ export class TitleScan {
     });
   }
 
-  #foundPerson(n: Named, shown: boolean, spans: Span[]): FoundPerson {
+  #foundPerson(n: Named, shown: boolean, seconds: number, spans: Span[]): FoundPerson {
     const samples: Sample[] = [];
-    const times: number[] = [];
-    for (const s of [...(n.group.sightings as Seen[])].sort((a, b) => b.quality - a.quality)) {
+    for (const s of (n.group.sightings as Seen[]).filter((f) => f.jpeg).sort((a, b) => b.quality - a.quality)) {
       if (samples.length >= SAMPLES) break;
-      if (times.some((t) => Math.abs(t - s.at) < SAMPLE_GAP_S)) continue;
-      times.push(s.at);
-      samples.push({ picture: s.picture, box: s.box.map((v) => Math.round(v * 10_000) / 10_000) as Sample["box"] });
+      if (!samples.some((t) => Math.abs(t.at - s.at) < SAMPLE_GAP_S)) samples.push({ at: s.at, jpeg: s.jpeg! });
     }
-    return { person: n.person, shown, sure: Math.round(n.sure * 100) / 100, pictures: n.group.pictures.size, weight: Math.round(n.group.weight * 10) / 10, vector: n.group.vector, samples, spans };
+    return { person: n.person, shown, sure: Math.round(n.sure * 100) / 100, seconds: Math.round(seconds), weight: Math.round(n.group.weight * 10) / 10, vector: n.group.vector, samples, spans };
+  }
+
+  /** All of it so far, to go on from another time; and back. */
+  save(): { pictures: Array<[number, Picture]>; faces: Seen[]; film: Span[] } {
+    return { pictures: [...this.#pictures], faces: this.#faces, film: this.#film };
+  }
+  load(had: ReturnType<TitleScan["save"]>): void {
+    this.#pictures.clear();
+    for (const [n, p] of had.pictures) this.#pictures.set(n, p);
+    this.#faces = had.faces;
+    this.#film = had.film;
   }
 }
 

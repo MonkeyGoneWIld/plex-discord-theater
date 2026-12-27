@@ -51,13 +51,28 @@ costume.
 
 ## Cast in this scene
 
-**Needs:** Plex's [preview pictures](Plex-Setup#preview-pictures-on-the-seek-bar), which
-are also shown on the seek bar. On from the start, under **Settings**, **Features**.
+**Needs:** nothing. On from the start, under **Settings**, **Features**. Each viewer turns it
+on for themselves in [their own settings](Using-the-Activity#your-settings).
 
-The player shows which actors are on screen. Nothing is scanned on a schedule: the first
-time somebody plays a title, the server looks at its preview pictures, beginning with the
-scene the viewers are at. A two hour film takes about half a minute on a current desktop
-processor and longer on a small server. The result is kept.
+The player shows which actors are in the current scene. Nothing is scanned on a schedule:
+the server works it out the first time somebody plays a title, in two steps.
+
+1. **Preview pictures.** The small [pictures](Plex-Setup#preview-pictures-on-the-seek-bar) Plex
+   made for the seek bar give a first impression within seconds.
+2. **The video.** While somebody is watching, the server reads the video itself a little ahead
+   of them, two pictures of every second. This finds people in the dark, far away or on
+   screen for a moment, and replaces the first impression.
+
+The result is kept. If everyone leaves before the end, the scan stops there and goes on the
+next time somebody plays the title. Animated titles are not scanned.
+
+A two hour film in 1080p takes about ten minutes on a current desktop processor, at the
+lowest priority. A 4K film takes longer, unless Plex also has the title in 1080p: then that
+version is read. To spare a small server, choose **Preview thumbnails only** under **Scan**.
+The scan then ends after the first step, in under a minute, and recognizes fewer actors.
+
+The video is read from the [media folder](FFmpeg-Engine) if the container has it, and
+otherwise from Plex over the network.
 
 Actors are recognized by comparing faces with their photos. This happens on your
 server, and no picture is sent anywhere. What helps:

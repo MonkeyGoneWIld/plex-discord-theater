@@ -54,15 +54,40 @@ function unit(v: Float32Array): Float32Array {
   return v.map((x) => x / length);
 }
 
+interface Node { sightings: Sighting[]; sum: Float32Array; weight: number; pictures: Set<number> }
+
 /**
  * Faces put together by average likeness, nearest neighbours first: the same
  * as joining the closest pair again and again, in the time of comparing each
  * with each a few times over.
  */
 export function groupFaces(sightings: readonly Sighting[], together = TOGETHER): Group[] {
-  interface Node { sightings: Sighting[]; sum: Float32Array; weight: number; pictures: Set<number> }
-  const size = sightings[0]?.vector.length ?? 0;
-  const active: Node[] = sightings.map((s) => ({ sightings: [s], sum: s.vector.map((x) => x * s.quality), weight: s.quality, pictures: new Set([s.picture]) }));
+  return groupTracks(sightings.map((s) => [s]), together);
+}
+
+/** Faces near each other in time are put together first, seconds: a whole film at once has thousands of them, to be compared each with each. */
+const AT_FIRST_S = 60;
+
+/** The same, of faces already followed through a shot (tracks.ts). */
+export function groupTracks(tracks: readonly (readonly Sighting[])[], together = TOGETHER): Group[] {
+  const size = tracks[0]?.[0]?.vector.length ?? 0;
+  const minutes = new Map<number, Node[]>();
+  for (const track of tracks) {
+    const sum = new Float32Array(size);
+    let weight = 0;
+    for (const s of track) { weight += s.quality; for (let i = 0; i < size; i += 1) sum[i]! += s.vector[i]! * s.quality; }
+    const minute = Math.floor(track[0]!.at / AT_FIRST_S);
+    minutes.set(minute, [...(minutes.get(minute) ?? []), { sightings: [...track], sum, weight, pictures: new Set(track.map((s) => s.picture)) }]);
+  }
+  const all = [...minutes.values()].flatMap((of) => nearestFirst(of, together));
+  return (minutes.size > 1 ? nearestFirst(all, together) : all)
+    .map((n) => ({ sightings: n.sightings, vector: unit(n.sum), weight: n.weight, pictures: n.pictures }))
+    .sort((a, b) => b.pictures.size - a.pictures.size);
+}
+
+function nearestFirst(nodes: readonly Node[], together: number): Node[] {
+  const size = nodes[0]?.sum.length ?? 0;
+  const active = [...nodes];
   const apart = (a: Node, b: Node) => {
     const [few, many] = a.pictures.size < b.pictures.size ? [a, b] : [b, a];
     for (const p of few.pictures) if (many.pictures.has(p)) return true;
@@ -100,9 +125,7 @@ export function groupFaces(sightings: readonly Sighting[], together = TOGETHER):
       active.push({ sightings: [...current.sightings, ...nearest.sightings], sum, weight: current.weight + nearest.weight, pictures: many.pictures });
     } else chain.push(nearest);
   }
-  return done
-    .map((n) => ({ sightings: n.sightings, vector: unit(n.sum), weight: n.weight, pictures: n.pictures }))
-    .sort((a, b) => b.pictures.size - a.pictures.size);
+  return done;
 }
 
 const shares = (a: Group, b: Group) => {
@@ -223,36 +246,40 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
 export function assign(score: readonly (readonly number[])[]): number[] {
   const rows = score.length;
   const cols = score[0]?.length ?? 0;
-  const n = Math.max(rows, cols);
-  const cost = (r: number, c: number) => (r < rows && c < cols ? -score[r]![c]! : 0);
-  const u = new Float64Array(n + 1);
-  const v = new Float64Array(n + 1);
-  const rowOf = new Int32Array(n + 1);
-  const way = new Int32Array(n + 1);
-  for (let i = 1; i <= n; i += 1) {
+  const out = new Array<number>(rows).fill(-1);
+  if (rows > cols) {
+    // A film has a hundred people and a thousand faces: its time goes with the square of the first of the two.
+    assign(Array.from({ length: cols }, (_, c) => score.map((r) => r[c]!))).forEach((r, c) => { if (r >= 0) out[r] = c; });
+    return out;
+  }
+  const u = new Float64Array(rows + 1);
+  const v = new Float64Array(cols + 1);
+  const rowOf = new Int32Array(cols + 1);
+  const way = new Int32Array(cols + 1);
+  for (let i = 1; i <= rows; i += 1) {
     rowOf[0] = i;
     let j0 = 0;
-    const least = new Float64Array(n + 1).fill(Infinity);
-    const used = new Uint8Array(n + 1);
+    const least = new Float64Array(cols + 1).fill(Infinity);
+    const used = new Uint8Array(cols + 1);
     do {
       used[j0] = 1;
       const i0 = rowOf[j0]!;
+      const of = score[i0 - 1]!;
       let delta = Infinity;
       let j1 = 0;
-      for (let j = 1; j <= n; j += 1) {
+      for (let j = 1; j <= cols; j += 1) {
         if (used[j]) continue;
-        const now = cost(i0 - 1, j - 1) - u[i0]! - v[j]!;
+        const now = -of[j - 1]! - u[i0]! - v[j]!;
         if (now < least[j]!) { least[j] = now; way[j] = j0; }
         if (least[j]! < delta) { delta = least[j]!; j1 = j; }
       }
-      for (let j = 0; j <= n; j += 1) {
+      for (let j = 0; j <= cols; j += 1) {
         if (used[j]) { u[rowOf[j]!]! += delta; v[j]! -= delta; } else least[j]! -= delta;
       }
       j0 = j1;
     } while (rowOf[j0] !== 0);
     do { const j1 = way[j0]!; rowOf[j0] = rowOf[j1]!; j0 = j1; } while (j0);
   }
-  const out = new Array<number>(rows).fill(-1);
-  for (let j = 1; j <= cols; j += 1) if (rowOf[j]! <= rows && score[rowOf[j]! - 1]![j - 1]! > 0) out[rowOf[j]! - 1] = j - 1;
+  for (let j = 1; j <= cols; j += 1) if (rowOf[j]! > 0 && score[rowOf[j]! - 1]![j - 1]! > 0) out[rowOf[j]! - 1] = j - 1;
   return out;
 }

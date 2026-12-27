@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import Hls, { M3U8Parser, type LevelDetails } from "hls.js";
 import { Controls, PlayerTopBar, type ControlsHandle } from "./Controls";
 import { useCastList } from "./CastInScene";
-import { useCastInScene, useCastShown, type CastPerson } from "../lib/castInScene";
+import { castFound, useCastInScene, useCastShown, type CastPerson } from "../lib/castInScene";
 import { StatsOverlay } from "./StatsOverlay";
 import { TrackSwitcher } from "./TrackSwitcher";
 import { QueuePanel } from "./QueuePanel";
@@ -12115,7 +12115,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
       {!isPip && <Controls
         videoRef={videoRef}
-        cast={castStatus ? { status: castStatus, list: castList, onOpenPerson: openCastPerson } : null}
+        cast={castFound(castStatus) ? { status: castStatus, list: castList, onOpenPerson: openCastPerson } : null}
         downloadedAheadS={downloadedAheadS}
         othersShort={othersShort}
         handleRef={controlsRef}

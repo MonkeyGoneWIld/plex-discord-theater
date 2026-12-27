@@ -1,21 +1,29 @@
 /**
  * "Cast in this scene": which of a title's actors are on screen, worked out
- * from the preview pictures Plex already has of it, the first time it is
- * played. Nothing is scanned that nobody watches.
+ * the first time it is played. Nothing is scanned that nobody watches.
+ *
+ * Two passes, as far as each can be had. The preview pictures Plex already has
+ * of a title say within a second or two, and roughly, who is where in it. The
+ * film itself, read by ffmpeg a little ahead of the viewers, then says it for
+ * good: two pictures of every second, large enough for a face across a room.
  *
  * It goes as the subtitles do (embedded-subtitles.ts): where the viewers are
  * comes first, what is ready is handed out as it comes, and every answer says
  * which stretches of the film it is good for. A skip somewhere that hasn't
  * been looked at moves the scan there. Two rooms watching two titles take
- * turns, a minute of film at a time.
+ * turns. When everybody has left, what there is is kept, and gone on from the
+ * next time.
  */
 import { onSettings } from "../live-settings.js";
 import { logEvent } from "../logger.js";
-import { ffmpegPreviewsOn } from "../ffmpeg/config.js";
+import os from "node:os";
+import { checkFfmpeg, ffmpegPath, ffmpegPreviewsOn, localPath, readable } from "../ffmpeg/config.js";
+import { hdrClass, hdrPicture, inputArgs, type SourceStream } from "../ffmpeg/plan.js";
 import { madePreview } from "../ffmpeg/previews.js";
 import { plexFetch, plexJSON } from "../plex.js";
 import { idList } from "../settings-schema.js";
 import { FaceProcess } from "./face-process.js";
+import type { Film } from "./film.js";
 import type { Portrait } from "./grouping.js";
 import { eachOf, inCostume, morePhotos, morePhotosOn, trusted, type PhotoUrls, type TitleIds } from "./photos.js";
 import { MAX_PICTURES_BYTES, Pictures } from "./pictures.js";
@@ -23,22 +31,36 @@ import { CastStore, nameKey, toText, toVector, type KeptPerson, type KeptScan, t
 import { joined, type Span } from "./timeline.js";
 import type { Fix, ScanResult } from "./title-scan.js";
 
-/** A picture is looked at every so many seconds of film, or as often as there is one. */
+/** Of the previews, one is looked at every so many seconds of film, or as often as there is one. */
 const STEP_S = 4;
-/** Handed over together, seconds of film. */
+/** Handed over together, seconds of film: of its previews, and of the film itself. */
 const STRETCH_S = 60;
+const FILM_STRETCH_S = 10;
+/** So many of those at once where nobody is waiting for them: opening the film takes a moment each time. */
+const FAR_STRETCHES = 6;
 /** Where a viewer said they are is good for this long. */
 const HERE_MS = 20_000;
-/** Around a viewer, names are worked out again with every stretch: seconds behind and ahead. */
-const NEAR_S = [60, 240] as const;
+/** This close to a viewer, seconds, comes first, and has its names at once. */
+const NEAR_S = 180;
+/** Near a viewer the film waits for that much of the previews. */
+const PREVIEWS_FIRST_S = 40;
 /** Titles whose pictures are in memory at once. */
 const MOST_AT_ONCE = 3;
 /** Behind a viewer matters less than ahead of them. */
 const BEHIND = 4;
+/** What isn't near anybody: the previews, then the film, which takes longer and rests in between, so much of the time it worked. */
+const FAR_PREVIEWS = 1e4;
+const FAR_FILM = 1e5;
+const RESTS = 0.5;
 /** What nobody is watching (left, or the episode after this one) waits for what somebody is. */
 const UNWATCHED = 1e6;
-/** The other photos wait for the first few stretches, or this long. */
-const PHOTOS_AFTER = 5;
+/** Everybody gone for this long: what there is is kept, and the title let go. Kept now and then before that, too. */
+const LEFT_MS = 60_000;
+const SAVE_EVERY_MS = 5 * 60_000;
+/** The film can't be read this often: it is left at the previews. */
+const FILM_FAILS = 3;
+/** The other photos wait for so many pictures of the title, or this long. */
+const PHOTOS_AFTER = 100;
 const PHOTOS_AFTER_MS = 6_000;
 const PHOTOS_MOST_MS = 90_000;
 /** ffmpeg's own previews are being made for the seek bar: looked for again. */
@@ -53,16 +75,19 @@ const REGULARS = 40;
 /** How sure and how often seen somebody has to be for how they looked to be kept for other titles. */
 const LEARN_SURE = 0.85;
 const LEARN_WEIGHT = 3;
+/** A photo's face turned further than this (0 straight at the camera, 1 from the side). */
+const TURNED = 0.5;
 /** Stretches of one person this close together are one, once put right by hand. */
 const BRIDGE_S = 12;
 
 export type CastState = "starting" | "scanning" | "ready" | "unavailable";
-/** Why there is nothing to scan: no previews in Plex, nobody credited with a photo, or it went wrong. */
-export type CastWhy = "no-pictures" | "no-cast" | "failed";
+/** Why there is nothing to show: drawn, no previews in Plex, nobody credited with a photo or none of them recognized, or it went wrong. */
+export type CastWhy = "animated" | "no-pictures" | "no-cast" | "failed";
 
 export interface CastProgress {
+  /** Pictures looked at, and how much of the title the scan has been through, 0 to 1. */
   pictures: number;
-  of: number;
+  share: number;
   /** Since it was first asked for. */
   ms: number;
   /** Until the first name was known, and until all of it was in; null until then, and for one kept from before. */
@@ -70,25 +95,28 @@ export interface CastProgress {
   completeMs: number | null;
   /** Kept from an earlier time it was played. */
   kept: boolean;
-  source: "plex" | "ffmpeg" | null;
+  source: CastSource | null;
 }
+/** What it is read from: the film itself, or previews, Plex's or ffmpeg's. */
+export type CastSource = "film" | "plex" | "ffmpeg";
 export interface CastAnswer {
   on: true;
   state: CastState;
   why?: CastWhy;
   sig: string;
   progress: CastProgress;
-  /** Left out when nothing changed since `sig`. */
-  data?: { people: Member[]; cast: Array<[person: number, spans: Span[]]>; unknown: Span[][]; covered: Span[] };
+  /** Left out when nothing changed since `sig`. `people` are the ones recognized, of so many credited. */
+  data?: { people: Member[]; credited: number; cast: Array<[person: number, spans: Span[]]>; covered: Span[]; film: Span[] };
 }
 
-interface PlexPart { id?: number; indexes?: string; size?: number; duration?: number }
+interface PlexPart { id?: number; key?: string; file?: string; indexes?: string; size?: number; duration?: number; Stream?: SourceStream[] }
 interface PlexTitle {
   ratingKey?: string; type?: string; title?: string; duration?: number; index?: number; parentIndex?: number;
   grandparentRatingKey?: string; grandparentTitle?: string; librarySectionID?: number | string;
-  Guid?: Array<{ id?: string }>; Role?: Array<{ tag?: string; role?: string; thumb?: string }>;
-  Media?: Array<{ Part?: PlexPart[] }>;
+  Genre?: Array<{ tag?: string }>; Guid?: Array<{ id?: string }>; Role?: Array<{ tag?: string; role?: string; thumb?: string }>;
+  Media?: PlexMedia[];
 }
+interface PlexMedia { width?: number; duration?: number; Part?: PlexPart[] }
 
 interface Job {
   key: string;
@@ -102,8 +130,9 @@ interface Job {
   startedAt: number;
   firstMs: number | null;
   completeMs: number | null;
+  pictures: number;
   kept: boolean;
-  source: "plex" | "ffmpeg" | null;
+  source: CastSource | null;
   viewers: Map<string, { at: number; seen: number }>;
   /** Everything known of it once it is being looked at. */
   work: Work | null;
@@ -114,25 +143,27 @@ interface Job {
   gone: boolean;
 }
 interface Work {
-  pictures: Pictures;
+  /** Null where there are none: then there is only the film. */
+  previews: { pictures: Pictures; every: number; samples: number; stretch: number; done: boolean[] } | null;
+  film: { from: Film; done: boolean[]; failed: number } | null;
   size: number;
   title: string;
   showKey: string | null;
-  every: number;
   stepS: number;
   endS: number;
-  samples: number;
-  /** Samples to a stretch, and which stretches are in. */
-  stretch: number;
-  done: boolean[];
   looked: number;
   resort: boolean;
   urls: Map<number, PhotoUrls>;
   photos: Promise<void>;
   photosIn: boolean;
+  /** Plex's own photo of each is read: before that, nobody could be named from the film. */
+  ownIn: boolean;
   handed: boolean;
+  /** What was kept of it before, until it is handed over. */
+  had: Uint8Array | null;
   finishing: boolean;
   servedAt: number;
+  savedAt: number;
   workMs: number;
 }
 
@@ -152,13 +183,47 @@ const idOf = (guids: PlexTitle["Guid"], of: string) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Drawn faces are nobody's. */
+const animated = (title: PlexTitle | null) => !!title?.Genre?.some((g) => /^(animation|anime)$/i.test(g.tag ?? ""));
+
+/** From the film itself, unless the owner would rather spare the server; then from Plex's previews alone. */
+const fromFilm = (env: NodeJS.ProcessEnv = process.env) => (env.CAST_SCAN ?? "").trim().toLowerCase() !== "previews";
+let ffmpegThere: Promise<boolean> | null = null;
+
+/** Another version of a title is the same film when it is this close in length, seconds; this wide shows a face as well as any. */
+const SAME_LENGTH_S = 1;
+const WIDE_ENOUGH = 1200;
+
+/** How ffmpeg gets at the film: on the mount, or else from Plex. Null where it can't be read, or its colours can't be shown. */
+async function filmOf(meta: PlexTitle, played: PlexPart): Promise<Film | null> {
+  if (!fromFilm() || !(await (ffmpegThere ??= checkFfmpeg().then((f) => f.ok)))) return null;
+  const lengthOf = (m: PlexMedia, p: PlexPart | undefined) => (p?.duration ?? m.duration ?? 0) / 1000;
+  const media = meta.Media ?? [];
+  const own = media.find((m) => m.Part?.[0]?.id === played.id);
+  // Of a title there in 4K and in 1080p, the smaller one is read in a quarter of the time.
+  const same = media.filter((m) => m !== own && m.Part?.length === 1 && own?.Part?.length === 1 && (m.width ?? 0) >= WIDE_ENOUGH && (m.width ?? 0) < (own.width ?? 0)
+    && lengthOf(own, played) > 0 && Math.abs(lengthOf(m, m.Part[0]) - lengthOf(own, played)) <= SAME_LENGTH_S);
+  const inOrder = [...same.sort((a, b) => a.width! - b.width!).map((m) => m.Part![0]!), played];
+  return inOrder.map(readFrom).find((f) => f !== null) ?? null;
+}
+
+function readFrom(part: PlexPart): Film | null {
+  const hdr = hdrClass(part.Stream?.find((x) => x.streamType === 1));
+  // Dolby Vision with nothing underneath: its colours take a GPU to make sense of.
+  if (hdr === "DV P5" || hdr === "DV P10.0") return null;
+  const local = part.file ? localPath(part.file) : null;
+  const base = (process.env.PLEX_URL ?? "").replace(/\/$/, "");
+  const from = local && readable(local) ? { local } : part.key && base ? { url: `${base}${part.key}`, token: process.env.PLEX_TOKEN ?? "" } : null;
+  return from && { ffmpeg: ffmpegPath(), input: inputArgs(from), hdr: hdrPicture(hdr), threads: Math.max(2, Math.min(12, Math.floor(os.availableParallelism() / 2))) };
+}
+
 const idsOf = (meta: PlexTitle, show: PlexTitle | null): TitleIds => ({
   kind: meta.type === "movie" ? "movie" : "episode", tmdb: idOf((show ?? meta).Guid, "tmdb"), tvdb: idOf((show ?? meta).Guid, "tvdb"),
   ...(meta.parentIndex !== undefined && meta.index !== undefined ? { season: meta.parentIndex, episode: meta.index } : {}),
 });
 
 /** What looks at the pictures: a process of its own (face-process.ts), or a test's. */
-export type Faces = Pick<FaceProcess, "photos" | "title" | "cast" | "forget" | "pictures" | "stop">;
+export type Faces = Pick<FaceProcess, "photos" | "title" | "cast" | "forget" | "previews" | "film" | "save" | "stop">;
 
 export class CastScanner {
   readonly store: CastStore;
@@ -170,12 +235,18 @@ export class CastScanner {
   readonly #queue: Array<{ job: Job; go: () => void }> = [];
   #running = false;
 
-  constructor(store = new CastStore(), faces: (onGone: () => void) => Faces = (onGone) => new FaceProcess(onGone)) {
+  readonly #film: (meta: PlexTitle, part: PlexPart) => Promise<Film | null>;
+  readonly #tidying: NodeJS.Timeout;
+
+  constructor(store = new CastStore(), faces: (onGone: () => void) => Faces = (onGone) => new FaceProcess(onGone), film = filmOf) {
     this.store = store;
+    this.#film = film;
     this.#faces = faces(() => {
-      // Whatever it had is gone with it: the titles under way are handed over again.
-      for (const job of this.#jobs.values()) if (job.work) { job.work.handed = false; job.work.done.fill(false); job.work.looked = 0; }
+      // Whatever it had is gone with it: the titles under way are handed over again, from where they were last kept.
+      for (const job of this.#jobs.values()) if (job.work) { job.work.handed = false; this.#goOnFrom(job, job.work); }
     });
+    this.#tidying = setInterval(() => { void this.tidy(); }, 15_000);
+    this.#tidying.unref();
   }
 
   /** Who is in the scene, as far as it is known; asked again and again while it is being worked out. Null: not for this title. */
@@ -191,13 +262,17 @@ export class CastScanner {
     if (!job) {
       job = {
         key, ratingKey: ask.ratingKey, partId: part.id, state: "starting", members: [], result: null, version: 0, startedAt: Date.now(),
-        firstMs: null, completeMs: null, kept: false, source: null, viewers: new Map(), work: null, failedAt: 0, wrong: 0, gone: false,
+        firstMs: null, completeMs: null, pictures: 0, kept: false, source: null, viewers: new Map(), work: null, failedAt: 0, wrong: 0, gone: false,
       };
       this.#jobs.set(key, job);
       this.#letGo();
       void this.#start(job, meta, part);
     }
-    if (ask.at !== undefined) job.viewers.set(ask.viewer, { at: ask.at, seen: Date.now() });
+    if (ask.at !== undefined) {
+      job.viewers.set(ask.viewer, { at: ask.at, seen: Date.now() });
+      // Back again, or somewhere else in it: what waited for somebody to watch goes on.
+      if (job.work) void this.#run();
+    }
     return this.#answerOf(job, ask.since);
   }
 
@@ -206,15 +281,16 @@ export class CastScanner {
     return {
       on: true, state: job.state, ...(job.why ? { why: job.why } : {}), sig,
       progress: {
-        pictures: job.work?.looked ?? job.result?.pictures ?? 0, of: job.work?.samples ?? job.result?.pictures ?? 0,
+        pictures: job.pictures, share: job.work ? shareOf(job.work) : job.state === "ready" ? 1 : 0,
         ms: Date.now() - job.startedAt, firstMs: job.firstMs, completeMs: job.completeMs, kept: job.kept, source: job.source,
       },
       ...(since === sig ? {} : {
         data: {
-          people: job.members,
-          cast: (job.result?.cast ?? []).map((c): [number, Span[]] => [c.person, c.spans]),
-          unknown: job.result?.unknown ?? [],
+          people: (job.result?.cast ?? []).map((c) => job.members[c.person]!),
+          credited: job.members.length,
+          cast: (job.result?.cast ?? []).map((c, i): [number, Span[]] => [i, c.spans]),
           covered: job.result?.covered ?? [],
+          film: job.result?.film ?? [],
         },
       }),
     };
@@ -254,6 +330,7 @@ export class CastScanner {
       const part = this.#partOf(meta, null);
       if (!part?.id || this.store.title(part.id, part.size ?? 0) || this.#jobs.has(`${part.id}:${part.size ?? 0}`)) return;
       const show = meta.type === "episode" && meta.grandparentRatingKey ? await this.#meta(meta.grandparentRatingKey) : null;
+      if (animated(meta) || animated(show)) return;
       const members = membersOf(meta, show);
       const from = Date.now();
       let read = await this.#read(members.flatMap((m) => (m.thumb ? [m.thumb] : [])), stopped);
@@ -274,23 +351,26 @@ export class CastScanner {
     const size = part.size ?? 0;
     try {
       const kept = this.store.title(job.partId, size);
-      // Looked at before there was a key to TMDB or TheTVDB: more of them can be named now.
-      if (kept && (kept.morePhotos || !morePhotosOn())) {
+      const film = await this.#film(meta, part);
+      // Looked at before there was a key to TMDB or TheTVDB, or a film to read: more of them can be named now.
+      if (kept && (kept.morePhotos || !morePhotosOn()) && (kept.source === "film" || !film)) {
         this.#fromStore(job, kept);
         return;
       }
       if (meta.type !== "movie" && meta.type !== "episode") { this.#stop(job, "no-cast"); return; }
       const show = meta.type === "episode" && meta.grandparentRatingKey ? await this.#meta(meta.grandparentRatingKey) : null;
+      if (animated(meta) || animated(show)) { this.#stop(job, "animated"); return; }
       job.members = membersOf(meta, show);
       job.version += 1;
       const turn = this.#turn(job);
       await turn.come;
       try {
         if (job.gone) return;
-        const got = await this.#pictures(job, part, size);
+        const got = await this.#pictures(job, part, size, !film);
         if (job.gone) return;
-        if (!got) { this.#stop(job, "no-pictures"); return; }
-        await this.#scan(job, meta, show, got, size);
+        if (!got && !film) { this.#stop(job, "no-pictures"); return; }
+        if (film) job.source = "film";
+        await this.#scan(job, meta, show, got, film, size);
       } finally {
         turn.over();
       }
@@ -325,7 +405,7 @@ export class CastScanner {
   }
 
   /** The preview file, from Plex; or the one ffmpeg makes for the seek bar where Plex has none. */
-  async #pictures(job: Job, part: PlexPart, size: number): Promise<Pictures | null> {
+  async #pictures(job: Job, part: PlexPart, size: number, wait: boolean): Promise<Pictures | null> {
     const res = await plexFetch(`/library/parts/${job.partId}/indexes/sd`);
     if (res.ok) {
       if (Number(res.headers.get("content-length") ?? 0) > MAX_PICTURES_BYTES) { res.body?.cancel().catch(() => {}); return null; }
@@ -342,32 +422,52 @@ export class CastScanner {
         job.source = "ffmpeg";
         return Pictures.read(await fs.readFile(made.file));
       }
+      if (!wait) return null;
       await new Promise((r) => { setTimeout(r, MADE_AGAIN_MS).unref(); });
     }
     return null;
   }
 
-  async #scan(job: Job, meta: PlexTitle, show: PlexTitle | null, pictures: Pictures, size: number): Promise<void> {
-    const every = Math.max(1, Math.round(STEP_S / pictures.interval));
-    const stepS = pictures.interval * every;
-    const samples = Math.ceil(pictures.count / every);
+  async #scan(job: Job, meta: PlexTitle, show: PlexTitle | null, pictures: Pictures | null, film: Film | null, size: number): Promise<void> {
+    const every = pictures ? Math.max(1, Math.round(STEP_S / pictures.interval)) : 1;
+    const stepS = pictures ? pictures.interval * every : STEP_S;
+    const samples = pictures ? Math.ceil(pictures.count / every) : 0;
     const stretch = Math.max(1, Math.round(STRETCH_S / stepS));
+    const endS = Math.max(pictures ? pictures.count * pictures.interval : 0, (meta.duration ?? 0) / 1000);
     const work: Work = {
-      pictures, size, every, stepS, samples, stretch, endS: Math.max(pictures.count * pictures.interval, (meta.duration ?? 0) / 1000),
+      previews: pictures && { pictures, every, samples, stretch, done: new Array<boolean>(Math.ceil(samples / stretch)).fill(false) },
+      film: film && { from: film, done: new Array<boolean>(Math.max(1, Math.ceil(endS / FILM_STRETCH_S))).fill(false), failed: 0 },
+      size, stepS, endS,
       title: show ? `${show.title ?? meta.grandparentTitle ?? ""} · S${meta.parentIndex ?? "?"}E${meta.index ?? "?"} · ${meta.title ?? ""}` : meta.title ?? "",
-      showKey: meta.grandparentRatingKey ?? null, done: new Array<boolean>(Math.ceil(samples / stretch)).fill(false),
-      looked: 0, resort: false, urls: new Map(), photos: Promise.resolve(), photosIn: false, handed: false, finishing: false, servedAt: 0, workMs: 0,
+      showKey: meta.grandparentRatingKey ?? null, looked: 0, resort: false, urls: new Map(), photos: Promise.resolve(), photosIn: false, ownIn: false,
+      handed: false, had: null, finishing: false, servedAt: 0, savedAt: Date.now(), workMs: 0,
     };
+    this.#goOnFrom(job, work);
     // Plex's own photo of each is enough to start with, and the faces of the film can be looked for before they are in.
-    const own = this.#read(job.members.flatMap((m) => (m.thumb ? [m.thumb] : []))).catch(() => 0).then(() => this.#again(job, work));
+    const own = this.#read(job.members.flatMap((m) => (m.thumb ? [m.thumb] : []))).catch(() => 0).then(() => { this.#again(job, work); work.ownIn = true; void this.#run(); });
     job.work = work;
     job.state = "scanning";
     job.version += 1;
-    logEvent("Cast", "scan started", { ratingKey: job.ratingKey, partId: job.partId, cast: job.members.length, pictures: samples, stepS, from: job.source ?? "", afterMs: Date.now() - job.startedAt });
+    logEvent("Cast", "scan started", {
+      ratingKey: job.ratingKey, partId: job.partId, cast: job.members.length, from: job.source ?? "", previews: samples, minutes: Math.round(endS / 60),
+      ...(work.had ? { goneOnFrom: `${Math.round(shareOf(work) * 100)}%` } : {}), afterMs: Date.now() - job.startedAt,
+    });
     work.photos = own.then(() => this.#otherPhotos(job, work, idsOf(meta, show))).catch((err: unknown) => {
       logEvent("Cast", "other photos not read", { ratingKey: job.ratingKey, why: err instanceof Error ? err.message : String(err) });
     }).finally(() => { work.photosIn = true; });
     await new Promise<void>((done) => { this.#finished.set(job.key, done); void this.#run(); });
+  }
+
+  /** What was kept of a title the last time, or nothing. */
+  #goOnFrom(job: Job, work: Work): void {
+    const had = this.store.unfinished(job.partId, work.size);
+    const fits = !!had && had.film.length === (work.film?.done.length ?? 0) && had.previews.length === (work.previews?.done.length ?? 0);
+    work.had = fits ? had.scan : null;
+    if (work.previews) work.previews.done = fits ? had.previews : work.previews.done.map(() => false);
+    if (work.film) work.film.done = fits ? had.film : work.film.done.map(() => false);
+    work.looked = fits ? had.pictures : 0;
+    job.pictures = work.looked;
+    work.resort = true;
   }
   /** Told when a title is done with, one way or the other. */
   readonly #finished = new Map<string, () => void>();
@@ -381,7 +481,7 @@ export class CastScanner {
     // Those read before (on its page, in another title) count from the start.
     work.urls = urls;
     this.#again(job, work);
-    while (work.looked < PHOTOS_AFTER * work.stretch && Date.now() - from < PHOTOS_AFTER_MS && !job.gone) await new Promise((r) => { setTimeout(r, 150).unref(); });
+    while (work.looked < PHOTOS_AFTER && Date.now() - from < PHOTOS_AFTER_MS && !job.gone) await new Promise((r) => { setTimeout(r, 150).unref(); });
     if (job.gone) return;
     const read = await this.#read([...job.members.slice(had).flatMap((m) => (m.thumb ? [m.thumb] : [])), ...[...urls.values()].flatMap((u) => [...u.costume, ...u.photos])], () => job.gone);
     this.#again(job, work);
@@ -402,7 +502,7 @@ export class CastScanner {
     const hand = async (least: number) => {
       while (got.length >= least && got.length) {
         const batch = got.splice(0, 8);
-        for (const [url, vector] of await this.#faces.photos(batch)) this.store.keepPhoto(url, vector);
+        for (const [url, face] of await this.#faces.photos(batch)) this.store.keepPhoto(url, face);
       }
     };
     await eachOf(fresh, 12, async (url) => {
@@ -417,12 +517,17 @@ export class CastScanner {
   }
 
   #portraits(job: Job): Portrait[] {
-    const vectors = (urls: readonly string[]) => urls.flatMap((u) => { const v = this.store.photo(u); return v ? [v] : []; });
-    const own = job.members.map((m, i) => trusted(vectors(m.thumb ? [m.thumb] : []), vectors(job.work?.urls.get(i)?.photos ?? [])));
+    const faces = (urls: readonly string[]) => urls.flatMap((u) => { const f = this.store.photo(u); return f ? [f] : []; });
+    const read = (urls: readonly string[]) => faces(urls).map((f) => f.vector);
+    // A head turned aside is like any other turned the same way: such a photo is held to what a still is (grouping.ts).
+    const turned = new Set(job.members.flatMap((m, i) => faces([...(m.thumb ? [m.thumb] : []), ...(job.work?.urls.get(i)?.photos ?? [])]).filter((f) => f.aside > TURNED).map((f) => toText(f.vector))));
+    const own = job.members.map((m, i) => trusted(read(m.thumb ? [m.thumb] : []), read(job.work?.urls.get(i)?.photos ?? [])));
     return job.members.flatMap((m, person): Portrait[] => {
-      const costume = vectors(job.work?.urls.get(person)?.costume ?? []).filter((v) => inCostume(v, own[person]!, own.filter((_, i) => i !== person)));
-      const stills = [...costume, ...this.store.looksOf(m.name)];
-      return own[person]!.length || stills.length ? [{ person, vectors: own[person]!, stills }] : [];
+      const costume = read(job.work?.urls.get(person)?.costume ?? []).filter((v) => inCostume(v, own[person]!, own.filter((_, i) => i !== person)));
+      const aside = (v: Float32Array) => turned.has(toText(v));
+      const vectors = own[person]!.filter((v) => !aside(v));
+      const stills = [...costume, ...own[person]!.filter(aside), ...this.store.looksOf(m.name)];
+      return vectors.length || stills.length ? [{ person, vectors, stills }] : [];
     });
   }
 
@@ -440,60 +545,151 @@ export class CastScanner {
     this.#running = true;
     try {
       for (let next = this.#next(); next; next = this.#next()) {
-        const { job, work, stretch } = next;
+        const { job, work } = next;
+        const from = Date.now();
         try {
           if (!work.handed) {
-            await this.#faces.title(job.key, this.#portraits(job), this.#fixes(job, work), work.stepS, work.endS);
+            await this.#faces.title(job.key, this.#portraits(job), this.#fixes(job, work), work.stepS, work.endS, work.had);
             work.handed = true;
+            work.had = null;
           }
-          await this.#look(job, work, stretch);
+          await this.#look(next);
         } catch (err) {
           if (job.gone || !job.work) continue;
           job.wrong += 1;
           logEvent("Cast", "a stretch could not be looked at", { ratingKey: job.ratingKey, why: err instanceof Error ? err.message : String(err), turn: job.wrong });
           // Once is an accident; three times is this title, or this machine.
           if (job.wrong >= 3) this.#end(job, "failed");
+          continue;
         }
+        // Reading the film far ahead of everybody is never in a hurry.
+        if (next.film && next.cost >= FAR_FILM) await this.#rest((Date.now() - from) * RESTS);
       }
     } finally {
       this.#running = false;
     }
   }
 
-  #next(): { job: Job; work: Work; stretch: number } | null {
-    let best: { job: Job; work: Work; stretch: number; cost: number } | null = null;
+  /** For so long, or until something near a viewer is wanted. */
+  async #rest(ms: number): Promise<void> {
+    for (const until = Date.now() + ms; Date.now() < until;) {
+      await new Promise((r) => { setTimeout(r, Math.min(200, ms)); });
+      const next = this.#next();
+      if (!next || next.cost < FAR_PREVIEWS) return;
+    }
+  }
+
+  #next(): Next | null {
+    let best: Next | null = null;
+    const now = Date.now();
     for (const job of this.#jobs.values()) {
       const { work } = job;
       if (!work || job.gone || work.finishing) continue;
-      const now = Date.now();
       const here = [...job.viewers.values()].filter((v) => now - v.seen < HERE_MS).map((v) => v.at);
-      for (let i = 0; i < work.done.length; i += 1) {
-        if (work.done[i]) continue;
-        const from = i * work.stretch * work.stepS;
-        const to = from + work.stretch * work.stepS;
-        const cost = here.length ? Math.min(...here.map((at) => (to > at ? Math.max(0, from - at) : (at - to) * BEHIND + 1))) : UNWATCHED + from;
-        if (!best || cost < best.cost || (cost === best.cost && work.servedAt < best.work.servedAt)) best = { job, work, stretch: i, cost };
+      const away = (from: number, to: number) => Math.min(...here.map((at) => (to > at ? Math.max(0, from - at) : (at - to) * BEHIND + 1)));
+      const consider = (film: boolean, stretch: number, cost: number) => {
+        if (!best || cost < best.cost || (cost === best.cost && work.servedAt < best.work.servedAt)) best = { job, work, film, stretch, cost };
+      };
+      const { previews, film } = work;
+      if (previews) {
+        const length = previews.stretch * work.stepS;
+        previews.done.forEach((done, i) => {
+          // Where the film has been read there is nothing left for them to say.
+          if (done || (film && filmDone(film.done, i * length, (i + 1) * length))) return;
+          const far = here.length ? away(i * length, (i + 1) * length) : 0;
+          consider(false, i, !here.length ? UNWATCHED + i : far > NEAR_S ? FAR_PREVIEWS + far : far);
+        });
+      }
+      // The film itself is only read for somebody who is watching it.
+      if (film && here.length && work.ownIn) {
+        film.done.forEach((done, i) => {
+          if (done) return;
+          const far = away(i * FILM_STRETCH_S, (i + 1) * FILM_STRETCH_S);
+          consider(true, i, far > NEAR_S ? FAR_FILM + far : (previews ? PREVIEWS_FIRST_S : 0) + far);
+        });
       }
     }
     return best;
   }
 
-  async #look(job: Job, work: Work, stretch: number): Promise<void> {
-    const from = stretch * work.stretch;
-    const pictures = Array.from({ length: Math.min(work.stretch, work.samples - from) }, (_, i) => ({ n: from + i, bytes: work.pictures.jpeg((from + i) * work.every) }));
-    const at = from * work.stepS;
-    const near = [...job.viewers.values()].some((v) => at >= v.at - NEAR_S[0] - STRETCH_S && at <= v.at + NEAR_S[1]);
-    const { ms, result } = await this.#faces.pictures(job.key, pictures, { sort: near || work.resort, done: false });
-    if (job.gone) return;
-    work.resort = false;
-    work.done[stretch] = true;
-    work.looked += pictures.length;
+  async #look({ job, work, film, stretch, cost }: Next): Promise<void> {
+    const sort = cost < FAR_PREVIEWS || work.resort;
+    let got: { ms: number; pictures: number; why: string | null; result: ScanResult | null };
+    if (film) {
+      // More photos have come in: who is known already is told first, and then the film gone on with.
+      if (work.resort && work.looked) {
+        const { result } = await this.#faces.previews(job.key, [], { sort: true, done: false });
+        if (job.gone || !work.film) return;
+        work.resort = false;
+        if (result) this.#keep(job, result);
+      }
+      const { done } = work.film!;
+      let many = 1;
+      while (cost >= FAR_FILM && many < FAR_STRETCHES && done[stretch + many] === false) many += 1;
+      const from = stretch * FILM_STRETCH_S;
+      got = await this.#faces.film(job.key, work.film!.from, from, Math.min(many * FILM_STRETCH_S, Math.max(1, work.endS - from)), sort);
+      if (job.gone || !work.film) return;
+      if (got.why) {
+        work.film.failed += 1;
+        logEvent("Cast", "the film could not be read", { ratingKey: job.ratingKey, atS: from, why: got.why, turn: work.film.failed });
+        if (work.film.failed < FILM_FAILS) { await new Promise((r) => { setTimeout(r, 1000); }); return; }
+        // Its previews are what there is, then.
+        work.film = null;
+        job.source = work.previews ? "plex" : null;
+        if (!work.previews) this.#end(job, "failed");
+        else this.#done(job, work);
+        return;
+      }
+      work.film.failed = 0;
+      done.fill(true, stretch, stretch + many);
+    } else {
+      const { pictures, every, samples, stretch: length, done } = work.previews!;
+      const from = stretch * length;
+      const some = Array.from({ length: Math.min(length, samples - from) }, (_, i) => ({ n: from + i, bytes: pictures.jpeg((from + i) * every) }));
+      got = await this.#faces.previews(job.key, some, { sort, done: false });
+      if (job.gone) return;
+      done[stretch] = true;
+    }
+    if (got.result) work.resort = false;
+    work.looked += got.pictures;
+    job.pictures = work.looked;
     work.servedAt = Date.now();
-    work.workMs += ms;
-    if (result) this.#keep(job, result);
-    if (work.done.every(Boolean)) {
-      work.finishing = true;
-      void this.#finish(job, work);
+    work.workMs += got.ms;
+    if (got.result) this.#keep(job, got.result);
+    if (Date.now() - work.savedAt > SAVE_EVERY_MS) await this.#save(job, work);
+    this.#done(job, work);
+  }
+
+  #done(job: Job, work: Work): void {
+    if (work.finishing || !(work.film ? work.film.done.every(Boolean) : work.previews!.done.every(Boolean))) return;
+    work.finishing = true;
+    void this.#finish(job, work);
+  }
+
+  /** What there is of a title, to go on from another time. */
+  async #save(job: Job, work: Work): Promise<void> {
+    work.savedAt = Date.now();
+    if (!work.handed || !work.looked) return;
+    const done = { previews: [...(work.previews?.done ?? [])], film: [...(work.film?.done ?? [])], pictures: work.looked };
+    const scan = await this.#faces.save(job.key).catch(() => null);
+    if (scan && !job.gone) this.store.keepUnfinished(job.partId, work.size, { ...done, scan });
+  }
+
+  /** Titles everybody has left: kept as far as they are, and let go. */
+  async tidy(): Promise<void> {
+    for (const job of [...this.#jobs.values()]) {
+      const { work } = job;
+      if (!work?.film || work.finishing || job.gone || Date.now() - Math.max(job.startedAt, ...[...job.viewers.values()].map((v) => v.seen)) < LEFT_MS) continue;
+      // Its previews are gone through all the same: that is quick, and the next time it is there from the start.
+      if (work.previews && !work.previews.done.every(Boolean)) continue;
+      await this.#save(job, work);
+      if (Date.now() - Math.max(0, ...[...job.viewers.values()].map((v) => v.seen)) < LEFT_MS) continue;
+      logEvent("Cast", "scan put aside, nobody is watching", { ratingKey: job.ratingKey, share: `${Math.round(shareOf(work) * 100)}%`, workMs: Math.round(work.workMs) });
+      job.gone = true;
+      this.#faces.forget(job.key);
+      this.#jobs.delete(job.key);
+      this.#finished.get(job.key)?.();
+      this.#finished.delete(job.key);
     }
   }
 
@@ -502,7 +698,7 @@ export class CastScanner {
     job.version += 1;
     if (job.firstMs === null && result.cast.length) {
       job.firstMs = Date.now() - job.startedAt;
-      logEvent("Cast", "first names", { ratingKey: job.ratingKey, ms: job.firstMs, pictures: result.pictures, names: result.cast.length });
+      logEvent("Cast", "first names", { ratingKey: job.ratingKey, ms: job.firstMs, pictures: job.pictures, names: result.cast.length });
     }
   }
 
@@ -513,21 +709,21 @@ export class CastScanner {
       if (job.gone) return;
       if (!work.handed) { work.finishing = false; void this.#run(); return; }
       this.#faces.cast(job.key, this.#portraits(job), this.#fixes(job, work));
-      const { result, ms } = await this.#faces.pictures(job.key, [], { sort: true, done: true });
+      const { result, ms } = await this.#faces.previews(job.key, [], { sort: true, done: true });
       if (job.gone || !result) return;
       work.workMs += ms;
       this.#keep(job, result);
       job.completeMs = Date.now() - job.startedAt;
       const kept: KeptScan = {
-        members: job.members, covered: result.covered, pictures: result.pictures, stepS: work.stepS, every: work.every, tookMs: job.completeMs, morePhotos: morePhotosOn(),
-        found: result.found!.map(({ vector, weight: _w, ...p }): KeptPerson => ({ ...p, vector: toText(vector) })),
+        members: job.members, covered: result.covered, film: result.film, source: job.source ?? "plex", pictures: work.looked, tookMs: job.completeMs, morePhotos: morePhotosOn(),
+        found: result.found!.map(({ vector, weight: _w, samples, ...p }): KeptPerson => ({ ...p, vector: toText(vector), samples: samples.length, at: samples[0]?.at ?? null })),
       };
-      this.store.keepTitle({ partId: job.partId, size: work.size, ratingKey: job.ratingKey, showKey: work.showKey, title: work.title }, kept);
+      this.store.keepTitle({ partId: job.partId, size: work.size, ratingKey: job.ratingKey, showKey: work.showKey, title: work.title }, kept, result.found!.map((p) => p.samples.map((x) => x.jpeg)));
       for (const p of result.found!) {
         if (p.person !== null && p.shown && p.sure >= LEARN_SURE && p.weight >= LEARN_WEIGHT) this.store.keepLook(job.members[p.person]!.name, p.vector, p.weight);
       }
       logEvent("Cast", "scan complete", {
-        ratingKey: job.ratingKey, pictures: result.pictures, named: result.cast.length, unnamed: result.unknown.length, firstMs: job.firstMs ?? "", ms: job.completeMs, workMs: Math.round(work.workMs),
+        ratingKey: job.ratingKey, from: job.source ?? "", pictures: work.looked, named: result.cast.length, unnamed: result.found!.filter((p) => !p.shown).length, firstMs: job.firstMs ?? "", ms: job.completeMs, workMs: Math.round(work.workMs),
       });
       this.#end(job);
     } catch (err) {
@@ -544,8 +740,7 @@ export class CastScanner {
   #end(job: Job, why?: CastWhy): void {
     if (why) this.#stop(job, why);
     else {
-      // Nobody has a photo to be known by, and nobody was.
-      const nobody = !job.result?.cast.length && !this.#portraits(job).length;
+      const nobody = !job.result?.cast.length;
       job.work = null;
       job.state = nobody ? "unavailable" : "ready";
       if (nobody) job.why = "no-cast";
@@ -559,7 +754,9 @@ export class CastScanner {
     job.members = kept.members;
     job.result = resultOf(kept);
     job.kept = true;
-    job.state = kept.found.some((p) => p.shown) || kept.members.some((m) => m.thumb) ? "ready" : "unavailable";
+    job.source = kept.source;
+    job.pictures = kept.pictures;
+    job.state = job.result.cast.length ? "ready" : "unavailable";
     if (job.state === "unavailable") job.why = "no-cast";
     job.version += 1;
   }
@@ -571,9 +768,9 @@ export class CastScanner {
   }
 
   /** What is being looked at now, for the dashboard. */
-  now(): Array<{ partId: number; ratingKey: string; title: string; state: CastState; pictures: number; of: number; watched: boolean }> {
+  now(): Array<{ partId: number; ratingKey: string; title: string; state: CastState; share: number; watched: boolean }> {
     return [...this.#jobs.values()].filter((j) => j.work || j.state === "starting")
-      .map((j) => ({ partId: j.partId, ratingKey: j.ratingKey, title: j.work?.title ?? "", state: j.state, pictures: j.work?.looked ?? 0, of: j.work?.samples ?? 0, watched: watched(j) }));
+      .map((j) => ({ partId: j.partId, ratingKey: j.ratingKey, title: j.work?.title ?? "", state: j.state, share: j.work ? shareOf(j.work) : 0, watched: watched(j) }));
   }
 
   /**
@@ -628,7 +825,16 @@ export class CastScanner {
     this.#faces.stop();
   }
 
-  close(): void { this.drop(); this.store.close(); }
+  close(): void { clearInterval(this.#tidying); this.drop(); this.store.close(); }
+}
+
+interface Next { job: Job; work: Work; film: boolean; stretch: number; cost: number }
+
+const filmDone = (done: readonly boolean[], fromS: number, toS: number) => done.slice(Math.floor(fromS / FILM_STRETCH_S), Math.ceil(toS / FILM_STRETCH_S)).every(Boolean);
+/** How much of a title has been gone through: of the film, where that is read. */
+function shareOf({ film, previews }: Work): number {
+  const done = film?.done ?? previews?.done ?? [];
+  return done.filter(Boolean).length / Math.max(1, done.length);
 }
 
 const SAME_FACE = 0.7;
@@ -640,9 +846,8 @@ export function resultOf(kept: KeptScan): ScanResult {
   const by = new Map<number, Span[]>();
   for (const f of kept.found) if (f.shown && f.person !== null) by.set(f.person, [...(by.get(f.person) ?? []), ...f.spans]);
   return {
-    covered: kept.covered, pictures: kept.pictures,
+    covered: kept.covered, film: kept.film,
     cast: [...by].sort((a, b) => a[0] - b[0]).map(([person, spans]) => ({ person, spans: joined(spans, BRIDGE_S) })),
-    unknown: kept.found.filter((f) => !f.shown && !f.byHand).map((f) => f.spans),
   };
 }
 
@@ -678,4 +883,4 @@ let scanner: CastScanner | null = null;
 export function castScanner(): CastScanner { return (scanner ??= new CastScanner()); }
 export function closeCast(): void { scanner?.close(); scanner = null; }
 
-onSettings(["CAST_IN_SCENE", "CAST_LIBRARIES", "PLEX_URL", "PLEX_TOKEN"], () => { scanner?.drop(); });
+onSettings(["CAST_IN_SCENE", "CAST_SCAN", "CAST_LIBRARIES", "PLEX_URL", "PLEX_TOKEN", "FFMPEG_PATH", "MEDIA_PATH_MAP"], () => { ffmpegThere = null; scanner?.drop(); });

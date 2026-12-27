@@ -252,8 +252,8 @@ Select one to see every face the server told apart, with the name it chose.
 - **Not recognized** lists the faces without a name. Most are extras. Choose a name for
   anyone you know.
 - **Less certain** marks names that are worth a look.
-- **Scan again** has the title scanned again the next time it is played, for example
-  after you replaced its preview pictures. Your corrections are kept.
+- **Scan again** has the title scanned again the next time it is played. Your corrections
+  are kept.
 
 While a title is being scanned, the page shows how far it has come.
 

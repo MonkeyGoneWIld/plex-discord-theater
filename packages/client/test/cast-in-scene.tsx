@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { Controls } from "../src/components/Controls";
 import { useCastList } from "../src/components/CastInScene";
 import { StatsOverlay } from "../src/components/StatsOverlay";
-import type { CastStatus } from "../src/lib/castInScene";
+import { castFound, type CastStatus } from "../src/lib/castInScene";
 
 const q = new URLSearchParams(location.search);
 const W = Number(q.get("w") ?? 1180);
@@ -22,15 +22,15 @@ const people = [
   ["Marlow Finch", "Captain Teodor Vance"], ["Ines Arbogast", "Dr. Lena Whitlock"], ["Cato Reyes-Lindqvist", "The Harbourmaster's younger brother, later the Mayor"],
   ["Priya Vandermeer", "Wren"], ["Oskar Bell", null], ["Tamsin Oyelaran", "Commander Halloway"], ["Jules Hartnell", "Pilot"], ["Beatrix Nakagawa", "Sister Agnes"],
 ].map(([name, role], i) => ({ name: name!, role: role ?? null, thumb: i === 4 ? null : face(i * 47) }));
-const progress = { pictures: 720, of: 1800, ms: 9_400, firstMs: 3_800, completeMs: null, kept: false, source: "plex" as const };
+const progress = { pictures: 720, share: 0.09, ms: 9_400, firstMs: 3_800, completeMs: null, kept: false, source: "film" as const };
 const covered: Array<[number, number]> = kind === "scanning" ? [[80, 600], [1200, 1500]] : [[0, 7200]];
 const status: CastStatus = kind === "unavailable"
-  ? { ratingKey: "1", state: "unavailable", why: "no-pictures", progress: { ...progress, pictures: 0, of: 0, firstMs: null }, data: { people, cast: [], unknown: [], covered: [] }, at: Date.now() }
+  ? { ratingKey: "1", state: "unavailable", why: "no-pictures", progress: { ...progress, pictures: 0, share: 0, firstMs: null }, data: { people: [], credited: 0, cast: [], covered: [], film: [] }, at: Date.now() }
   : {
     ratingKey: "1", state: kind === "scanning" ? "scanning" : "ready", why: null, at: Date.now(),
     progress: kind === "scanning" ? progress : { ...progress, pictures: 1800, completeMs: 28_100 },
-    data: kind === "cartoon" ? { people, cast: [], unknown: [], covered }
-      : { people, cast: [[0, [[90, 400]]], [1, [[90, 160]]], [2, [[95, 300]]], [4, [[100, 220]]], [5, [[150, 300]]], [6, [[150, 300]]], [7, [[150, 300]]]], unknown: [[[100, 130]]], covered },
+    data: kind === "cartoon" ? { people: [], credited: 8, cast: [], covered, film: covered }
+      : { people, credited: 41, cast: [[0, [[90, 400]]], [1, [[90, 160]]], [2, [[95, 300]]], [4, [[100, 220]]], [5, [[150, 300]]], [6, [[150, 300]]], [7, [[150, 300]]]], covered, film: kind === "scanning" ? [[80, 420]] : covered },
   };
 
 const opened: string[] = [];
@@ -54,7 +54,7 @@ function Fixture() {
       <StatsOverlay videoRef={videoRef} hlsRef={{ current: null }} sessionId="x" notes={null} quality={0} visible={stats} onClose={() => setStats(false)} castStatusRef={castStatusRef} runtimeS={7200} />
       <Controls videoRef={videoRef} isHost canControl title="The Lantern Keepers of Hollow Bay" onBack={() => {}} runtimeS={7200} onSyncPause={() => {}} onSyncResume={() => {}} onSyncSeek={() => {}}
         onToggleStats={() => setStats((s) => !s)} statsActive={stats} onOpenTrackSwitcher={() => {}} onOpenPeople={() => {}} peopleCount={3}
-        cast={{ status, list, onOpenPerson: (p) => { opened.push(p.name); list.leave(); } }} />
+        cast={castFound(status) ? { status, list, onOpenPerson: (p) => { opened.push(p.name); list.leave(); } } : null} />
     </div>
   );
 }
@@ -73,11 +73,16 @@ const check = (what: string, ok: boolean, more = "") => { lines.push(`${ok ? "PA
 async function run() {
   await pause(400);
   if (q.has("look")) { document.getElementById("results")!.textContent = ""; if (q.get("look") === "pin") button().click(); return; }
+  if (kind === "cartoon" || kind === "unavailable") {
+    check("nobody to show: no icon", !button() && !panel());
+    document.getElementById("results")!.textContent = lines.join("\n");
+    (window as unknown as { results: string[] }).results = lines;
+    return;
+  }
   check("closed to begin with", !panel());
   point(button(), true); await pause(250);
   check("pointed at: open", !!panel());
   if (kind === "ready") check("who is there, in the order of the credits", names().join() === "Marlow Finch,Ines Arbogast,Cato Reyes-Lindqvist,Oskar Bell", names().join());
-  if (kind === "cartoon" || kind === "unavailable") check("only the whole cast to show", names().length === people.length, String(names().length));
   point(button(), false); await pause(60); point(panel()!, true); await pause(400);
   check("on to the list: still open", !!panel());
   point(panel()!, false); await pause(500);

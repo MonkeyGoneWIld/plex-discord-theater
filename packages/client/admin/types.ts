@@ -720,8 +720,8 @@ export interface CastTitles {
   on: boolean;
   total: number;
   titles: CastTitle[];
-  now: Array<{ partId: number; ratingKey: string; title: string; state: "starting" | "scanning" | "ready" | "unavailable"; pictures: number; of: number; watched: boolean }>;
+  now: Array<{ partId: number; ratingKey: string; title: string; state: "starting" | "scanning" | "ready" | "unavailable"; share: number; watched: boolean }>;
 }
 /** Somebody told apart in it, by their place in what was kept. */
-export interface CastFace { index: number; person: number | null; shown: boolean; sure: number; pictures: number; byHand: boolean; samples: number; from: number | null }
-export interface CastOfTitle extends CastTitle { pictures: number; tookMs: number; members: Array<{ name: string; role: string | null }>; found: CastFace[] }
+export interface CastFace { index: number; person: number | null; shown: boolean; sure: number; seconds: number; byHand: boolean; samples: number; from: number | null }
+export interface CastOfTitle extends CastTitle { source: "film" | "plex" | "ffmpeg"; pictures: number; tookMs: number; members: Array<{ name: string; role: string | null }>; found: CastFace[] }

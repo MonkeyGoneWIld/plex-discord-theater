@@ -9,7 +9,7 @@ import type { StreamTrack } from "../lib/api";
 import { previewDetails, previewSummary, type PreviewStatus } from "../lib/previewStatus";
 import { edgeTotals } from "../lib/segmentParts";
 import { discordCacheShare } from "../lib/discordCache";
-import { castDetails, castHealth, castSummary, type CastStatus } from "../lib/castInScene";
+import { castCovered, castDetails, castHealth, castSummary, type CastStatus } from "../lib/castInScene";
 import type { CoveredSpan } from "../lib/subtitleCues";
 import { subtitleDetails, subtitleSummary, type SubtitleLoadStatus, type SubtitleShown } from "../lib/subtitleStatus";
 import {
@@ -566,7 +566,7 @@ export function StatsOverlay({
       label: "Cast", section: "cast" as Section, health: castHealth(cast),
       ...splitState(castSummary(cast, snap?.at ?? 0)),
       details: castDetails(cast, snap?.at ?? 0, runtimeS),
-      visual: castScanning ? coverageBar(cast.data?.covered.length ? cast.data.covered : null, CAST_COLOR, runtimeS, snap?.at ?? 0) : null,
+      visual: castScanning ? coverageBar(cast.data?.covered.length ? castCovered(cast) : null, CAST_COLOR, runtimeS, snap?.at ?? 0, cast.data?.covered) : null,
     }] : []),
     {
       label: "Sync", value: syncLine.text, health: syncLine.health, section: "sync",
@@ -726,7 +726,7 @@ function subtitleBar(status: SubtitleLoadStatus | null, trackId: number | null, 
 }
 
 /** The stretches of the film something is in for, and where the picture is; a sweep until there are any to draw. */
-function coverageBar(covered: readonly CoveredSpan[] | null, color: string, runtimeS: number | null, atS: number) {
+function coverageBar(covered: readonly CoveredSpan[] | null, color: string, runtimeS: number | null, atS: number, roughly: readonly CoveredSpan[] = []) {
   if (!covered || !runtimeS) {
     return (
       <div style={styles.bar}>
@@ -734,14 +734,14 @@ function coverageBar(covered: readonly CoveredSpan[] | null, color: string, runt
       </div>
     );
   }
+  const stretch = ([from, to]: CoveredSpan, key: string, opacity: number) => {
+    const end = to === null ? runtimeS : Math.min(to, runtimeS);
+    return <div key={key} style={{ position: "absolute", top: 0, bottom: 0, left: `${(from / runtimeS) * 100}%`, width: `${Math.max(0.5, ((end - from) / runtimeS) * 100)}%`, background: color, opacity }} />;
+  };
   return (
     <div style={styles.bar}>
-      {covered.map(([from, to], i) => {
-        const end = to === null ? runtimeS : Math.min(to, runtimeS);
-        return (
-          <div key={i} style={{ position: "absolute", top: 0, bottom: 0, left: `${(from / runtimeS) * 100}%`, width: `${Math.max(0.5, ((end - from) / runtimeS) * 100)}%`, background: color }} />
-        );
-      })}
+      {roughly.map((span, i) => stretch(span, `r${i}`, 0.35))}
+      {covered.map((span, i) => stretch(span, `c${i}`, 1))}
       <div style={{ position: "absolute", top: 0, bottom: 0, left: `${Math.min(100, (atS / runtimeS) * 100)}%`, width: 2, background: "#fff" }} />
     </div>
   );

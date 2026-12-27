@@ -20,16 +20,16 @@ export const CAST_KEY = "pdt:cast-in-scene";
 export const CAST_EVENT = "pdt:cast-in-scene-changed";
 let chosen: boolean | null = null;
 
-/** Shown unless this viewer turned it off. */
+/** For those who asked for it: off until a viewer turns it on in Settings. */
 export function castShown(): boolean {
   if (chosen !== null) return chosen;
-  try { return localStorage.getItem(CAST_KEY) !== "off"; } catch { return true; }
+  try { return localStorage.getItem(CAST_KEY) === "on"; } catch { return false; }
 }
 export function setCastShown(on: boolean): void {
   chosen = on;
   try {
-    if (on) localStorage.removeItem(CAST_KEY);
-    else localStorage.setItem(CAST_KEY, "off");
+    if (on) localStorage.setItem(CAST_KEY, "on");
+    else localStorage.removeItem(CAST_KEY);
   } catch {
     // No storage in this frame: kept for this sitting, above.
   }
@@ -59,18 +59,20 @@ export interface CastPerson { name: string; role: string | null; thumb: string |
 type Span = [from: number, to: number];
 export interface CastData {
   people: CastPerson[];
+  /** Of so many in the credits. */
+  credited: number;
   /** Each person by their place in `people`, and when they are listed. */
   cast: Array<[person: number, spans: Span[]]>;
-  /** Somebody is there who couldn't be named: one entry each. */
-  unknown: Span[][];
-  /** Where it is known at all. */
+  /** Where it is known at all, and where from the film itself rather than its previews. */
   covered: Span[];
+  film: Span[];
 }
 export type CastState = "starting" | "scanning" | "ready" | "unavailable";
 export interface CastProgress {
-  pictures: number; of: number; ms: number; firstMs: number | null; completeMs: number | null; kept: boolean; source: "plex" | "ffmpeg" | null;
+  /** `share`: how much of the title has been gone through, 0 to 1. */
+  pictures: number; share: number; ms: number; firstMs: number | null; completeMs: number | null; kept: boolean; source: "film" | "plex" | "ffmpeg" | null;
 }
-interface CastAnswer { on: boolean; state: CastState; why?: "no-pictures" | "no-cast" | "failed"; sig: string; progress: CastProgress; data?: CastData }
+interface CastAnswer { on: boolean; state: CastState; why?: "animated" | "no-pictures" | "no-cast" | "failed"; sig: string; progress: CastProgress; data?: CastData }
 
 /** What the player has of it, for the list and for Stats for nerds. */
 export interface CastStatus {
@@ -89,22 +91,18 @@ export interface Scene {
   /** Is this moment one that has been looked at? */
   known: boolean;
   people: number[];
-  unknown: number;
 }
 /** Who is listed at a moment of the film, in the order of the credits. */
 export function sceneAt(data: CastData | null, at: number): Scene {
-  if (!data) return { known: false, people: [], unknown: 0 };
+  if (!data) return { known: false, people: [] };
   return {
     known: within(data.covered, at),
     people: data.cast.filter(([, spans]) => within(spans, at)).map(([person]) => person),
-    unknown: data.unknown.filter((spans) => within(spans, at)).length,
   };
 }
 
-/** Nobody was recognized all through, or it couldn't be tried: there is only the whole cast to show. */
-export function onlyFullCast(status: CastStatus): boolean {
-  return status.state === "unavailable" || (status.state === "ready" && !status.data?.cast.length);
-}
+/** Somebody was recognized: until then, and where nobody ever is (a cartoon, no previews), the player has no icon for it. */
+export const castFound = (status: CastStatus | null): status is CastStatus => !!status?.data?.cast.length;
 
 // ─── Asking ───────────────────────────────────────────────────────
 
@@ -193,16 +191,20 @@ export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingTo
 
 // ─── Stats for nerds ──────────────────────────────────────────────
 
-const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const seconds = (ms: number) => (ms < 120_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60_000)} min`);
+const SOURCES = { film: "Video file", plex: "Plex preview thumbnails", ffmpeg: "FFmpeg preview thumbnails" } as const;
 const count = (n: number) => n.toLocaleString("en-US");
 const STATES: Record<CastState, string> = { starting: "starting", scanning: "scanning", ready: "complete", unavailable: "not available" };
-const WHY = { "no-pictures": "Plex has no preview thumbnails for this title", "no-cast": "No photos of the cast", failed: "Scan failed" } as const;
+const WHY = { animated: "Animated title", "no-pictures": "Plex has no preview thumbnails for this title", "no-cast": "No actors recognized", failed: "Scan failed" } as const;
 
 export function castSummary(status: CastStatus, atS: number): string {
   if (status.state === "unavailable") return "Not available";
   const { known, people } = sceneAt(status.data, atS);
   return `${known ? `${people.length || "None"} in this scene` : "Current scene pending"} · ${STATES[status.state]}`;
 }
+
+/** What the scan has been through: of the film itself, where that is what it reads. */
+export const castCovered = (status: CastStatus): Span[] => (status.progress.source === "film" ? status.data?.film : status.data?.covered) ?? [];
 
 /** Blue while it comes, green once all of it is in. */
 export const castHealth = (status: CastStatus): Health => (status.why === "failed" ? "bad" : status.state === "unavailable" ? "none" : status.state === "ready" ? "ok" : "info");
@@ -215,12 +217,12 @@ export function castDetails(status: CastStatus, atS: number, runtimeS: number | 
   if (status.state === "ready") {
     rows.push(["Status", `${p.kept ? "Loaded from an earlier session" : "Complete"} · ${count(p.pictures)} frames${p.completeMs !== null ? ` · ${seconds(p.completeMs)}` : ""}`]);
   } else {
-    rows.push(["Status", status.state === "starting" ? `Starting · ${seconds(p.ms + now - status.at)}` : `Scanning · ${count(p.pictures)} of ${count(p.of)} frames · ${seconds(p.ms + now - status.at)}`]);
-    rows.push(["Coverage", coverageText((status.data?.covered ?? []) as CoveredSpan[], atS, runtimeS)]);
+    rows.push(["Status", status.state === "starting" ? `Starting · ${seconds(p.ms + now - status.at)}` : `Scanning · ${Math.floor(p.share * 100)}% · ${count(p.pictures)} frames`]);
+    rows.push(["Coverage", coverageText(castCovered(status) as CoveredSpan[], atS, runtimeS)]);
   }
   if (p.firstMs !== null) rows.push(["First names", seconds(p.firstMs)]);
-  if (scene.known) rows.push(["This scene", `${scene.people.length} recognized${scene.unknown ? ` · ${scene.unknown} not recognized` : ""}`]);
-  if (status.data) rows.push(["Recognized", `${status.data.cast.length} of ${status.data.people.length} credited`]);
-  if (p.source) rows.push(["Source", p.source === "plex" ? "Plex preview thumbnails" : "FFmpeg preview thumbnails"]);
+  if (scene.known) rows.push(["This scene", `${scene.people.length} recognized`]);
+  if (status.data) rows.push(["Recognized", `${status.data.cast.length} of ${status.data.credited} credited`]);
+  if (p.source) rows.push(["Source", SOURCES[p.source]]);
   return rows;
 }

@@ -51,6 +51,6 @@ export function resetSavedSettings(): number {
   // Said to the room, for the stream everyone else has.
   if (tenBit) setTenBitTranscoded(false);
   // And to a player that is up.
-  if (!cast) setCastShown(true);
+  if (cast) setCastShown(false);
   return cleared;
 }

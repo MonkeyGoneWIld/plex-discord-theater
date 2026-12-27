@@ -1,18 +1,19 @@
 /**
- * When each of the cast is listed: from when they come into a scene until
- * shortly after they leave it, and all through a conversation that cuts back
- * and forth, rather than for the seconds their face is in the picture.
+ * When each of the cast is listed: from when they are first seen in a scene
+ * until the scene is over, or a good while after they were last seen in it. So
+ * a conversation lists both sides of it, whoever the camera is on, and
+ * somebody who puts a helmet on or turns away is still there.
  *
- * Scenes and stays are jellyfin-xray's (GPL-3.0): a cut with much the same
- * view on both sides of it is inside a scene, and one without is a new scene.
+ * That a cut with much the same view on both sides of it is inside a scene is
+ * jellyfin-xray's (GPL-3.0). Here so is one with somebody on both sides of it.
  */
 import type { Pixels } from "./faces.js";
 
 /** From and to, seconds. */
 export type Span = [from: number, to: number];
 
-/** A picture boiled down to its colours and roughly where they are. */
-export interface Look { colours: Float32Array; tiles: Float32Array }
+/** A picture boiled down to its colours and roughly where they are, each 0 to 255. */
+export interface Look { colours: Uint8Array; tiles: Uint8Array }
 
 const [LEVELS, GRID_W, GRID_H, ACROSS, DOWN] = [8, 64, 36, 8, 4];
 /** How much another layout counts against two pictures of the same colours. */
@@ -21,7 +22,7 @@ const LAYOUT = 1.5;
 export function lookOf({ data, width, height }: Pixels): Look {
   const colours = new Float32Array(LEVELS ** 3);
   const tiles = new Float32Array(ACROSS * DOWN * 3);
-  const share = (ACROSS * DOWN) / (GRID_W * GRID_H) / 255;
+  const share = (ACROSS * DOWN) / (GRID_W * GRID_H);
   for (let y = 0; y < GRID_H; y += 1) {
     for (let x = 0; x < GRID_W; x += 1) {
       // The middle of each cell: the pictures are small and soft already.
@@ -38,8 +39,7 @@ export function lookOf({ data, width, height }: Pixels): Look {
   let length = 0;
   for (let i = 0; i < colours.length; i += 1) { length += colours[i]!; colours[i] = Math.sqrt(colours[i]!); }
   length = Math.sqrt(length) || 1;
-  for (let i = 0; i < colours.length; i += 1) colours[i]! /= length;
-  return { colours, tiles };
+  return { colours: Uint8Array.from(colours, (c) => Math.round((c / length) * 255)), tiles: Uint8Array.from(tiles, (t) => Math.min(255, Math.round(t))) };
 }
 
 export function alike(a: Look, b: Look): number {
@@ -47,50 +47,84 @@ export function alike(a: Look, b: Look): number {
   for (let i = 0; i < a.colours.length; i += 1) same += a.colours[i]! * b.colours[i]!;
   let apart = 0;
   for (let i = 0; i < a.tiles.length; i += 1) apart += (a.tiles[i]! - b.tiles[i]!) ** 2;
-  return same - LAYOUT * Math.sqrt(apart / a.tiles.length);
+  return (same / 255 - LAYOUT * Math.sqrt(apart / a.tiles.length)) / 255;
 }
 
-/** Views further apart than this aren't compared. */
+/** A picture's time and colours, as it is and lit: two dark places only differ in the second. */
+export interface View { at: number; look: Look | null; lit: Look | null }
+
+/** Views further apart than this aren't compared, and somebody is on both sides of a cut when seen this close to it. */
 const LINK_S = 30;
-/** Likeness across a cut under which a new scene starts. */
-const SAME_SCENE = 0.69;
+const BOTH_SIDES_S = 20;
+/** Likeness across a cut under which it may be a new scene, and under which it is one whoever is in both. */
+const SAME_SCENE = 0.8;
+const ANOTHER_PLACE = 0.55;
 
-/** Where scenes start among pictures in order of time. */
-export function sceneStarts(times: readonly number[], looks: readonly (Look | null)[]): number[] {
-  const across = new Float32Array(times.length).fill(-1);
-  for (let i = 0; i < times.length; i += 1) {
-    for (let j = i + 1; j < times.length && times[j]! - times[i]! <= LINK_S; j += 1) {
-      const [a, b] = [looks[i], looks[j]];
-      if (!a || !b) continue;
-      const like = alike(a, b);
-      for (let cut = i + 1; cut <= j; cut += 1) if (like > across[cut]!) across[cut] = like;
+/** Where scenes start, among views in order of time. `people`: when each was seen, in order; `cuts`: where shots start. */
+export function sceneStarts(views: readonly View[], people: readonly (readonly number[])[] = [], cuts: readonly number[] = []): number[] {
+  const across = views.map(() => [-1, -1] as [plain: number, lit: number]);
+  for (let i = 0; i < views.length; i += 1) {
+    const a = views[i]!;
+    for (let j = i + 1; j < views.length && views[j]!.at - a.at <= LINK_S; j += 1) {
+      const b = views[j]!;
+      if (!a.look || !b.look || !a.lit || !b.lit) continue;
+      const plain = alike(a.look, b.look);
+      const lit = a.lit === a.look && b.lit === b.look ? plain : alike(a.lit, b.lit);
+      for (let cut = i + 1; cut <= j; cut += 1) {
+        if (plain > across[cut]![0]) across[cut]![0] = plain;
+        if (lit > across[cut]![1]) across[cut]![1] = lit;
+      }
     }
   }
-  return times.filter((_, i) => i === 0 || across[i]! < SAME_SCENE);
+  const seenIn = (times: readonly number[], from: number, to: number) => { const i = firstAt(times, from); return i < times.length && times[i]! < to; };
+  const starts: number[] = [];
+  for (const [i, { at }] of views.entries()) {
+    const before = views[i - 1]?.at;
+    if (before === undefined) { starts.push(at); continue; }
+    const [plain, lit] = across[i]!;
+    if (Math.min(plain, lit) >= SAME_SCENE) continue;
+    // The shot that starts in between is where it is, to the picture.
+    const cut = cuts[firstAt(cuts, at + 0.01) - 1];
+    const from = cut !== undefined && cut > before ? cut : at;
+    if (Math.max(plain, lit) >= ANOTHER_PLACE && people.some((times) => seenIn(times, from - BOTH_SIDES_S, from) && seenIn(times, from, from + BOTH_SIDES_S))) continue;
+    starts.push(from);
+  }
+  return starts;
 }
 
-/** Off screen for this long in one scene, and across a change of scene, they are still there. */
-const GAP_S = 40;
-const GAP_BETWEEN_S = 10;
-/** Listed for this long after they were last seen, so that a name can be read; never past the scene. */
-const HOLD_S = 8;
+/** The first of these, in order, that isn't before `at`. */
+function firstAt(times: readonly number[], at: number): number {
+  let [from, to] = [0, times.length];
+  while (from < to) { const mid = (from + to) >> 1; if (times[mid]! < at) from = mid + 1; else to = mid; }
+  return from;
+}
 
-/** When somebody seen at these times is listed. `reach`: how long each picture stands for either side of it. */
-export function staysOf(seen: readonly number[], starts: readonly number[], reach: number, end: number): Span[] {
-  const sceneEnd = (at: number) => starts.find((s) => s > at) ?? end;
+/** Not seen for this long and back again in the same scene, they were there all along; across a change of scene, only this long. */
+const GAP_S = 120;
+const GAP_BETWEEN_S = 3;
+/** Still listed for this long after they were last seen; never past the scene. */
+const HOLD_S = 45;
+
+/** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
+export interface Glimpse { at: number; reach: number }
+
+/** When somebody seen then is listed. */
+export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number): Span[] {
+  const sceneEnd = (at: number) => starts[firstAt(starts, at + 0.01)] ?? end;
   const out: Span[] = [];
-  let open: Span | null = null;
-  const close = (stay: Span): Span => [Math.max(0, stay[0]), Math.min(end, Math.max(stay[1], Math.min(stay[1] + HOLD_S, sceneEnd(stay[1] - reach))))];
-  for (const at of [...seen].sort((a, b) => a - b)) {
-    const next: Span = [at - reach, at + reach];
-    if (open) {
-      const gap = next[0] - open[1];
-      if (gap <= (at < sceneEnd(open[1] - reach) ? GAP_S : GAP_BETWEEN_S)) { open = [open[0], Math.max(open[1], next[1])]; continue; }
-      out.push(close(open));
+  let from: Glimpse | null = null;
+  let last: Glimpse | null = null;
+  const close = () => {
+    if (from && last) out.push([Math.max(0, from.at - from.reach), Math.min(end, Math.max(last.at + 0.1, Math.min(last.at + last.reach + HOLD_S, sceneEnd(last.at))))]);
+  };
+  for (const next of [...seen].sort((a, b) => a.at - b.at)) {
+    if (!last || next.at - next.reach - last.at - last.reach > (next.at < sceneEnd(last.at) ? GAP_S : GAP_BETWEEN_S)) {
+      close();
+      from = next;
     }
-    open = next;
+    last = next;
   }
-  if (open) out.push(close(open));
+  close();
   return out;
 }
 

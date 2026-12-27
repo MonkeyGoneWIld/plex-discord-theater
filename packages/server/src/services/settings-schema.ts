@@ -231,7 +231,15 @@ export const SETTINGS: readonly SettingDef[] = [
   // ── Features ──────────────────────────────────────────────────
   {
     name: "CAST_IN_SCENE", group: "features", label: "Cast in this scene", type: "switch", on: "1", off: "0", standard: true,
-    help: "Adds an icon to the player that shows which actors are in the current scene and the characters they play. Viewers can turn it off for themselves in the activity's settings. Actors are recognized by this server from the preview thumbnails Plex has generated for the title, the first time it is played. With a TMDB or TheTVDB API key, more actors are recognized, including those in costume.",
+    help: "Adds an icon to the player that shows which actors are in the current scene and the characters they play. Each viewer turns it on for themselves in the activity's settings. This server recognizes the actors the first time a title is played, and keeps the result. Animated titles are not scanned. With a TMDB or TheTVDB API key, more actors are recognized, including those in costume.",
+  },
+  {
+    name: "CAST_SCAN", group: "features", label: "Scan", type: "choice", standard: "video", nested: true, only: { name: "CAST_IN_SCENE", is: "on" },
+    choices: [
+      { value: "video", label: "Video" },
+      { value: "previews", label: "Preview thumbnails only" },
+    ],
+    help: "Video reads the title itself while it is being watched and is the most accurate, including in dark scenes and fast dialogue. It uses some of the processor at low priority: about 10 minutes for a two hour movie. Preview thumbnails only uses the small images Plex has already generated. It finishes in under a minute and recognizes fewer actors.",
   },
   {
     name: "CAST_LIBRARIES", group: "features", label: "Libraries", type: "plex", of: "library", nested: true, only: { name: "CAST_IN_SCENE", is: "on" },

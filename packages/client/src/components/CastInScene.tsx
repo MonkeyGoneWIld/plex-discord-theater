@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { personThumbUrl } from "../lib/api";
-import { onlyFullCast, sceneAt, type CastPerson, type CastStatus, type Scene } from "../lib/castInScene";
+import { sceneAt, type CastPerson, type CastStatus, type Scene } from "../lib/castInScene";
 
 /**
  * "Cast in this scene": an icon in the player's top right corner, and the list
@@ -112,10 +112,9 @@ interface PanelProps {
   onOpenPerson: (person: CastPerson) => void;
 }
 
-const sameScene = (a: Scene, b: Scene) => a.known === b.known && a.unknown === b.unknown && a.people.length === b.people.length && a.people.every((p, i) => p === b.people[i]);
+const sameScene = (a: Scene, b: Scene) => a.known === b.known && a.people.length === b.people.length && a.people.every((p, i) => p === b.people[i]);
 
 export function CastPanel({ status, videoRef, list, controlsUp, phone, headingToS, onOpenPerson }: PanelProps) {
-  const [tab, setTab] = useState<"scene" | "all">("scene");
   const heading = useRef(headingToS);
   heading.current = headingToS;
   const data = status.data;
@@ -128,12 +127,9 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
     return () => clearInterval(timer);
   }, [look]);
 
-  const full = onlyFullCast(status);
-  const all = data?.people ?? [];
-  const showing = full ? "all" : tab;
   // Left open on its own over the film: the names, and nothing to press but them.
   const quiet = list.pinned && !controlsUp;
-  const people = showing === "all" ? all : scene.people.flatMap((i) => (all[i] ? [all[i]!] : []));
+  const people = scene.people.flatMap((i) => (data?.people[i] ? [data.people[i]!] : []));
 
   return (
     <aside
@@ -148,12 +144,7 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
     >
       <style>{CSS}</style>
       <div style={{ ...styles.head, ...(quiet ? styles.headQuiet : {}) }}>
-        {full ? <span style={styles.tabOn}>Cast</span> : (
-          <div role="tablist" aria-label="Cast" style={styles.tabs}>
-            <button type="button" role="tab" aria-selected={tab === "scene"} className="cast-tab" style={{ ...styles.tab, ...(tab === "scene" ? styles.tabOn : {}) }} onClick={() => setTab("scene")}>In this scene</button>
-            {(!quiet || tab === "all") && <button type="button" role="tab" aria-selected={tab === "all"} className="cast-tab" style={{ ...styles.tab, ...(tab === "all" ? styles.tabOn : {}) }} onClick={() => setTab("all")}>Full cast</button>}
-          </div>
-        )}
+        <span style={styles.title}>In this scene</span>
         {list.pinned && !quiet && (
           <button type="button" className="btn" aria-label="Close" title="Close" style={styles.close} onClick={list.close}>
             <svg width="14" height="14" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
@@ -161,28 +152,26 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
         )}
       </div>
 
-      {full && data && status.state === "unavailable" && status.why !== "no-cast" && <p style={styles.note}>Actors in each scene are not available for this title.</p>}
       {people.length > 0 && (
         <ul className="cast-scroll" style={styles.people}>
           {people.map((p) => <PersonRow key={p.name} person={p} small={phone || quiet} onOpen={onOpenPerson} />)}
         </ul>
       )}
-      {showing === "scene" && !people.length && (
+      {!people.length && (
         scene.known
           ? <p style={styles.note}>No actors recognized in this scene.</p>
           : <p style={styles.finding} role="status"><span style={styles.spinner} aria-hidden="true" />Identifying the actors…</p>
       )}
-      {showing === "all" && !people.length && <p style={styles.note}>{data ? "No cast is listed for this title." : "Loading the cast…"}</p>}
     </aside>
   );
 }
 
 const CSS = `
 @keyframes castIn { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
+@keyframes castFade { from { opacity: 0 } to { opacity: 1 } }
 .cast-row { transition: background-color .15s ease }
 .cast-row:hover, .cast-row:focus-visible { background-color: rgba(255,255,255,.1) !important }
-.cast-row:focus-visible, .cast-tab:focus-visible { outline: 2px solid #e5a00d; outline-offset: 1px }
-.cast-tab:hover { color: #f0f0f0 !important }
+.cast-row:focus-visible { outline: 2px solid #e5a00d; outline-offset: 1px }
 .cast-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent }
 `;
 
@@ -235,12 +224,11 @@ const styles: Record<string, React.CSSProperties> = {
   panelQuiet: { background: "rgba(0,0,0,0.42)", border: "1px solid transparent", boxShadow: "none" },
   head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", minHeight: "26px", padding: "0 6px 6px" },
   headQuiet: { paddingBottom: "2px" },
-  tabs: { display: "flex", gap: "14px" },
-  tab: { padding: "2px 0", border: "none", background: "none", color: "#9a9a9a", fontSize: "13px", fontWeight: 600, fontFamily: "inherit", cursor: "pointer", whiteSpace: "nowrap" },
-  tabOn: { color: "#f0f0f0", fontSize: "13px", fontWeight: 600 },
+  title: { color: "#f0f0f0", fontSize: "13px", fontWeight: 600 },
   close: { display: "flex", alignItems: "center", justifyContent: "center", width: "24px", height: "24px", padding: 0, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.08)", color: "#bbb", cursor: "pointer" },
   people: { listStyle: "none", margin: 0, padding: 0, overflowY: "auto", overscrollBehavior: "contain", minHeight: 0 },
-  item: { margin: 0, animation: "castIn .25s ease-out" },
+  // Fades in where it is: sliding there would make the list scroll for a moment.
+  item: { margin: 0, animation: "castFade .25s ease-out" },
   row: { display: "flex", alignItems: "center", gap: "11px", width: "100%", boxSizing: "border-box", padding: "5px 6px", border: "none", borderRadius: "9px", background: "transparent", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" },
   rowSmall: { gap: "9px", padding: "4px 5px" },
   photo: { display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, borderRadius: "50%", overflow: "hidden", background: "#2a2a2d", color: "#a5a5a5", fontSize: "14px", fontWeight: 600 },

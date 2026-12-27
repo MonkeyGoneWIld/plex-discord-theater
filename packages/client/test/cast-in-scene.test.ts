@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   window: { dispatchEvent: (e: Event) => { events.push(e.type); return true; }, addEventListener() {}, removeEventListener() {} },
 });
-const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castShown, castSummary, onlyFullCast, sceneAt, setCastShown } = await import("../src/lib/castInScene");
+const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castShown, castFound, castSummary, sceneAt, setCastShown } = await import("../src/lib/castInScene");
 type CastStatus = import("../src/lib/castInScene").CastStatus;
 
 let pass = 0;
@@ -24,19 +24,20 @@ function check(name: string, actual: unknown, expected: unknown) {
 const person = (name: string) => ({ name, role: null, thumb: null });
 const data = {
   people: ["Ann", "Bob", "Cid"].map(person),
+  credited: 3,
   cast: [[0, [[60, 120], [300, 420]]], [2, [[100, 130]]]] as Array<[number, Array<[number, number]>]>,
-  unknown: [[[110, 115]]] as Array<Array<[number, number]>>,
   covered: [[0, 600], [1200, 1800]] as Array<[number, number]>,
+  film: [[60, 420]] as Array<[number, number]>,
 };
-const progress = { pictures: 300, of: 1800, ms: 7_000, firstMs: 2_400, completeMs: null, kept: false, source: "plex" as const };
+const progress = { pictures: 300, share: 0.1666, ms: 7_000, firstMs: 2_400, completeMs: null, kept: false, source: "film" as const };
 const status = (over: Partial<CastStatus> = {}): CastStatus => ({ ratingKey: "1", state: "scanning", why: null, progress, data, at: 1000, ...over });
 
 console.log("— who is in the scene —");
-check("in the order of the credits", sceneAt(data, 110), { known: true, people: [0, 2], unknown: 1 });
+check("in the order of the credits", sceneAt(data, 110), { known: true, people: [0, 2] });
 check("from the first second to just before the last", [sceneAt(data, 60).people, sceneAt(data, 120).people], [[0], [2]]);
-check("a scene with nobody known", sceneAt(data, 200), { known: true, people: [], unknown: 0 });
-check("one that hasn't been looked at", sceneAt(data, 900), { known: false, people: [], unknown: 0 });
-check("before the first answer", sceneAt(null, 5), { known: false, people: [], unknown: 0 });
+check("a scene with nobody known", sceneAt(data, 200), { known: true, people: [] });
+check("one that hasn't been looked at", sceneAt(data, 900), { known: false, people: [] });
+check("before the first answer", sceneAt(null, 5), { known: false, people: [] });
 
 console.log("\n— Stats for nerds —");
 check("while it is worked out", castSummary(status(), 110), "2 in this scene · scanning");
@@ -49,27 +50,31 @@ check("coloured as the other rows: blue, green, red for a failure, plain where t
   ["info", "ok", "bad", "none"]);
 {
   const rows = castDetails(status(), 110, 3600, 3_500);
-  check("the time goes on between answers", rows[0], ["Status", "Scanning · 300 of 1,800 frames · 9.5 s"]);
-  check("what is covered, as for a subtitle", rows[1]![0], "Coverage");
+  check("how far it is", rows[0], ["Status", "Scanning · 16% · 300 frames"]);
+  check("the time goes on between answers", castDetails(status({ state: "starting" }), 110, 3600, 3_500)[0], ["Status", "Starting · 9.5 s"]);
+  check("what is covered, as for a subtitle: of the film itself, where that is what is read",
+    [rows[1], castDetails(status({ progress: { ...progress, source: "plex" } }), 110, 3600)[1]], [["Coverage", "1:00–7:00 · 10%"], ["Coverage", "0:00–10:00 · 33%"]]);
+  check("where it is read from", rows.at(-1), ["Source", "Video file"]);
   check("when the first names were known", rows.find(([l]) => l === "First names")![1], "2.4 s");
-  check("this scene", rows.find(([l]) => l === "This scene")![1], "2 recognized · 1 not recognized");
+  check("this scene", rows.find(([l]) => l === "This scene")![1], "2 recognized");
   check("of everyone credited", rows.find(([l]) => l === "Recognized")![1], "2 of 3 credited");
   check("done: how long it took", castDetails(status({ state: "ready", progress: { ...progress, pictures: 1800, completeMs: 28_100 } }), 110, 3600)[0], ["Status", "Complete · 1,800 frames · 28.1 s"]);
+  check("or minutes", castDetails(status({ state: "ready", progress: { ...progress, pictures: 17_160, completeMs: 552_000 } }), 110, 3600)[0], ["Status", "Complete · 17,160 frames · 9 min"]);
   check("kept from before", castDetails(status({ state: "ready", progress: { ...progress, pictures: 1800, kept: true, firstMs: null } }), 110, 3600)[0], ["Status", "Loaded from an earlier session · 1,800 frames"]);
   check("why there is none", castDetails(status({ state: "unavailable", why: "no-pictures" }), 0, null), [["Reason", "Plex has no preview thumbnails for this title"]]);
 }
 
-console.log("\n— only the whole cast to show —");
-check("while it is still coming, no", onlyFullCast(status({ data: { ...data, cast: [] } })), false);
-check("nobody recognized all through: a cartoon", onlyFullCast(status({ state: "ready", data: { ...data, cast: [] } })), true);
-check("no previews", onlyFullCast(status({ state: "unavailable", why: "no-pictures" })), true);
+console.log("\n— whether the player has an icon for it —");
+check("once somebody was recognized, scanning or not", [castFound(status()), castFound(status({ state: "ready" }))], [true, true]);
+check("not before", [castFound(null), castFound(status({ data: null })), castFound(status({ data: { ...data, cast: [] } }))], [false, false, false]);
+check("nor for a cartoon, or without previews", castFound(status({ state: "unavailable", why: "animated", data: { people: [], credited: 0, cast: [], covered: [], film: [] } })), false);
 
 console.log("\n— the viewer's own setting —");
-check("on unless turned off", castShown(), true);
-setCastShown(false);
-check("off, kept, and said to a player that is up", [castShown(), store.get(CAST_KEY), events], [false, "off", [CAST_EVENT]]);
+check("off until they turn it on", castShown(), false);
 setCastShown(true);
-check("on again, with nothing left behind", [castShown(), store.has(CAST_KEY)], [true, false]);
+check("on, kept, and said to a player that is up", [castShown(), store.get(CAST_KEY), events], [true, "on", [CAST_EVENT]]);
+setCastShown(false);
+check("off again, with nothing left behind", [castShown(), store.has(CAST_KEY)], [false, false]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

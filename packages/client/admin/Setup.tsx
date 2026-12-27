@@ -28,7 +28,7 @@ const STEPS: Step[] = [
   { id: "recommended", title: "Recommended", about: "These settings are optional. They add title details, similar titles and requests.", optional: true,
     fields: ["TMDB_API_KEY", "PLEX_ACCOUNT_TOKEN", "SEERR_URL"] },
   { id: "features", title: "Features", about: "Choose which additional features are available to viewers.", optional: true,
-    fields: ["CAST_IN_SCENE", "CAST_LIBRARIES", "LUCKY_BUTTON", "LUCKY_PLAYS", "LUCKY_LIBRARIES", "LUCKY_COLLECTIONS", "LUCKY_TITLES"] },
+    fields: ["CAST_IN_SCENE", "CAST_SCAN", "CAST_LIBRARIES", "LUCKY_BUTTON", "LUCKY_PLAYS", "LUCKY_LIBRARIES", "LUCKY_COLLECTIONS", "LUCKY_TITLES"] },
   { id: "access", title: "Access", about: "Everyone can start the activity until you restrict access. You can change this at any time.", optional: true,
     fields: ["LIMIT_SERVERS", "ALLOWED_GUILD_IDS", "SERVER_USER_IDS", "SERVER_SESSION_HOURS", "ANY_SERVER_USER_IDS", "USER_SERVER_IDS", "ALLOWED_USER_SESSION_HOURS", "PERSONAL_CHATS", "PERSONAL_CHAT_USER_IDS", "PERSONAL_CHAT_SESSION_HOURS"] },
 ];

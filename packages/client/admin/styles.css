@@ -1567,7 +1567,7 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .cast-about { margin: 4px 0 0; }
 .cast-faces { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(252px, 100%), 1fr)); gap: 12px; }
 .cast-face { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
-.cast-shots { display: flex; gap: 6px; min-height: 72px; }
+.cast-shots { display: flex; align-items: center; gap: 6px; min-height: 72px; }
 .cast-shots img { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; background: var(--surface-2); }
 .cast-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .cast-who strong, .cast-who .small { overflow-wrap: anywhere; }

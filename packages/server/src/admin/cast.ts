@@ -16,7 +16,7 @@ export interface CastFace { index: number; person: number | null; shown: boolean
 const summary = ({ scan, ...t }: TitleRow & { scan: KeptScan }): CastTitle => ({
   partId: t.partId, ratingKey: t.ratingKey, showKey: t.showKey, title: t.title, at: t.at,
   named: new Set(scan.found.filter((f) => f.shown).map((f) => f.person)).size, credited: scan.members.length,
-  unnamed: scan.found.filter((f) => !f.shown && !f.byHand).length,
+  unnamed: scan.found.filter((f) => !f.shown && !f.byHand && f.samples > 0).length,
 });
 
 export function castPages(app: Express, admin: RequestHandler): void {

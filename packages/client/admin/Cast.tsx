@@ -122,9 +122,11 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
       onError(e);
     }
   };
-  const named = data.found.filter((f) => f.shown && f.person !== null)
+  // A face with no picture kept (too small or dark for one) can't be judged: it is left out, unless it is all there is of somebody.
+  const seen = new Set(data.found.filter((f) => f.shown && f.samples > 0).map((f) => f.person));
+  const named = data.found.filter((f) => f.shown && f.person !== null && (f.samples > 0 || !seen.has(f.person)))
     .sort((a, b) => a.person! - b.person! || b.seconds - a.seconds);
-  const unnamed = data.found.filter((f) => !f.shown && !f.byHand);
+  const unnamed = data.found.filter((f) => !f.shown && !f.byHand && f.samples > 0);
   const nobody = data.found.filter((f) => !f.shown && f.byHand);
   const missing = data.members.filter((_, i) => !named.some((f) => f.person === i));
   const cards = (faces: CastFace[]) => (
@@ -183,6 +185,7 @@ function Face({ f, title, names, onFix }: { f: CastFace; title: CastOfTitle; nam
   return (
     <li className="cast-face">
       <div className="cast-shots">
+        {f.samples === 0 && <span className="muted small">No picture was kept of this face.</span>}
         {Array.from({ length: Math.min(3, f.samples) }, (_, n) => (
           <img key={n} src={`/api/cast/${title.partId}/face/${f.index}/${n}?v=${title.at}`} alt="" width={72} height={72} loading="lazy" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
         ))}

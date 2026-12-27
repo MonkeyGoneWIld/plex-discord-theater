@@ -136,7 +136,11 @@ export class TitleScan {
     };
     const tracks = follow([...this.#faces].sort((a, b) => a.at - b.at || a.picture - b.picture), cut);
     const groups = groupTracks(tracks);
-    for (const g of groups) g.weight = g.sightings.reduce((sum, s) => sum + s.quality * ((s as Seen).film ? FILM_WEIGHT : 1), 0);
+    for (const g of groups) {
+      const each = (s: Sighting) => ((s as Seen).film ? FILM_WEIGHT : 1);
+      g.each = g.sightings.reduce((sum, s) => sum + each(s), 0) / g.sightings.length;
+      g.weight = g.sightings.reduce((sum, s) => sum + s.quality * each(s), 0);
+    }
     const named = this.#fixed(nameGroups(groups, this.#cast));
     const held = new Set<Named>();
     if (!done) for (const n of named) {

@@ -82,6 +82,29 @@ console.log("— stills: the character in costume —");
   check("nobody but the one with the still: nothing breaks", named(penguin, [{ person: 0, vectors: [], stills: his.stills! }]).length, 1);
 }
 
+console.log("— one person, twice in a picture —");
+{
+  const cast: Portrait[] = [{ person: 0, vectors: [mix({ 1: 1, 2: 0.5 })] }, { person: 1, vectors: [mix({ 5: 1 })] }];
+  const bare = Array.from({ length: 60 }, (_, n) => face(n, mix({ 1: 1, 2: 0.3 }, 0.03)));
+  const cowl = (from: number) => Array.from({ length: 60 }, (_, n) => face(from + n, mix({ 2: 1, 40: 0.9 }, 0.03)));
+  const people = (from: number) => new Set(named([...bare, ...cowl(from)], cast).filter((n) => n.sure >= 0.6).map((n) => `${n.person}:${n.pictures}`));
+  check("a stray picture of him beside himself: still him, bare and in his cowl", [...people(59)], ["0:60"]);
+  check("side by side for a good while: somebody else", people(30).size, 1);
+}
+
+console.log("— the lead behind a mask —");
+{
+  const cast: Portrait[] = Array.from({ length: 5 }, (_, i) => ({ person: i, vectors: [mix({ [i + 1]: 1 })] }));
+  const masked = (n: number, quality = 0.6) => Array.from({ length: n }, (_, k) => ({ ...face(1000 + k, mix({ 1: 0.345, 2: 0.26, 50: 0.9 }), quality), quality }));
+  const sure = (faces: Sighting[]) => { const n = nameGroups(groupFaces(faces), cast)[0]!; return n.sure >= 0.6 ? n.person : null; };
+  check("a minute of a face a little like one of them, and less like the others", sure(masked(40)), 0);
+  check("not for a moment's sight of it", sure(masked(5)), null);
+  check("nor for a blurred one", sure(masked(60, 0.3)), null);
+  const beside = Array.from({ length: 30 }, (_, k) => ({ ...face(1000 + k, mix({ 1: 1 })), box: [0, 0, 1, 1] }));
+  const both = nameGroups(groupFaces([...masked(40), ...beside]), cast).filter((n) => n.group.sightings.length === 40);
+  check("nor is it who stands beside it", both.map((n) => n.person === 0 && n.sure >= 0.6), [false]);
+}
+
 console.log("— photos to go by —");
 {
   const own = [mix({ 1: 1 }, 0.05)];

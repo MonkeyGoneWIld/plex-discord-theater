@@ -26,7 +26,8 @@ export interface Sighting {
  */
 export interface Portrait { person: number; vectors: Float32Array[]; stills?: Float32Array[] }
 
-export interface Group { sightings: Sighting[]; vector: Float32Array; weight: number; pictures: Set<number> }
+/** `weight`: how much was seen of them, quality by quality; `each`, what one sighting counts for in it, where that isn't 1. */
+export interface Group { sightings: Sighting[]; vector: Float32Array; weight: number; pictures: Set<number>; each?: number }
 export interface Named { group: Group; person: number | null; likeness: number; sure: number }
 
 /** Mean likeness under which two groups are two people. */
@@ -85,14 +86,18 @@ export function groupTracks(tracks: readonly (readonly Sighting[])[], together =
     .sort((a, b) => b.pictures.size - a.pictures.size);
 }
 
+/** In one picture together, for more than this share of the pictures of the one seen less, they are two people. A mirror, or a face found twice, isn't more often. */
+const TWICE = 0.05;
+function bothSeen(a: { pictures: Set<number> }, b: { pictures: Set<number> }): boolean {
+  const [few, many] = a.pictures.size < b.pictures.size ? [a.pictures, b.pictures] : [b.pictures, a.pictures];
+  let left = few.size * TWICE;
+  for (const p of few) if (many.has(p) && (left -= 1) < 0) return true;
+  return false;
+}
+
 function nearestFirst(nodes: readonly Node[], together: number): Node[] {
   const size = nodes[0]?.sum.length ?? 0;
   const active = [...nodes];
-  const apart = (a: Node, b: Node) => {
-    const [few, many] = a.pictures.size < b.pictures.size ? [a, b] : [b, a];
-    for (const p of few.pictures) if (many.pictures.has(p)) return true;
-    return false;
-  };
   const done: Node[] = [];
   const chain: Node[] = [];
   while (active.length) {
@@ -108,7 +113,7 @@ function nearestFirst(nodes: readonly Node[], together: number): Node[] {
       const [a, b] = [current.sum, other.sum];
       for (let i = 0; i < size; i += 1) sum += a[i]! * b[i]!;
       const like = sum / (current.weight * other.weight);
-      if (like > best && !apart(current, other)) { best = like; nearest = other; }
+      if (like > best && !bothSeen(current, other)) { best = like; nearest = other; }
     }
     if (!nearest || best < together) {
       done.push(current);
@@ -128,12 +133,6 @@ function nearestFirst(nodes: readonly Node[], together: number): Node[] {
   return done;
 }
 
-const shares = (a: Group, b: Group) => {
-  const [few, many] = a.pictures.size < b.pictures.size ? [a, b] : [b, a];
-  for (const p of few.pictures) if (many.pictures.has(p)) return true;
-  return false;
-};
-
 /** High only where the likeness is strong and clearly ahead of the next one's. */
 function sureness(likeness: number, ahead: number): number {
   const clamp = (x: number) => Math.min(1, Math.max(0, x));
@@ -146,6 +145,14 @@ function sureness(likeness: number, ahead: number): number {
  * of two to seven poor ones.
  */
 const seenWell = (g: Group) => 0.8 + 0.45 * Math.min(1, g.weight / 4);
+
+/**
+ * On screen for a minute and more, and clearly: one of the leads, whatever is
+ * on their face. It takes less to say which: Captain America's cowl is like
+ * Chris Evans, not much, but more than like anybody else in the lead who isn't
+ * standing beside it.
+ */
+const A_LEAD = { of: 15, weight: 12, clear: 0.45, like: 0.33, by: 0.05, sure: 0.62 };
 
 /** Someone's photos fit well and nobody else's do: known, for what a still is held against. */
 const KNOWN = 0.4;
@@ -217,7 +224,7 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
   groups.forEach((group, g) => {
     if (named[g]!.person !== null) return;
     const c = like[g]!.indexOf(Math.max(...like[g]!));
-    if (like[g]![c]! >= LIKE_PHOTO_AGAIN && !named.some((n) => n.person === cast[c]!.person && shares(n.group, group))) give(g, c);
+    if (like[g]![c]! >= LIKE_PHOTO_AGAIN && !named.some((n) => n.person === cast[c]!.person && bothSeen(n.group, group))) give(g, c);
   });
 
   // Like no photo, but like someone named from one: a face from the side is
@@ -233,12 +240,21 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
     if (to < 0) return;
     const person = byPhoto[to]!.person;
     const rival = Math.max(0, ...likeness.filter((_, o) => o !== g && (byPhoto[o]!.person !== null ? byPhoto[o]!.person !== person : groups[o]!.pictures.size > group.pictures.size)));
-    if (best >= LIKE_NAMED && best - rival >= LIKE_NAMED_BY && !byPhoto.some((n) => n.person === person && shares(n.group, group))) {
+    if (best >= LIKE_NAMED && best - rival >= LIKE_NAMED_BY && !byPhoto.some((n) => n.person === person && bothSeen(n.group, group))) {
       named[g] = { group, person, likeness: best, sure: Math.min(sureness(best, best - rival), byPhoto[to]!.sure) };
       limit[g] = limit[to]!;
     }
   });
   named.forEach((n, g) => { n.sure = Math.max(0, Math.min(limit[g]!, n.sure * seenWell(n.group))); });
+
+  const surely = named.filter((n) => n.person !== null && n.sure >= A_LEAD.sure);
+  named.forEach((n, g) => {
+    if (n.sure >= A_LEAD.sure || n.group.weight < A_LEAD.weight || n.group.weight / n.group.sightings.length / (n.group.each ?? 1) < A_LEAD.clear) return;
+    const leads = cast.flatMap((c, i) => (c.person < A_LEAD.of && !surely.some((o) => o.person === c.person && bothSeen(o.group, n.group)) ? [i] : []))
+      .sort((a, b) => like[g]![b]! - like[g]![a]!);
+    const [first, second] = [like[g]![leads[0] ?? -1] ?? 0, like[g]![leads[1] ?? -1] ?? 0];
+    if (leads.length > 1 && first >= A_LEAD.like && first - second >= A_LEAD.by) named[g] = { group: n.group, person: cast[leads[0]!]!.person, likeness: first, sure: A_LEAD.sure };
+  });
   return named;
 }
 

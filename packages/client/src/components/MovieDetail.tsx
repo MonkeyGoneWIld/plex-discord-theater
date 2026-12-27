@@ -501,7 +501,7 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
       <>
         <div style={{ ...styles.content, ...(narrow ? styles.contentNarrow : {}) }}>
           {/* Poster + Info layout — stacks on phone portrait */}
-          <div style={{ ...styles.layout, ...(narrow ? styles.layoutNarrow : {}), ...(split ? styles.layoutEpisode : {}) }}>
+          <div style={{ ...styles.layout, ...(narrow ? styles.layoutNarrow : {}), ...(split ? { ...styles.layoutEpisode, minWidth: `min(100%, ${trackPickers * PICKER_LEAST_W}px)` } : {}) }}>
             {/* Poster */}
             {posterUrl && (
               <div
@@ -656,6 +656,7 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
                     : `repeat(${Math.max(2, trackPickers)}, minmax(0, 1fr))`,
                   ...(narrow ? styles.trackRowNarrow : {}),
                   ...styles.trackSlot,
+                  ...(split ? styles.trackRowSplit : {}),
                 }}
               >
                 {/* Which file, for the few titles Plex holds more than one of.
@@ -866,6 +867,9 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
     </div>
   );
 }
+
+/** An episode's block has room for this much of each picker, however little else is in it. */
+const PICKER_LEAST_W = 270;
 
 const styles: Record<string, React.CSSProperties> = {
   page: {
@@ -1080,14 +1084,22 @@ const styles: Record<string, React.CSSProperties> = {
    * span the same width as the row above them and the page balances around
    * its middle, as a film page does.
    *
+   * 860px at most, and no wider than what is in it: with a synopsis of one
+   * line, a short title and a single picker, a block of 860px was centred with
+   * its right third empty, and what could be seen of it sat left again (27
+   * December). The pickers fill that width rather than decide it, so that a
+   * track with a longer name doesn't move the page (trackRowSplit).
+   *
    * A grid rather than moving markup: the info column turns `display:
    * contents`, so its two halves (headSplit and bodySplit) become cells here.
    */
   layoutEpisode: {
     display: "grid",
-    maxWidth: "860px",
+    width: "fit-content",
+    maxWidth: "min(860px, 100%)",
     margin: "0 auto",
-    gridTemplateColumns: "min(440px, 52%) minmax(0, 1fr)",
+    // The still's share is of the page: one of a width that follows its content can't be told.
+    gridTemplateColumns: "min(440px, calc(52vw - 30px)) minmax(0, auto)",
     gridTemplateAreas: '"still head" "body body"',
     // Rows then columns. One shorthand, as the flex layout it replaces uses:
     // mixing gap with rowGap/columnGap across a re-render makes React warn.
@@ -1236,6 +1248,10 @@ const styles: Record<string, React.CSSProperties> = {
     display: "grid",
     gap: "16px",
     marginBottom: "20px",
+  },
+  trackRowSplit: {
+    width: 0,
+    minWidth: "100%",
   },
   trackField: {
     minWidth: 0,

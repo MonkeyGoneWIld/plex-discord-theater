@@ -45,7 +45,8 @@ export class FaceProcess {
     this.#ready ??= (async () => {
       const models = await faceModels();
       const file = import.meta.url.endsWith(".ts") ? "worker.ts" : "worker.js";
-      const threads = Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 2)));
+      // More of them are quicker, but wait for each other: four take a tenth more of the processor for the same faces.
+      const threads = Math.max(1, Math.min(2, Math.floor(os.availableParallelism() / 2)));
       const from = Date.now();
       const child = fork(path.join(import.meta.dirname, file), [], { serialization: "advanced", stdio: ["ignore", "inherit", "inherit", "ipc"], env: ownEnv() });
       this.#child = child;

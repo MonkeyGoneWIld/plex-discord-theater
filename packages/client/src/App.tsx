@@ -14,6 +14,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PeoplePanel } from "./components/PeoplePanel";
 import { HostRequestOverlay } from "./components/HostRequestOverlay";
 import { useActivityAway } from "./lib/away";
+import { castSession } from "./lib/castInScene";
 import { InviteButton } from "./components/InviteButton";
 import { PlexAccountButton } from "./components/PlexAccountButton";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -106,6 +107,8 @@ function isFlatView(v: View): boolean {
 export function App() {
   const { isReady, isHost, userId, username, instanceId, error, errorCode, canInvite, smallInDiscord, openInvite, openExternalLink, setPresence, retry, retrying } =
     useDiscord();
+  // What is on for this session only is known by its id (lib/castInScene).
+  useEffect(() => { if (instanceId) castSession(instanceId); }, [instanceId]);
   const [viewStack, setViewStack] = useState<View[]>([{ kind: "library" }]);
   const view = viewStack[viewStack.length - 1];
   const [minimizedPlayer, setMinimizedPlayer] = useState<PlayerView | null>(null);

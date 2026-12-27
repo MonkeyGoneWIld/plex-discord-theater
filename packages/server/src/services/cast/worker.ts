@@ -11,8 +11,8 @@ import { PER_S, readFilm, type Film } from "./film.js";
 import type { Portrait } from "./grouping.js";
 import type { PhotoFace } from "./store.js";
 import type { SharpConstructor } from "sharp";
-import { lookOf } from "./timeline.js";
-import { LEAST_QUALITY, MOST_ASIDE, TitleScan, type Fix, type Looked, type ScanResult } from "./title-scan.js";
+import { alike, lookOf } from "./timeline.js";
+import { LEAST_QUALITY, MOST_ASIDE, SAME_SHOT, TitleScan, type Fix, type Looked, type ScanResult } from "./title-scan.js";
 import { shared, type Box } from "./tracks.js";
 
 /** How wide previews are looked at: twice their own width, for the small faces in them. */
@@ -77,14 +77,21 @@ async function faceOf(bytes: Uint8Array): Promise<PhotoFace | null> {
   }
 }
 
-/** Who is in a picture. A dark one is searched as if the lights were on, and its faces read as they are. */
-async function look(title: Title, picture: Pixels | null, at: number): Promise<Looked> {
+/**
+ * Who is in a picture. A dark one is searched as if the lights were on, and its
+ * faces read as they are. `before` is the picture half a second earlier: while
+ * a shot goes on nobody is looked for in every other one, which is half the
+ * work and names no fewer people.
+ */
+async function look(title: Title, picture: Pixels | null, at: number, before: Looked | null = null): Promise<Looked> {
   if (!picture) return { faces: [], look: null, lit: null };
   const bright = lib!.lit(picture);
-  const faces = await finder!.facesOf(bright ?? picture, MOST_FACES, picture);
   const plain = lookOf(picture);
+  const looks = { look: plain, lit: bright ? lookOf(bright) : plain };
+  if (before?.lit && alike(before.lit, looks.lit) >= SAME_SHOT) return { ...looks, faces: before.faces.map((f) => ({ ...f, jpeg: null })), asBefore: true };
+  const faces = await finder!.facesOf(bright ?? picture, MOST_FACES, picture);
   return {
-    look: plain, lit: bright ? lookOf(bright) : plain,
+    ...looks,
     faces: await Promise.all(faces.filter((f) => f.quality >= LEAST_QUALITY && f.aside <= MOST_ASIDE).map(async (face) => ({ face, jpeg: await shown(title, face, picture, at) }))),
   };
 }
@@ -136,7 +143,12 @@ async function film(m: Extract<ToWorker, { kind: "film" }>): Promise<void> {
   let why: string | null = null;
   if (title) {
     try {
-      pictures = await readFilm(m.film, m.fromS, m.lengthS, async (picture, n) => { title.scan.addFilm(m.fromS, n, await look(title, picture, m.fromS + n / PER_S)); });
+      let before: Looked | null = null;
+      pictures = await readFilm(m.film, m.fromS, m.lengthS, async (picture, n) => {
+        const now: Looked = await look(title, picture, m.fromS + n / PER_S, before);
+        title.scan.addFilm(m.fromS, n, now);
+        before = now.asBefore ? null : now;
+      });
       title.scan.filmed(m.fromS, m.fromS + m.lengthS);
     } catch (err) {
       why = err instanceof Error ? err.message : String(err);

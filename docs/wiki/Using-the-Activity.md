@@ -77,17 +77,18 @@ These change only what you see and hear.
 
 ### Cast in this scene
 
-Shows which actors are in the current scene and who they play. It is off until you turn it
-on under [Settings](#your-settings). The player then has an icon in the top right corner.
+Shows which actors are in the current scene and who they play. It is off. To use it, choose
+**Enable for this session** under [Settings](#your-settings). The player then has an icon in
+the top right corner. It turns off again by itself when everyone has left the activity.
 
 - Point at it to look, or select it to keep the list open. It then stays beside the
   picture and changes with the film.
 - Select an actor to open their page. The film goes on in picture-in-picture.
 
-Everybody in the scene stays on the list while the camera is on somebody else, and for up to
-a minute and a half after their face was last seen, for example behind a mask. When the
-scene changes, so does the list. A list you keep open disappears while there is nobody to
-name.
+Everybody in the scene stays on the list while the camera is on somebody else, or while they
+wear a mask, as long as they are seen again in the same scene. Somebody who leaves the scene
+leaves the list, and when the scene changes, so does the list. A list you keep open
+disappears while there is nobody to name.
 
 The first time a title is played, the server works this out while you watch,
 beginning with the scene you are at. The icon appears with the first names, after a few
@@ -244,7 +245,7 @@ account, and applies on all your devices.
 | Subtitles and audio | A language for each, or your last choice. Subtitles can also be off, or shown only when the sound is in another language. Audio can also be each title's original language. |
 | Subtitle look | Size, position, colour, background and font |
 | Watch history | Whether to record every watch party, or only those you host |
-| Cast in this scene | Off by default. Adds an icon to the player that shows the actors in the current scene |
+| Cast in this scene | **Off**, or **Enable for this session**. Adds an icon to the player that shows the actors in the current scene, until everyone has left the activity |
 | 10-bit video | **Original**, or **Transcode to 8-bit** if it stutters on this device |
 | Playback on this device | What this device couldn't play smoothly, and a button to try it again |
 | Saved settings | **Reset saved settings** puts the settings on this device back to their defaults. Watch history isn't changed. |

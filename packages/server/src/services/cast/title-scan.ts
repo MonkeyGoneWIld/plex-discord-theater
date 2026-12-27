@@ -29,7 +29,7 @@ const SAME_FACE = 0.7;
 const SAMPLES = 6;
 const SAMPLE_GAP_S = 10;
 /** Two pictures half a second apart less alike than this are two shots. */
-const SAME_SHOT = 0.75;
+export const SAME_SHOT = 0.75;
 /** A scene's changes are looked for in a picture every so many seconds. */
 const LOOK_EVERY_S = 2;
 /** Somebody, named or not, seen this long can say that two shots are one scene. */
@@ -58,7 +58,8 @@ export interface ScanResult {
 }
 
 /** What a picture had in it: the faces, a small JPEG of those worth showing, and its colours, as it is and lit. */
-export interface Looked { faces: Array<{ face: Face; jpeg: Uint8Array | null }>; look: Look | null; lit: Look | null }
+/** What a picture shows. `asBefore`: the same shot half a second on, and its faces are the ones from then. */
+export interface Looked { faces: Array<{ face: Face; jpeg: Uint8Array | null }>; look: Look | null; lit: Look | null; asBefore?: boolean }
 
 export interface Seen extends Sighting { box: Box; jpeg: Uint8Array | null; film: boolean }
 /** `cut`: another shot than the one before it. Its colours are let go once nothing is to be held against them. */
@@ -167,11 +168,14 @@ export class TitleScan {
       if (who !== null) present.set(who, [...(present.get(who) ?? []), ...n.group.sightings.filter((s) => known || s.quality >= SOMEBODY_CLEAR).flatMap((s) => ((s as Seen).film ? [s.at] : Array.from({ length: PREVIEW_SAYS }, () => s.at)))]);
     }
     const people = [...present.values()].map((times) => times.sort((a, b) => a - b));
-    const starts = sceneStarts(views, people, pictures.filter((p) => p.film && p.cut).map((p) => p.at));
+    const cuts = pictures.filter((p) => p.film && p.cut).map((p) => p.at);
+    const starts = sceneStarts(views, people, cuts);
+    // A preview says nothing of the seconds after it: as far as anybody knows, the next one is another shot.
+    const shots = pictures.filter((p) => p.cut).map((p) => p.at);
 
     const seen = new Map<number, Glimpse[]>();
     for (const n of named) if (shown(n)) seen.set(n.person!, [...(seen.get(n.person!) ?? []), ...seenIn(n)]);
-    const stays = (seen: Glimpse[]) => staysOf(seen, starts, this.#end).map(([a, b]): Span => [round(a), round(b)]);
+    const stays = (seen: Glimpse[]) => staysOf(seen, starts, this.#end, shots).map(([a, b]): Span => [round(a), round(b)]);
     return {
       covered: done ? [[0, round(this.#end)]] : covered.map(([a, b]): Span => [round(a), round(b)]),
       film: this.#film.map(([a, b]): Span => [round(a), round(Math.min(b, this.#end))]),

@@ -51,8 +51,9 @@ costume.
 
 ## Cast in this scene
 
-**Needs:** nothing. On from the start, under **Settings**, **Features**. Each viewer turns it
-on for themselves in [their own settings](Using-the-Activity#your-settings).
+**Needs:** nothing. On from the start, under **Settings**, **Features**. Each viewer enables it
+for themselves in [their own settings](Using-the-Activity#your-settings), for one session at a
+time. Nothing is scanned until somebody does.
 
 The player shows which actors are in the current scene. Nothing is scanned on a schedule:
 the server works it out the first time somebody plays a title, in two steps.
@@ -66,11 +67,11 @@ the server works it out the first time somebody plays a title, in two steps.
 The result is kept. If everyone leaves before the end, the scan stops there and goes on the
 next time somebody plays the title. Animated titles are not scanned.
 
-A two hour film in 1080p takes 15 to 20 minutes on a current desktop processor, at the
-lowest priority, always with the part being watched first. A 4K film takes longer, unless
-Plex also has the title in 1080p: then that version is read. To spare a small server,
-choose **Preview thumbnails only** under **Scan**. The scan then ends after the first step,
-in under a minute, and recognizes fewer actors.
+A two hour film in 1080p takes 15 to 20 minutes and one to two cores of a current desktop
+processor, at the lowest priority, always with the part being watched first. It is done once
+for each title. A 4K film takes longer, unless Plex also has the title in 1080p: then that
+version is read. To spare a small server, choose **Preview thumbnails only** under **Scan**.
+The scan then ends after the first step, in under a minute, and recognizes fewer actors.
 
 The video is read from the [media folder](FFmpeg-Engine) if the container has it, and
 otherwise from Plex over the network.

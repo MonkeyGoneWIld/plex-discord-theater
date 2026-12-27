@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   window: { dispatchEvent: (e: Event) => { events.push(e.type); return true; }, addEventListener() {}, removeEventListener() {} },
 });
-const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castShown, castFound, castSummary, sceneAt, setCastShown } = await import("../src/lib/castInScene");
+const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castSession, castShown, castFound, castSummary, sceneAt, setCastShown } = await import("../src/lib/castInScene");
 type CastStatus = import("../src/lib/castInScene").CastStatus;
 
 let pass = 0;
@@ -70,11 +70,23 @@ check("not before", [castFound(null), castFound(status({ data: null })), castFou
 check("nor for a cartoon, or without previews", castFound(status({ state: "unavailable", why: "animated", data: { people: [], credited: 0, cast: [], covered: [], film: [] } })), false);
 
 console.log("\n— the viewer's own setting —");
+check("off before the session is known", castShown(), false);
+castSession("one");
 check("off until they turn it on", castShown(), false);
+events.length = 0;
 setCastShown(true);
-check("on, kept, and said to a player that is up", [castShown(), store.get(CAST_KEY), events], [true, "on", [CAST_EVENT]]);
+check("on, kept for this session, and said to a player that is up", [castShown(), store.get(CAST_KEY), events], [true, "one", [CAST_EVENT]]);
+castSession("one");
+check("the same session again, after a pop-out: still on", castShown(), true);
+castSession("two");
+check("everyone left, and another one began: off, with nothing left behind", [castShown(), store.has(CAST_KEY)], [false, false]);
+store.set(CAST_KEY, "two");
+castSession("three");
+castSession("two");
+check("one from long ago doesn't come back", castShown(), false);
+setCastShown(true);
 setCastShown(false);
-check("off again, with nothing left behind", [castShown(), store.has(CAST_KEY)], [false, false]);
+check("turned off again, with nothing left behind", [castShown(), store.has(CAST_KEY)], [false, false]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { personThumbUrl } from "../lib/api";
 import { sceneAt, type CastPerson, type CastStatus, type Scene } from "../lib/castInScene";
 
@@ -17,6 +17,8 @@ const LOOK_MS = 400;
 
 export interface CastList {
   open: boolean;
+  /** The pointer is on the icon or the list. */
+  pointed: boolean;
   /** Clicked open: it stays until it is clicked away. */
   pinned: boolean;
   toggle: () => void;
@@ -49,7 +51,7 @@ export function useCastList(): CastList {
       return !was;
     });
   }, []);
-  return { open: pointed || pinned, pinned, toggle, close, leave, over, out };
+  return { open: pointed || pinned, pointed, pinned, toggle, close, leave, over, out };
 }
 
 /** The icon, for the top bar. */
@@ -80,15 +82,16 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
 }
 
-function PersonRow({ person, small, onOpen }: { person: CastPerson; small: boolean; onOpen: (p: CastPerson) => void }) {
+const PHOTO = 38;
+
+function PersonRow({ person, onOpen }: { person: CastPerson; onOpen: (p: CastPerson) => void }) {
   const [broken, setBroken] = useState(false);
-  const size = small ? 38 : 46;
   return (
     <li style={styles.item}>
-      <button type="button" className="cast-row" style={{ ...styles.row, ...(small ? styles.rowSmall : {}) }} title={`Open ${person.name}'s page`} onClick={() => onOpen(person)}>
-        <span style={{ ...styles.photo, width: size, height: size }}>
+      <button type="button" className="cast-row" style={styles.row} title={`Open ${person.name}'s page`} onClick={() => onOpen(person)}>
+        <span style={styles.photo}>
           {person.thumb && !broken
-            ? <img src={personThumbUrl(person.thumb)} alt="" width={size} height={size} loading="lazy" decoding="async" draggable={false} style={styles.photoImg} onError={() => setBroken(true)} />
+            ? <img src={personThumbUrl(person.thumb)} alt="" width={PHOTO} height={PHOTO} loading="lazy" decoding="async" draggable={false} style={styles.photoImg} onError={() => setBroken(true)} />
             : <span aria-hidden="true">{initials(person.name)}</span>}
         </span>
         <span style={styles.words}>
@@ -127,17 +130,26 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
     return () => clearInterval(timer);
   }, [look]);
 
-  // Left open on its own over the film: the names, and nothing to press but them.
+  // Left open on its own over the film: the names, and nothing to press but them. Only its colours
+  // change with the controls: a list that grew and shrank under the pointer was in the way (27 December).
   const quiet = list.pinned && !controlsUp;
   const people = scene.people.flatMap((i) => (data?.people[i] ? [data.people[i]!] : []));
+  // Under the pointer it doesn't get smaller when somebody is no longer listed.
+  const box = useRef<HTMLElement>(null);
+  const [least, setLeast] = useState(0);
+  useLayoutEffect(() => {
+    const height = list.pointed ? box.current?.getBoundingClientRect().height ?? 0 : 0;
+    setLeast((was) => (list.pointed ? Math.max(was, height) : 0));
+  }, [list.pointed, scene]);
   // With nobody to name it leaves the picture alone, and is back with the first name.
   if (quiet && !people.length) return null;
 
   return (
     <aside
+      ref={box}
       aria-label="Cast in this scene"
       data-cast-panel=""
-      style={{ ...styles.panel, ...(phone ? styles.panelPhone : {}), ...(quiet ? styles.panelQuiet : {}) }}
+      style={{ ...styles.panel, ...(phone ? styles.panelPhone : {}), ...(quiet ? styles.panelQuiet : {}), ...(least ? { minHeight: least } : {}) }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
@@ -145,7 +157,7 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
       onPointerLeave={(e) => list.out(e.pointerType)}
     >
       <style>{CSS}</style>
-      <div style={{ ...styles.head, ...(quiet ? styles.headQuiet : {}) }}>
+      <div style={styles.head}>
         <span style={styles.title}>In this scene</span>
         {list.pinned && !quiet && (
           <button type="button" className="btn" aria-label="Close" title="Close" style={styles.close} onClick={list.close}>
@@ -156,7 +168,7 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
 
       {people.length > 0 && (
         <ul className="cast-scroll" style={styles.people}>
-          {people.map((p) => <PersonRow key={p.name} person={p} small={phone || quiet} onOpen={onOpenPerson} />)}
+          {people.map((p) => <PersonRow key={p.name} person={p} onOpen={onOpenPerson} />)}
         </ul>
       )}
       {!people.length && (
@@ -169,7 +181,6 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
 }
 
 const CSS = `
-@keyframes castIn { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
 @keyframes castFade { from { opacity: 0 } to { opacity: 1 } }
 .cast-row { transition: background-color .15s ease }
 .cast-row:hover, .cast-row:focus-visible { background-color: rgba(255,255,255,.1) !important }
@@ -219,21 +230,20 @@ const styles: Record<string, React.CSSProperties> = {
     boxShadow: "0 10px 34px rgba(0,0,0,0.5)",
     color: "#f0f0f0",
     fontFamily: "inherit",
-    animation: "castIn .16s ease-out",
+    animation: "castFade .16s ease-out",
     transition: "background-color .3s ease, border-color .3s ease, box-shadow .3s ease",
   },
   panelPhone: { width: "232px", top: "calc(56px + var(--sait, 0px))", maxHeight: "calc(100% - 130px - var(--sait, 0px) - var(--saib, 0px))", padding: "8px 6px 6px" },
   panelQuiet: { background: "rgba(0,0,0,0.42)", border: "1px solid transparent", boxShadow: "none" },
-  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", minHeight: "26px", padding: "0 6px 6px" },
-  headQuiet: { paddingBottom: "2px" },
+  // As high with the button in it as without.
+  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", height: "26px", padding: "0 6px 4px" },
   title: { color: "#f0f0f0", fontSize: "13px", fontWeight: 600 },
   close: { display: "flex", alignItems: "center", justifyContent: "center", width: "24px", height: "24px", padding: 0, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.08)", color: "#bbb", cursor: "pointer" },
   people: { listStyle: "none", margin: 0, padding: 0, overflowY: "auto", overscrollBehavior: "contain", minHeight: 0 },
   // Fades in where it is: sliding there would make the list scroll for a moment.
   item: { margin: 0, animation: "castFade .25s ease-out" },
-  row: { display: "flex", alignItems: "center", gap: "11px", width: "100%", boxSizing: "border-box", padding: "5px 6px", border: "none", borderRadius: "9px", background: "transparent", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" },
-  rowSmall: { gap: "9px", padding: "4px 5px" },
-  photo: { display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, borderRadius: "50%", overflow: "hidden", background: "#2a2a2d", color: "#a5a5a5", fontSize: "14px", fontWeight: 600 },
+  row: { display: "flex", alignItems: "center", gap: "9px", width: "100%", boxSizing: "border-box", padding: "4px 5px", border: "none", borderRadius: "9px", background: "transparent", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" },
+  photo: { display: "flex", alignItems: "center", justifyContent: "center", width: PHOTO, height: PHOTO, flexShrink: 0, borderRadius: "50%", overflow: "hidden", background: "#2a2a2d", color: "#a5a5a5", fontSize: "14px", fontWeight: 600 },
   photoImg: { width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 25%", display: "block" },
   words: { display: "flex", flexDirection: "column", gap: "1px", minWidth: 0 },
   name: { fontSize: "13.5px", fontWeight: 600, lineHeight: 1.3, color: "#f5f5f5", overflowWrap: "anywhere" },

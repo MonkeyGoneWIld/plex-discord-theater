@@ -337,7 +337,7 @@ function CastChoice() {
     <section style={styles.section}>
       <h3 style={styles.sectionTitle}>Cast in this scene</h3>
       <div style={styles.chips} role="radiogroup" aria-label="Cast in this scene">
-        {([[true, "On"], [false, "Off"]] as Array<[boolean, string]>).map(([value, label]) => (
+        {([[false, "Off"], [true, "Enable for this session"]] as Array<[boolean, string]>).map(([value, label]) => (
           <button key={label} className="btn" type="button" role="radio" aria-checked={on === value}
             onClick={() => { if (on !== value) setCastShown(value); }}
             style={{ ...styles.chip, ...(on === value ? styles.chipOn : {}) }}>
@@ -348,7 +348,7 @@ function CastChoice() {
       <p style={styles.note}>
         Adds an icon to the top right corner of the player that shows which actors are in the current scene and who
         they play. Select an actor to open their page while the title continues to play. Not available for animated
-        titles.
+        titles. It turns off again by itself when everyone has left the activity.
       </p>
     </section>
   );

@@ -20,19 +20,36 @@ export const CAST_KEY = "pdt:cast-in-scene";
 export const CAST_EVENT = "pdt:cast-in-scene-changed";
 let chosen: boolean | null = null;
 
-/** For those who asked for it: off until a viewer turns it on in Settings. */
+/**
+ * For those who asked for it, and only for as long as this session goes on:
+ * the server has to read the film for it, which isn't worth it for somebody
+ * who turned it on once and never looks (27 December). Kept under the id
+ * Discord gives the activity, which is a new one once everybody has left, so
+ * that it survives a pop-out or a reload and nothing else.
+ */
+let session: string | null = null;
+export function castSession(id: string): void {
+  if (session === id) return;
+  session = id;
+  chosen = null;
+  try { if (localStorage.getItem(CAST_KEY) !== id) localStorage.removeItem(CAST_KEY); } catch { /* nothing kept, then */ }
+  said();
+}
 export function castShown(): boolean {
   if (chosen !== null) return chosen;
-  try { return localStorage.getItem(CAST_KEY) === "on"; } catch { return false; }
+  try { return session !== null && localStorage.getItem(CAST_KEY) === session; } catch { return false; }
 }
 export function setCastShown(on: boolean): void {
   chosen = on;
   try {
-    if (on) localStorage.setItem(CAST_KEY, "on");
+    if (on && session) localStorage.setItem(CAST_KEY, session);
     else localStorage.removeItem(CAST_KEY);
   } catch {
-    // No storage in this frame: kept for this sitting, above.
+    // No storage in this frame: kept until it is reloaded, above.
   }
+  said();
+}
+function said(): void {
   try { window.dispatchEvent(new Event(CAST_EVENT)); } catch { /* no window: a test */ }
 }
 export function useCastShown(): boolean {

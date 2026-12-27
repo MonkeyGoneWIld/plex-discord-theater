@@ -85,10 +85,30 @@ async function run() {
   if (kind === "ready") check("who is there, in the order of the credits", names().join() === "Marlow Finch,Ines Arbogast,Cato Reyes-Lindqvist,Oskar Bell", names().join());
   point(button(), false); await pause(60); point(panel()!, true); await pause(400);
   check("on to the list: still open", !!panel());
+  const size = () => { const b = panel()!.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map((x) => Math.round(x * 10) / 10).join(); };
+  const row = () => { const b = panel()!.querySelector("li")?.getBoundingClientRect(); return b ? `${b.top},${b.height}` : ""; };
+  const pointed = [size(), row()];
   point(panel()!, false); await pause(500);
   check("off it: closed", !panel());
+  if (kind === "ready") {
+    at = 155; point(button(), true); await pause(700);
+    const tall = size();
+    at = 100; await pause(700);
+    check("somebody leaves the list under the pointer: it doesn't shrink", names().length === 4 && size() === tall, `${tall} then ${size()}`);
+    point(button(), false); await pause(500);
+    point(button(), true); await pause(400);
+    check("pointed at again: its own size", String([size(), row()]) === String(pointed), size());
+    point(button(), false); await pause(500);
+  }
   button().click(); await pause(100);
   check("clicked: open", !!panel() && button().getAttribute("aria-pressed") === "true");
+  await pause(300);
+  const clicked = [size(), row()];
+  document.querySelector("[data-stage]")!.dispatchEvent(new MouseEvent("mouseleave")); await pause(500);
+  const alone = panel() ? [size(), row()] : [];
+  document.querySelector("[data-stage]")!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); await pause(500);
+  const back = [size(), row()];
+  check("the same size and place, pointed at, clicked, with the controls gone and back", new Set([pointed, clicked, alone, back].map(String)).size === 1, [pointed, clicked, alone, back].join(" | "));
   point(button(), true); point(button(), false); await pause(500);
   check("and it stays with the pointer gone", !!panel());
   if (kind === "ready") {

@@ -51,7 +51,7 @@ const BEHIND = 4;
 /** What isn't near anybody: the previews, then the film, which takes longer and rests in between, so much of the time it worked. */
 const FAR_PREVIEWS = 1e4;
 const FAR_FILM = 1e5;
-const RESTS = 0.5;
+const RESTS = 1;
 /** What nobody is watching (left, or the episode after this one) waits for what somebody is. */
 const UNWATCHED = 1e6;
 /** Everybody gone for this long: what there is is kept, and the title let go. Kept now and then before that, too. */
@@ -214,7 +214,7 @@ function readFrom(part: PlexPart): Film | null {
   const local = part.file ? localPath(part.file) : null;
   const base = (process.env.PLEX_URL ?? "").replace(/\/$/, "");
   const from = local && readable(local) ? { local } : part.key && base ? { url: `${base}${part.key}`, token: process.env.PLEX_TOKEN ?? "" } : null;
-  return from && { ffmpeg: ffmpegPath(), input: inputArgs(from), hdr: hdrPicture(hdr), threads: Math.max(2, Math.min(12, Math.floor(os.availableParallelism() / 2))) };
+  return from && { ffmpeg: ffmpegPath(), input: inputArgs(from), hdr: hdrPicture(hdr), threads: Math.max(2, Math.min(4, Math.floor(os.availableParallelism() / 4))) };
 }
 
 const idsOf = (meta: PlexTitle, show: PlexTitle | null): TitleIds => ({

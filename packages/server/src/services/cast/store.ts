@@ -12,7 +12,7 @@ import { dot } from "./grouping.js";
 import type { Span } from "./timeline.js";
 
 /** Raised when the same pictures would be read better: what was kept is then read again the next time it is played. */
-export const RULES = 1;
+export const RULES = 2;
 /** Titles nobody watched to the end: what was seen of them so far, the ones left last. */
 const MOST_UNFINISHED = 12;
 /** Titles kept, the ones played longest ago going first. */

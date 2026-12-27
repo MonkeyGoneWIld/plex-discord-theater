@@ -30,7 +30,8 @@ const HDR = [
 let mapping = 0;
 
 export function filmArgs(film: Film, fromS: number, lengthS: number, chain: string): string[] {
-  return ["-hide_banner", "-nostdin", "-v", "error", "-threads", String(film.threads), "-ss", fromS.toFixed(3), ...film.input, "-t", lengthS.toFixed(3),
+  // Not the frames that no other needs: a third less to decode, and a picture two a second either way.
+  return ["-hide_banner", "-nostdin", "-v", "error", "-threads", String(film.threads), "-skip_frame", "noref", "-ss", fromS.toFixed(3), ...film.input, "-t", lengthS.toFixed(3),
     "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", `fps=${PER_S}:start_time=0,${chain}`, "-f", "image2pipe", "-c:v", "ppm", "pipe:1"];
 }
 

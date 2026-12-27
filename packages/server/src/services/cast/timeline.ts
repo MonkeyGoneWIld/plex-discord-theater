@@ -54,18 +54,21 @@ export function alike(a: Look, b: Look): number {
 export interface View { at: number; look: Look | null; lit: Look | null }
 
 /** Views further apart than this aren't compared, and somebody is on both sides of a cut when seen this close to it. */
-const LINK_S = 30;
+const LINK_S = 20;
 const BOTH_SIDES_S = 40;
 /** Seen this often on each side: once may be somebody taken for another. */
 const REALLY_THERE = 3;
 /**
- * Likeness across a cut, as it is and lit, under which both have to be for it
- * to be a new scene, and under which it is one whoever is in both. From one
- * dark place to another only the lit one says anything, and says less.
+ * Likeness across a cut under which it is a new scene when nobody is on both
+ * sides of it, by day and in the dark, and under which it is one whoever is:
+ * they walked from one place to the next. Found on scenes marked by eye in
+ * three titles (27 December).
  */
 const SAME_SCENE = 0.8;
-const ANOTHER_PLACE = 0.55;
-const IN_THE_DARK = 0.6;
+const SAME_IN_THE_DARK = 0.7;
+const ANOTHER_PLACE = 0.6;
+/** A scene is no shorter: of two starts closer together the clearer one counts, the others are the way into it. */
+const LEAST_SCENE_S = 10;
 /** The same shot again: so alike, within so long after the cut, as one this long ago in the same scene. */
 const SAME_SHOT = 0.88;
 const BACK_AFTER_S = 4;
@@ -100,18 +103,26 @@ export function sceneStarts(views: readonly View[], people: readonly (readonly n
   };
   const seenIn = (times: readonly number[], from: number, to: number) => { const last = times[firstAt(times, from) + REALLY_THERE - 1]; return last !== undefined && last < to; };
   const starts: number[] = [];
+  /** Across the last of them. */
+  let likeness = 1;
   for (const [i, { at }] of views.entries()) {
     const before = views[i - 1]?.at;
     if (before === undefined) { starts.push(at); continue; }
     const [plain, lit] = across[i]!;
-    // Lightning isn't another place: it has to be dark on both sides of the cut.
-    const dark = [views[i - 1]!, views[i]!].every((v) => v.lit !== v.look);
-    if (Math.max(plain, lit) >= SAME_SCENE && !(dark && lit < IN_THE_DARK)) continue;
+    // Dark places are all alike: there only the lit pictures tell.
+    const dark = [views[i - 1]!, views[i]!].some((v) => v.lit !== v.look);
+    const like = dark ? lit : Math.max(plain, lit);
+    if (like >= (dark ? SAME_IN_THE_DARK : SAME_SCENE)) continue;
     // The shot that starts in between is where it is, to the picture.
     const cut = cuts[firstAt(cuts, at + 0.01) - 1];
     const from = cut !== undefined && cut > before ? cut : at;
-    if (Math.max(plain, lit) >= ANOTHER_PLACE && people.some((times) => seenIn(times, from - BOTH_SIDES_S, from) && seenIn(times, from, from + BOTH_SIDES_S))) continue;
+    if (like >= ANOTHER_PLACE && people.some((times) => seenIn(times, from - BOTH_SIDES_S, from) && seenIn(times, from, from + BOTH_SIDES_S))) continue;
     if (backAgain(i, starts[starts.length - 1]!)) continue;
+    if (starts.length > 1 && from - starts[starts.length - 1]! < LEAST_SCENE_S) {
+      if (like >= likeness) continue;
+      starts.pop();
+    }
+    likeness = like;
     starts.push(from);
   }
   return starts;
@@ -124,46 +135,49 @@ function firstAt(times: readonly number[], at: number): number {
   return from;
 }
 
-/** Not seen for this long and back again in the same scene, they were there all along; across a change of scene, only this long. */
-const GAP_S = 180;
-const GAP_BETWEEN_S = 3;
-/** Still listed for this long after they were last seen; never past the scene. */
-const HOLD_S = 90;
-/** Seen for no longer than this all in all, it may be a poster or somebody going past: only this long. */
+/** Seen again later in the same scene, for no longer than this, they were there in between; and so with a change of scene in between, only this long. */
+const GAP_S = 60;
+const GAP_BETWEEN_S = 25;
+/**
+ * After they were last seen in a scene they are gone with that shot, which may
+ * go on over their back, and never past the scene. Nobody who has left is kept
+ * on the list for a while, just in case (27 December).
+ */
+const REST_OF_SHOT_S = 8;
+const LEAST_AFTER_S = 1.5;
+/** Seen for longer than this in a scene, and this soon after it began, they were in it from its first picture: it opened on the whole room. */
 const GLIMPSED_S = 4;
-const HOLD_GLIMPSED_S = 8;
-/** Recognized this soon after a scene began, they were in it from its first picture: it opened on the whole room. */
 const OPENING_S = 15;
 
 /** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
 export interface Glimpse { at: number; reach: number }
 
-/** When somebody seen then is listed. */
-export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number): Span[] {
-  const sceneEnd = (at: number) => starts[firstAt(starts, at + 0.01)] ?? end;
+/** When somebody seen then is listed: in each scene from when they come to when they go. */
+export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number, cuts: readonly number[] = []): Span[] {
+  const next = (of: readonly number[], at: number) => of[firstAt(of, at + 0.01)] ?? end;
   const out: Span[] = [];
   let from: Glimpse | null = null;
   let last: Glimpse | null = null;
   let seconds = 0;
   const close = () => {
     if (!from || !last) return;
-    const really = seconds > GLIMPSED_S;
-    const hold = really ? HOLD_S : HOLD_GLIMPSED_S;
     const opened = starts[firstAt(starts, from.at + 0.01) - 1] ?? 0;
-    const first = really && from.at - opened <= OPENING_S ? opened : from.at - from.reach;
-    out.push([Math.max(0, first), Math.min(end, Math.max(last.at + 0.1, Math.min(last.at + last.reach + hold, sceneEnd(last.at))))]);
+    const first = seconds > GLIMPSED_S && from.at - opened <= OPENING_S ? opened : from.at - from.reach;
+    const gone = last.at + last.reach;
+    const to = Math.max(gone + LEAST_AFTER_S, Math.min(gone + REST_OF_SHOT_S, next(cuts, last.at)));
+    out.push([Math.max(0, first), Math.min(end, Math.max(last.at + 0.1, Math.min(to, next(starts, last.at))))]);
   };
-  for (const next of [...seen].sort((a, b) => a.at - b.at)) {
-    if (!last || next.at - next.reach - last.at - last.reach > (next.at < sceneEnd(last.at) ? GAP_S : GAP_BETWEEN_S)) {
+  for (const g of [...seen].sort((a, b) => a.at - b.at)) {
+    if (!last || g.at - g.reach - last.at - last.reach > (g.at < next(starts, last.at) ? GAP_S : GAP_BETWEEN_S)) {
       close();
-      from = next;
+      from = g;
       seconds = 0;
     }
-    seconds += 2 * next.reach;
-    last = next;
+    seconds += 2 * g.reach;
+    last = g;
   }
   close();
-  return out;
+  return joined(out);
 }
 
 /** Spans that touch or overlap, as one. */

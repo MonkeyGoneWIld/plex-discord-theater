@@ -47,7 +47,7 @@ a pause, or ask to take over when the host has stepped away.
 - **Skip Intro** and **Skip Credits**, from Plex's own markers.
 - **Picture-in-picture** keeps the film playing while you browse.
 - **Cast in this scene** shows which actors are in the current scene and who they play.
-  Select one to open their page while the film plays on. Each viewer can turn it on.
+  Select one to open their page while the film plays on. Each viewer can enable it for a session.
 - **Discord Rich Presence** shows what the room is watching on your profile.
 
 ![Picture-in-picture: the film playing in a floating window over a title page](docs/screenshots/pip-title.jpg)

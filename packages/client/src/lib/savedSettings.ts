@@ -3,7 +3,6 @@ import { ZOOM_PREFS_KEY } from "./videoZoom";
 import { VOLUME_KEY } from "./volume";
 import { DEFAULT_QUALITY_KEY, setDefaultQuality } from "./quality";
 import { TEN_BIT_KEY, setTenBitTranscoded, tenBitTranscoded } from "./tenBit";
-import { CAST_KEY, castShown, setCastShown } from "./castInScene";
 import { SUBTITLE_STYLE_KEY, forgetSubtitleStyle } from "./subtitleStyle";
 
 /**
@@ -14,7 +13,8 @@ import { SUBTITLE_STYLE_KEY, forgetSubtitleStyle } from "./subtitleStyle";
  * device, found out the hard way, not a choice), whether to share what you
  * watch in your Discord status (a privacy choice, which a reset shouldn't turn
  * back on), and the watch-history setting, which belongs to your Discord
- * account rather than to this device.
+ * account rather than to this device. Nor "Cast in this scene", which ends
+ * with the session by itself.
  */
 export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
   { key: SUBTITLE_PREF_KEY, label: "subtitle choice" },
@@ -26,7 +26,6 @@ export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
   { key: VOLUME_KEY, label: "volume" },
   { key: ZOOM_PREFS_KEY, label: "zoom for each show and film" },
   { key: TEN_BIT_KEY, label: "10-bit video choice" },
-  { key: CAST_KEY, label: "cast in this scene" },
 ];
 
 /**
@@ -37,7 +36,6 @@ export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
 export function resetSavedSettings(): number {
   let cleared = 0;
   const tenBit = tenBitTranscoded();
-  const cast = castShown();
   for (const { key } of SAVED_SETTINGS) {
     try {
       if (localStorage.getItem(key) !== null) cleared++;
@@ -50,7 +48,5 @@ export function resetSavedSettings(): number {
   setDefaultQuality(0);
   // Said to the room, for the stream everyone else has.
   if (tenBit) setTenBitTranscoded(false);
-  // And to a player that is up.
-  if (cast) setCastShown(false);
   return cleared;
 }

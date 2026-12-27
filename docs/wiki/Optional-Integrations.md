@@ -67,7 +67,7 @@ the server works it out the first time somebody plays a title, in two steps.
 The result is kept. If everyone leaves before the end, the scan stops there and goes on the
 next time somebody plays the title. Animated titles are not scanned.
 
-A two hour film in 1080p takes 15 to 20 minutes and one to two cores of a current desktop
+A two hour film in 1080p takes 20 to 25 minutes and one to two cores of a current desktop
 processor, at the lowest priority, always with the part being watched first. It is done once
 for each title. A 4K film takes longer, unless Plex also has the title in 1080p: then that
 version is read. To spare a small server, choose **Preview thumbnails only** under **Scan**.

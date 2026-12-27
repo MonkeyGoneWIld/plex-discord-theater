@@ -33,7 +33,10 @@ const SAME_SHOT = 0.75;
 /** A scene's changes are looked for in a picture every so many seconds. */
 const LOOK_EVERY_S = 2;
 /** Somebody, named or not, seen this long can say that two shots are one scene. */
-const PRESENT_S = 3;
+const PRESENT_S = 15;
+const PROBABLY = 0.3;
+/** One preview for so many of the film's pictures, when it comes to who was really there. */
+const PREVIEW_SAYS = 3;
 /** What a preview, seen once in four seconds, says for: that many of the film's own pictures say as much. */
 const FILM_WEIGHT = 0.25;
 
@@ -156,7 +159,14 @@ export class TitleScan {
 
     let last = -Infinity;
     const views = pictures.filter((p) => p.look && p.at - last >= LOOK_EVERY_S - 0.01 && ((last = p.at), true));
-    const people = named.filter((n) => shown(n) || secondsOf(n) >= PRESENT_S).map((n) => n.group.sightings.map((s) => s.at).sort((a, b) => a - b));
+    // Everything that is probably one person, however sure that is; of those without a name, where they are clearly seen.
+    const present = new Map<unknown, number[]>();
+    for (const n of named) {
+      const known = n.person !== null && n.sure >= PROBABLY;
+      const who = known ? n.person : secondsOf(n) >= PRESENT_S ? n : null;
+      if (who !== null) present.set(who, [...(present.get(who) ?? []), ...n.group.sightings.filter((s) => known || s.quality >= SOMEBODY_CLEAR).flatMap((s) => ((s as Seen).film ? [s.at] : Array.from({ length: PREVIEW_SAYS }, () => s.at)))]);
+    }
+    const people = [...present.values()].map((times) => times.sort((a, b) => a - b));
     const starts = sceneStarts(views, people, pictures.filter((p) => p.film && p.cut).map((p) => p.at));
 
     const seen = new Map<number, Glimpse[]>();

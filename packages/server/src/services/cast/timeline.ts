@@ -55,10 +55,17 @@ export interface View { at: number; look: Look | null; lit: Look | null }
 
 /** Views further apart than this aren't compared, and somebody is on both sides of a cut when seen this close to it. */
 const LINK_S = 30;
-const BOTH_SIDES_S = 20;
-/** Likeness across a cut under which it may be a new scene, and under which it is one whoever is in both. */
+const BOTH_SIDES_S = 40;
+/** Seen this often on each side: once may be somebody taken for another. */
+const REALLY_THERE = 3;
+/**
+ * Likeness across a cut, as it is and lit, under which both have to be for it
+ * to be a new scene, and under which it is one whoever is in both. From one
+ * dark place to another only the lit one says anything, and says less.
+ */
 const SAME_SCENE = 0.8;
 const ANOTHER_PLACE = 0.55;
+const IN_THE_DARK = 0.6;
 
 /** Where scenes start, among views in order of time. `people`: when each was seen, in order; `cuts`: where shots start. */
 export function sceneStarts(views: readonly View[], people: readonly (readonly number[])[] = [], cuts: readonly number[] = []): number[] {
@@ -76,13 +83,15 @@ export function sceneStarts(views: readonly View[], people: readonly (readonly n
       }
     }
   }
-  const seenIn = (times: readonly number[], from: number, to: number) => { const i = firstAt(times, from); return i < times.length && times[i]! < to; };
+  const seenIn = (times: readonly number[], from: number, to: number) => { const last = times[firstAt(times, from) + REALLY_THERE - 1]; return last !== undefined && last < to; };
   const starts: number[] = [];
   for (const [i, { at }] of views.entries()) {
     const before = views[i - 1]?.at;
     if (before === undefined) { starts.push(at); continue; }
     const [plain, lit] = across[i]!;
-    if (Math.min(plain, lit) >= SAME_SCENE) continue;
+    // Lightning isn't another place: it has to be dark on both sides of the cut.
+    const dark = [views[i - 1]!, views[i]!].every((v) => v.lit !== v.look);
+    if (Math.max(plain, lit) >= SAME_SCENE && !(dark && lit < IN_THE_DARK)) continue;
     // The shot that starts in between is where it is, to the picture.
     const cut = cuts[firstAt(cuts, at + 0.01) - 1];
     const from = cut !== undefined && cut > before ? cut : at;
@@ -100,10 +109,10 @@ function firstAt(times: readonly number[], at: number): number {
 }
 
 /** Not seen for this long and back again in the same scene, they were there all along; across a change of scene, only this long. */
-const GAP_S = 120;
+const GAP_S = 180;
 const GAP_BETWEEN_S = 3;
 /** Still listed for this long after they were last seen; never past the scene. */
-const HOLD_S = 45;
+const HOLD_S = 90;
 
 /** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
 export interface Glimpse { at: number; reach: number }

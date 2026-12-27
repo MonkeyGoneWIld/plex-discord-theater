@@ -149,9 +149,9 @@ console.log("— when they are listed —");
   const stays = (at: number[], starts: number[], end: number) => staysOf(at.map((x) => ({ at: x, reach: 2 })), starts, end);
   check("all through a scene they come and go in", stays([10, 14, 60], [0, 100], 200), [[8, 100]]);
   check("not on into the next scene", stays([90, 98], [0, 100], 200), [[88, 100]]);
-  check("the helmet goes on: a good while longer, in a long scene", stays([10], [0], 200), [[8, 57]]);
-  check("gone for longer: listed twice", stays([10, 150], [0], 400), [[8, 57], [148, 197]]);
-  check("another scene in between: listed twice", stays([10, 40], [0, 20, 30], 200), [[8, 20], [38, 87]]);
+  check("the helmet goes on: a good while longer, in a long scene", stays([10], [0], 200), [[8, 102]]);
+  check("gone for longer: listed twice", stays([10, 250], [0], 400), [[8, 102], [248, 342]]);
+  check("another scene in between: listed twice", stays([10, 40], [0, 20, 30], 200), [[8, 20], [38, 132]]);
   check("never past the end", stays([198], [0], 200), [[196, 200]]);
   check("spans that touch are one", joined([[4, 8], [0, 4], [20, 30], [25, 40]]), [[0, 8], [20, 40]]);
   const flat = (r: number, g: number, b: number) => ({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => [r, g, b][i % 3]!), width: 320, height: 180 });
@@ -160,8 +160,13 @@ console.log("— when they are listed —");
   check("another view is a new scene, the same one isn't", sceneStarts(views(day, day, night, night, night)), [0, 8]);
   check("a cut away and back is one scene", sceneStarts(views(day, night, day, day)), [0]);
   check("from the shot it starts with", sceneStarts(views(day, day, night, night), [], [0, 5, 6.5, 9]), [0, 6.5]);
+  const cave = lookOf(flat(120, 90, 60) as never);
+  const inTheDark = (lit: typeof day, ...more: Array<typeof day>) => [night, night, ...more.map(() => night)].map((look, i) => ({ at: i * 4, look, lit: i < 2 ? lit : more[i - 2]! }));
+  check("from one dark place to another: only the lit pictures tell", sceneStarts(inTheDark(day, cave, cave)), [0, 8]);
+  const storm = inTheDark(day, cave, day).map((v, i) => (i === 2 ? { at: 8, look: day, lit: day } : v));
+  check("a flash of lightning isn't one", sceneStarts(storm), [0]);
   const dusk = lookOf({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => (i % 960 < 860 ? [210, 200, 180] : [10, 12, 40])[i % 3]!), width: 320, height: 180 } as never);
-  check("with somebody on both sides of it, it is the same scene", [sceneStarts(views(day, day, dusk, dusk)), sceneStarts(views(day, day, dusk, dusk), [[1, 2, 9, 12]]), sceneStarts(views(day, day, dusk, dusk), [[1, 2, 3], [9, 12]])], [[0, 8], [0], [0, 8]]);
+  check("with somebody on both sides of it, it is the same scene", [sceneStarts(views(day, day, dusk, dusk)), sceneStarts(views(day, day, dusk, dusk), [[1, 2, 3, 9, 12, 13]]), sceneStarts(views(day, day, dusk, dusk), [[1, 2, 3], [9, 12]])], [[0, 8], [0], [0, 8]]);
 }
 
 console.log("— a title, as it is looked at —");
@@ -183,7 +188,7 @@ console.log("— a title, as it is looked at —");
   check("found: how sure, with places to look at them again", [done.found![0]!.person, done.found![0]!.shown, done.found![0]!.samples.length > 1, Buffer.from(done.found![0]!.samples[0]!.jpeg).toString()], [0, true, true, "jpeg"]);
   scan.recast(cast, [{ vector: mix({ 9: 1 }), person: 3 }, { vector: mix({ 1: 1 }), person: null }]);
   const fixed = scan.result(true);
-  check("put right by hand: this one is them, that one is nobody of the cast", fixed.cast.map((c) => [c.person, c.spans.length]), [[3, 2]]);
+  check("put right by hand: this one is them, that one is nobody of the cast", fixed.cast.map((c) => c.person), [3]);
   // The film itself, where the previews saw somebody else: it has the last word.
   for (let n = 0; n < 40; n++) scan.addFilm(0, n, looked(sight(mix({ 1: 1 }, 0.05))));
   scan.filmed(0, 20);

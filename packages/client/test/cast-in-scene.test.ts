@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   window: { dispatchEvent: (e: Event) => { events.push(e.type); return true; }, addEventListener() {}, removeEventListener() {} },
 });
-const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castSession, castShown, castFound, castSummary, sceneAt, setCastShown } = await import("../src/lib/castInScene");
+const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castSession, castShown, castFound, castNow, castSummary, sceneAt, setCastShown } = await import("../src/lib/castInScene");
 type CastStatus = import("../src/lib/castInScene").CastStatus;
 
 let pass = 0;
@@ -68,6 +68,17 @@ console.log("\n— whether the player has an icon for it —");
 check("once somebody was recognized, scanning or not", [castFound(status()), castFound(status({ state: "ready" }))], [true, true]);
 check("not before", [castFound(null), castFound(status({ data: null })), castFound(status({ data: { ...data, cast: [] } }))], [false, false, false]);
 check("nor for a cartoon, or without previews", castFound(status({ state: "unavailable", why: "animated", data: { people: [], credited: 0, cast: [], covered: [], film: [] } })), false);
+
+console.log("\n— how it stands, on its tab in the player's settings —");
+check("not asked yet: as good as being worked out", castNow(null, false), "Identifying the actors…");
+check("being worked out, and once there is a name", [castNow(status({ state: "starting", data: null }), false), castNow(status(), false)], ["Identifying the actors…", "Icon in the top right corner"]);
+check("why there won't be an icon", [
+  castNow(status({ state: "unavailable", why: "animated", data: { people: [], credited: 0, cast: [], covered: [], film: [] } }), false),
+  castNow(status({ state: "unavailable", why: "no-pictures", data: { people: [], credited: 0, cast: [], covered: [], film: [] } }), false),
+  castNow(status({ state: "unavailable", why: "failed", data: null }), false),
+  castNow(status({ state: "ready", data: { ...data, cast: [] } }), false),
+  castNow(null, true),
+], ["Not available for animated titles", "Plex has no preview thumbnails for this title", "This title could not be scanned", "No actors recognized in this title", "Not enabled for this library"]);
 
 console.log("\n— the viewer's own setting —");
 check("off before the session is known", castShown(), false);

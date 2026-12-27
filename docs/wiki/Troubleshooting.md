@@ -309,7 +309,7 @@ the video.
 
 | What you see | Why, and what to do |
 |---|---|
-| No icon | It is off until you enable it in your own [settings](Using-the-Activity#your-settings) in the activity, and off again in the next session. If it is enabled there, it may be off under **Settings**, **Features** in the dashboard, or limited to other libraries. |
+| No icon | It is off until you enable it on the **Cast** tab of the player's menu, and off again in the next session. The tab also says why a title has no icon. If it is enabled there, it may be off under **Settings**, **Features** in the dashboard, or limited to other libraries. |
 | No icon for one title | Nobody has been recognized in it yet, or it is animated. **Stats for nerds**, **Cast** shows which. |
 | **Identifying the actors** for a long time | The server is busy or slow. **Stats for nerds**, **Cast** shows how far it has come. |
 | Many actors are missing | **Stats for nerds**, **Cast** shows the **Source**. If it is not **Video file**, the server could not read the video: see the log. Under **Settings**, **Features**, **Scan** has to be **Video**. |

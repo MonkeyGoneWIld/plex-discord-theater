@@ -63,7 +63,18 @@ export function useCastShown(): boolean {
 }
 
 /** Whether the server has it on at all. */
-export const fetchCastOn = (): Promise<{ on: boolean }> => apiGet("/api/cast");
+const fetchCastOn = (): Promise<{ on: boolean }> => apiGet("/api/cast");
+let offered = true;
+/** Whether to offer the setting: as last heard, and yes until something was. */
+export function useCastOffered(): boolean {
+  const [on, setOn] = useState(offered);
+  useEffect(() => {
+    let gone = false;
+    fetchCastOn().then((r) => { offered = r.on; if (!gone) setOn(r.on); }).catch(() => { /* offered: it changes nothing by itself */ });
+    return () => { gone = true; };
+  }, []);
+  return on;
+}
 
 /** Somebody is on a title's page: the server reads what its cast look like, so that they are known from the start. */
 export function prepareCast(ratingKey: string): void {
@@ -121,6 +132,16 @@ export function sceneAt(data: CastData | null, at: number): Scene {
 /** Somebody was recognized: until then, and where nobody ever is (a cartoon, no previews), the player has no icon for it. */
 export const castFound = (status: CastStatus | null): status is CastStatus => !!status?.data?.cast.length;
 
+/** How it stands with this title, for the player's settings: somebody who has just enabled it sees nothing change until the icon is there. */
+export function castNow(status: CastStatus | null, left: boolean): string {
+  if (left) return "Not enabled for this library";
+  if (status?.data?.cast.length) return "Icon in the top right corner";
+  if (status?.why === "animated") return "Not available for animated titles";
+  if (status?.why === "no-pictures") return "Plex has no preview thumbnails for this title";
+  if (status?.why === "failed") return "This title could not be scanned";
+  return status?.state === "ready" || status?.state === "unavailable" ? "No actors recognized in this title" : "Identifying the actors…";
+}
+
 // ─── Asking ───────────────────────────────────────────────────────
 
 /** Between answers while it is being worked out: the first seconds, later, and with nobody looking (picture in picture). */
@@ -146,12 +167,14 @@ interface Asking {
   nextKey: string | null;
 }
 
-/** Null while there is nothing to show: turned off, by the owner or the viewer, or not asked yet. */
+/** Null while there is nothing to show: turned off, by the owner or the viewer, or not asked yet. `left`: the owner has left this title's library out. */
 export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingToS, away, nextKey }: Asking): {
   status: CastStatus | null;
   statusRef: React.RefObject<CastStatus | null>;
+  left: boolean;
 } {
   const [status, setStatus] = useState<CastStatus | null>(null);
+  const [left, setLeft] = useState(false);
   const statusRef = useRef<CastStatus | null>(null);
   const heading = useRef(headingToS);
   heading.current = headingToS;
@@ -163,6 +186,7 @@ export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingTo
   useEffect(() => {
     statusRef.current = null;
     setStatus(null);
+    setLeft(false);
     if (!enabled) return;
     let over = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -176,6 +200,7 @@ export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingTo
         const q = new URLSearchParams({ at: at.toFixed(1), ...(partId !== null ? { part: String(partId) } : {}), ...(sig ? { since: sig } : {}) });
         const a = await apiGet<CastAnswer>(`/api/cast/${ratingKey}?${q}`);
         if (over) return;
+        setLeft(!a.on);
         if (!a.on) {
           sig = "";
           if (statusRef.current) { statusRef.current = null; setStatus(null); }
@@ -203,7 +228,7 @@ export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingTo
     return () => { over = true; clearTimeout(timer); };
   }, [ratingKey, partId, enabled, videoRef]);
 
-  return { status, statusRef };
+  return { status, statusRef, left };
 }
 
 // ─── Stats for nerds ──────────────────────────────────────────────

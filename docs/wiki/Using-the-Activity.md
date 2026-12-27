@@ -63,6 +63,7 @@ stopped.
 | Audio and subtitles | Your own tracks. See [Audio and subtitles](#audio-and-subtitles). |
 | Quality | **Original**, or a lower bitrate for a slow connection. See [Quality](#quality). |
 | Zoom | How the picture fills your screen. See [Zoom](#zoom). |
+| Cast | Shows which actors are in the scene. See [Cast in this scene](#cast-in-this-scene). |
 | Subtitle button | Timing in steps of 50 ms, size, position, colour, background and font |
 | Volume | Your own, up to 200% for quiet films. Some devices allow only 100%. |
 | Raised hand | For viewers only. Asks the host and co-hosts to pause or resume. |
@@ -78,8 +79,9 @@ These change only what you see and hear.
 ### Cast in this scene
 
 Shows which actors are in the current scene and who they play. It is off. To use it, choose
-**Enable for this session** under [Settings](#your-settings). The player then has an icon in
-the top right corner. It turns off again by itself when everyone has left the activity.
+**Enable for this session** on the **Cast** tab of the player's menu, or in your
+[settings](#your-settings) on the home page. The player then has an icon in the top right
+corner. It turns off again by itself when everyone has left the activity.
 
 - Point at it to look, or select it to keep the list open. It then stays beside the
   picture and changes with the film.

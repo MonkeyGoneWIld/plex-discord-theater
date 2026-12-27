@@ -15,7 +15,7 @@ import {
 } from "../lib/trackPrefs";
 import { chooseVolume as rememberVolume, loadVolume } from "../lib/volume";
 import { MARKS_CLEARED_EVENT, MARK_NAMES, clearCodecMarks, codecMarks, type CodecMark } from "../lib/codecMarks";
-import { fetchCastOn, setCastShown, useCastShown } from "../lib/castInScene";
+import { setCastShown, useCastOffered, useCastShown } from "../lib/castInScene";
 import { TEN_BIT_EVENT, setTenBitTranscoded, tenBitTranscoded } from "../lib/tenBit";
 import { SUBTITLE_FONT_SCALE, subtitleBottomPercent, subtitleTextStyle } from "./SubtitleLayer";
 import { SubtitleLookControls } from "./SubtitleLook";
@@ -326,12 +326,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 /** Whether this viewer's player offers "Cast in this scene" (lib/castInScene). Not here where the server has it off. */
 function CastChoice() {
   const on = useCastShown();
-  const [offered, setOffered] = useState(true);
-  useEffect(() => {
-    let gone = false;
-    fetchCastOn().then((r) => { if (!gone) setOffered(r.on); }).catch(() => { /* offered: it changes nothing by itself */ });
-    return () => { gone = true; };
-  }, []);
+  const offered = useCastOffered();
   if (!offered) return null;
   return (
     <section style={styles.section}>

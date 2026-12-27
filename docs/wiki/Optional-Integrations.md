@@ -52,8 +52,8 @@ costume.
 ## Cast in this scene
 
 **Needs:** nothing. On from the start, under **Settings**, **Features**. Each viewer enables it
-for themselves in [their own settings](Using-the-Activity#your-settings), for one session at a
-time. Nothing is scanned until somebody does.
+for themselves in [the player's menu](Using-the-Activity#cast-in-this-scene), for one session
+at a time. Nothing is scanned until somebody does.
 
 The player shows which actors are in the current scene. Nothing is scanned on a schedule:
 the server works it out the first time somebody plays a title, in two steps.

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { fetchMeta, versionOf, type StreamTrack } from "../lib/api";
 import { rememberTitleTracks, saveAudioPref, saveSubtitlePref, type TitleRef } from "../lib/trackPrefs";
 import { QUALITY_LEVELS_KBPS, qualityLabel } from "../lib/quality";
+import { setCastShown, useCastOffered, useCastShown } from "../lib/castInScene";
 
 import type { ZoomMode } from "../lib/videoZoom";
 
@@ -43,6 +44,8 @@ interface TrackSwitcherProps {
   /** What the stream is now, for the Quality tab to say, e.g. "the original
    *  video, 30 Mbps". Null before it is known. */
   streamNow?: string | null;
+  /** How "Cast in this scene" stands with this title, once it is enabled (castNow). */
+  castNow?: string;
 }
 
 export function TrackSwitcher({
@@ -58,8 +61,12 @@ export function TrackSwitcher({
   quality,
   onQualityChange,
   streamNow,
+  castNow,
 }: TrackSwitcherProps) {
-  const [tab, setTab] = useState<"audio" | "subtitles" | "quality" | "zoom">("audio");
+  const [chosenTab, setTab] = useState<"audio" | "subtitles" | "quality" | "zoom" | "cast">("audio");
+  const castOffered = useCastOffered();
+  const castOn = useCastShown();
+  const tab = chosenTab === "cast" && !castOffered ? "audio" : chosenTab;
   const [audioTracks, setAudioTracks] = useState<StreamTrack[]>([]);
   const [subtitleTracks, setSubtitleTracks] = useState<StreamTrack[]>([]);
   const [partId, setPartId] = useState<number | null>(null);
@@ -139,13 +146,17 @@ export function TrackSwitcher({
               onClick={() => setTab("zoom")}
               style={{ ...styles.tab, ...(tab === "zoom" ? styles.tabActive : {}) }}
             >Zoom</button>
+            {castOffered && <button className="btn"
+              onClick={() => setTab("cast")}
+              style={{ ...styles.tab, ...(tab === "cast" ? styles.tabActive : {}) }}
+            >Cast</button>}
         </div>
 
         {/* What a change here reaches. The host's carries; everyone else's
             forks onto a stream of their own, which nobody else sees. Quality
-            is always the viewer's own, the host's included. */}
+            and Cast are always the viewer's own, the host's included. */}
         {tab !== "zoom" && <p style={styles.scopeNote}>
-          {scope === "room" && tab !== "quality"
+          {scope === "room" && tab !== "quality" && tab !== "cast"
             ? "Changes apply to everyone watching your stream."
             : "Changes apply to you only."}
         </p>}
@@ -162,6 +173,29 @@ export function TrackSwitcher({
                 >
                   <div style={{ color: on ? "#f0f0f0" : "#ccc", fontSize: 13 }}>
                     {kbps ? `Up to ${qualityLabel(kbps)}` : qualityLabel(0)}
+                  </div>
+                  {on && <span style={styles.checkmark}>{"\u2713"}</span>}
+                </button>
+              );
+            })}
+          </div>
+        ) : tab === "cast" ? (
+          // Stays open, as Zoom does: what comes of it is said here.
+          <div className="settings-scroll" style={styles.trackList} role="radiogroup" aria-label="Cast in this scene">
+            {([[false, "Off"], [true, "Enable for this session"]] as const).map(([value, label]) => {
+              const on = castOn === value;
+              return (
+                <button className="btn"
+                  key={label}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => { if (!on) setCastShown(value); }}
+                  style={on ? styles.trackSelected : styles.track}
+                >
+                  <div>
+                    <div style={{ color: on ? "#f0f0f0" : "#ccc", fontSize: 13 }}>{label}</div>
+                    {value && on && castNow && <div role="status" style={{ color: "#888", fontSize: 11 }}>{castNow}</div>}
                   </div>
                   {on && <span style={styles.checkmark}>{"\u2713"}</span>}
                 </button>
@@ -241,6 +275,8 @@ export function TrackSwitcher({
         <div style={styles.disclaimer}>
           {tab === "zoom"
             ? "Saved for this movie or show. Only affects your view."
+            : tab === "cast"
+              ? "Shows which actors are in the current scene and who they play. It turns off again by itself when everyone has left the activity."
             : tab === "quality"
               ? `If the video keeps stopping to buffer, a lower quality gives you a stream your connection can keep up with. Kept for this title and the next episodes, through a pop-out or a short break; after half an hour away it is back to your default — set that in Settings on the home page.${streamNow ? ` Now: ${streamNow}.` : ""}`
             : tab === "subtitles"
@@ -304,7 +340,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: "1px solid rgba(255,255,255,0.08)",
   },
   tab: {
-    flex: 1, padding: "8px", textAlign: "center",
+    flex: 1, padding: "8px 4px", textAlign: "center",
     background: "rgba(255,255,255,0.03)", color: "#888",
     fontSize: 12, fontWeight: 500, border: "none", cursor: "pointer", fontFamily: "inherit",
   },

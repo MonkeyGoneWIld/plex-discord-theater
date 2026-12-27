@@ -91,18 +91,43 @@ async function run() {
   point(panel()!, false); await pause(500);
   check("off it: closed", !panel());
   if (kind === "ready") {
-    at = 155; point(button(), true); await pause(700);
-    const tall = size();
-    at = 100; await pause(700);
-    check("somebody leaves the list under the pointer: it doesn't shrink", names().length === 4 && size() === tall, `${tall} then ${size()}`);
-    point(button(), false); await pause(500);
-    point(button(), true); await pause(400);
-    check("pointed at again: its own size", String([size(), row()]) === String(pointed), size());
-    point(button(), false); await pause(500);
+    // Whatever the pointer is on, and clicked open: always as high as its people, gap for gap.
+    const fits = () => {
+      const box = panel()!.getBoundingClientRect();
+      const last = [...panel()!.querySelectorAll("li")].at(-1)!.getBoundingClientRect();
+      return Math.round((box.bottom - last.bottom) * 10) / 10;
+    };
+    const ways: Array<[string, () => void, () => void]> = [
+      ["the pointer on the icon", () => point(button(), true), () => point(button(), false)],
+      ["the pointer on the list", () => { point(button(), true); setTimeout(() => { point(button(), false); point(panel()!, true); }, 200); }, () => point(panel()!, false)],
+      ["clicked, the pointer left on the icon", () => { point(button(), true); button().click(); }, () => { button().click(); point(button(), false); }],
+    ];
+    for (const [how, open, close] of ways) {
+      at = 100; open(); await pause(800);
+      const four = [size(), fits()];
+      at = 155; await pause(700);
+      const seven = [names().length, size(), fits()];
+      at = 230; await pause(700);
+      const fewer = [names().length, size(), fits()];
+      at = 100; await pause(700);
+      const again = [size(), fits()];
+      const high = (s: unknown) => Number(String(s).split(",")[3]);
+      check(`somebody comes, somebody goes: as high as its people, with ${how}`,
+        String(four) === String(again) && four[1] === seven[2] && four[1] === fewer[2] && high(seven[1]) > high(four[0]) && high(fewer[1]) < high(seven[1]),
+        [four, seven, fewer, again].join(" | "));
+      close(); await pause(500);
+      check("and closed again", !panel());
+    }
   }
   button().click(); await pause(100);
+  const face_ = (el: Element) => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopColor, c.borderTopWidth, c.borderRadius, c.height, c.filter].join(" "); };
+  const backButton = [...document.querySelectorAll("button")].find((b) => b.textContent === "Back")!;
+  const clickedFace = face_(button());
   check("clicked: open", !!panel() && button().getAttribute("aria-pressed") === "true");
-  await pause(300);
+  point(button(), true); await pause(300);
+  const pointedFace = face_(button());
+  point(button(), false); await pause(400);
+  check("the icon's background is the Back button's: clicked, pointed at, and not", [clickedFace, pointedFace, face_(button())].every((f) => f === face_(backButton)), `${face_(backButton)} | ${clickedFace}`);
   const clicked = [size(), row()];
   document.querySelector("[data-stage]")!.dispatchEvent(new MouseEvent("mouseleave")); await pause(500);
   const alone = panel() ? [size(), row()] : [];
@@ -136,6 +161,7 @@ async function run() {
   check("a person opens their page", opened.length === 1, opened.join());
   button().click(); await pause(100);
   check("clicked again: closed", !panel());
+  check("and its background still", face_(button()) === face_(backButton));
   document.getElementById("results")!.textContent = lines.join("\n");
   (window as unknown as { results: string[] }).results = lines;
 }

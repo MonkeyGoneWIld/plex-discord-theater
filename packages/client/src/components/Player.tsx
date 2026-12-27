@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import Hls, { M3U8Parser, type LevelDetails } from "hls.js";
 import { Controls, PlayerTopBar, type ControlsHandle } from "./Controls";
 import { useCastList } from "./CastInScene";
-import { castFound, useCastInScene, useCastShown, type CastPerson } from "../lib/castInScene";
+import { castFound, castNow, useCastInScene, useCastShown, type CastPerson } from "../lib/castInScene";
 import { StatsOverlay } from "./StatsOverlay";
 import { TrackSwitcher } from "./TrackSwitcher";
 import { QueuePanel } from "./QueuePanel";
@@ -11545,11 +11545,14 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const upNextItem = queuedNext ?? nextEpisode;
   // Who is on screen, worked out by the server as it plays (lib/castInScene).
   const castWanted = useCastShown();
-  const { status: castStatus, statusRef: castStatusRef } = useCastInScene({
+  const { status: castStatus, statusRef: castStatusRef, left: castLeftOut } = useCastInScene({
     ratingKey: item.ratingKey, partId: filePartId, enabled: castWanted && filePartId !== null, videoRef,
     headingToS: restartingTo, away: isPip, nextKey: upNextItem?.ratingKey ?? null,
   });
   const castList = useCastList();
+  // Turned off with the list open: enabled again, it doesn't open by itself.
+  const { close: closeCastList } = castList;
+  useEffect(() => { if (!castWanted) closeCastList(); }, [castWanted, closeCastList]);
   const openCastPerson = (person: CastPerson) => {
     // Clicked open it is there again when the player is; pointed at, no longer.
     castList.leave();
@@ -12249,6 +12252,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           streamNow={streamNotes?.video
             ? `${streamNotes.video === "copy" ? "the original video" : "re-encoded"}${streamNotes.kbps ? `, ${(streamNotes.kbps / 1000).toFixed(streamNotes.kbps % 1000 ? 1 : 0)} Mbps` : ""}`
             : null}
+          castNow={castNow(castStatus, castLeftOut)}
         />
       )}
       {!isPip && showQueuePanel && syncState && (

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { personThumbUrl } from "../lib/api";
 import { sceneAt, type CastPerson, type CastStatus, type Scene } from "../lib/castInScene";
+import { QUIET_SURFACE } from "../lib/surface";
 
 /**
  * "Cast in this scene": an icon in the player's top right corner, and the list
@@ -17,8 +18,6 @@ const LOOK_MS = 400;
 
 export interface CastList {
   open: boolean;
-  /** The pointer is on the icon or the list. */
-  pointed: boolean;
   /** Clicked open: it stays until it is clicked away. */
   pinned: boolean;
   toggle: () => void;
@@ -51,7 +50,7 @@ export function useCastList(): CastList {
       return !was;
     });
   }, []);
-  return { open: pointed || pinned, pointed, pinned, toggle, close, leave, over, out };
+  return { open: pointed || pinned, pinned, toggle, close, leave, over, out };
 }
 
 /** The icon, for the top bar. */
@@ -64,7 +63,7 @@ export function CastButton({ list }: { list: CastList }) {
       aria-label="Cast in this scene"
       aria-pressed={list.pinned}
       title={list.open ? undefined : "Cast in this scene"}
-      style={{ ...styles.button, ...(list.open ? styles.buttonOpen : {}), ...(list.pinned ? styles.buttonPinned : {}) }}
+      style={{ ...styles.button, ...(list.pinned ? styles.buttonPinned : {}) }}
       onClick={list.toggle}
       onPointerEnter={(e) => list.over(e.pointerType)}
       onPointerLeave={(e) => list.out(e.pointerType)}
@@ -131,25 +130,17 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
   }, [look]);
 
   // Left open on its own over the film: the names, and nothing to press but them. Only its colours
-  // change with the controls: a list that grew and shrank under the pointer was in the way (27 December).
+  // change with the controls, and its height only with the number of people (27 December).
   const quiet = list.pinned && !controlsUp;
   const people = scene.people.flatMap((i) => (data?.people[i] ? [data.people[i]!] : []));
-  // Under the pointer it doesn't get smaller when somebody is no longer listed.
-  const box = useRef<HTMLElement>(null);
-  const [least, setLeast] = useState(0);
-  useLayoutEffect(() => {
-    const height = list.pointed ? box.current?.getBoundingClientRect().height ?? 0 : 0;
-    setLeast((was) => (list.pointed ? Math.max(was, height) : 0));
-  }, [list.pointed, scene]);
   // With nobody to name it leaves the picture alone, and is back with the first name.
   if (quiet && !people.length) return null;
 
   return (
     <aside
-      ref={box}
       aria-label="Cast in this scene"
       data-cast-panel=""
-      style={{ ...styles.panel, ...(phone ? styles.panelPhone : {}), ...(quiet ? styles.panelQuiet : {}), ...(least ? { minHeight: least } : {}) }}
+      style={{ ...styles.panel, ...(phone ? styles.panelPhone : {}), ...(quiet ? styles.panelQuiet : {}) }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
@@ -199,9 +190,8 @@ const styles: Record<string, React.CSSProperties> = {
     padding: 0,
     flexShrink: 0,
     borderRadius: "8px",
-    // As Back opposite it: no blur over the picture (test/over-picture).
-    background: "rgba(255,255,255,0.06)",
-    border: "1px solid rgba(255,255,255,0.14)",
+    // As Back opposite it, pointed at and clicked too: no blur over the picture (test/over-picture).
+    ...QUIET_SURFACE,
     color: "#f0f0f0",
     cursor: "pointer",
     fontFamily: "inherit",
@@ -209,8 +199,8 @@ const styles: Record<string, React.CSSProperties> = {
     filter: "none",
     translate: "none",
   },
-  buttonOpen: { background: "rgba(255,255,255,0.16)" },
-  buttonPinned: { background: "rgba(229,160,13,0.18)", border: "1px solid rgba(229,160,13,0.7)", color: "#e5a00d" },
+  // Only the symbol, as Stats for nerds at the bottom has it.
+  buttonPinned: { color: "#e5a00d" },
   panel: {
     position: "absolute",
     // Under the icon, and clear of the bar at the bottom.

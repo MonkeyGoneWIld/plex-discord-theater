@@ -340,7 +340,8 @@ const styles: Record<string, React.CSSProperties> = {
     border: "1px solid rgba(255,255,255,0.08)",
   },
   tab: {
-    flex: 1, padding: "8px 4px", textAlign: "center",
+    // The width left over is shared out evenly: five equal tabs would be tight around "Subtitles".
+    flex: "1 1 auto", padding: "8px 4px", textAlign: "center",
     background: "rgba(255,255,255,0.03)", color: "#888",
     fontSize: 12, fontWeight: 500, border: "none", cursor: "pointer", fontFamily: "inherit",
   },

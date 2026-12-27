@@ -66,10 +66,11 @@ the server works it out the first time somebody plays a title, in two steps.
 The result is kept. If everyone leaves before the end, the scan stops there and goes on the
 next time somebody plays the title. Animated titles are not scanned.
 
-A two hour film in 1080p takes about ten minutes on a current desktop processor, at the
-lowest priority. A 4K film takes longer, unless Plex also has the title in 1080p: then that
-version is read. To spare a small server, choose **Preview thumbnails only** under **Scan**.
-The scan then ends after the first step, in under a minute, and recognizes fewer actors.
+A two hour film in 1080p takes 15 to 20 minutes on a current desktop processor, at the
+lowest priority, always with the part being watched first. A 4K film takes longer, unless
+Plex also has the title in 1080p: then that version is read. To spare a small server,
+choose **Preview thumbnails only** under **Scan**. The scan then ends after the first step,
+in under a minute, and recognizes fewer actors.
 
 The video is read from the [media folder](FFmpeg-Engine) if the container has it, and
 otherwise from Plex over the network.

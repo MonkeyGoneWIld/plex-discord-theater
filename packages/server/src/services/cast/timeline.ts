@@ -113,6 +113,9 @@ const GAP_S = 180;
 const GAP_BETWEEN_S = 3;
 /** Still listed for this long after they were last seen; never past the scene. */
 const HOLD_S = 90;
+/** Seen for no longer than this all in all, it may be a poster or somebody going past: only this long. */
+const GLIMPSED_S = 4;
+const HOLD_GLIMPSED_S = 8;
 
 /** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
 export interface Glimpse { at: number; reach: number }
@@ -123,14 +126,18 @@ export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end
   const out: Span[] = [];
   let from: Glimpse | null = null;
   let last: Glimpse | null = null;
+  let seconds = 0;
   const close = () => {
-    if (from && last) out.push([Math.max(0, from.at - from.reach), Math.min(end, Math.max(last.at + 0.1, Math.min(last.at + last.reach + HOLD_S, sceneEnd(last.at))))]);
+    const hold = seconds > GLIMPSED_S ? HOLD_S : HOLD_GLIMPSED_S;
+    if (from && last) out.push([Math.max(0, from.at - from.reach), Math.min(end, Math.max(last.at + 0.1, Math.min(last.at + last.reach + hold, sceneEnd(last.at))))]);
   };
   for (const next of [...seen].sort((a, b) => a.at - b.at)) {
     if (!last || next.at - next.reach - last.at - last.reach > (next.at < sceneEnd(last.at) ? GAP_S : GAP_BETWEEN_S)) {
       close();
       from = next;
+      seconds = 0;
     }
+    seconds += 2 * next.reach;
     last = next;
   }
   close();

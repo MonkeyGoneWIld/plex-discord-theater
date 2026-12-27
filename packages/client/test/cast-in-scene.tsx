@@ -96,6 +96,12 @@ async function run() {
     check("the scene changes with the film", names().join() === "Marlow Finch,Ines Arbogast,Cato Reyes-Lindqvist,Oskar Bell,Tamsin Oyelaran,Jules Hartnell,Beatrix Nakagawa", names().join());
     at = 5000; await pause(700);
     check("nobody there: said so", /No actors recognized in this scene/.test(panel()!.textContent ?? ""));
+    const player = document.querySelector("[data-stage]")!;
+    player.dispatchEvent(new MouseEvent("mouseleave")); await pause(100);
+    check("nobody there and the controls gone: nothing over the picture", !panel());
+    at = 100; await pause(700);
+    check("back with the first name, still clicked open", names().length === 4);
+    player.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); await pause(100);
     at = 100; await pause(700);
   }
   if (kind === "scanning") {

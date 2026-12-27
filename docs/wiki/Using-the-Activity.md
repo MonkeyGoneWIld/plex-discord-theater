@@ -84,13 +84,16 @@ on under [Settings](#your-settings). The player then has an icon in the top righ
   picture and changes with the film.
 - Select an actor to open their page. The film goes on in picture-in-picture.
 
-Everybody who has been seen in the scene stays on the list until it ends, also while the
-camera is on somebody else, or after they put on a mask.
+Everybody in the scene stays on the list while the camera is on somebody else, and for up to
+a minute and a half after their face was last seen, for example behind a mask. When the
+scene changes, so does the list. A list you keep open disappears while there is nobody to
+name.
 
 The first time a title is played, the server works this out while you watch,
 beginning with the scene you are at. The icon appears with the first names, after a few
-seconds. For the next viewers, it is ready from the start. **Stats for nerds** shows how
-far it has come.
+seconds, and more names follow as more of the film has been read, above all of people who
+are dark or partly covered. For the next viewers, it is ready from the start. **Stats for
+nerds** shows how far it has come.
 
 Not every actor is recognized. A name the server is not sure of is left out rather than
 guessed. There is no icon for animated titles.

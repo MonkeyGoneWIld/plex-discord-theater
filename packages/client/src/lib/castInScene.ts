@@ -7,10 +7,10 @@ import { coverageText } from "./subtitleStatus";
 
 /**
  * "Cast in this scene": which actors are on screen, as the server works it out
- * from the title's previews (server services/cast). The first time a title is
- * played it is worked out while it plays, from where the player is, so the
- * player asks again and again and says which stretches are known; after that
- * it is all there at the first answer.
+ * from the title's previews and the video itself (server services/cast). The
+ * first time a title is played it is worked out while it plays, from where the
+ * player is, so the player asks again and again and says which stretches are
+ * known; after that it is all there at the first answer.
  */
 
 // ─── The viewer's own setting ─────────────────────────────────────

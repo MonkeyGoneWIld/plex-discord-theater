@@ -130,6 +130,8 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
   // Left open on its own over the film: the names, and nothing to press but them.
   const quiet = list.pinned && !controlsUp;
   const people = scene.people.flatMap((i) => (data?.people[i] ? [data.people[i]!] : []));
+  // With nobody to name it leaves the picture alone, and is back with the first name.
+  if (quiet && !people.length) return null;
 
   return (
     <aside

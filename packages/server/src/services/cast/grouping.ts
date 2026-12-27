@@ -147,12 +147,12 @@ function sureness(likeness: number, ahead: number): number {
 const seenWell = (g: Group) => 0.8 + 0.45 * Math.min(1, g.weight / 4);
 
 /**
- * On screen for a minute and more, and clearly: one of the leads, whatever is
+ * On screen for more than half a minute, and clearly: one of the leads, whatever is
  * on their face. It takes less to say which: Captain America's cowl is like
  * Chris Evans, not much, but more than like anybody else in the lead who isn't
  * standing beside it.
  */
-const A_LEAD = { of: 15, weight: 12, clear: 0.45, like: 0.33, by: 0.05, sure: 0.62 };
+const A_LEAD = { of: 15, weight: 9, clear: 0.45, like: 0.33, by: 0.05, sure: 0.62 };
 
 /** Someone's photos fit well and nobody else's do: known, for what a still is held against. */
 const KNOWN = 0.4;
@@ -175,6 +175,13 @@ const PHOTOS_AGREE = 0.3;
 function stillsLimit(photo: number, others: number, still: number, clear: number): number {
   return 0.6 + 1.5 * (0.34 + 0.6 * Math.max(0, photo) - others - 1.6 * still + 1.1 * Math.min(0.6, clear));
 }
+
+/** So like their photos, and so much less like anybody else's: them, also where they seem to be in the picture twice. */
+const PLAINLY = 0.5;
+const PLAINLY_BY = 0.2;
+
+/** The very face of a still, and nobody else's near it: the child who plays a blue Raven, on screen for half a minute. */
+const THE_STILL = { like: 0.8, by: 0.35, sure: 0.65 };
 
 /** Each group with whoever in the cast it is, or nobody. */
 export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]): Named[] {
@@ -207,6 +214,7 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
     if (photos[g]![c]! >= PHOTOS_AGREE || photos[g]![c]! >= like[g]![c]!) return;
     const still = cast[c]!.stills!.reduce((a, b) => (dot(b, group.vector) > dot(a, group.vector) ? b : a));
     limit[g] = stillsLimit(photos[g]![c]!, next(photos[g]!, c), likeOthers(still, c), group.weight / group.sightings.length);
+    if (like[g]![c]! >= THE_STILL.like && like[g]![c]! - next(like[g]!, c) >= THE_STILL.by) limit[g] = Math.max(limit[g]!, THE_STILL.sure);
   };
 
   // One group each first, whoever fits best over all of them together.
@@ -220,11 +228,13 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
   assign(score).forEach((c, g) => { if (c >= 0) give(g, c); });
 
   // One person is often several groups: a disguise, a memory, the other side of
-  // the face. Never while the two are in one picture.
+  // the face. Not while the two are in one picture, unless it is plainly them:
+  // a mirror, a double role, or a few faces that went into the wrong group.
   groups.forEach((group, g) => {
     if (named[g]!.person !== null) return;
     const c = like[g]!.indexOf(Math.max(...like[g]!));
-    if (like[g]![c]! >= LIKE_PHOTO_AGAIN && !named.some((n) => n.person === cast[c]!.person && bothSeen(n.group, group))) give(g, c);
+    const plain = photos[g]![c]! >= PLAINLY && photos[g]![c]! - next(like[g]!, c) >= PLAINLY_BY;
+    if (plain || (like[g]![c]! >= LIKE_PHOTO_AGAIN && !named.some((n) => n.person === cast[c]!.person && bothSeen(n.group, group)))) give(g, c);
   });
 
   // Like no photo, but like someone named from one: a face from the side is

@@ -76,8 +76,9 @@ The scan then ends after the first step, in under a minute, and recognizes fewer
 The video is read from the [media folder](FFmpeg-Engine) if the container has it, and
 otherwise from Plex over the network.
 
-Actors are recognized by comparing faces with their photos. This happens on your
-server, and no picture is sent anywhere. What helps:
+Actors are recognized by comparing faces with their photos. The server also recognizes
+the place a scene plays in, so somebody stays on the list while the camera only shows their
+back. All of this happens on your server, and no picture is sent anywhere. What helps:
 
 | With | More actors are recognized because |
 |---|---|
@@ -86,8 +87,9 @@ server, and no picture is sent anywhere. What helps:
 | A [TheTVDB key](#thetvdb) | There are pictures of the characters, with costume and make-up |
 | Every title you watch | How an actor looked in one title helps in the next |
 
-No recognition is perfect. A name the server is not sure of is not shown. If one is
-wrong or missing, correct it once on the dashboard's [Cast](Dashboard#cast) page. The
+No recognition is perfect. A name the server is not sure of is not shown, and somebody whose
+face can't be seen anywhere in a scene, under a helmet for example, is usually missing from
+it. If a name is wrong or missing, correct it once on the dashboard's [Cast](Dashboard#cast) page. The
 correction also applies to the other episodes of the show.
 
 ## Seerr

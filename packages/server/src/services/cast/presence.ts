@@ -171,7 +171,7 @@ export function chance(w: Weights, clues: Float64Array): number {
 const THERE = 0.55;
 const STILL_THERE = 0.35;
 /** Away for no longer than this they never left the list, and for less than this in all nobody is put on it unless they were clearly seen. */
-const BACK_S = 12;
+const BACK_S = 20;
 const LEAST_S = 4;
 const CLEARLY_S = 1.5;
 /** A picture stands for so long before and after it. */

@@ -129,6 +129,47 @@ export function sceneAt(data: CastData | null, at: number): Scene {
   };
 }
 
+/** Until this much of the film ahead has been read, seconds, somebody taken off the list stays on it for a moment. */
+const READ_AHEAD_S = 60;
+const STAYS_MS = 4_000;
+/** The film moved by this much more than the clock: somebody skipped, and whoever was there before isn't. */
+const SKIPPED_S = 3;
+
+/** The list as it was last drawn, and who was on it when. */
+export interface Listed { known: boolean; people: CastPerson[] }
+export interface ListKept { at: number; now: number; drawn: CastPerson[]; seen: Map<string, number> }
+export const nothingKept = (): ListKept => ({ at: 0, now: 0, drawn: [], seen: new Map() });
+
+/**
+ * Who the list names. In the first seconds of a scan, and after a skip to
+ * somewhere it hasn't been, the film is read barely ahead of the viewer: over
+ * fifteen starts of four titles, five people were taken off, because nothing
+ * was known of the seconds to come, and were back once it was. So there, and
+ * only there, whoever goes stays a moment longer. With the scan ahead they go
+ * with their scene (27 December).
+ */
+export function listedAt(status: CastStatus, at: number, now: number, kept: ListKept): Listed {
+  const { data } = status;
+  const scene = sceneAt(data, at);
+  const here = scene.people.flatMap((i) => (data?.people[i] ? [data.people[i]!] : []));
+  const moved = at - kept.at;
+  if (moved < -SKIPPED_S || moved > (now - kept.now) / 1000 + SKIPPED_S) { kept.seen.clear(); kept.drawn = []; }
+  for (const p of here) kept.seen.set(p.name, now);
+  const read = (status.progress.source === "film" ? data?.film : data?.covered)?.find(([from, to]) => at >= from && at < to)?.[1] ?? at;
+  const people = [...here];
+  if (status.state === "scanning" && read - at < READ_AHEAD_S) {
+    // Where they were in the list: after whoever was above them and is there.
+    let above = 0;
+    for (const p of kept.drawn) {
+      const place = people.findIndex((x) => x.name === p.name);
+      if (place >= 0) above = place + 1;
+      else if (now - (kept.seen.get(p.name) ?? -Infinity) <= STAYS_MS) { people.splice(above, 0, p); above += 1; }
+    }
+  }
+  Object.assign(kept, { at, now, drawn: people });
+  return { known: scene.known, people };
+}
+
 /** Somebody was recognized: until then, and where nobody ever is (a cartoon, no previews), the player has no icon for it. */
 export const castFound = (status: CastStatus | null): status is CastStatus => !!status?.data?.cast.length;
 

@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   window: { dispatchEvent: (e: Event) => { events.push(e.type); return true; }, addEventListener() {}, removeEventListener() {} },
 });
-const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castSession, castShown, castFound, castNow, castSummary, sceneAt, setCastShown } = await import("../src/lib/castInScene");
+const { CAST_EVENT, CAST_KEY, castDetails, castHealth, castSession, castShown, castFound, castNow, castSummary, listedAt, nothingKept, sceneAt, setCastShown } = await import("../src/lib/castInScene");
 type CastStatus = import("../src/lib/castInScene").CastStatus;
 
 let pass = 0;
@@ -38,6 +38,30 @@ check("from the first second to just before the last", [sceneAt(data, 60).people
 check("a scene with nobody known", sceneAt(data, 200), { known: true, people: [] });
 check("one that hasn't been looked at", sceneAt(data, 900), { known: false, people: [] });
 check("before the first answer", sceneAt(null, 5), { known: false, people: [] });
+
+// The list itself: an answer a second, the film going on with it. Who goes in the first seconds, with the film read barely ahead, stays for a moment (27 December).
+const answerOf = (read: number, ...cast: Array<[string, number, number]>): CastStatus => status({
+  progress: { ...progress, source: "film" }, data: { people: cast.map(([n]) => person(n)), credited: 9, cast: cast.map(([, a, b], i): [number, Array<[number, number]>] => [i, [[a, b]]]), covered: [[0, 7200]], film: [[0, read]] },
+});
+const listOf = (kept: ReturnType<typeof nothingKept>, s: CastStatus, at: number, clock: number) => listedAt(s, at, clock * 1000, kept).people.map((p) => p.name).join();
+{
+  const kept = nothingKept();
+  const [ada, bo, cy]: Array<[string, number, number]> = [["Ada", 0, 105], ["Bo", 0, 300], ["Cy", 0, 300]];
+  check("the film read barely ahead: who goes stays a moment, where they were", [
+    listOf(kept, answerOf(110, ada, bo, cy), 100, 1), listOf(kept, answerOf(110, ada, bo, cy), 106, 7), listOf(kept, answerOf(120, bo, cy), 108, 9),
+  ], ["Ada,Bo,Cy", "Ada,Bo,Cy", "Ada,Bo,Cy"]);
+  check("and is gone for good after that", [listOf(kept, answerOf(130, bo, cy), 111, 12), listOf(kept, answerOf(140, bo, cy), 112, 13)], ["Bo,Cy", "Bo,Cy"]);
+  check("found again meanwhile: there all along", [listOf(kept, answerOf(140, ["Ada", 113, 115], bo, cy), 114, 15), listOf(kept, answerOf(140, ["Ada", 113, 115], bo, cy), 116, 17), listOf(kept, answerOf(150, ["Ada", 113, 140], bo, cy), 118, 19)], ["Ada,Bo,Cy", "Ada,Bo,Cy", "Ada,Bo,Cy"]);
+  check("somebody new above them: each still in their place", listOf(kept, answerOf(160, ["Zoe", 0, 300], bo, cy), 120, 21), "Zoe,Ada,Bo,Cy");
+}
+{
+  const kept = nothingKept();
+  const s = answerOf(400, ["Ada", 0, 105], ["Bo", 0, 300]);
+  check("the scan is ahead: they go with their scene", [listOf(kept, s, 104, 1), listOf(kept, s, 105.2, 2.2)], ["Ada,Bo", "Bo"]);
+  const near = answerOf(110, ["Ada", 0, 105], ["Bo", 0, 300], ["Cy", 900, 1000]);
+  check("skipped somewhere else: nobody from before", [listOf(kept, near, 104, 10), listOf(kept, near, 950, 10.4), listOf(kept, near, 20, 10.8)], ["Ada,Bo", "Cy", "Ada,Bo"]);
+  check("all of it is in: nobody is kept", [listOf(kept, { ...near, state: "ready" }, 104, 95), listOf(kept, { ...near, state: "ready" }, 105.4, 96.4)], ["Ada,Bo", "Bo"]);
+}
 
 console.log("\n— Stats for nerds —");
 check("while it is worked out", castSummary(status(), 110), "2 in this scene · scanning");

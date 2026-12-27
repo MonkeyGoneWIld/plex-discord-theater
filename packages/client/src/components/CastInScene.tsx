@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { personThumbUrl } from "../lib/api";
-import { sceneAt, type CastPerson, type CastStatus, type Scene } from "../lib/castInScene";
+import { listedAt, nothingKept, type CastPerson, type CastStatus, type Listed } from "../lib/castInScene";
 import { QUIET_SURFACE } from "../lib/surface";
 
 /**
@@ -114,28 +114,28 @@ interface PanelProps {
   onOpenPerson: (person: CastPerson) => void;
 }
 
-const sameScene = (a: Scene, b: Scene) => a.known === b.known && a.people.length === b.people.length && a.people.every((p, i) => p === b.people[i]);
+const sameList = (a: Listed, b: Listed) => a.known === b.known && a.people.length === b.people.length && a.people.every((p, i) => p.name === b.people[i]!.name);
 
 export function CastPanel({ status, videoRef, list, controlsUp, phone, headingToS, onOpenPerson }: PanelProps) {
   const heading = useRef(headingToS);
   heading.current = headingToS;
-  const data = status.data;
+  const kept = useRef(nothingKept());
   // Looked up as it is drawn, never kept from the answer before: one with somebody new in it numbers
   // everybody after them anew, and for a moment the list had others in it (Dune, 27 December).
-  const look = () => sceneAt(data, heading.current ?? videoRef.current?.currentTime ?? 0);
+  const look = () => listedAt(status, heading.current ?? videoRef.current?.currentTime ?? 0, performance.now(), kept.current);
   const scene = look();
   const drawn = useRef({ scene, look });
   drawn.current = { scene, look };
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    const timer = setInterval(() => { if (!sameScene(drawn.current.scene, drawn.current.look())) redraw(); }, LOOK_MS);
+    const timer = setInterval(() => { if (!sameList(drawn.current.scene, drawn.current.look())) redraw(); }, LOOK_MS);
     return () => clearInterval(timer);
   }, []);
 
   // Left open on its own over the film: the names, and nothing to press but them. Only its colours
   // change with the controls, and its height only with the number of people (27 December).
   const quiet = list.pinned && !controlsUp;
-  const people = scene.people.flatMap((i) => (data?.people[i] ? [data.people[i]!] : []));
+  const { people } = scene;
   // With nobody to name it leaves the picture alone, and is back with the first name.
   if (quiet && !people.length) return null;
 

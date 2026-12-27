@@ -9,6 +9,8 @@ import type { StreamTrack } from "../lib/api";
 import { previewDetails, previewSummary, type PreviewStatus } from "../lib/previewStatus";
 import { edgeTotals } from "../lib/segmentParts";
 import { discordCacheShare } from "../lib/discordCache";
+import { castDetails, castHealth, castSummary, type CastStatus } from "../lib/castInScene";
+import type { CoveredSpan } from "../lib/subtitleCues";
 import { subtitleDetails, subtitleSummary, type SubtitleLoadStatus, type SubtitleShown } from "../lib/subtitleStatus";
 import {
   HEALTH_COLORS, bufferFalling, bufferHealth, framesHealth, framesMissing, modeHealth, playbackWhy, previewHealth, pushSample, sparkLines,
@@ -43,6 +45,8 @@ interface StatsOverlayProps {
   previewPartId?: number | null;
   /** How far they have come — see Controls. */
   previewStatusRef?: React.RefObject<PreviewStatus | null>;
+  /** What is known of who is on screen (lib/castInScene); null while that is off. */
+  castStatusRef?: React.RefObject<CastStatus | null>;
   /** The last segment in, timed by the engine. hls.js's own timing for it is
    *  made up from the engine's bandwidth estimate, so it is only the fallback. */
   lastSegmentRef?: React.RefObject<LastSegment | null>;
@@ -97,7 +101,7 @@ const FRAMES_WINDOW = 10;
 const SPEED_WINDOW_MS = 8_000;
 
 /** The rows that open to more. */
-type Section = "playback" | "video" | "audio" | "subtitles" | "sync" | "connection" | "cache" | "thumbnails";
+type Section = "playback" | "video" | "audio" | "subtitles" | "cast" | "sync" | "connection" | "cache" | "thumbnails";
 /** Which are open — the viewer's own, kept across streams. */
 const OPEN_KEY = "pdt:statsOpen";
 function loadOpen(): Set<Section> {
@@ -190,7 +194,7 @@ function Bar({ parts, children }: { parts: Array<[number, string]>; children?: R
 
 export function StatsOverlay({
   videoRef, hlsRef, sessionId, notes, quality, downloadedAheadS, subtitle, subtitleStatusRef,
-  previewPartId = null, previewStatusRef, lastSegmentRef, downloadMeter, syncInfo, runtimeS = null, visible, onClose,
+  previewPartId = null, previewStatusRef, castStatusRef, lastSegmentRef, downloadMeter, syncInfo, runtimeS = null, visible, onClose,
 }: StatsOverlayProps) {
   // Read by the poll, which is set up once.
   const visibleRef = useRef(visible);
@@ -468,6 +472,9 @@ export function StatsOverlay({
   const subtitleLoading = subtitle?.shown === "drawn" && subtitle.track && !subtitle.failed &&
     (!subtitleStatus || subtitleStatus.streamId !== subtitle.track.id || subtitleStatus.state === "loading" || subtitleStatus.state === "reading");
 
+  const cast = castStatusRef?.current ?? null;
+  const castScanning = cast?.state === "starting" || cast?.state === "scanning";
+
   const sync = syncInfo?.() ?? null;
   const syncLine = syncSummary(sync);
   const startLine = startSummary(sync?.start);
@@ -555,6 +562,12 @@ export function StatsOverlay({
       details: subtitle ? subtitleDetails(subtitle.track, subtitle.shown, subtitleStatus, subtitle.failed, Date.now(), snap?.at ?? 0, runtimeS) : [],
       visual: subtitleLoading ? subtitleBar(subtitleStatus, subtitle?.track?.id ?? null, runtimeS, snap?.at ?? 0) : null,
     },
+    ...(cast ? [{
+      label: "Cast", section: "cast" as Section, health: castHealth(cast),
+      ...splitState(castSummary(cast, snap?.at ?? 0)),
+      details: castDetails(cast, snap?.at ?? 0, runtimeS),
+      visual: castScanning ? coverageBar(cast.data?.covered.length ? cast.data.covered : null, CAST_COLOR, runtimeS, snap?.at ?? 0) : null,
+    }] : []),
     {
       label: "Sync", value: syncLine.text, health: syncLine.health, section: "sync",
       details: sync ? [
@@ -672,7 +685,7 @@ export function StatsOverlay({
  */
 const BANDS: Array<{ label: string; rows: string[]; background: string; border: string; color: string }> = [
   {
-    label: "Media", rows: ["Playback", "Video", "Frames", "Audio", "Subtitles"],
+    label: "Media", rows: ["Playback", "Video", "Frames", "Audio", "Subtitles", "Cast"],
     background: "rgba(255,255,255,0.035)", border: "rgba(255,255,255,0.16)", color: "rgba(255,255,255,0.55)",
   },
   {
@@ -700,6 +713,7 @@ const DISCORD = "#5865f2";
 const DISCORD_TEXT = "#9aa2ff";
 const SUBTITLE_COLOR = "#9b8fe0";
 const THUMBS_COLOR = "#d9a441";
+const CAST_COLOR = "#4fb6a8";
 
 /**
  * A subtitle still coming: where along the film its lines have all come, and
@@ -707,20 +721,25 @@ const THUMBS_COLOR = "#d9a441";
  * file beside it, or the first answer, is on its way.
  */
 function subtitleBar(status: SubtitleLoadStatus | null, trackId: number | null, runtimeS: number | null, atS: number) {
-  const reading = status && status.streamId === trackId && status.state === "reading" && runtimeS;
-  if (!reading) {
+  const reading = status && status.streamId === trackId && status.state === "reading";
+  return coverageBar(reading ? status.covered ?? [] : null, SUBTITLE_COLOR, runtimeS, atS);
+}
+
+/** The stretches of the film something is in for, and where the picture is; a sweep until there are any to draw. */
+function coverageBar(covered: readonly CoveredSpan[] | null, color: string, runtimeS: number | null, atS: number) {
+  if (!covered || !runtimeS) {
     return (
       <div style={styles.bar}>
-        <div style={{ position: "absolute", top: 0, bottom: 0, width: "30%", background: SUBTITLE_COLOR, opacity: 0.8, animation: "pdtStatsSweep 1.4s linear infinite" }} />
+        <div style={{ position: "absolute", top: 0, bottom: 0, width: "30%", background: color, opacity: 0.8, animation: "pdtStatsSweep 1.4s linear infinite" }} />
       </div>
     );
   }
   return (
     <div style={styles.bar}>
-      {(status.covered ?? []).map(([from, to], i) => {
+      {covered.map(([from, to], i) => {
         const end = to === null ? runtimeS : Math.min(to, runtimeS);
         return (
-          <div key={i} style={{ position: "absolute", top: 0, bottom: 0, left: `${(from / runtimeS) * 100}%`, width: `${Math.max(0.5, ((end - from) / runtimeS) * 100)}%`, background: SUBTITLE_COLOR }} />
+          <div key={i} style={{ position: "absolute", top: 0, bottom: 0, left: `${(from / runtimeS) * 100}%`, width: `${Math.max(0.5, ((end - from) / runtimeS) * 100)}%`, background: color }} />
         );
       })}
       <div style={{ position: "absolute", top: 0, bottom: 0, left: `${Math.min(100, (atS / runtimeS) * 100)}%`, width: 2, background: "#fff" }} />

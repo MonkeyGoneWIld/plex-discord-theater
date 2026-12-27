@@ -17,6 +17,8 @@ import fs from "node:fs";
 import { fileURLToPath } from "url";
 import discordRoutes, { closeInstanceDb } from "./routes/discord.js";
 import luckyRoutes from "./routes/lucky.js";
+import castRoutes from "./routes/cast.js";
+import { closeCast } from "./services/cast/scanner.js";
 import plexRoutes, { COPY_LIMIT_KBPS } from "./routes/plex.js";
 import seerrRoutes from "./routes/seerr.js";
 import historyRoutes from "./routes/history.js";
@@ -199,6 +201,16 @@ const logLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Who is on screen, asked for as it is worked out: once a second at first, and
+// a player going from episode to episode would use up the general budget.
+const castLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isDev ? 20000 : 1500,
+  keyGenerator: perPerson,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Nothing works until the required settings are in: said as that, and not as
 // whatever would fail first.
 app.use("/api", (req, res, next) => {
@@ -215,6 +227,7 @@ app.use("/api/plex/hls/seg.mp4", hlsLimiter);
 app.use("/api/plex/hls/ping", hlsLimiter);
 app.use("/api/plex/thumb", thumbLimiter);
 app.use("/api/logs", logLimiter);
+app.use("/api/cast", castLimiter);
 // General API limiter — skip paths that have their own dedicated limiter
 app.use("/api", (req, res, next) => {
   if (
@@ -222,6 +235,8 @@ app.use("/api", (req, res, next) => {
     req.path.startsWith("/plex/hls/ping") ||
     req.path.startsWith("/plex/thumb") ||
     req.path.startsWith("/logs") ||
+    req.path === "/cast" ||
+    req.path.startsWith("/cast/") ||
     req.path === "/presence/artwork" ||
     req.path.startsWith("/presence/artwork/") ||
     req.path === "/token" ||
@@ -277,6 +292,7 @@ app.use("/api", discordRoutes);
 app.use("/api/presence", presenceRoutes);
 app.use("/api/plex", requireAuth, plexRoutes);
 app.use("/api/lucky", requireAuth, luckyRoutes);
+app.use("/api/cast", requireAuth, castRoutes);
 app.use("/api/seerr", requireAuth, seerrRoutes);
 app.use("/api/history", requireAuth, historyRoutes);
 app.use("/api/plex-account", requireAuth, plexAccountRoutes);
@@ -479,6 +495,7 @@ async function shutdown(signal: string) {
   // WS connections are alive (they hold the underlying HTTP upgrade sockets open)
   closeWebSocketServer();
   formerPort?.close();
+  closeCast();
   server.close(() => {
     thumbCache.close();
     closeSessionDb();

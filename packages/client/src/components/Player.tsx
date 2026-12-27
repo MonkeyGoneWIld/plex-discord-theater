@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, typ
 import { createPortal } from "react-dom";
 import Hls, { M3U8Parser, type LevelDetails } from "hls.js";
 import { Controls, PlayerTopBar, type ControlsHandle } from "./Controls";
+import { useCastList } from "./CastInScene";
+import { useCastInScene, useCastShown, type CastPerson } from "../lib/castInScene";
 import { StatsOverlay } from "./StatsOverlay";
 import { TrackSwitcher } from "./TrackSwitcher";
 import { QueuePanel } from "./QueuePanel";
@@ -1191,6 +1193,8 @@ interface PlayerProps {
   onMinimize?: () => void;
   /** Restore PiP to the full player. Invoked only by an intentional double-click. */
   onRestore?: () => void;
+  /** Opens a cast member's page, with the player going on in PiP. */
+  onOpenPerson?: (person: { name: string; thumb?: string | null }) => void;
   /** Discord shows the Activity small: in its own picture-in-picture, or as a
    *  tile in a call's grid (useDiscord). The picture is copied onto a canvas
    *  then, as in this player's PiP — see the <video>. */
@@ -1260,7 +1264,7 @@ function defaultPipDock(): PipDock {
  */
 const PIP_MIN_WATCHED_SHARE = 0.25;
 
-export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, onSharePresenceDetails, subtitles, resumePosition, mediaIndex, audioStreamId, subtitleStreamId, onBack, onFinished, onInvite, syncState, syncActions, onPlayNext, presentation = "full", onMinimize, onRestore, smallInDiscord = false }: PlayerProps) {
+export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, onSharePresenceDetails, subtitles, resumePosition, mediaIndex, audioStreamId, subtitleStreamId, onBack, onFinished, onInvite, syncState, syncActions, onPlayNext, presentation = "full", onMinimize, onRestore, onOpenPerson, smallInDiscord = false }: PlayerProps) {
   const isPip = presentation === "pip";
   /** isPip, for the health sample's timer. */
   const isPipRef = useRef(isPip);
@@ -2131,6 +2135,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   const [activeMarker, setActiveMarker] = useState<SkipMarker | null>(null);
   // Plex part id for hover-preview frames, or null when this item has none.
   const [previewPartId, setPreviewPartId] = useState<number | null>(null);
+  // Plex part id of the file playing, once it is known which that is.
+  const [filePartId, setFilePartId] = useState<number | null>(null);
   // How far the preview frames and a drawn subtitle have come, kept up to
   // date by the seek bar and the subtitle layer for Stats for nerds.
   const previewStatusRef = useRef<PreviewStatus | null>(null);
@@ -5350,6 +5356,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     setMarkers([]);
     setActiveMarker(null);
     setPreviewPartId(null);
+    setFilePartId(null);
     setItemMeta(null);
     let cancelled = false;
     fetchMeta(item.ratingKey)
@@ -5848,6 +5855,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
     // Null unless Plex actually has preview frames, so Controls renders a
     // plain timestamp rather than chasing images that don't exist.
     setPreviewPartId(version.previewThumbs ? version.partId : null);
+    setFilePartId(version.partId ?? null);
     // Seed what's currently selected from Plex's own answer, so re-picking
     // the track already playing is recognised as a no-op the *first* time
     // as well as afterwards. Guarded on null so a selection made while this
@@ -11535,6 +11543,18 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
   // auto-resolved sibling — it's a deliberate choice rather than a guess.
   const queuedNext = syncState?.queue?.[0] ?? null;
   const upNextItem = queuedNext ?? nextEpisode;
+  // Who is on screen, worked out by the server as it plays (lib/castInScene).
+  const castWanted = useCastShown();
+  const { status: castStatus, statusRef: castStatusRef } = useCastInScene({
+    ratingKey: item.ratingKey, partId: filePartId, enabled: castWanted && filePartId !== null, videoRef,
+    headingToS: restartingTo, away: isPip, nextKey: upNextItem?.ratingKey ?? null,
+  });
+  const castList = useCastList();
+  const openCastPerson = (person: CastPerson) => {
+    // Clicked open it is there again when the player is; pointed at, no longer.
+    castList.leave();
+    onOpenPerson?.(person);
+  };
   // Trigger on the credits marker OR near the end: credits markers aren't
   // guaranteed (libraries without Plex credit detection return none), so a
   // credits-only trigger would silently never fire for many users.
@@ -12085,6 +12105,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           subtitleStatusRef={subtitleStatusRef}
           previewPartId={previewPartId}
           previewStatusRef={previewStatusRef}
+          castStatusRef={castStatusRef}
           lastSegmentRef={lastSegmentRef}
           downloadMeter={downloadMeter}
           runtimeS={itemDurationS() || null}
@@ -12094,6 +12115,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
       {!isPip && <Controls
         videoRef={videoRef}
+        cast={castStatus ? { status: castStatus, list: castList, onOpenPerson: openCastPerson } : null}
         downloadedAheadS={downloadedAheadS}
         othersShort={othersShort}
         handleRef={controlsRef}

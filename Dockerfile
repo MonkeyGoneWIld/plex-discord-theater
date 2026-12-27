@@ -11,9 +11,10 @@ COPY package.json package-lock.json ./
 COPY packages/server/package.json packages/server/
 COPY packages/client/package.json packages/client/
 
-# better-sqlite3 needs build tools for native compilation
+# better-sqlite3 needs build tools for native compilation. onnxruntime-node
+# would fetch its CUDA libraries, half a gigabyte of them, unless told not to.
 RUN apk add --no-cache python3 make g++ && \
-    npm ci && \
+    ONNXRUNTIME_NODE_INSTALL=skip npm ci && \
     apk del python3 make g++
 
 # ---------------------------------------------------------------------------
@@ -35,7 +36,27 @@ RUN npm run build -w packages/client && \
     npm run build -w packages/server
 
 # ---------------------------------------------------------------------------
-# Stage 3 — Production image
+# Stage 3 — The models "Cast in this scene" finds and tells faces apart with
+# ---------------------------------------------------------------------------
+# From the OpenCV Zoo, pinned and checked: the same two, by the same checksums,
+# as services/cast/models.ts fetches where the server runs outside an image.
+FROM node:24-alpine AS models
+WORKDIR /models
+ARG OPENCV_ZOO=48b10fa505aeb51fbd127fc60a5c660040e823b7
+RUN set -eux; \
+    lfs="https://media.githubusercontent.com/media/opencv/opencv_zoo/$OPENCV_ZOO/models"; \
+    raw="https://raw.githubusercontent.com/opencv/opencv_zoo/$OPENCV_ZOO/models"; \
+    wget -q "$lfs/face_detection_yunet/face_detection_yunet_2026may.onnx"; \
+    wget -q "$lfs/face_recognition_sface/face_recognition_sface_2021dec.onnx"; \
+    wget -qO yunet-LICENSE "$raw/face_detection_yunet/LICENSE"; \
+    wget -qO sface-LICENSE "$raw/face_recognition_sface/LICENSE"; \
+    printf '%s  %s\n' \
+      ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0 face_detection_yunet_2026may.onnx \
+      0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 face_recognition_sface_2021dec.onnx \
+      | sha256sum -c -
+
+# ---------------------------------------------------------------------------
+# Stage 4 — Production image
 # ---------------------------------------------------------------------------
 # Debian rather than Alpine, for ffmpeg. Jellyfin's build of it (Intel QSV and
 # VAAPI with its own media driver, OpenCL tone mapping, Dolby Vision) and
@@ -118,16 +139,23 @@ RUN mkdir -p packages/client && \
 # brace-expansion — which is where the scanner's node-tar gzip-bomb CVE and the
 # undici advisories come from. None of it is reachable by the running app, and
 # removing the tool removes the finding rather than arguing about reachability.
+#
+# onnxruntime-node comes with its library for six kinds of machine, 290 MB; the
+# one this is stays, 46.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends python3 make g++; \
-    npm ci --omit=dev; \
+    ONNXRUNTIME_NODE_INSTALL=skip npm ci --omit=dev; \
+    find node_modules/onnxruntime-node/bin -mindepth 3 -maxdepth 3 ! -path "*/linux/$(node -p process.arch)" -exec rm -rf {} +; \
+    ls node_modules/onnxruntime-node/bin/*/linux/*/libonnxruntime.so*; \
     apt-get purge -y --auto-remove python3 make g++; \
     rm -rf /var/lib/apt/lists/*; \
     npm cache clean --force; \
     rm -rf /usr/local/lib/node_modules/npm \
            /usr/local/bin/npm /usr/local/bin/npx \
            /root/.npm /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
+COPY --from=models /models packages/server/models
 
 # Copy built artifacts
 COPY --from=build /app/packages/server/dist packages/server/dist

@@ -1,6 +1,6 @@
 import type { RuleChanges } from "./rules";
 import type {
-  AccessList, AccessLists, CachesResult, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow, VisitPage,
+  AccessList, AccessLists, CachesResult, CastOfTitle, CastTitles, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow, VisitPage,
 } from "./types";
 import { timeZone } from "./format";
 
@@ -84,6 +84,11 @@ export const api = {
   usage: (q: { before?: number; limit?: number }) => call<{ usage: UsageRow[] }>(`/api/usage${qs(q)}`),
   visits: (q: { q?: string; before?: number; limit?: number } & HistoryFilters) => call<VisitPage>(`/api/visits${qs({ ...q })}`),
   requests: (q: { q?: string; before?: number; limit?: number }) => call<{ requests: TitleRequest[] }>(`/api/requests${qs(q)}`),
+  cast: (q: { q?: string; offset?: number }) => call<CastTitles>(`/api/cast${qs(q)}`),
+  castOf: (part: string) => call<CastOfTitle>(`/api/cast/${encodeURIComponent(part)}`),
+  /** `name` null: nobody in the cast. */
+  fixCast: (part: number, index: number, name: string | null) => post<{ ok: true }>(`/api/cast/${part}/fix`, { index, name }),
+  castAgain: (part: number) => post<{ ok: true }>(`/api/cast/${part}/again`, {}),
   caches: () => call<CachesResult>("/api/caches"),
   /** By the day, hour and weekday of this browser's time zone. */
   graphs: (p: GraphPeriod) => call<Graphs>(`/api/graphs${qs({ ...p, tz: timeZone() })}`),

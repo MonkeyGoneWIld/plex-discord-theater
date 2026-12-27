@@ -34,6 +34,7 @@ To get it, see [Plex Setup](Plex-Setup#3-get-the-plex-account-token-recommended)
   whole collection and not only what you have.
 - **More Like This** appears on title pages.
 - Actors and directors get a page with their other work.
+- [Cast in this scene](#cast-in-this-scene) recognizes more actors.
 
 ## TheTVDB
 
@@ -44,6 +45,33 @@ the same episode differently, and Sonarr goes by TheTVDB. With a key, a request 
 for the episode Sonarr would download.
 
 Leave **TheTVDB PIN** empty unless you have a subscriber key.
+
+[Cast in this scene](#cast-in-this-scene) also uses its pictures of characters in
+costume.
+
+## Cast in this scene
+
+**Needs:** Plex's [preview pictures](Plex-Setup#preview-pictures-on-the-seek-bar), which
+are also shown on the seek bar. On from the start, under **Settings**, **Features**.
+
+The player shows which actors are on screen. Nothing is scanned on a schedule: the first
+time somebody plays a title, the server looks at its preview pictures, beginning with the
+scene the viewers are at. A two hour film takes about half a minute on a current desktop
+processor and longer on a small server. The result is kept.
+
+Actors are recognized by comparing faces with their photos. This happens on your
+server, and no picture is sent anywhere. What helps:
+
+| With | More actors are recognized because |
+|---|---|
+| Plex alone | There is one photo of each actor |
+| A [TMDB key](#tmdb) | There are several photos, from different years |
+| A [TheTVDB key](#thetvdb) | There are pictures of the characters, with costume and make-up |
+| Every title you watch | How an actor looked in one title helps in the next |
+
+No recognition is perfect. A name the server is not sure of is not shown. If one is
+wrong or missing, correct it once on the dashboard's [Cast](Dashboard#cast) page. The
+correction also applies to the other episodes of the show.
 
 ## Seerr
 

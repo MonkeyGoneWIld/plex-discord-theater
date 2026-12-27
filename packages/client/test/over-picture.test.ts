@@ -24,7 +24,7 @@ function check(name: string, actual: unknown, expected: unknown) {
 const OVER_PICTURE = [
   "Player", "Controls", "StatsOverlay", "TrackSwitcher", "QueuePanel", "NextUpButton", "EndCard", "PeoplePanel",
   "SkipMarkerButton", "TransportRequestCard", "SubtitleLayer", "PictureSubtitleLayer", "StyledSubtitleLayer",
-  "SubtitleOffset", "SubtitleLook", "ZoomPanel",
+  "SubtitleOffset", "SubtitleLook", "ZoomPanel", "CastInScene",
 ];
 
 console.log("— over the picture —");

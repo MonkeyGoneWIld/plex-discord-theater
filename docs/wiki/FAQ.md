@@ -130,6 +130,11 @@ away, anyone can select **Request host**, and gets the role after a minute witho
 
 Yes. Audio, subtitles and their look are everybody's own.
 
+### Can I see who that actor is?
+
+Yes. The icon in the top right corner of the player shows the
+[cast in this scene](Using-the-Activity#cast-in-this-scene).
+
 ### Does everybody really see the same moment?
 
 Yes. Players are kept within 0.15 seconds of each other, and a pause stops everyone on the same

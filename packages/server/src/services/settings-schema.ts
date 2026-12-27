@@ -230,6 +230,15 @@ export const SETTINGS: readonly SettingDef[] = [
 
   // ── Features ──────────────────────────────────────────────────
   {
+    name: "CAST_IN_SCENE", group: "features", label: "Cast in this scene", type: "switch", on: "1", off: "0", standard: true,
+    help: "Adds an icon to the player that shows which actors are in the current scene and the characters they play. Viewers can turn it off for themselves in the activity's settings. Actors are recognized by this server from the preview thumbnails Plex has generated for the title, the first time it is played. With a TMDB or TheTVDB API key, more actors are recognized, including those in costume.",
+  },
+  {
+    name: "CAST_LIBRARIES", group: "features", label: "Libraries", type: "plex", of: "library", nested: true, only: { name: "CAST_IN_SCENE", is: "on" },
+    whenEmpty: "Available in all libraries.",
+    help: "Limits the feature to the selected Plex libraries.",
+  },
+  {
     name: "LUCKY_BUTTON", group: "features", label: "I'm Feeling Lucky button", type: "switch", on: "1", off: "0", standard: false,
     help: "Adds a button to the search bar that starts a title immediately, without opening its page. It is available to the host. Shows continue from the host's current episode, or start at the first episode if the host has not watched them. Movies resume from the host's last position.",
   },

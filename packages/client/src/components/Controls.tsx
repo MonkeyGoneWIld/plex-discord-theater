@@ -15,6 +15,8 @@ import {
   PREVIEW_PASS_BUFFER_S, PREVIEW_PASS_OVER_S, PREVIEW_STOPPED_S, PREVIEW_STOPPED_WAIT_S, previewDueS, previewTurn,
 } from "../lib/previewTurn";
 import { getLevel, setLevel, boostAvailable, BOOST_ACCENT, MAX_LEVEL } from "../lib/audioBoost";
+import type { CastPerson, CastStatus } from "../lib/castInScene";
+import { CastButton, CastPanel, type CastList } from "./CastInScene";
 import { useMediaQuery, COMPACT_CONTROLS_QUERY, PHONE_QUERY } from "../lib/useMediaQuery";
 import { QUIET_SURFACE } from "../lib/surface";
 import { noteSeekCause } from "../lib/commandCause";
@@ -45,6 +47,8 @@ export interface ControlsHandle {
 
 interface ControlsProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  /** "Cast in this scene": what is known of it, and the list's own state, which outlives these controls. Absent while there is none. */
+  cast?: { status: CastStatus; list: CastList; onOpenPerson: (person: CastPerson) => void } | null;
   /**
    * Seconds downloaded past the playhead, counting what the segment loader holds
    * beyond the browser's own buffer — see lib/bufferAhead. The bar shows that,
@@ -183,6 +187,8 @@ function fmt(seconds: number): string {
     : `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+/** A cast list opened by pointing at it, left alone this long after the controls went. */
+const CAST_LEFT_MS = 8_000;
 const HIDE_DELAY_MS = 3000;
 
 /**
@@ -470,6 +476,7 @@ function SeekIndicator({
 
 export function Controls({
   videoRef,
+  cast = null,
   downloadedAheadS,
   othersShort,
   handleRef,
@@ -690,6 +697,16 @@ export function Controls({
     const timer = setTimeout(() => setRequestSent(null), REQUEST_SENT_MS);
     return () => clearTimeout(timer);
   }, [requestSent]);
+
+  // The list is up because a mouse is on it: with nothing moving for a while
+  // after the controls have gone, it was only left there.
+  const closeCast = cast?.list.close;
+  const castLeft = !!cast && cast.list.open && !cast.list.pinned && !visible;
+  useEffect(() => {
+    if (!castLeft || !closeCast) return;
+    const timer = setTimeout(closeCast, CAST_LEFT_MS);
+    return () => clearTimeout(timer);
+  }, [castLeft, closeCast]);
 
   const resetHideTimer = useCallback(() => {
     setVisible(true);
@@ -1854,7 +1871,7 @@ export function Controls({
       )}
 
       {/* Top bar: back + title */}
-      <PlayerTopBar title={title} onBack={onBack} />
+      <PlayerTopBar title={title} onBack={onBack} end={cast ? <CastButton list={cast.list} /> : undefined} />
 
       {/* Bottom bar */}
       <div
@@ -2213,6 +2230,9 @@ export function Controls({
           </div>
         </div>
       </div>
+      {cast?.list.open && (
+        <CastPanel status={cast.status} videoRef={videoRef} list={cast.list} controlsUp={visible} phone={phone} headingToS={restartingTo ?? null} onOpenPerson={cast.onOpenPerson} />
+      )}
     </>
   );
 }
@@ -2225,7 +2245,7 @@ export function Controls({
  * the same place, so it reads as the controls' own top staying put. Those can
  * take a while, and without it there was no way out but to wait.
  */
-export function PlayerTopBar({ title, onBack }: { title: string; onBack: () => void }) {
+export function PlayerTopBar({ title, onBack, end }: { title: string; onBack: () => void; end?: React.ReactNode }) {
   return (
     <div style={styles.topBar} data-scrim="">
       <button onClick={onBack} className="btn" style={styles.backBtn}>
@@ -2235,6 +2255,7 @@ export function PlayerTopBar({ title, onBack }: { title: string; onBack: () => v
         Back
       </button>
       <span style={styles.title}>{title}</span>
+      {end}
     </div>
   );
 }

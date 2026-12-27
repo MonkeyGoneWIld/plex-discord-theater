@@ -18,6 +18,7 @@ import { SeasonRequestGrid } from "./SeasonRequestGrid";
 import { DetailLoading } from "./DetailLoading";
 import { PlexMediaActions } from "./PlexMediaActions";
 import { QUIET_SURFACE } from "../lib/surface";
+import { prepareCast } from "../lib/castInScene";
 import { readSubtitlesAhead } from "../lib/subtitleReadAhead";
 import { prefetchPreviewStart } from "../lib/previewPrefetch";
 
@@ -314,6 +315,14 @@ export function ShowDetail({
     const timer = setTimeout(() => void readSubtitlesAhead(startFrom.ratingKey, "first"), 1500);
     return () => clearTimeout(timer);
   }, [canPlay, startFrom?.ratingKey]);
+
+  // What its cast look like, for "Cast in this scene" — see MovieDetail.
+  useEffect(() => {
+    if (!startFrom) return;
+    const ratingKey = startFrom.ratingKey;
+    const timer = setTimeout(() => prepareCast(ratingKey), 1200);
+    return () => clearTimeout(timer);
+  }, [startFrom?.ratingKey]);
 
   // And the first of its preview frames, for everyone here — see MovieDetail.
   useEffect(() => {

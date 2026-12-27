@@ -22,6 +22,7 @@ import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
 import { answerFailures } from "../services/async-routes.js";
+import { castPages } from "./cast.js";
 import { accessNow, mayOpen, openToAll } from "../services/guild-access.js";
 import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
 import { CONTAINER_SETTINGS, idList, MAX_SESSION_HOURS, serverHours, serverHoursText, serverUserLists, serverUsersText } from "../services/settings-schema.js";
@@ -616,6 +617,8 @@ export function createAdminApp(opts: AdminOptions): express.Express {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });
+
+  castPages(app, admin);
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found" });

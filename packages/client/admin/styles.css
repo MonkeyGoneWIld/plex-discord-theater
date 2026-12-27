@@ -1549,3 +1549,31 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
   .set-pair-name { display: block; margin-bottom: -4px; }
   .set-pair + .set-pair { padding-top: 10px; border-top: 1px solid var(--border); }
 }
+
+/* ── Cast: the titles looked at, and the faces in one ── */
+.cast-titles { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 10px; }
+.cast-titles a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; height: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); }
+.cast-titles a:hover, .cast-titles a:focus-visible { background: var(--surface-2); border-color: var(--accent); text-decoration: none; }
+.cast-titles a > .icon { color: var(--muted); }
+.cast-title-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cast-title-words strong { overflow-wrap: anywhere; }
+.cast-count { align-self: center; margin-right: auto; }
+.cast-now { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 14px; }
+.cast-now-head { display: flex; justify-content: space-between; gap: 12px; }
+.cast-now .meter { display: block; margin-top: 6px; }
+.cast-now .meter span { transition: width .6s ease; }
+.cast-head { display: flex; gap: 18px; align-items: flex-start; }
+.cast-head p.small { max-width: 70ch; }
+.cast-about { margin: 4px 0 0; }
+.cast-faces { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(252px, 100%), 1fr)); gap: 12px; }
+.cast-face { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.cast-shots { display: flex; gap: 6px; min-height: 72px; }
+.cast-shots img { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; background: var(--surface-2); }
+.cast-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.cast-who strong, .cast-who .small { overflow-wrap: anywhere; }
+.cast-badges { display: flex; gap: 6px; }
+.cast-badges:not(:empty) { margin-top: 4px; }
+.cast-face select { width: 100%; font-size: 13px; }
+.cast-more { margin-top: 12px; }
+.cast-missing { margin: 8px 0 0; color: var(--muted); line-height: 1.6; }
+@media (max-width: 760px) { .cast-head .poster { display: none; } }

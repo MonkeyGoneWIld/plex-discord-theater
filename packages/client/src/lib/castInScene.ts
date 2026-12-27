@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState } from "react";
+import { apiGet, apiPost } from "./api";
+import { logEvent } from "./log";
+import type { Health } from "./statsHealth";
+import type { CoveredSpan } from "./subtitleCues";
+import { coverageText } from "./subtitleStatus";
+
+/**
+ * "Cast in this scene": which actors are on screen, as the server works it out
+ * from the title's previews (server services/cast). The first time a title is
+ * played it is worked out while it plays, from where the player is, so the
+ * player asks again and again and says which stretches are known; after that
+ * it is all there at the first answer.
+ */
+
+// ─── The viewer's own setting ─────────────────────────────────────
+
+export const CAST_KEY = "pdt:cast-in-scene";
+/** Dispatched on the window when it changes: a player may be up, in its picture in picture. */
+export const CAST_EVENT = "pdt:cast-in-scene-changed";
+let chosen: boolean | null = null;
+
+/** Shown unless this viewer turned it off. */
+export function castShown(): boolean {
+  if (chosen !== null) return chosen;
+  try { return localStorage.getItem(CAST_KEY) !== "off"; } catch { return true; }
+}
+export function setCastShown(on: boolean): void {
+  chosen = on;
+  try {
+    if (on) localStorage.removeItem(CAST_KEY);
+    else localStorage.setItem(CAST_KEY, "off");
+  } catch {
+    // No storage in this frame: kept for this sitting, above.
+  }
+  try { window.dispatchEvent(new Event(CAST_EVENT)); } catch { /* no window: a test */ }
+}
+export function useCastShown(): boolean {
+  const [on, setOn] = useState(castShown);
+  useEffect(() => {
+    const read = () => setOn(castShown());
+    window.addEventListener(CAST_EVENT, read);
+    return () => window.removeEventListener(CAST_EVENT, read);
+  }, []);
+  return on;
+}
+
+/** Whether the server has it on at all. */
+export const fetchCastOn = (): Promise<{ on: boolean }> => apiGet("/api/cast");
+
+/** Somebody is on a title's page: the server reads what its cast look like, so that they are known from the start. */
+export function prepareCast(ratingKey: string): void {
+  if (castShown()) void apiPost(`/api/cast/${ratingKey}/prepare`, {}).catch(() => {});
+}
+
+// ─── What the server answers ──────────────────────────────────────
+
+export interface CastPerson { name: string; role: string | null; thumb: string | null }
+type Span = [from: number, to: number];
+export interface CastData {
+  people: CastPerson[];
+  /** Each person by their place in `people`, and when they are listed. */
+  cast: Array<[person: number, spans: Span[]]>;
+  /** Somebody is there who couldn't be named: one entry each. */
+  unknown: Span[][];
+  /** Where it is known at all. */
+  covered: Span[];
+}
+export type CastState = "starting" | "scanning" | "ready" | "unavailable";
+export interface CastProgress {
+  pictures: number; of: number; ms: number; firstMs: number | null; completeMs: number | null; kept: boolean; source: "plex" | "ffmpeg" | null;
+}
+interface CastAnswer { on: boolean; state: CastState; why?: "no-pictures" | "no-cast" | "failed"; sig: string; progress: CastProgress; data?: CastData }
+
+/** What the player has of it, for the list and for Stats for nerds. */
+export interface CastStatus {
+  ratingKey: string;
+  state: CastState;
+  why: CastAnswer["why"] | null;
+  progress: CastProgress;
+  data: CastData | null;
+  /** Date.now() of the answer the progress is from. */
+  at: number;
+}
+
+const within = (spans: readonly Span[], at: number) => spans.some(([from, to]) => at >= from && at < to);
+
+export interface Scene {
+  /** Is this moment one that has been looked at? */
+  known: boolean;
+  people: number[];
+  unknown: number;
+}
+/** Who is listed at a moment of the film, in the order of the credits. */
+export function sceneAt(data: CastData | null, at: number): Scene {
+  if (!data) return { known: false, people: [], unknown: 0 };
+  return {
+    known: within(data.covered, at),
+    people: data.cast.filter(([, spans]) => within(spans, at)).map(([person]) => person),
+    unknown: data.unknown.filter((spans) => within(spans, at)).length,
+  };
+}
+
+/** Nobody was recognized all through, or it couldn't be tried: there is only the whole cast to show. */
+export function onlyFullCast(status: CastStatus): boolean {
+  return status.state === "unavailable" || (status.state === "ready" && !status.data?.cast.length);
+}
+
+// ─── Asking ───────────────────────────────────────────────────────
+
+/** Between answers while it is being worked out: the first seconds, later, and with nobody looking (picture in picture). */
+const ASK_FIRST_MS = 1_000;
+const ASK_LATER_MS = 2_000;
+const ASK_AWAY_MS = 5_000;
+const FIRST_MS = 12_000;
+/** Once all of it is in, or there is none: whether that has changed (turned off, put right by hand). */
+const ASK_DONE_MS = 60_000;
+const ASK_FAILED_MS = 6_000;
+
+interface Asking {
+  ratingKey: string;
+  /** The file being played, once the player knows it. */
+  partId: number | null;
+  /** Not until the player knows which file that is, nor for somebody who turned it off. */
+  enabled: boolean;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  /** Where a skip under way is going. */
+  headingToS: number | null;
+  away: boolean;
+  /** The episode after this one, looked at once this one is done with. */
+  nextKey: string | null;
+}
+
+/** Null while there is nothing to show: turned off, by the owner or the viewer, or not asked yet. */
+export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingToS, away, nextKey }: Asking): {
+  status: CastStatus | null;
+  statusRef: React.RefObject<CastStatus | null>;
+} {
+  const [status, setStatus] = useState<CastStatus | null>(null);
+  const statusRef = useRef<CastStatus | null>(null);
+  const heading = useRef(headingToS);
+  heading.current = headingToS;
+  const awayRef = useRef(away);
+  awayRef.current = away;
+  const nextRef = useRef(nextKey);
+  nextRef.current = nextKey;
+
+  useEffect(() => {
+    statusRef.current = null;
+    setStatus(null);
+    if (!enabled) return;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sig = "";
+    let aheadFor = "";
+    const from = Date.now();
+    const again = (ms: number) => { if (!over) timer = setTimeout(ask, ms); };
+    const ask = async () => {
+      const at = Math.max(0, heading.current ?? videoRef.current?.currentTime ?? 0);
+      try {
+        const q = new URLSearchParams({ at: at.toFixed(1), ...(partId !== null ? { part: String(partId) } : {}), ...(sig ? { since: sig } : {}) });
+        const a = await apiGet<CastAnswer>(`/api/cast/${ratingKey}?${q}`);
+        if (over) return;
+        if (!a.on) {
+          sig = "";
+          if (statusRef.current) { statusRef.current = null; setStatus(null); }
+          again(ASK_DONE_MS);
+          return;
+        }
+        const was = statusRef.current;
+        const now: CastStatus = { ratingKey, state: a.state, why: a.why ?? null, progress: a.progress, data: a.data ?? was?.data ?? null, at: Date.now() };
+        statusRef.current = now;
+        // The progress alone is for Stats for nerds, which reads it as it redraws.
+        if (a.data || !was || was.state !== now.state) setStatus(now);
+        sig = a.sig;
+        if (was?.state !== now.state) logEvent("Cast", `cast in this scene: ${now.state}`, { ratingKey, ...(now.why ? { why: now.why } : {}), pictures: now.progress.pictures, listed: now.data?.cast.length ?? 0, ms: now.progress.ms, kept: now.progress.kept });
+        const done = now.state === "ready" || now.state === "unavailable";
+        if (done && nextRef.current && nextRef.current !== aheadFor) {
+          aheadFor = nextRef.current;
+          void apiGet(`/api/cast/${aheadFor}?ahead=1`).catch(() => {});
+        }
+        again(done ? ASK_DONE_MS : awayRef.current ? ASK_AWAY_MS : Date.now() - from < FIRST_MS ? ASK_FIRST_MS : ASK_LATER_MS);
+      } catch {
+        again(ASK_FAILED_MS);
+      }
+    };
+    void ask();
+    return () => { over = true; clearTimeout(timer); };
+  }, [ratingKey, partId, enabled, videoRef]);
+
+  return { status, statusRef };
+}
+
+// ─── Stats for nerds ──────────────────────────────────────────────
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const count = (n: number) => n.toLocaleString("en-US");
+const STATES: Record<CastState, string> = { starting: "starting", scanning: "scanning", ready: "complete", unavailable: "not available" };
+const WHY = { "no-pictures": "Plex has no preview thumbnails for this title", "no-cast": "No photos of the cast", failed: "Scan failed" } as const;
+
+export function castSummary(status: CastStatus, atS: number): string {
+  if (status.state === "unavailable") return "Not available";
+  const { known, people } = sceneAt(status.data, atS);
+  return `${known ? `${people.length || "None"} in this scene` : "Current scene pending"} · ${STATES[status.state]}`;
+}
+
+/** Blue while it comes, green once all of it is in. */
+export const castHealth = (status: CastStatus): Health => (status.why === "failed" ? "bad" : status.state === "unavailable" ? "none" : status.state === "ready" ? "ok" : "info");
+
+export function castDetails(status: CastStatus, atS: number, runtimeS: number | null, now = Date.now()): Array<[string, string]> {
+  const p = status.progress;
+  if (status.state === "unavailable") return [["Reason", WHY[status.why ?? "failed"]]];
+  const scene = sceneAt(status.data, atS);
+  const rows: Array<[string, string]> = [];
+  if (status.state === "ready") {
+    rows.push(["Status", `${p.kept ? "Loaded from an earlier session" : "Complete"} · ${count(p.pictures)} frames${p.completeMs !== null ? ` · ${seconds(p.completeMs)}` : ""}`]);
+  } else {
+    rows.push(["Status", status.state === "starting" ? `Starting · ${seconds(p.ms + now - status.at)}` : `Scanning · ${count(p.pictures)} of ${count(p.of)} frames · ${seconds(p.ms + now - status.at)}`]);
+    rows.push(["Coverage", coverageText((status.data?.covered ?? []) as CoveredSpan[], atS, runtimeS)]);
+  }
+  if (p.firstMs !== null) rows.push(["First names", seconds(p.firstMs)]);
+  if (scene.known) rows.push(["This scene", `${scene.people.length} recognized${scene.unknown ? ` · ${scene.unknown} not recognized` : ""}`]);
+  if (status.data) rows.push(["Recognized", `${status.data.cast.length} of ${status.data.people.length} credited`]);
+  if (p.source) rows.push(["Source", p.source === "plex" ? "Plex preview thumbnails" : "FFmpeg preview thumbnails"]);
+  return rows;
+}

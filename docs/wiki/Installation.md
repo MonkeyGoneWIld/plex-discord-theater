@@ -83,6 +83,7 @@ beside each field explains where its value comes from.
 | **Discord** | Application ID, client secret and public address | Enter the address with `https://`, exactly as in the Developer Portal |
 | **Plex** | Plex address and Plex token | For Plex on the same machine: `http://host.docker.internal:32400` |
 | **Recommended** | TMDB key, Plex account token, Seerr address | Optional. See [Optional Integrations](Optional-Integrations). |
+| **Features** | Cast in this scene, I'm Feeling Lucky button | Optional. See the [Configuration Reference](Configuration-Reference#features). |
 | **Access** | Who can start the Activity | Open to everybody at first. See [Access Control](Access-Control). |
 
 Each step is saved and tested when you select **Continue**, and tells you what is

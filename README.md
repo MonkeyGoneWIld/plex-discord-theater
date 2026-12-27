@@ -46,6 +46,8 @@ a pause, or ask to take over when the host has stepped away.
 - **Next Episode** is offered when the credits begin. Nothing starts by itself.
 - **Skip Intro** and **Skip Credits**, from Plex's own markers.
 - **Picture-in-picture** keeps the film playing while you browse.
+- **Cast in this scene** shows which actors are on screen and who they play. Select
+  one to open their page while the film plays on.
 - **Discord Rich Presence** shows what the room is watching on your profile.
 
 ![Picture-in-picture: the film playing in a floating window over a title page](docs/screenshots/pip-title.jpg)
@@ -289,3 +291,9 @@ for what is stored and what to back up.
 ## License
 
 [GPL-3.0](LICENSE)
+
+**Cast in this scene** follows the idea of
+[jellyfin-xray](https://github.com/jobinlawrance/jellyfin-xray) (GPL-3.0) by Jobin
+Lawrance. It recognizes faces with YuNet (MIT) and SFace (Apache 2.0) from the
+[OpenCV Zoo](https://github.com/opencv/opencv_zoo) and
+[ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT).

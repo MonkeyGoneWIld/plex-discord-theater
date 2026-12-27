@@ -210,6 +210,7 @@ Select **Retry**. If it happens often, look at the load of your Plex server.
 | The **Watchlist** button | Link your Plex account. Some titles outside the library can't be on a watchlist. |
 | Episodes are numbered differently than in Sonarr | Enter a [TheTVDB key](Optional-Integrations#thetvdb) |
 | Ratings | Plex has none for this title |
+| **Cast in this scene**, or actors in it | See [Cast in this scene shows nobody](#cast-in-this-scene-shows-nobody) |
 | The **I'm Feeling Lucky** button | It is for the host, appears when you select the search bar, and has to be turned on under **Settings**, **Features** |
 
 ### A Discord profile shows no picture or no progress
@@ -303,6 +304,15 @@ pictures](Plex-Setup#preview-pictures-on-the-seek-bar).
 
 In a very long film, preview pictures load little by little so that they don't slow down
 the video.
+
+### Cast in this scene shows nobody
+
+| What you see | Why, and what to do |
+|---|---|
+| No icon | It is off under **Settings**, **Features** in the dashboard, limited to other libraries, or you turned it off in your own settings |
+| Only the full cast | Plex has no preview pictures for the title yet. See [Preview pictures](Plex-Setup#preview-pictures-on-the-seek-bar). The same is shown for animated titles. |
+| **Identifying the actors** for a long time | The server is busy or slow. **Stats for nerds**, **Cast** shows how far it has come. |
+| Somebody is missing or has the wrong name | Correct it on the dashboard's [Cast](Dashboard#cast) page. A [TMDB](Optional-Integrations#tmdb) and a [TheTVDB](Optional-Integrations#thetvdb) key help as well. |
 
 ---
 

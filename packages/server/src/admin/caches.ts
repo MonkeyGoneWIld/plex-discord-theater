@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { castScanner } from "../services/cast/scanner.js";
 import { usage as thumbUsage, thumbCacheSummary } from "../services/thumb-cache.js";
 import { detailCacheSummary, detailCacheTitles } from "../services/detail-cache.js";
 import { embeddedSubtitleSummary } from "../services/embedded-subtitles.js";
@@ -126,6 +127,8 @@ export async function cachesView(recorder: Recorder | null): Promise<{
     return Number.isFinite(part) ? previewPartOf(part)?.ratingKey ?? null : null;
   };
 
+  const cast = castScanner().store;
+  const castTitles = cast.titles({ limit: LIST }).map(({ scan, ...t }) => ({ ...t, bytes: JSON.stringify(scan).length }));
   const art = thumbCacheSummary(LIST);
   const artUse = thumbUsage();
   const details = detailCacheSummary(LIST);
@@ -254,6 +257,18 @@ export async function cachesView(recorder: Recorder | null): Promise<{
         return { name: f.name, ratingKey: key, title: title(key), bytes: f.bytes, at: f.at };
       }),
       listNote: note(LIST, previews.length),
+    },
+    {
+      id: "cast",
+      name: "Cast recognition",
+      what: "Which actors were recognized in each scene of the titles played, for \"Cast in this scene\". No pictures are stored.",
+      where: path.join(data, "cast.sqlite"),
+      bytes: cast.bytes(),
+      limitBytes: null,
+      items: cast.count(),
+      kept: "The 5,000 most recently played titles. Review and correct them on the Cast page.",
+      list: castTitles.map((t) => ({ name: t.title, ratingKey: t.ratingKey, title: t.title, bytes: t.bytes, at: t.at })),
+      listNote: note(castTitles.length, cast.count()),
     },
     {
       id: "fonts",

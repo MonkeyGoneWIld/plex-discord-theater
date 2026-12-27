@@ -13,12 +13,13 @@ import { Places } from "./Places";
 import { Requests } from "./Requests";
 import { Visits } from "./Visits";
 import { Caches } from "./Caches";
+import { Cast } from "./Cast";
 import { GraphsTab } from "./lazy";
 import { timeOfDay } from "./format";
 import { liveFeed } from "./live";
 import { Icon, Logo } from "./icons";
 
-type Tab = "activity" | "history" | "visits" | "graphs" | "people" | "places" | "requests" | "caches" | "logs" | "system" | "settings";
+type Tab = "activity" | "history" | "visits" | "graphs" | "people" | "places" | "requests" | "cast" | "caches" | "logs" | "system" | "settings";
 const TABS: Array<{ id: Tab; label: string; group: "Monitor" | "Library" | "System" }> = [
   { id: "activity", label: "Activity", group: "Monitor" },
   { id: "history", label: "History", group: "Monitor" },
@@ -27,6 +28,7 @@ const TABS: Array<{ id: Tab; label: string; group: "Monitor" | "Library" | "Syst
   { id: "people", label: "Users", group: "Library" },
   { id: "places", label: "Discord Servers", group: "Library" },
   { id: "requests", label: "Requests", group: "Library" },
+  { id: "cast", label: "Cast", group: "Library" },
   { id: "caches", label: "Caches", group: "System" },
   { id: "logs", label: "Logs", group: "System" },
   { id: "system", label: "System", group: "System" },
@@ -170,6 +172,7 @@ export function App() {
           {tab === "people" && <People key={id ?? ""} id={id} onError={onError} />}
           {tab === "places" && <Places onError={onError} />}
           {tab === "requests" && <Requests onError={onError} />}
+          {tab === "cast" && <Cast key={id ?? ""} id={id} onError={onError} />}
           {tab === "caches" && <Caches onError={onError} />}
           {tab === "logs" && <Logs onError={onError} route={id} />}
           {tab === "system" && <System onError={onError} />}

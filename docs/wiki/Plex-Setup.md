@@ -184,6 +184,9 @@ thumbnails. Turn on **Generate video preview thumbnails** under **Settings**,
 [FFmpeg engine](FFmpeg-Engine#seek-bar-previews) makes them itself for titles
 that have none.
 
+[Cast in this scene](Optional-Integrations#cast-in-this-scene) recognizes the actors
+from the same pictures.
+
 ## Next
 
 → Step 5: [Installation](Installation)

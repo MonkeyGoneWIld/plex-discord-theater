@@ -6,6 +6,7 @@ import { useMediaQuery, NARROW_QUERY } from "../lib/useMediaQuery";
 import { useRevealTimeout } from "../lib/useRevealTimeout";
 import { loadAudioPref, loadSubtitlePref, saveAudioPref, saveSubtitlePref, matchAudioTrack, matchVersion, plexAudioChoice, rememberTitleTracks, rememberTitleVersion, startingSubtitle, subtitlesOnlyForForeignAudio, titleTrackPrefs, titleVersionPref } from "../lib/trackPrefs";
 import { readSubtitleAhead } from "../lib/subtitleReadAhead";
+import { prepareCast } from "../lib/castInScene";
 import { prefetchPreviewStart } from "../lib/previewPrefetch";
 import { RatingsRow } from "./RatingsRow";
 import { RelatedRows } from "./RelatedRows";
@@ -315,6 +316,13 @@ export function MovieDetail({ item, isHost, onPlay, onBack, onSuggest, onShowCli
     const timer = setTimeout(() => prefetchPreviewStart(previewPart), 1500);
     return () => clearTimeout(timer);
   }, [previewPart]);
+
+  // What its cast look like, read by the server for "Cast in this scene", so
+  // that they are known from its first minute. Whoever is here may press Play.
+  useEffect(() => {
+    const timer = setTimeout(() => prepareCast(item.ratingKey), 1200);
+    return () => clearTimeout(timer);
+  }, [item.ratingKey]);
 
   // Deliberately not cached (unlike fetchMeta): this changes every time the item
   // is watched, and a stale resume point is worse than an extra request.

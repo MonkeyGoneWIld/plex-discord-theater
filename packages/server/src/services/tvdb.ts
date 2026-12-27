@@ -110,6 +110,9 @@ async function authed(path: string): Promise<unknown | null> {
   }
 }
 
+/** Anything else TheTVDB has, by its path; null without a key, or when it has no answer. */
+export const tvdbGet = (path: string): Promise<unknown | null> => authed(path);
+
 /** The raw episode shape, read defensively — every field is optional here so a
  *  change on TVDB's side degrades a row rather than throwing. */
 interface RawEpisode {

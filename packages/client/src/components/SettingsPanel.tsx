@@ -15,6 +15,7 @@ import {
 } from "../lib/trackPrefs";
 import { chooseVolume as rememberVolume, loadVolume } from "../lib/volume";
 import { MARKS_CLEARED_EVENT, MARK_NAMES, clearCodecMarks, codecMarks, type CodecMark } from "../lib/codecMarks";
+import { fetchCastOn, setCastShown, useCastShown } from "../lib/castInScene";
 import { TEN_BIT_EVENT, setTenBitTranscoded, tenBitTranscoded } from "../lib/tenBit";
 import { SUBTITLE_FONT_SCALE, subtitleBottomPercent, subtitleTextStyle } from "./SubtitleLayer";
 import { SubtitleLookControls } from "./SubtitleLook";
@@ -288,6 +289,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </p>
         </section>
 
+        <CastChoice />
         <TenBitChoice />
         <DeviceChecks />
 
@@ -318,6 +320,36 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         </section>
       </div>
     </div>
+  );
+}
+
+/** Whether this viewer's player offers "Cast in this scene" (lib/castInScene). Not here where the server has it off. */
+function CastChoice() {
+  const on = useCastShown();
+  const [offered, setOffered] = useState(true);
+  useEffect(() => {
+    let gone = false;
+    fetchCastOn().then((r) => { if (!gone) setOffered(r.on); }).catch(() => { /* offered: it changes nothing by itself */ });
+    return () => { gone = true; };
+  }, []);
+  if (!offered) return null;
+  return (
+    <section style={styles.section}>
+      <h3 style={styles.sectionTitle}>Cast in this scene</h3>
+      <div style={styles.chips} role="radiogroup" aria-label="Cast in this scene">
+        {([[true, "On"], [false, "Off"]] as Array<[boolean, string]>).map(([value, label]) => (
+          <button key={label} className="btn" type="button" role="radio" aria-checked={on === value}
+            onClick={() => { if (on !== value) setCastShown(value); }}
+            style={{ ...styles.chip, ...(on === value ? styles.chipOn : {}) }}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p style={styles.note}>
+        Shows which actors are in the current scene and who they play. Use the icon in the top right corner of the
+        player, and select an actor to open their page while the title continues to play.
+      </p>
+    </section>
   );
 }
 

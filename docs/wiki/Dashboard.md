@@ -242,6 +242,21 @@ visits by it.
 Everything that was requested through Overseerr or Jellyseerr, by whom, and what
 became of it. A request that failed says why.
 
+## Cast
+
+The titles scanned for [Cast in this scene](Optional-Integrations#cast-in-this-scene).
+Select one to see every face the server told apart, with the name it chose.
+
+- **Correct a name:** choose the right one below the face, or **Not in the cast**. It
+  applies to the whole title and to the other episodes of a show.
+- **Not recognized** lists the faces without a name. Most are extras. Choose a name for
+  anyone you know.
+- **Less certain** marks names that are worth a look.
+- **Scan again** has the title scanned again the next time it is played, for example
+  after you replaced its preview pictures. Your corrections are kept.
+
+While a title is being scanned, the page shows how far it has come.
+
 ## Caches, Logs and System
 
 - **Caches** shows what is stored, how large it is and what its limit is.

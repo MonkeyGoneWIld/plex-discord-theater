@@ -662,6 +662,17 @@ export function App() {
     [pushView, emitBrowse],
   );
 
+  // From the player's list of who is on screen: the film goes on small, over
+  // the page. Where the player was opened from their page, that is it already.
+  const handleOpenCastPerson = useCallback(
+    (person: { name: string; thumb?: string | null }) => {
+      const under = viewStack[viewStack.length - 2];
+      handleMinimizePlayer();
+      if (under?.kind !== "person" || under.name !== person.name) handleSelectPerson(person);
+    },
+    [viewStack, handleMinimizePlayer, handleSelectPerson],
+  );
+
   const handlePlay = useCallback((
     item: PlexItem,
     subtitles: boolean,
@@ -1364,6 +1375,7 @@ export function App() {
             smallInDiscord={smallInDiscord}
             onMinimize={handleMinimizePlayer}
             onRestore={handleRestorePlayer}
+            onOpenPerson={handleOpenCastPerson}
             // Finishing an episode lands on the show, not on the episode that
             // just ended. Same rebuild the in-page show breadcrumb uses, so the
             // trail reads Home › Show rather than keeping the player's ancestry.

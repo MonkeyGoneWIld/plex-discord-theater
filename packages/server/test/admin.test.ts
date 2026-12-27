@@ -65,7 +65,7 @@ const login = (password: string) => fetch(`${origin}/api/login`, {
 
 console.log("\n— nothing without signing in —");
 for (const p of ["/api/overview", "/api/live", "/api/logs", "/api/logs/files", "/api/settings", "/api/config", "/api/history", "/api/history/1", "/api/usage", "/api/visits",
-  "/api/requests", "/api/people", "/api/people/111", "/api/places", "/api/names", "/api/caches", "/api/graphs", "/api/history-file",
+  "/api/requests", "/api/people", "/api/people/111", "/api/places", "/api/names", "/api/caches", "/api/cast", "/api/cast/1", "/api/cast/1/face/0/0", "/api/graphs", "/api/history-file",
   "/api/export/history.csv", "/api/export/admin.sqlite", "/api/titles?keys=1", "/api/poster/1"]) {
   const res = await fetch(origin + p);
   check(`${p}: 401`, [res.status, ((await res.json()) as { error?: string }).error], [401, "Sign in first"]);
@@ -106,7 +106,7 @@ const caches = (await (await get("/api/caches")).json()) as Caches;
 const previews = caches.caches.find((c) => c.id === "previews");
 check("  the caches, without the history: each one, and what it holds",
   [caches.caches.map((c) => c.id), previews?.items, previews?.bytes, previews?.list.map((i) => i.name), caches.discord],
-  [["stream", "ffmpeg", "art", "details", "subtitles", "pgs", "previews", "fonts"], 1, 1234, ["4021-320-i2.bif"], null]);
+  [["stream", "ffmpeg", "art", "details", "subtitles", "pgs", "previews", "cast", "fonts"], 1, 1234, ["4021-320-i2.bif"], null]);
 const noStore = (await get("/api/overview")).headers.get("cache-control");
 check("  the API's answers are never cached", noStore, "no-store");
 

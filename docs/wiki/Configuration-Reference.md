@@ -98,6 +98,8 @@ SERVER_USER_IDS: "111111111111111111:222222222222222222,333333333333333333;44444
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
+| **Cast in this scene** | `CAST_IN_SCENE` | On | The player shows which actors are in the current scene. Viewers can turn it off for themselves. See [Cast in this scene](Optional-Integrations#cast-in-this-scene). |
+| **Libraries** | `CAST_LIBRARIES` | All | Only in these libraries. IDs, separated by commas. |
 | **I'm Feeling Lucky button** | `LUCKY_BUTTON` | Off | A button in the search bar that starts a title at once. Only the host sees it. |
 | **Titles to play** | `LUCKY_PLAYS` | `all` | `all`, `movies`, `shows`, or one of the lists below: `libraries`, `collections`, `titles` |
 | **Selected libraries** | `LUCKY_LIBRARIES` | None | Any title in these libraries |

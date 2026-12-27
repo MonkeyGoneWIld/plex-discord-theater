@@ -103,6 +103,7 @@ docs/                Pictures, and the source of this wiki
 | Direct stream | `services/direct-stream.ts` | Plex copies the video, and the server builds the playlist and keeps the segments |
 | FFmpeg engine | `services/ffmpeg/` | The server's own FFmpeg reads the files |
 | Loading | `client/src/lib/segmentLoader.ts` | Loads up to 150 seconds ahead, several segments at once, and tries again when one fails |
+| Cast in this scene | `services/cast/` | Finds the faces in Plex's preview pictures, tells them apart and names them. `scanner.ts` decides what is looked at next, and `worker.ts` does it in a process of its own. |
 | Settings | `services/settings-schema.ts` | One list of every setting. The dashboard is drawn from it. |
 
 The largest files are `packages/server/src/routes/plex.ts` and
@@ -133,7 +134,7 @@ Some checks use the real components in a browser. Start the client with
 | `/test/sync-room.html` | A room of players against the real server. Also needs `npx tsx packages/client/test/sync-room-server.ts`, and once before that `node packages/client/test/media-errors-server.mjs`. |
 | `/test/media-errors.html` | How the player handles broken video. Needs the media errors server. |
 | `/test/failed-pages.html` | What pages say when Plex or Seerr doesn't answer |
-| `/test/lucky-search.html`, `/test/library-loading.html`, `/test/season-detail.html`, `/test/settings-panel.html` and others in `packages/client/test` | The part in their name |
+| `/test/cast-in-scene.html`, `/test/lucky-search.html`, `/test/library-loading.html`, `/test/season-detail.html`, `/test/settings-panel.html` and others in `packages/client/test` | The part in their name |
 
 ## Releases
 

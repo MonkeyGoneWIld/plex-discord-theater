@@ -75,6 +75,25 @@ These change only what you see and hear.
 | :-- | :-- | :-- | :-- |
 | Audio | Subtitles | Quality | Zoom |
 
+### Cast in this scene
+
+The icon in the top right corner of the player shows which actors are in the current
+scene and who they play.
+
+- Point at it to look, or select it to keep the list open. It then stays beside the
+  picture and changes with the film.
+- Select an actor to open their page. The film goes on in picture-in-picture.
+- **Full cast** lists everyone in the title.
+
+The first time a title is played, the server works this out while you watch,
+beginning with the scene you are at. The first names appear after a few seconds. For
+the next viewers, it is ready from the start. **Stats for nerds** shows how far
+it has come.
+
+Not every actor is recognized in every scene. The faces of small, dark or turned away
+figures are left out rather than guessed. In animated titles, the icon shows the full
+cast. To hide the icon for yourself, turn it off under [Settings](#your-settings).
+
 ### For the host and co-hosts
 
 | Control | What it does |
@@ -221,6 +240,7 @@ account, and applies on all your devices.
 | Subtitles and audio | A language for each, or your last choice. Subtitles can also be off, or shown only when the sound is in another language. Audio can also be each title's original language. |
 | Subtitle look | Size, position, colour, background and font |
 | Watch history | Whether to record every watch party, or only those you host |
+| Cast in this scene | Whether the player shows the icon for the actors on screen |
 | 10-bit video | **Original**, or **Transcode to 8-bit** if it stutters on this device |
 | Playback on this device | What this device couldn't play smoothly, and a button to try it again |
 | Saved settings | **Reset saved settings** puts the settings on this device back to their defaults. Watch history isn't changed. |

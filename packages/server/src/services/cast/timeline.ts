@@ -66,6 +66,10 @@ const REALLY_THERE = 3;
 const SAME_SCENE = 0.8;
 const ANOTHER_PLACE = 0.55;
 const IN_THE_DARK = 0.6;
+/** The same shot again: so alike, within so long after the cut, as one this long ago in the same scene. */
+const SAME_SHOT = 0.88;
+const BACK_AFTER_S = 4;
+const BACK_WITHIN_S = 120;
 
 /** Where scenes start, among views in order of time. `people`: when each was seen, in order; `cuts`: where shots start. */
 export function sceneStarts(views: readonly View[], people: readonly (readonly number[])[] = [], cuts: readonly number[] = []): number[] {
@@ -83,6 +87,17 @@ export function sceneStarts(views: readonly View[], people: readonly (readonly n
       }
     }
   }
+  /** Back at a shot the scene had before: the whole room again, after a while of close-ups. */
+  const backAgain = (i: number, sceneFrom: number) => {
+    const at = views[i]!.at;
+    for (let b = i; b < views.length && views[b]!.at <= at + BACK_AFTER_S; b += 1) {
+      for (let a = i - 1; a >= 0 && views[a]!.at >= Math.max(sceneFrom, at - BACK_WITHIN_S); a -= 1) {
+        const [then, now] = [views[a]!, views[b]!];
+        if (then.look && now.look && then.lit && now.lit && Math.min(alike(then.look, now.look), alike(then.lit, now.lit)) >= SAME_SHOT) return true;
+      }
+    }
+    return false;
+  };
   const seenIn = (times: readonly number[], from: number, to: number) => { const last = times[firstAt(times, from) + REALLY_THERE - 1]; return last !== undefined && last < to; };
   const starts: number[] = [];
   for (const [i, { at }] of views.entries()) {
@@ -96,6 +111,7 @@ export function sceneStarts(views: readonly View[], people: readonly (readonly n
     const cut = cuts[firstAt(cuts, at + 0.01) - 1];
     const from = cut !== undefined && cut > before ? cut : at;
     if (Math.max(plain, lit) >= ANOTHER_PLACE && people.some((times) => seenIn(times, from - BOTH_SIDES_S, from) && seenIn(times, from, from + BOTH_SIDES_S))) continue;
+    if (backAgain(i, starts[starts.length - 1]!)) continue;
     starts.push(from);
   }
   return starts;
@@ -116,6 +132,8 @@ const HOLD_S = 90;
 /** Seen for no longer than this all in all, it may be a poster or somebody going past: only this long. */
 const GLIMPSED_S = 4;
 const HOLD_GLIMPSED_S = 8;
+/** Recognized this soon after a scene began, they were in it from its first picture: it opened on the whole room. */
+const OPENING_S = 15;
 
 /** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
 export interface Glimpse { at: number; reach: number }
@@ -128,8 +146,12 @@ export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end
   let last: Glimpse | null = null;
   let seconds = 0;
   const close = () => {
-    const hold = seconds > GLIMPSED_S ? HOLD_S : HOLD_GLIMPSED_S;
-    if (from && last) out.push([Math.max(0, from.at - from.reach), Math.min(end, Math.max(last.at + 0.1, Math.min(last.at + last.reach + hold, sceneEnd(last.at))))]);
+    if (!from || !last) return;
+    const really = seconds > GLIMPSED_S;
+    const hold = really ? HOLD_S : HOLD_GLIMPSED_S;
+    const opened = starts[firstAt(starts, from.at + 0.01) - 1] ?? 0;
+    const first = really && from.at - opened <= OPENING_S ? opened : from.at - from.reach;
+    out.push([Math.max(0, first), Math.min(end, Math.max(last.at + 0.1, Math.min(last.at + last.reach + hold, sceneEnd(last.at))))]);
   };
   for (const next of [...seen].sort((a, b) => a.at - b.at)) {
     if (!last || next.at - next.reach - last.at - last.reach > (next.at < sceneEnd(last.at) ? GAP_S : GAP_BETWEEN_S)) {

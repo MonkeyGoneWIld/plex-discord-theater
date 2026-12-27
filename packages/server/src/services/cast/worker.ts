@@ -9,6 +9,7 @@ import { deserialize, serialize } from "node:v8";
 import type { Face, FaceFinder, FaceModels, Pixels } from "./faces.js";
 import { PER_S, readFilm, type Film } from "./film.js";
 import type { Portrait } from "./grouping.js";
+import type { PlaceFinder } from "./places.js";
 import type { PhotoFace } from "./store.js";
 import type { SharpConstructor } from "sharp";
 import { alike, lookOf } from "./timeline.js";
@@ -27,6 +28,9 @@ const WORTH_SHOWING = 0.25;
 const SHOWN_PX = 144;
 const AROUND = 1.7;
 const SHOWN_EVERY_S = 4;
+/** Where a shot is, its second picture says, and after that every third. */
+const PLACE_FROM = 1;
+const PLACE_EVERY = 3;
 
 export type ToWorker =
   | { kind: "open"; models: FaceModels; threads: number }
@@ -49,6 +53,7 @@ export type FromWorker =
 interface Title { scan: TitleScan; workedMs: number; sortedMs: number; shown: Array<{ at: number; box: Box; quality: number }> }
 
 let finder: FaceFinder | null = null;
+let places: PlaceFinder | null = null;
 let lib: { lit: typeof import("./faces.js").lit; pixelsOf: typeof import("./faces.js").pixelsOf; sharp: SharpConstructor } | null = null;
 const titles = new Map<string, Title>();
 const send = (message: FromWorker) => { process.send?.(message); };
@@ -60,6 +65,7 @@ async function open(m: Extract<ToWorker, { kind: "open" }>): Promise<void> {
     sharp.concurrency(1);
     lib = { lit, pixelsOf, sharp };
     finder = await FaceFinder.open(m.models, m.threads);
+    if (m.models.places) places = await (await import("./places.js")).PlaceFinder.open(m.models.places, m.threads);
     send({ kind: "ready" });
   } catch (err) {
     send({ kind: "failed", why: err instanceof Error ? err.message : String(err) });
@@ -79,21 +85,15 @@ async function faceOf(bytes: Uint8Array): Promise<PhotoFace | null> {
 
 /**
  * Who is in a picture. A dark one is searched as if the lights were on, and its
- * faces read as they are. `before` is the picture half a second earlier: while
- * a shot goes on nobody is looked for in every other one, which is half the
- * work and names no fewer people.
+ * faces read as they are. Handed back with the picture as it was searched.
  */
-async function look(title: Title, picture: Pixels | null, at: number, before: Looked | null = null): Promise<Looked> {
-  if (!picture) return { faces: [], look: null, lit: null };
+async function look(title: Title, picture: Pixels, at: number): Promise<{ looked: Looked; lit: Pixels }> {
   const bright = lib!.lit(picture);
   const plain = lookOf(picture);
   const looks = { look: plain, lit: bright ? lookOf(bright) : plain };
-  if (before?.lit && alike(before.lit, looks.lit) >= SAME_SHOT) return { ...looks, faces: before.faces.map((f) => ({ ...f, jpeg: null })), asBefore: true };
-  const faces = await finder!.facesOf(bright ?? picture, MOST_FACES, picture);
-  return {
-    ...looks,
-    faces: await Promise.all(faces.filter((f) => f.quality >= LEAST_QUALITY && f.aside <= MOST_ASIDE).map(async (face) => ({ face, jpeg: await shown(title, face, picture, at) }))),
-  };
+  const lit = bright ?? picture;
+  const faces = (await finder!.facesOf(lit, MOST_FACES, picture)).filter((f) => f.quality >= LEAST_QUALITY && f.aside <= MOST_ASIDE);
+  return { lit, looked: { ...looks, faces: await Promise.all(faces.map(async (face) => ({ face, jpeg: await shown(title, face, picture, at) }))) } };
 }
 
 /** A small picture of the face for the dashboard, unless there is one of it as good from the last few seconds. */
@@ -128,7 +128,8 @@ async function previews(m: Extract<ToWorker, { kind: "previews" }>): Promise<voi
     for (const p of m.pictures) {
       // One that can't be read is looked at all the same: nobody is in it.
       const at = p.n * title.scan.step;
-      title.scan.addPreview(p.n, await look(title, await lib!.pixelsOf(p.bytes, PREVIEW_WIDTH), at));
+      const picture = await lib!.pixelsOf(p.bytes, PREVIEW_WIDTH);
+      title.scan.addPreview(p.n, picture ? (await look(title, picture, at)).looked : { faces: [], look: null, lit: null });
     }
   }
   const result = title ? sorted(title, performance.now() - from, m) : null;
@@ -143,12 +144,22 @@ async function film(m: Extract<ToWorker, { kind: "film" }>): Promise<void> {
   let why: string | null = null;
   if (title) {
     try {
-      let before: Looked | null = null;
+      /** The picture before, kept back until it is known whether its shot goes on, and how far into the shot it is. */
+      let last: { n: number; looked: Looked; lit: Pixels; into: number } | null = null;
+      const add = async (ends: boolean) => {
+        if (!last) return;
+        const { n, looked, lit, into } = last;
+        // A shot of a single picture has no second one.
+        if (places && (into % PLACE_EVERY === PLACE_FROM || (ends && into < PLACE_FROM))) looked.place = await places.placeOf(lit);
+        title.scan.addFilm(m.fromS, n, looked);
+      };
       pictures = await readFilm(m.film, m.fromS, m.lengthS, async (picture, n) => {
-        const now: Looked = await look(title, picture, m.fromS + n / PER_S, before);
-        title.scan.addFilm(m.fromS, n, now);
-        before = now.asBefore ? null : now;
+        const { looked, lit }: { looked: Looked; lit: Pixels } = await look(title, picture, m.fromS + n / PER_S);
+        const goesOn = !!last?.looked.lit && alike(last.looked.lit, looked.lit!) >= SAME_SHOT;
+        await add(!goesOn);
+        last = { n, looked, lit, into: goesOn ? last!.into + 1 : 0 };
       });
+      await add(true);
       title.scan.filmed(m.fromS, m.fromS + m.lengthS);
     } catch (err) {
       why = err instanceof Error ? err.message : String(err);

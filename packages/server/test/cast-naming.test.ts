@@ -5,12 +5,14 @@
  * figures were set on 17 films, 33,000 faces; this holds them to what they
  * are for.
  */
-import { assign, dot, groupFaces, nameGroups, type Portrait, type Sighting } from "../src/services/cast/grouping.js";
+import { assign, dot, groupFaces, maybeOf, nameGroups, type Portrait, type Sighting } from "../src/services/cast/grouping.js";
 import { inCostume, trusted } from "../src/services/cast/photos.js";
 import { deserialize, serialize } from "node:v8";
 import { filmArgs, PpmReader } from "../src/services/cast/film.js";
 import { follow, shared } from "../src/services/cast/tracks.js";
 import { Pictures } from "../src/services/cast/pictures.js";
+import { PLACE_LENGTH, placeOf, samePlace, shrunk, together } from "../src/services/cast/places.js";
+import { chance, weights } from "../src/services/cast/presence.js";
 import { elsewhereIn, isBlack, joined, lookOf, sceneStarts, staysOf } from "../src/services/cast/timeline.js";
 import { TitleScan } from "../src/services/cast/title-scan.js";
 import { CastStore, nameKey, toText, toVector } from "../src/services/cast/store.js";
@@ -224,6 +226,66 @@ console.log("— a title, as it is looked at —");
   const later = new TitleScan({ cast, stepS: 4, endS: 400 });
   later.load(deserialize(serialize(scan.save())));
   check("kept, and gone on from another time", JSON.stringify(later.result(false)) === JSON.stringify(read), true);
+}
+
+console.log("— who is there while nobody can see their face —");
+{
+  /** A view of a room: mostly the room, a little of its own. */
+  const viewOf = (room: number, view: number) => {
+    const half = Array.from({ length: PLACE_LENGTH / 2 }, (_, i) => (i === room ? 0.85 : 0) + (i === 100 + view ? 0.5 : 0) + noise() * 0.01);
+    const n = Math.hypot(...half);
+    return Int8Array.from([...half, ...half], (v) => Math.round((v / n) * 127));
+  };
+  const [one, two, other] = [together([viewOf(1, 1)])!, together([viewOf(1, 2), viewOf(1, 3)])!, together([viewOf(2, 1)])!];
+  check("two views of one room are one place, another room isn't", [samePlace(one, one) > 0.99, samePlace(one, two) > 0.6, samePlace(one, other) < 0.4, together([])], [true, true, true, null]);
+  const square = shrunk({ data: Buffer.alloc(448 * 252 * 3, 255), width: 448, height: 252 } as never);
+  check("the model gets all of the picture, on its square", [square.length, Math.round(square[0]! * 100), Math.round(square[square.length - 1]! * 100)], [3 * 224 * 224, 225, 264]);
+  const said = new Float32Array(3 * 384).fill(1);
+  check("and what it says fits a byte each", [placeOf(said, [1, 3, 384]).length, Math.max(...placeOf(said, [1, 3, 384]))], [768, 20]);
+  const w = weights(0, "0<0.5 =-1 1<2 =1 =3\n=0.5");
+  check("the trees are read as they are written", [[0, 0], [1, 1], [1, 5]].map((c) => Math.round(Math.log(1 / (1 / chance(w, Float64Array.from(c)) - 1)) * 10) / 10), [-0.5, 1.5, 3.5]);
+
+  const cast: Portrait[] = [1, 2, 3].map((n, person) => ({ person, vectors: [mix({ [n]: 1 })] }));
+  const quarter = mix({ 1: 0.45, 50: 1 });
+  check("a face like one of them and like nobody else may be theirs", [maybeOf([{ vector: quarter, quality: 0.3 }], cast), maybeOf([{ vector: mix({ 1: 0.45, 2: 0.45, 50: 1 }), quality: 0.3 }], cast), maybeOf([{ vector: mix({ 60: 1 }), quality: 0.3 }], cast)], [0, null, null]);
+
+  const colours = [[210, 200, 180], [10, 120, 40], [200, 30, 30], [30, 40, 190], [120, 120, 120], [240, 240, 20]].map(([r, g, b]) => lookOf({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => [r!, g!, b!][i % 3]!), width: 320, height: 180 } as never));
+  const at = [{ x: 0.2, y: 0.2, w: 0.1, h: 0.2 }, { x: 0.6, y: 0.2, w: 0.1, h: 0.2 }];
+  /** Shots one after another: how long, where, which view of it, and whose faces are to be seen. */
+  type Shot = [seconds: number, room: number, view: number, ...who: number[]];
+  const film = (shots: Shot[], how: { places?: boolean; upTo?: number } = {}) => {
+    const scan = new TitleScan({ cast, stepS: 4, endS: shots.reduce((n, [s]) => n + s, 0) });
+    let n = 0;
+    for (const [seconds, room, view, ...who] of shots) {
+      for (let i = 0; i < seconds * 2 && n < (how.upTo ?? Infinity) * 2; i += 1, n += 1) {
+        const look = colours[(room * 3 + view) % colours.length]!;
+        scan.addFilm(0, n, { look, lit: look, place: how.places !== false && i % 3 === 1 ? viewOf(room, view) : null, faces: who.map((p, f) => ({ face: { box: at[f]!, vector: mix({ [p]: 1 }, 0.05), quality: 0.8, aside: 0 } as never, jpeg: Buffer.from("jpeg") })) });
+      }
+    }
+    scan.filmed(0, n / 2);
+    return scan;
+  };
+  const listed = (scan: TitleScan, done = true) => Object.fromEntries(scan.result(done).cast.map((c) => [c.person, c.spans]));
+  // Ann and Bob talk, a minute and a half of it: for forty seconds only over Ann's shoulder, onto Bob. Then Cid, somewhere else.
+  const talk: Shot[] = [[6, 1, 0, 1], [5, 1, 1, 2], [6, 1, 0, 1], [5, 1, 1, 2], [8, 1, 2, 2], [9, 1, 1, 2], [8, 1, 2, 2], [9, 1, 1, 2], [6, 1, 2, 2], [6, 1, 0, 1], [5, 1, 1, 2], [6, 1, 0, 1]];
+  const next: Shot[] = [[8, 2, 0, 3], [6, 2, 1, 3], [8, 2, 0, 3], [6, 2, 1, 3], [8, 2, 0, 3], [6, 2, 1, 3], [8, 2, 0, 3]];
+  const all = listed(film([...talk, ...next]));
+  check("forty seconds with their back to us: listed all along, and gone with the scene", [all[0], all[1]], [[[0, 79]], [[0, 79]]]);
+  check("who is in the next one comes with it", all[2], [[79, 129]]);
+  // The scene opens over Ann's shoulder: her face is first seen a quarter of a minute in.
+  const back: Shot[] = [[5, 1, 1, 2], [5, 1, 2, 2], [6, 1, 1, 2], [6, 1, 0, 1], [5, 1, 1, 2], [6, 1, 0, 1], [5, 1, 1, 2], [8, 1, 0, 1]];
+  const from = listed(film([...next, ...back, ...next]));
+  check("seen from behind first: there from the first picture of the scene, and not before it", from[0], [[50, 96]]);
+  check("a third of the way into it, nothing of the rest known yet: listed as far as it was read", listed(film([...talk, ...next], { upTo: 40 }), false)[0], [[0, 40]]);
+  const found = film([...talk, ...next]).result(true).found!;
+  check("found for the dashboard with the same times", found.map((f) => [f.person, f.spans]), [[1, [[0, 79]]], [2, [[79, 129]]], [0, [[0, 79]]]].sort((a, b) => found.findIndex((f) => f.person === a[0]) - found.findIndex((f) => f.person === b[0])));
+  const blind = listed(film([...talk, ...next], { places: false }));
+  check("without the places it goes by colours, as before", [blind[0]!.length > 0, blind[2]![0]![0]! > 78], [true, true]);
+  // The film was read for the first minute; the previews know the rest.
+  const half = film([...talk, ...next], { upTo: 60 });
+  for (let p = 15; p < 32; p += 1) half.addPreview(p, { look: null, lit: null, faces: [{ face: { box: at[0]!, vector: mix({ 3: 1 }, 0.05), quality: 0.8, aside: 0 } as never, jpeg: null }] });
+  const both = listed(half, false);
+  check("the previews go on where the film was not read yet", [both[0]!.at(-1)![1] <= 60, both[2]![0]![0] >= 58, both[2]!.at(-1)![1] > 120], [true, true, true]);
 }
 
 console.log("— the previews file —");

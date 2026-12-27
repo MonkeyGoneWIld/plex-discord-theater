@@ -309,3 +309,24 @@ export function assign(score: readonly (readonly number[])[]): number[] {
   for (let j = 1; j <= cols; j += 1) if (rowOf[j]! > 0 && score[rowOf[j]! - 1]![j - 1]! > 0) out[rowOf[j]! - 1] = j - 1;
   return out;
 }
+
+/** Not enough to name a face by, but more like this one than like anybody else in the cast: at least so like, by so much, with a little for standing high in it. */
+const MAYBE = 0.33;
+const MAYBE_BY = 0.05;
+const MAYBE_BILLING = 0.06;
+
+/** Who a face followed through a shot may be, when nobody can say so for certain. */
+export function maybeOf(face: readonly { vector: Float32Array; quality: number }[], cast: readonly Portrait[]): number | null {
+  const sum = new Float32Array(face[0]!.vector.length);
+  for (const { vector, quality } of face) for (let i = 0; i < sum.length; i += 1) sum[i]! += vector[i]! * quality;
+  const v = unit(sum);
+  let [who, best, next]: [number | null, number, number] = [null, -1, -1];
+  for (const { person, vectors, stills } of cast) {
+    let like = -1;
+    for (const o of vectors) like = Math.max(like, dot(o, v));
+    for (const o of stills ?? []) like = Math.max(like, dot(o, v));
+    like += MAYBE_BILLING / (1 + person / 5);
+    if (like > best) [who, best, next] = [person, like, best]; else if (like > next) next = like;
+  }
+  return best >= MAYBE && best - next >= MAYBE_BY ? who : null;
+}

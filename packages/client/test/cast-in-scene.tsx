@@ -152,8 +152,11 @@ async function run() {
   point(button(), false); await pause(400);
   check("the icon's background is the Back button's: clicked, pointed at, and not", [clickedFace, pointedFace, face_(button())].every((f) => f === face_(backButton)), `${face_(backButton)} | ${clickedFace}`);
   const clicked = [size(), row()];
+  const looks = () => { const c = getComputedStyle(panel()!); return [c.backgroundColor, c.borderTopColor, c.boxShadow, c.opacity].join(" "); };
+  const withBar = looks();
   document.querySelector("[data-stage]")!.dispatchEvent(new MouseEvent("mouseleave")); await pause(500);
   const alone = panel() ? [size(), row()] : [];
+  check("as solid with the controls gone as with them", !!panel() && looks() === withBar, `${withBar} | ${panel() ? looks() : ""}`);
   document.querySelector("[data-stage]")!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); await pause(500);
   const back = [size(), row()];
   check("the same size and place, pointed at, clicked, with the controls gone and back", new Set([pointed, clicked, alone, back].map(String)).size === 1, [pointed, clicked, alone, back].join(" | "));

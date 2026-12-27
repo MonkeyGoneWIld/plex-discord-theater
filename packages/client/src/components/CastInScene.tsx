@@ -132,8 +132,8 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
     return () => clearInterval(timer);
   }, []);
 
-  // Left open on its own over the film: the names, and nothing to press but them. Only its colours
-  // change with the controls, and its height only with the number of people (27 December).
+  // Left open on its own over the film: the names, and nothing to press but them. It looks the same
+  // with the controls and without, and its height changes only with the number of people (27 December).
   const quiet = list.pinned && !controlsUp;
   const { people } = scene;
   // With nobody to name it leaves the picture alone, and is back with the first name.
@@ -143,7 +143,7 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
     <aside
       aria-label="Cast in this scene"
       data-cast-panel=""
-      style={{ ...styles.panel, ...(phone ? styles.panelPhone : {}), ...(quiet ? styles.panelQuiet : {}) }}
+      style={{ ...styles.panel, ...(phone ? styles.panelPhone : {}) }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
@@ -224,10 +224,8 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#f0f0f0",
     fontFamily: "inherit",
     animation: "castFade .16s ease-out",
-    transition: "background-color .3s ease, border-color .3s ease, box-shadow .3s ease",
   },
   panelPhone: { width: "232px", top: "calc(56px + var(--sait, 0px))", maxHeight: "calc(100% - 130px - var(--sait, 0px) - var(--saib, 0px))", padding: "8px 6px 6px" },
-  panelQuiet: { background: "rgba(0,0,0,0.42)", border: "1px solid transparent", boxShadow: "none" },
   // As high with the button in it as without.
   head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", height: "26px", padding: "0 6px 4px" },
   title: { color: "#f0f0f0", fontSize: "13px", fontWeight: 600 },

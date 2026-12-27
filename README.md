@@ -295,5 +295,6 @@ for what is stored and what to back up.
 **Cast in this scene** follows the idea of
 [jellyfin-xray](https://github.com/jobinlawrance/jellyfin-xray) (GPL-3.0) by Jobin
 Lawrance. It recognizes faces with YuNet (MIT) and SFace (Apache 2.0) from the
-[OpenCV Zoo](https://github.com/opencv/opencv_zoo) and
+[OpenCV Zoo](https://github.com/opencv/opencv_zoo), and places with
+[DINOv2](https://github.com/facebookresearch/dinov2) (Apache 2.0), by
 [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT).

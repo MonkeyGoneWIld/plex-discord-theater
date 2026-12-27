@@ -2,7 +2,8 @@
  * When each of the cast is listed: in each scene from when they are first seen
  * to when they are last seen. So a conversation lists both sides of it, whoever
  * the camera is on, somebody who puts a helmet on and takes it off again is
- * there all along, and somebody who has left is not.
+ * there all along, and somebody who has left is not. So it goes by the
+ * previews; where the film itself was read, presence.ts knows more.
  *
  * That a cut with much the same view on both sides of it is inside a scene is
  * jellyfin-xray's (GPL-3.0). Here so is one with somebody on both sides of it.

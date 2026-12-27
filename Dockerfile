@@ -36,23 +36,29 @@ RUN npm run build -w packages/client && \
     npm run build -w packages/server
 
 # ---------------------------------------------------------------------------
-# Stage 3 — The models "Cast in this scene" finds and tells faces apart with
+# Stage 3 — The models "Cast in this scene" tells faces, and places, apart with
 # ---------------------------------------------------------------------------
-# From the OpenCV Zoo, pinned and checked: the same two, by the same checksums,
-# as services/cast/models.ts fetches where the server runs outside an image.
+# Two from the OpenCV Zoo and DINOv2 (small), pinned and checked: the same, by
+# the same checksums, as services/cast/models.ts fetches where the server runs
+# outside an image.
 FROM node:24-alpine AS models
 WORKDIR /models
 ARG OPENCV_ZOO=48b10fa505aeb51fbd127fc60a5c660040e823b7
+ARG DINOV2_ONNX=c2bb04a51fab207c420665f1946016107bffc701
+ARG DINOV2=7764ea0f912e53c92e82eb78a2a1631e92725fc8
 RUN set -eux; \
     lfs="https://media.githubusercontent.com/media/opencv/opencv_zoo/$OPENCV_ZOO/models"; \
     raw="https://raw.githubusercontent.com/opencv/opencv_zoo/$OPENCV_ZOO/models"; \
     wget -q "$lfs/face_detection_yunet/face_detection_yunet_2026may.onnx"; \
     wget -q "$lfs/face_recognition_sface/face_recognition_sface_2021dec.onnx"; \
+    wget -qO dinov2_small_quantized.onnx "https://huggingface.co/Xenova/dinov2-small/resolve/$DINOV2_ONNX/onnx/model_quantized.onnx"; \
+    wget -qO dinov2-LICENSE "https://raw.githubusercontent.com/facebookresearch/dinov2/$DINOV2/LICENSE"; \
     wget -qO yunet-LICENSE "$raw/face_detection_yunet/LICENSE"; \
     wget -qO sface-LICENSE "$raw/face_recognition_sface/LICENSE"; \
     printf '%s  %s\n' \
       ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0 face_detection_yunet_2026may.onnx \
       0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 face_recognition_sface_2021dec.onnx \
+      3afdc8bc63b50558d6e5770f5b799bb82455c2311183a2de43803f343a29d917 dinov2_small_quantized.onnx \
       | sha256sum -c -
 
 # ---------------------------------------------------------------------------

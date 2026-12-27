@@ -1,0 +1,96 @@
+/**
+ * Where a picture was taken, as numbers: two views of one room are alike in
+ * them whoever stands in front and whichever way the camera looks, and two
+ * rooms with the same colours are not. By DINOv2 (small), which was taught on
+ * pictures of everything and knows nothing of faces.
+ */
+import { readFile } from "node:fs/promises";
+import { InferenceSession, Tensor } from "onnxruntime-node";
+import type { Pixels } from "./faces.js";
+import { weightsNotInputs } from "./onnx-inputs.js";
+
+/** The picture is looked at this wide and high, in whole patches of 14. */
+const SIDE = 224;
+const WIDTH = 384;
+export const PLACE_LENGTH = 2 * WIDTH;
+const [MEAN, SPREAD] = [[0.485, 0.456, 0.406], [0.229, 0.224, 0.225]];
+
+/** All of the picture on a square of 224, each of its points the mean of what it stands for; colours one after another. */
+export function shrunk({ data, width, height }: Pixels): Float32Array {
+  const out = new Float32Array(3 * SIDE * SIDE);
+  // Every other point is enough of a picture this large.
+  const step = width >= 3 * SIDE ? 2 : 1;
+  for (let y = 0; y < SIDE; y += 1) {
+    const top = Math.floor((y * height) / SIDE);
+    const bottom = Math.max(top + 1, Math.floor(((y + 1) * height) / SIDE));
+    for (let x = 0; x < SIDE; x += 1) {
+      const left = Math.floor((x * width) / SIDE);
+      const right = Math.max(left + 1, Math.floor(((x + 1) * width) / SIDE));
+      let [r, g, b, n] = [0, 0, 0, 0];
+      for (let j = top; j < bottom; j += step) {
+        for (let i = left; i < right; i += step) {
+          const at = (j * width + i) * 3;
+          r += data[at]!; g += data[at + 1]!; b += data[at + 2]!; n += 1;
+        }
+      }
+      const to = y * SIDE + x;
+      out[to] = (r / n / 255 - MEAN[0]!) / SPREAD[0]!;
+      out[to + SIDE * SIDE] = (g / n / 255 - MEAN[1]!) / SPREAD[1]!;
+      out[to + 2 * SIDE * SIDE] = (b / n / 255 - MEAN[2]!) / SPREAD[2]!;
+    }
+  }
+  return out;
+}
+
+/** What the model says of the picture as a whole, and the mean of what it says of its parts; each -127 to 127. */
+export function placeOf(said: Float32Array, [, parts]: readonly number[]): Int8Array {
+  const whole = said.subarray(0, WIDTH);
+  const mean = new Float32Array(WIDTH);
+  for (let p = 1; p < parts!; p += 1) for (let i = 0; i < WIDTH; i += 1) mean[i]! += said[p * WIDTH + i]!;
+  const out = new Int8Array(PLACE_LENGTH);
+  for (const [at, half] of [[0, whole], [WIDTH, mean]] as const) {
+    let length = 0;
+    for (const v of half) length += v * v;
+    length = Math.sqrt(length) || 1;
+    // No single number of a unit vector of 384 comes near one.
+    for (let i = 0; i < WIDTH; i += 1) out[at + i] = Math.max(-127, Math.min(127, Math.round((half[i]! / length) * SCALE)));
+  }
+  return out;
+}
+const SCALE = 400;
+
+/** Several looks at one shot as one. */
+export function together(looks: readonly Int8Array[]): Float32Array | null {
+  if (!looks.length) return null;
+  const sum = new Float32Array(PLACE_LENGTH);
+  for (const look of looks) for (let i = 0; i < PLACE_LENGTH; i += 1) sum[i]! += look[i]!;
+  let length = 0;
+  for (const v of sum) length += v * v;
+  length = Math.sqrt(length) || 1;
+  return sum.map((v) => v / length);
+}
+
+/** How alike two places are: 1 the same picture, about 0.8 another view of one room, under 0.6 mostly somewhere else. */
+export function samePlace(a: Float32Array, b: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < PLACE_LENGTH; i += 1) sum += a[i]! * b[i]!;
+  return sum;
+}
+
+export class PlaceFinder {
+  readonly #model: InferenceSession;
+
+  private constructor(model: InferenceSession) { this.#model = model; }
+
+  static async open(file: string, threads = 1): Promise<PlaceFinder> {
+    return new PlaceFinder(await InferenceSession.create(weightsNotInputs(await readFile(file)), { logSeverityLevel: 3, intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: "all", extra: { session: { intra_op: { allow_spinning: "0" } } } }));
+  }
+
+  async placeOf(pixels: Pixels): Promise<Int8Array> {
+    const out = await this.#model.run({ [this.#model.inputNames[0]!]: new Tensor("float32", shrunk(pixels), [1, 3, SIDE, SIDE]) });
+    const said = out[this.#model.outputNames[0]!]!;
+    return placeOf(said.data as Float32Array, said.dims);
+  }
+
+  async close(): Promise<void> { await this.#model.release(); }
+}

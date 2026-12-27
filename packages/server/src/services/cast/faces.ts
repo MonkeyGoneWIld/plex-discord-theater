@@ -28,6 +28,8 @@ export interface FaceModels {
   finder: string;
   /** SFace, face_recognition_sface_2021dec.onnx. */
   reader: string;
+  /** DINOv2 small, dinov2_small_quantized.onnx; without it scenes are told apart by their colours. */
+  places?: string;
 }
 
 /** Rows of RGB bytes. */

@@ -9,7 +9,7 @@
 import type { Face } from "./faces.js";
 import { PER_S } from "./film.js";
 import { dot, groupTracks, nameGroups, type Named, type Portrait, type Sighting } from "./grouping.js";
-import { alike, isBlack, joined, sceneStarts, staysOf, type Glimpse, type Look, type Span } from "./timeline.js";
+import { alike, elsewhereIn, isBlack, joined, sceneStarts, staysOf, type Glimpse, type Look, type Span } from "./timeline.js";
 import { follow, type Box } from "./tracks.js";
 
 /** How sure of a name to show it, while pictures are still coming, and once all of them are in. */
@@ -174,9 +174,10 @@ export class TitleScan {
     const shots = pictures.filter((p) => p.cut).map((p) => p.at);
     const black = pictures.filter((p) => p.look && isBlack(p.look)).map((p) => p.at);
 
+    const elsewhere = elsewhereIn(views);
     const seen = new Map<number, Glimpse[]>();
     for (const n of named) if (shown(n)) seen.set(n.person!, [...(seen.get(n.person!) ?? []), ...seenIn(n)]);
-    const stays = (seen: Glimpse[]) => staysOf(seen, starts, this.#end, shots, black).map(([a, b]): Span => [round(a), round(b)]);
+    const stays = (seen: Glimpse[]) => staysOf(seen, starts, this.#end, shots, black, elsewhere).map(([a, b]): Span => [round(a), round(b)]);
     return {
       covered: done ? [[0, round(this.#end)]] : covered.map(([a, b]): Span => [round(a), round(b)]),
       film: this.#film.map(([a, b]): Span => [round(a), round(Math.min(b, this.#end))]),

@@ -11,7 +11,7 @@ import { deserialize, serialize } from "node:v8";
 import { filmArgs, PpmReader } from "../src/services/cast/film.js";
 import { follow, shared } from "../src/services/cast/tracks.js";
 import { Pictures } from "../src/services/cast/pictures.js";
-import { isBlack, joined, lookOf, sceneStarts, staysOf } from "../src/services/cast/timeline.js";
+import { elsewhereIn, isBlack, joined, lookOf, sceneStarts, staysOf } from "../src/services/cast/timeline.js";
 import { TitleScan } from "../src/services/cast/title-scan.js";
 import { CastStore, nameKey, toText, toVector } from "../src/services/cast/store.js";
 
@@ -181,6 +181,9 @@ console.log("— when they are listed —");
   check("a few seconds of somewhere else are the way into the next scene, not one", sceneStarts(views(day, day, day, day, ...Array.from({ length: 8 }, () => night), day, ...Array.from({ length: 8 }, () => lookOf(flat(200, 30, 30) as never)))), [0, 16, 48]);
   const card = lookOf({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => (Math.floor(i / 960) > 80 && Math.floor(i / 960) < 100 && i % 960 > 300 && i % 960 < 660 ? 255 : 0)), width: 320, height: 180 } as never);
   check("black, with a title on it or without; a dark room isn't", [flat(0, 0, 0), flat(8, 9, 12)].map((p) => isBlack(lookOf(p as never))).concat(isBlack(card)), [true, false, true]);
+  const scenes = (...of: Array<[number, typeof day]>) => of.flatMap(([n, look]) => Array.from({ length: n }, () => look)).map((look, i) => ({ at: i * 2, look, lit: look }));
+  const away = (between: typeof day, n: number) => elsewhereIn(scenes([10, day], [n, between], [10, day]))(18, 20 + 2 * n);
+  check("not seen for half a minute: gone if the film was somewhere else, there if it stayed or for a moment only", [away(night, 15), away(day, 15), away(night, 5)], [true, false, false]);
   const cave = lookOf(flat(120, 90, 60) as never);
   const inTheDark = (lit: typeof day, ...more: Array<typeof day>) => [night, night, ...more.map(() => night)].map((look, i) => ({ at: i * 4, look, lit: i < 2 ? lit : more[i - 2]! }));
   check("from one dark place to another: only the lit pictures tell", sceneStarts(inTheDark(day, cave, cave)), [0, 8]);

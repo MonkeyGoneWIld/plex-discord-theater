@@ -160,8 +160,27 @@ const OPENING_S = 15;
 /** Seen in a picture at `at`, which stands for `reach` seconds either side of it. */
 export interface Glimpse { at: number; reach: number }
 
+/** Not seen for longer than this, the pictures in between tell whether the film was still where they are: some of them have to look like those around the two times. */
+const AWAY_S = 25;
+const AROUND_S = 30;
+const SAME_PLACE = 0.75;
+const STILL_THERE = 0.2;
+
+/** Whether the film went somewhere else between two times somebody was seen, whatever the changes of scene say. */
+export function elsewhereIn(views: readonly View[]): (from: number, to: number) => boolean {
+  const at = views.map((v) => v.at);
+  const within = (a: number, b: number) => views.slice(firstAt(at, a), firstAt(at, b + 0.01));
+  const like = (a: View, b: View) => (a.look !== null && b.look !== null && alike(a.look, b.look) >= SAME_PLACE) || (a.lit !== null && b.lit !== null && alike(a.lit, b.lit) >= SAME_PLACE);
+  return (from, to) => {
+    if (to - from < AWAY_S) return false;
+    const there = [...within(from - AROUND_S, from + 0.5), ...within(to - 0.5, to + AROUND_S)];
+    const between = within(from + 1, to - 1);
+    return between.filter((v) => there.some((w) => like(v, w))).length < between.length * STILL_THERE;
+  };
+}
+
 /** When somebody seen then is listed: in each scene from when they come to when they go, and not over a black picture before or after it. */
-export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number, cuts: readonly number[] = [], black: readonly number[] = []): Span[] {
+export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end: number, cuts: readonly number[] = [], black: readonly number[] = [], elsewhere: (from: number, to: number) => boolean = () => false): Span[] {
   const next = (of: readonly number[], at: number) => of[firstAt(of, at + 0.01)] ?? end;
   const out: Span[] = [];
   let from: Glimpse | null = null;
@@ -177,7 +196,7 @@ export function staysOf(seen: readonly Glimpse[], starts: readonly number[], end
     out.push([Math.max(0, first), Math.min(end, Math.max(last.at + 0.1, Math.min(to, next(starts, last.at))))]);
   };
   for (const g of [...seen].sort((a, b) => a.at - b.at)) {
-    if (!last || g.at - g.reach - last.at - last.reach > (g.at < next(starts, last.at) ? GAP_S : GAP_BETWEEN_S)) {
+    if (!last || g.at - g.reach - last.at - last.reach > (g.at < next(starts, last.at) ? GAP_S : GAP_BETWEEN_S) || elsewhere(last.at, g.at)) {
       close();
       from = g;
       seconds = 0;

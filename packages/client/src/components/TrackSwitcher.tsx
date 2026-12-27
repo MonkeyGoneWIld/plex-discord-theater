@@ -156,11 +156,14 @@ export function TrackSwitcher({
 
         {/* What a change here reaches. The host's carries; everyone else's
             forks onto a stream of their own, which nobody else sees. Quality
-            and Cast are always the viewer's own, the host's included. */}
+            is always the viewer's own, the host's included; Cast as the host
+            sets it is for everybody (lib/castInScene). */}
         {tab !== "zoom" && <p style={styles.scopeNote}>
           {scope === "room" && tab !== "quality" && tab !== "cast"
             ? "Changes apply to everyone watching your stream."
-            : "Changes apply to you only."}
+            : tab === "cast" && castForAll
+              ? "Changes apply to everyone in the activity."
+              : "Changes apply to you only."}
         </p>}
 
         {tab === "quality" ? (
@@ -186,8 +189,8 @@ export function TrackSwitcher({
           <div className="settings-scroll" style={styles.trackList} role="radiogroup" aria-label="Cast in this scene">
             {([[false, "Off"], [true, "Enable for this session"]] as const).map(([value, label]) => {
               const on = castOn === value;
-              // Whom it is for, or from, and how it stands with this title.
-              const about = !value ? "" : [castForAll ? "For everyone in the activity" : castFromHost ? "Enabled by the host" : "", on ? castNow ?? "" : ""].filter(Boolean).join(" · ");
+              // Whose doing it is, and how it stands with this title.
+              const about = value && on ? [castFromHost ? "Enabled by the host" : "", castNow ?? ""].filter(Boolean).join(" · ") : "";
               return (
                 <button className="btn"
                   key={label}
@@ -199,7 +202,7 @@ export function TrackSwitcher({
                 >
                   <div>
                     <div style={{ color: on ? "#f0f0f0" : "#ccc", fontSize: 13 }}>{label}</div>
-                    {about && <div role="status" style={{ color: on ? "#888" : "#666", fontSize: 11 }}>{about}</div>}
+                    {about && <div role="status" style={{ color: "#888", fontSize: 11 }}>{about}</div>}
                   </div>
                   {on && <span style={styles.checkmark}>{"\u2713"}</span>}
                 </button>

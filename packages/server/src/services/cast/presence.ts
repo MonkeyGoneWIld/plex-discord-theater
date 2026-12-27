@@ -167,8 +167,9 @@ export function chance(w: Weights, clues: Float64Array): number {
   return 1 / (1 + Math.exp(-sum));
 }
 
-/** Listed from this chance on. */
+/** Listed from this chance on; and while more of the film is still being read, whoever was listed already stays down to that one: nobody comes and goes with every ten seconds of it. */
 const THERE = 0.55;
+const STILL_THERE = 0.35;
 /** Away for no longer than this they never left the list, and for less than this in all nobody is put on it unless they were clearly seen. */
 const BACK_S = 12;
 const LEAST_S = 4;
@@ -178,13 +179,15 @@ const REACH_S = 0.25;
 
 let learned: Weights | null = null;
 
-/** When each of them is listed. */
-export function presentIn(moments: readonly Moment[], people: ReadonlyMap<number, SeenThen>, by: Weights = (learned ??= weights(BASE, TREES))): Map<number, Span[]> {
+/** When each of them is listed. `had`: when they were, as far as was known before this. */
+export function presentIn(moments: readonly Moment[], people: ReadonlyMap<number, SeenThen>, had: ReadonlyMap<number, readonly Span[]> = new Map(), by: Weights = (learned ??= weights(BASE, TREES))): Map<number, Span[]> {
   const out = new Map<number, Span[]>();
   const inside = (person: number, { from, to }: Moment) => people.get(person)!.sure.filter((at) => at >= from && at < to);
   weigh(moments, people, (person, k, clues) => {
     const m = moments[k]!;
-    if (m.black || chance(by, clues) < THERE) return;
+    if (m.black) return;
+    const before = had.get(person)?.some(([from, to]) => m.from < to && m.to > from) ?? false;
+    if (chance(by, clues) < (before ? STILL_THERE : THERE)) return;
     let spans = out.get(person);
     if (!spans) out.set(person, (spans = []));
     // In the middle of a shot they come and go when they are seen to.

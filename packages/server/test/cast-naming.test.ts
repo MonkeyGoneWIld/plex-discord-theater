@@ -253,13 +253,14 @@ console.log("— who is there while nobody can see their face —");
   const at = [{ x: 0.2, y: 0.2, w: 0.1, h: 0.2 }, { x: 0.6, y: 0.2, w: 0.1, h: 0.2 }];
   /** Shots one after another: how long, where, which view of it, and whose faces are to be seen. */
   type Shot = [seconds: number, room: number, view: number, ...who: number[]];
-  const film = (shots: Shot[], how: { places?: boolean; upTo?: number } = {}) => {
+  const film = (shots: Shot[], how: { places?: boolean; upTo?: number; each?: (scan: TitleScan, readTo: number) => void } = {}) => {
     const scan = new TitleScan({ cast, stepS: 4, endS: shots.reduce((n, [s]) => n + s, 0) });
     let n = 0;
     for (const [seconds, room, view, ...who] of shots) {
       for (let i = 0; i < seconds * 2 && n < (how.upTo ?? Infinity) * 2; i += 1, n += 1) {
         const look = colours[(room * 3 + view) % colours.length]!;
         scan.addFilm(0, n, { look, lit: look, place: how.places !== false && i % 3 === 1 ? viewOf(room, view) : null, faces: who.map((p, f) => ({ face: { box: at[f]!, vector: mix({ [p]: 1 }, 0.05), quality: 0.8, aside: 0 } as never, jpeg: Buffer.from("jpeg") })) });
+        if (how.each && n % 20 === 19) { scan.filmed((n - 19) / 2, (n + 1) / 2); how.each(scan, (n + 1) / 2); }
       }
     }
     scan.filmed(0, n / 2);
@@ -277,6 +278,10 @@ console.log("— who is there while nobody can see their face —");
   const from = listed(film([...next, ...back, ...next]));
   check("seen from behind first: there from the first picture of the scene, and not before it", from[0], [[50, 96]]);
   check("a third of the way into it, nothing of the rest known yet: listed as far as it was read", listed(film([...talk, ...next], { upTo: 40 }), false)[0], [[0, 40]]);
+  // As it is watched: ten seconds more of it at a time, and somebody ten seconds behind that looks at the list.
+  const watched: boolean[] = [];
+  film([...talk, ...next], { each: (scan, readTo) => { if (readTo > 10 && readTo <= 80) watched.push(listed(scan, false)[0]?.some(([a, z]) => a <= readTo - 10 && z >= readTo - 1) ?? false); } });
+  check("while the film is still being read nobody comes and goes", watched, watched.map(() => true));
   const found = film([...talk, ...next]).result(true).found!;
   check("found for the dashboard with the same times", found.map((f) => [f.person, f.spans]), [[1, [[0, 79]]], [2, [[79, 129]]], [0, [[0, 79]]]].sort((a, b) => found.findIndex((f) => f.person === a[0]) - found.findIndex((f) => f.person === b[0])));
   const blind = listed(film([...talk, ...next], { places: false }));

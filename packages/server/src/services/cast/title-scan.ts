@@ -87,6 +87,8 @@ export class TitleScan {
   #film: Span[] = [];
   /** Which pictures each of the cast was last shown in. */
   #had = new Map<number, Set<number>>();
+  /** And when they were listed, where the film was read. */
+  #listed = new Map<number, Span[]>();
   /** Who a followed face may be, by the first picture of it, as long as neither it nor the cast changes. */
   #maybe = new WeakMap<Sighting, { pictures: number; who: number | null }>();
 
@@ -99,6 +101,8 @@ export class TitleScan {
 
   /** More photos of the cast have come in, or somebody was put right by hand. */
   recast(cast: Portrait[], fixes: Fix[]): void {
+    // Who was put right by hand is listed at other times from now on.
+    if (fixes.length !== this.#fixes.length) this.#listed = new Map();
     this.#cast = cast;
     this.#fixes = fixes;
     this.#maybe = new WeakMap();
@@ -189,7 +193,7 @@ export class TitleScan {
     const seen = new Map<number, Glimpse[]>();
     for (const n of named) if (shown(n)) seen.set(n.person!, [...(seen.get(n.person!) ?? []), ...seenIn(n)]);
     const stays = (seen: Glimpse[]) => staysOf(seen, starts, this.#end, shots, black, elsewhere).map(([a, b]): Span => [round(a), round(b)]);
-    const inFilm = this.#presentInFilm(pictures, tracks, named, shown);
+    const inFilm = this.#presentInFilm(pictures, tracks, named, shown, done);
     /** Where the film was read what is known of it counts, and the previews everywhere else. */
     const listed = (person: number, at: Glimpse[]): Span[] => {
       if (!inFilm) return stays(at);
@@ -213,7 +217,7 @@ export class TitleScan {
   }
 
   /** Who is in the scene wherever the film was read; null when nothing is known of its places. */
-  #presentInFilm(pictures: readonly Picture[], tracks: readonly (readonly Seen[])[], named: readonly Named[], shown: (n: Named) => boolean): Map<number, Span[]> | null {
+  #presentInFilm(pictures: readonly Picture[], tracks: readonly (readonly Seen[])[], named: readonly Named[], shown: (n: Named) => boolean, done: boolean): Map<number, Span[]> | null {
     const film = pictures.filter((p) => p.film);
     if (!film.some((p) => p.place)) return null;
     const moments: Moment[] = [];
@@ -240,7 +244,8 @@ export class TitleScan {
       if (known.who !== null) of(known.who).maybe.push([t[0]!.at, t[t.length - 1]!.at]);
     }
     for (const p of people.values()) p.sure.sort((a, b) => a - b);
-    return presentIn(moments, people as Map<number, SeenThen>);
+    this.#listed = presentIn(moments, people as Map<number, SeenThen>, done ? undefined : this.#listed);
+    return this.#listed;
   }
 
   #fixed(named: Named[]): Named[] {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { personThumbUrl } from "../lib/api";
 import { sceneAt, type CastPerson, type CastStatus, type Scene } from "../lib/castInScene";
 import { QUIET_SURFACE } from "../lib/surface";
@@ -120,14 +120,17 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
   const heading = useRef(headingToS);
   heading.current = headingToS;
   const data = status.data;
-  const look = useCallback(() => sceneAt(data, heading.current ?? videoRef.current?.currentTime ?? 0), [data, videoRef]);
-  const [scene, setScene] = useState<Scene>(look);
+  // Looked up as it is drawn, never kept from the answer before: one with somebody new in it numbers
+  // everybody after them anew, and for a moment the list had others in it (Dune, 27 December).
+  const look = () => sceneAt(data, heading.current ?? videoRef.current?.currentTime ?? 0);
+  const scene = look();
+  const drawn = useRef({ scene, look });
+  drawn.current = { scene, look };
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    const read = () => setScene((was) => { const now = look(); return sameScene(was, now) ? was : now; });
-    read();
-    const timer = setInterval(read, LOOK_MS);
+    const timer = setInterval(() => { if (!sameScene(drawn.current.scene, drawn.current.look())) redraw(); }, LOOK_MS);
     return () => clearInterval(timer);
-  }, [look]);
+  }, []);
 
   // Left open on its own over the film: the names, and nothing to press but them. Only its colours
   // change with the controls, and its height only with the number of people (27 December).

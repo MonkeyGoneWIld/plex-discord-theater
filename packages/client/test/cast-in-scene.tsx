@@ -24,7 +24,7 @@ const people = [
 ].map(([name, role], i) => ({ name: name!, role: role ?? null, thumb: i === 4 ? null : face(i * 47) }));
 const progress = { pictures: 720, share: 0.09, ms: 9_400, firstMs: 3_800, completeMs: null, kept: false, source: "film" as const };
 const covered: Array<[number, number]> = kind === "scanning" ? [[80, 600], [1200, 1500]] : [[0, 7200]];
-const status: CastStatus = kind === "unavailable"
+const first: CastStatus = kind === "unavailable"
   ? { ratingKey: "1", state: "unavailable", why: "no-pictures", progress: { ...progress, pictures: 0, share: 0, firstMs: null }, data: { people: [], credited: 0, cast: [], covered: [], film: [] }, at: Date.now() }
   : {
     ratingKey: "1", state: kind === "scanning" ? "scanning" : "ready", why: null, at: Date.now(),
@@ -34,7 +34,11 @@ const status: CastStatus = kind === "unavailable"
   };
 
 const opened: string[] = [];
+/** The next answer of the server's. */
+let answer: (next: CastStatus) => void = () => {};
 function Fixture() {
+  const [status, setStatus] = useState(first);
+  answer = setStatus;
   const stage = useRef<HTMLDivElement>(null);
   const [video] = useState(() => {
     const v = document.createElement("video");
@@ -118,6 +122,25 @@ async function run() {
       close(); await pause(500);
       check("and closed again", !panel());
     }
+  }
+  if (kind === "ready") {
+    // An answer with somebody new in it, before the others in the credits and not in this scene: the
+    // rows there are stay as they are. For a moment they were other people's, and faded in again (27 December).
+    at = 100; button().click(); await pause(600);
+    const before = [...panel()!.querySelectorAll("li")];
+    const seen = new Set<string>([names().join()]);
+    let touched = 0;
+    const watch = new MutationObserver((m) => { touched += m.length; seen.add(names().join()); });
+    watch.observe(panel()!, { childList: true, subtree: true, characterData: true });
+    const d = first.data!;
+    for (const n of [1, 2, 3]) {
+      const more = Array.from({ length: n }, (_, i) => ({ name: `Newcomer ${i}`, role: null, thumb: null }));
+      answer({ ...first, data: { ...d, people: [...more, ...d.people], cast: [...more.map((_, i): [number, Array<[number, number]>] => [i, [[3000, 3100]]]), ...d.cast.map(([p, s]): [number, Array<[number, number]>] => [p + n, s])] } });
+      await pause(250);
+    }
+    watch.disconnect();
+    check("somebody new elsewhere in the film: the list isn't touched", touched === 0 && seen.size === 1 && [...panel()!.querySelectorAll("li")].every((li, i) => li === before[i]), `${touched} changes, ${[...seen].join(" | ")}`);
+    answer(first); button().click(); await pause(400);
   }
   button().click(); await pause(100);
   const face_ = (el: Element) => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopColor, c.borderTopWidth, c.borderRadius, c.height, c.filter].join(" "); };

@@ -17,7 +17,7 @@ import { PictureSubtitleLayer } from "./PictureSubtitleLayer";
 import { StyledSubtitleLayer } from "./StyledSubtitleLayer";
 import { SubtitleSettings } from "./SubtitleOffset";
 import { ZoomPanel } from "./ZoomPanel";
-import { hlsMasterUrl, pingSession, stopSession, getSessionToken, fetchPlayedThreshold, fetchMeta, fetchSiblingEpisodes, invalidateMeta, versionOf, fetchSessionVersion, mediaIndexHolding } from "../lib/api";
+import { hlsMasterUrl, pingSession, stopSession, getSessionToken, fetchPlayedThreshold, fetchMeta, fetchSiblingEpisodes, invalidateMeta, versionOf, fetchSessionVersion, mediaIndexHolding, audioLanguage } from "../lib/api";
 import { formatMediaTitle } from "../lib/format";
 import { logEvent, logWarn, logError } from "../lib/log";
 import { takePageStalls, watchPageStalls } from "../lib/pageStalls";
@@ -12118,7 +12118,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
 
       {!isPip && <Controls
         videoRef={videoRef}
-        cast={castFound(castStatus) ? { status: castStatus, list: castList, onOpenPerson: openCastPerson } : null}
+        cast={castFound(castStatus) ? { status: castStatus, list: castList, language: audioLanguage(zoomMeta, variant?.audioStreamId ?? currentAudioStreamRef.current), onOpenPerson: openCastPerson } : null}
         downloadedAheadS={downloadedAheadS}
         othersShort={othersShort}
         handleRef={controlsRef}

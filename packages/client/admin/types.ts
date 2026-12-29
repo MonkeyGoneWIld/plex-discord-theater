@@ -715,7 +715,7 @@ export interface TrimCounts {
 }
 
 /** A title looked at for "Cast in this scene" (server admin/cast.ts). */
-export interface CastTitle { partId: number; ratingKey: string; showKey: string | null; title: string; at: number; named: number; credited: number; unnamed: number }
+export interface CastTitle { partId: number; ratingKey: string; showKey: string | null; title: string; at: number; named: number; credited: number; unnamed: number; anime?: true }
 export interface CastTitles {
   on: boolean;
   total: number;
@@ -723,5 +723,5 @@ export interface CastTitles {
   now: Array<{ partId: number; ratingKey: string; title: string; state: "starting" | "scanning" | "ready" | "unavailable"; share: number; watched: boolean }>;
 }
 /** Somebody told apart in it, by their place in what was kept. */
-export interface CastFace { index: number; person: number | null; shown: boolean; sure: number; seconds: number; byHand: boolean; samples: number; from: number | null }
+export interface CastFace { index: number; person: number | null; shown: boolean; sure: number; seconds: number; byHand: boolean; samples: number; from: number | null; heard?: true }
 export interface CastOfTitle extends CastTitle { source: "film" | "plex" | "ffmpeg"; pictures: number; tookMs: number; members: Array<{ name: string; role: string | null }>; found: CastFace[] }

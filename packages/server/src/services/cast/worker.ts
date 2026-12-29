@@ -6,14 +6,17 @@
  */
 import os from "node:os";
 import { deserialize, serialize } from "node:v8";
+import type { DrawnFinder, DrawnModels } from "./drawn-faces.js";
 import type { Face, FaceFinder, FaceModels, Pixels } from "./faces.js";
 import { PER_S, readFilm, type Film } from "./film.js";
-import type { Portrait } from "./grouping.js";
+import type { HeadFinder } from "./heads.js";
 import type { PlaceFinder } from "./places.js";
+import { isOn } from "./same-head.js";
 import type { PhotoFace } from "./store.js";
 import type { SharpConstructor } from "sharp";
+import { linesOf } from "./subs.js";
 import { alike, lookOf } from "./timeline.js";
-import { LEAST_QUALITY, MOST_ASIDE, SAME_SHOT, TitleScan, type Fix, type Looked, type ScanResult } from "./title-scan.js";
+import { LEAST_QUALITY, MOST_ASIDE, SAME_SHOT, TitleScan, type Fix, type Looked, type ScanResult, type Who } from "./title-scan.js";
 import { shared, type Box } from "./tracks.js";
 
 /** How wide previews are looked at: twice their own width, for the small faces in them. */
@@ -31,13 +34,27 @@ const SHOWN_EVERY_S = 4;
 /** Where a shot is, its second picture says, and after that every third. */
 const PLACE_FROM = 1;
 const PLACE_EVERY = 3;
+/** Heads are looked for in every other picture of a shot, and how one looks is noted once in so many seconds. */
+const HEADS_EVERY = 2;
+const MOST_HEADS = 10;
+const HEAD_LOOK_S = 2;
+const SAME_HEAD = 0.4;
+/** With as much of what is around it as a fifth of its size on every side, and this wide and high. */
+const HEAD_AROUND = 1.4;
+const HEAD_PX = 224;
+/** Of the drawn heads in one picture, the largest: each takes a quarter of a second to look at. */
+const MOST_DRAWN = 6;
+/** The head around a face where none was found, or looked for, in widths and heights of the face. */
+const HEAD_OF_FACE = { wide: 1.3, high: 1.4, above: 0.3 };
 
 export type ToWorker =
   | { kind: "open"; models: FaceModels; threads: number }
   | { kind: "photos"; id: number; photos: Array<{ url: string; bytes: Uint8Array }> }
+  /** Pictures of characters, looked at with `models`. */
+  | { kind: "drawings"; id: number; models: DrawnModels; threads: number; drawings: Array<{ url: string; bytes: Uint8Array }> }
   /** `had`: what was kept of it the last time (save), to go on from. */
-  | { kind: "title"; key: string; cast: Portrait[]; fixes: Fix[]; stepS: number; endS: number; had: Uint8Array | null }
-  | { kind: "cast"; key: string; cast: Portrait[]; fixes: Fix[] }
+  | { kind: "title"; key: string; who: Who; models: DrawnModels | null; threads: number; fixes: Fix[]; stepS: number; endS: number; had: Uint8Array | null }
+  | { kind: "cast"; key: string; who: Who; fixes: Fix[] }
   | { kind: "previews"; key: string; pictures: Array<{ n: number; bytes: Uint8Array }>; sort: boolean; done: boolean }
   | { kind: "film"; key: string; film: Film; fromS: number; lengthS: number; sort: boolean }
   | { kind: "save"; key: string }
@@ -46,26 +63,35 @@ export type FromWorker =
   | { kind: "ready" }
   | { kind: "failed"; why: string }
   | { kind: "photos"; id: number; faces: Array<{ url: string; face: PhotoFace | null }> }
+  | { kind: "drawings"; id: number; looks: Array<{ url: string; looks: Float32Array[] }> }
   /** That much is done, or `why` not. `result` when who is who was worked out again. */
   | { kind: "looked"; key: string; ms: number; pictures: number; why: string | null; result: ScanResult | null }
   | { kind: "saved"; key: string; bytes: Uint8Array | null };
 
-interface Title { scan: TitleScan; workedMs: number; sortedMs: number; shown: Array<{ at: number; box: Box; quality: number }> }
+interface Title {
+  scan: TitleScan; workedMs: number; sortedMs: number; shown: Array<{ at: number; box: Box; quality: number }>;
+  /** Heads looked at a moment ago; of a drawn one, what it looks like. */
+  heads: Array<{ at: number; box: Box; look?: Float32Array }>;
+  drawn: boolean;
+}
 
 let finder: FaceFinder | null = null;
 let places: PlaceFinder | null = null;
-let lib: { lit: typeof import("./faces.js").lit; pixelsOf: typeof import("./faces.js").pixelsOf; sharp: SharpConstructor } | null = null;
+let heads: HeadFinder | null = null;
+let drawn: Promise<DrawnFinder> | null = null;
+let lib: { lit: typeof import("./faces.js").lit; pixelsOf: typeof import("./faces.js").pixelsOf; cutOut: typeof import("./faces.js").cutOut; sharp: SharpConstructor } | null = null;
 const titles = new Map<string, Title>();
 const send = (message: FromWorker) => { process.send?.(message); };
 
 async function open(m: Extract<ToWorker, { kind: "open" }>): Promise<void> {
   try {
-    const { FaceFinder, lit, pixelsOf } = await import("./faces.js");
+    const { FaceFinder, lit, pixelsOf, cutOut } = await import("./faces.js");
     const { default: sharp } = await import("sharp");
     sharp.concurrency(1);
-    lib = { lit, pixelsOf, sharp };
+    lib = { lit, pixelsOf, cutOut, sharp };
     finder = await FaceFinder.open(m.models, m.threads);
     if (m.models.places) places = await (await import("./places.js")).PlaceFinder.open(m.models.places, m.threads);
+    if (m.models.places && m.models.heads) heads = await (await import("./heads.js")).HeadFinder.open(m.models.heads, m.threads);
     send({ kind: "ready" });
   } catch (err) {
     send({ kind: "failed", why: err instanceof Error ? err.message : String(err) });
@@ -83,6 +109,38 @@ async function faceOf(bytes: Uint8Array): Promise<PhotoFace | null> {
   }
 }
 
+/** The models for anime, once there is some. */
+const drawnFinder = (models: DrawnModels, threads: number): Promise<DrawnFinder> =>
+  (drawn ??= import("./drawn-faces.js").then((m) => m.DrawnFinder.open(models, threads)).catch((err: unknown) => { drawn = null; throw err; }));
+
+/** What a picture of a character looks like: all of it, and the largest head in it. One that can't be read has nothing. */
+async function looksOf(bytes: Uint8Array, finder: DrawnFinder): Promise<Float32Array[]> {
+  try {
+    const { data, info } = await lib!.sharp(bytes, { failOn: "none" }).flatten({ background: "#ffffff" }).toColourspace("srgb").removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (info.channels !== 3) return [];
+    const picture: Pixels = { data, width: info.width, height: info.height };
+    const head = (await finder.headsOf(picture)).sort((a, b) => b[2] * b[3] - a[2] * a[3])[0];
+    return [await finder.lookOf(picture, null), ...(head ? [await finder.lookOf(picture, head)] : [])];
+  } catch {
+    return [];
+  }
+}
+
+/** The drawn heads in a picture, for faces: one followed from the picture before isn't looked at again for a while. */
+async function drawnIn(title: Title, looked: Looked, at: number, picture: Pixels): Promise<void> {
+  const finder = await drawn!;
+  const found = (await finder.headsOf(picture)).sort((a, b) => b[2] * b[3] - a[2] * a[3]).slice(0, MOST_DRAWN);
+  title.heads = title.heads.filter((h) => Math.abs(at - h.at) < HEAD_LOOK_S);
+  for (const box of found) {
+    const had = title.heads.map((h) => ({ h, place: shared(h.box, box) })).filter(({ h, place }) => h.look && place > SAME_HEAD).sort((a, b) => b.place - a.place)[0]?.h;
+    const vector = had?.look ?? await finder.lookOf(picture, box);
+    if (!had) title.heads.push({ at, box, look: vector });
+    else had.box = box;
+    const face: Face = { box: { x: box[0], y: box[1], w: box[2], h: box[3] }, vector, quality: 1, aside: 0 };
+    looked.faces.push({ face, jpeg: await shown(title, face, picture, at) });
+  }
+}
+
 /**
  * Who is in a picture. A dark one is searched as if the lights were on, and its
  * faces read as they are. Handed back with the picture as it was searched.
@@ -92,6 +150,7 @@ async function look(title: Title, picture: Pixels, at: number): Promise<{ looked
   const plain = lookOf(picture);
   const looks = { look: plain, lit: bright ? lookOf(bright) : plain };
   const lit = bright ?? picture;
+  if (title.drawn) return { lit, looked: { ...looks, faces: [] } };
   const faces = (await finder!.facesOf(lit, MOST_FACES, picture)).filter((f) => f.quality >= LEAST_QUALITY && f.aside <= MOST_ASIDE);
   return { lit, looked: { ...looks, faces: await Promise.all(faces.map(async (face) => ({ face, jpeg: await shown(title, face, picture, at) }))) } };
 }
@@ -109,6 +168,32 @@ async function shown(title: Title, { box, quality }: Face, { data, width, height
   const cut = Buffer.allocUnsafe(side * side * 3);
   for (let y = 0; y < side; y += 1) cut.set(data.subarray(((top + y) * width + left) * 3, ((top + y) * width + left + side) * 3), y * side * 3);
   return lib!.sharp(cut, { raw: { width: side, height: side, channels: 3 } }).resize(SHOWN_PX, SHOWN_PX, { kernel: "cubic" }).jpeg({ quality: 80 }).toBuffer().catch(() => null);
+}
+
+/**
+ * The heads in a picture, and what those look like that weren't looked at a
+ * moment ago. Found in the lit picture and looked at as they are: a dark scene
+ * is as dark on all of them. `search`: also those without a face.
+ */
+async function headsIn(title: Title, looked: Looked, at: number, picture: Pixels, lit: Pixels, search: boolean): Promise<void> {
+  if (!places) return;
+  const found: Box[] = search && heads ? (await heads.headsOf(lit, MOST_HEADS)).map((h) => h.box) : [];
+  for (const { face: { box: { x, y, w, h } } } of looked.faces) {
+    if (found.length >= MOST_HEADS || found.some((b) => isOn([x, y, w, h], b))) continue;
+    found.push([x - (w * (HEAD_OF_FACE.wide - 1)) / 2, y - h * HEAD_OF_FACE.above, w * HEAD_OF_FACE.wide, h * HEAD_OF_FACE.high]);
+  }
+  title.heads = title.heads.filter((h) => Math.abs(at - h.at) < HEAD_LOOK_S);
+  looked.heads = [];
+  for (const box of found) {
+    const had = title.heads.some((h) => shared(h.box, box) > SAME_HEAD);
+    if (!had) title.heads.push({ at, box });
+    looked.heads.push({ box, look: had ? null : await headLook(picture, box) });
+  }
+}
+
+async function headLook(picture: Pixels, [x, y, w, h]: Box): Promise<Int8Array> {
+  const side = Math.max(w * picture.width, h * picture.height) * HEAD_AROUND;
+  return places!.placeOf(await lib!.cutOut(picture, { left: (x + w / 2) * picture.width - side / 2, top: (y + h / 2) * picture.height - side / 2, width: side, height: side }, HEAD_PX, HEAD_PX));
 }
 
 /** Who is who again, unless that was done not long ago and nobody is waiting for it. */
@@ -129,7 +214,11 @@ async function previews(m: Extract<ToWorker, { kind: "previews" }>): Promise<voi
       // One that can't be read is looked at all the same: nobody is in it.
       const at = p.n * title.scan.step;
       const picture = await lib!.pixelsOf(p.bytes, PREVIEW_WIDTH);
-      title.scan.addPreview(p.n, picture ? (await look(title, picture, at)).looked : { faces: [], look: null, lit: null });
+      if (!picture) { title.scan.addPreview(p.n, { faces: [], look: null, lit: null }); continue; }
+      const { looked, lit } = await look(title, picture, at);
+      if (title.drawn) await drawnIn(title, looked, at, picture);
+      else await headsIn(title, looked, at, picture, lit, false);
+      title.scan.addPreview(p.n, looked);
     }
   }
   const result = title ? sorted(title, performance.now() - from, m) : null;
@@ -145,21 +234,30 @@ async function film(m: Extract<ToWorker, { kind: "film" }>): Promise<void> {
   if (title) {
     try {
       /** The picture before, kept back until it is known whether its shot goes on, and how far into the shot it is. */
-      let last: { n: number; looked: Looked; lit: Pixels; into: number } | null = null;
+      let last: { n: number; looked: Looked; picture: Pixels; lit: Pixels; into: number } | null = null;
       const add = async (ends: boolean) => {
         if (!last) return;
-        const { n, looked, lit, into } = last;
+        const { n, looked, picture, lit, into } = last;
         // A shot of a single picture has no second one.
-        if (places && (into % PLACE_EVERY === PLACE_FROM || (ends && into < PLACE_FROM))) looked.place = await places.placeOf(lit);
+        const only = ends && into < PLACE_FROM;
+        if (places && (into % PLACE_EVERY === PLACE_FROM || only)) looked.place = await places.placeOf(lit);
+        if (into % HEADS_EVERY === PLACE_FROM || only) {
+          // Another shot: nothing in it was looked at before.
+          if (into <= PLACE_FROM) title.heads = [];
+          if (title.drawn) await drawnIn(title, looked, m.fromS + n / PER_S, picture);
+          else await headsIn(title, looked, m.fromS + n / PER_S, picture, lit, true);
+        }
         title.scan.addFilm(m.fromS, n, looked);
       };
-      pictures = await readFilm(m.film, m.fromS, m.lengthS, async (picture, n) => {
+      const read = await readFilm(m.film, m.fromS, m.lengthS, async (picture, n) => {
         const { looked, lit }: { looked: Looked; lit: Pixels } = await look(title, picture, m.fromS + n / PER_S);
         const goesOn = !!last?.looked.lit && alike(last.looked.lit, looked.lit!) >= SAME_SHOT;
         await add(!goesOn);
-        last = { n, looked, lit, into: goesOn ? last!.into + 1 : 0 };
+        last = { n, looked, picture, lit, into: goesOn ? last!.into + 1 : 0 };
       });
       await add(true);
+      pictures = read.count;
+      title.scan.addSaid(m.fromS, linesOf(read.subtitles));
       title.scan.filmed(m.fromS, m.fromS + m.lengthS);
     } catch (err) {
       why = err instanceof Error ? err.message : String(err);
@@ -175,11 +273,16 @@ async function handle(m: ToWorker): Promise<void> {
     const faces: Array<{ url: string; face: PhotoFace | null }> = [];
     for (const p of m.photos) faces.push({ url: p.url, face: await faceOf(p.bytes) });
     send({ kind: "photos", id: m.id, faces });
+  } else if (m.kind === "drawings") {
+    const looks: Array<{ url: string; looks: Float32Array[] }> = [];
+    for (const d of m.drawings) looks.push({ url: d.url, looks: await looksOf(d.bytes, await drawnFinder(m.models, m.threads)) });
+    send({ kind: "drawings", id: m.id, looks });
   } else if (m.kind === "title") {
+    if (m.models) await drawnFinder(m.models, m.threads);
     const scan = new TitleScan(m);
     if (m.had) scan.load(deserialize(m.had));
-    titles.set(m.key, { scan, workedMs: 0, sortedMs: 0, shown: [] });
-  } else if (m.kind === "cast") titles.get(m.key)?.scan.recast(m.cast, m.fixes);
+    titles.set(m.key, { scan, workedMs: 0, sortedMs: 0, shown: [], heads: [], drawn: !!m.who.drawn });
+  } else if (m.kind === "cast") titles.get(m.key)?.scan.recast(m.who, m.fixes);
   else if (m.kind === "previews") await previews(m);
   else if (m.kind === "film") await film(m);
   else if (m.kind === "save") {
@@ -203,7 +306,7 @@ const stop = (err: unknown) => {
   process.exit(1);
 };
 process.on("message", (m: ToWorker) => {
-  if (m.kind === "photos") photosLast = photosLast.then(() => handle(m)).catch(stop);
+  if (m.kind === "photos" || m.kind === "drawings") photosLast = photosLast.then(() => handle(m)).catch(stop);
   else last = last.then(() => handle(m)).catch(stop);
 });
 // The server is gone: nobody is left to look for.

@@ -283,7 +283,7 @@ export function TrackSwitcher({
           {tab === "zoom"
             ? "Saved for this movie or show. Only affects your view."
             : tab === "cast"
-              ? "Shows which actors are in the current scene and who they play. It turns off again by itself when everyone has left the activity."
+              ? "Shows which actors are in the current scene and who they play, or in anime which characters and who voices them. It turns off again by itself when everyone has left the activity."
             : tab === "quality"
               ? `If the video keeps stopping to buffer, a lower quality gives you a stream your connection can keep up with. Kept for this title and the next episodes, through a pop-out or a short break; after half an hour away it is back to your default — set that in Settings on the home page.${streamNow ? ` Now: ${streamNow}.` : ""}`
             : tab === "subtitles"

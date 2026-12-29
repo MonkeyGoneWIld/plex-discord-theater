@@ -48,7 +48,7 @@ export interface ControlsHandle {
 interface ControlsProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** "Cast in this scene": what is known of it, and the list's own state, which outlives these controls. Absent while there is none. */
-  cast?: { status: CastStatus; list: CastList; onOpenPerson: (person: CastPerson) => void } | null;
+  cast?: { status: CastStatus; list: CastList; /** Of the audio playing. */ language: string | null; onOpenPerson: (person: CastPerson) => void } | null;
   /**
    * Seconds downloaded past the playhead, counting what the segment loader holds
    * beyond the browser's own buffer — see lib/bufferAhead. The bar shows that,
@@ -2231,7 +2231,7 @@ export function Controls({
         </div>
       </div>
       {cast?.list.open && (
-        <CastPanel status={cast.status} videoRef={videoRef} list={cast.list} controlsUp={visible} phone={phone} headingToS={restartingTo ?? null} onOpenPerson={cast.onOpenPerson} />
+        <CastPanel status={cast.status} videoRef={videoRef} list={cast.list} controlsUp={visible} phone={phone} headingToS={restartingTo ?? null} language={cast.language} onOpenPerson={cast.onOpenPerson} />
       )}
     </>
   );

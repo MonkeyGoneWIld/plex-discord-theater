@@ -12,8 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { deserialize, serialize } from "node:v8";
-import type { Portrait } from "../src/services/cast/grouping.js";
-import type { Fix, ScanResult } from "../src/services/cast/title-scan.js";
+import type { Fix, ScanResult, Who } from "../src/services/cast/title-scan.js";
 
 process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cast-"));
 process.env.PLEX_TOKEN = "test-token";
@@ -64,6 +63,8 @@ const items: Record<string, object> = {
   "4": title("4", 14, { type: "clip" }),
   "5": title("5", 15, { Genre: [{ tag: "Adventure" }, { tag: "Animation" }] }),
   "6": title("6", 16, {}),
+  "7": title("7", 17, { type: "episode", title: "The Journey's End", grandparentRatingKey: "8", index: 3, parentIndex: 1, Role: undefined }),
+  "8": { ratingKey: "8", type: "show", title: "Frieren", Genre: [{ tag: "Animation" }], Guid: [{ id: "tvdb://424536" }] },
   "9": { ratingKey: "9", type: "show", title: "A Show", Role: [role("Ann", "A"), role("Bob", "B")] },
   "91": title("91", 21, { type: "episode", title: "One", grandparentRatingKey: "9", index: 1, parentIndex: 1, duration: 600_000, Role: [role("Dee", "Visitor")] }),
   "92": title("92", 22, { type: "episode", title: "Two", grandparentRatingKey: "9", index: 2, parentIndex: 1, duration: 600_000, Role: undefined }),
@@ -108,6 +109,13 @@ const looked = (who: string[]) => ({
   look: null, lit: null,
   faces: who.map((w, i) => ({ face: { box: { x: 0.2 + i * 0.4, y: 0.2, w: 0.1, h: 0.2 }, vector: direction(w), quality: 0.8, aside: 0 } as never, jpeg: Buffer.from(w) })),
 });
+/** In the anime: Frieren all along, Fern from the fifth minute, and somebody of nobody's. */
+const CHARACTERS = ["frieren", "fern", "stark"];
+const drawing = (c: number) => { const v = new Float32Array(768); v[c * 3 + 1] = 1; v[600] = 0.35; return v.map((x) => x / Math.hypot(1, 0.35)); };
+const drawnThere = (s: number) => ({
+  look: null, lit: null,
+  faces: [0, ...(s >= 300 ? [1] : []), ...(s < 60 ? [100] : [])].map((c, i) => ({ face: { box: { x: 0.1 + i * 0.3, y: 0.2, w: 0.1, h: 0.2 }, vector: drawing(c), quality: 1, aside: 0 } as never, jpeg: Buffer.from("drawn") })),
+});
 /** Who is in the film itself: the previews of title 6 know none of them. */
 const inFilm = (s: number) => (s < 600 ? ["Ann", "Bob"] : ["Cid"]);
 class Finder {
@@ -123,8 +131,15 @@ class Finder {
       return [url, who ? { vector: direction(who), aside: turned.has(who) ? 0.9 : 0 } : null];
     })));
   }
-  title(key: string, cast: Portrait[], fixes: Fix[], stepS: number, endS: number, had: Uint8Array | null) {
-    const scan = new TitleScan({ cast, fixes, stepS, endS });
+  /** Whom it was given last. */
+  who: Who | null = null;
+  /** Pictures of characters: each a direction of its own as well. */
+  drawings(list: Array<{ url: string; bytes: Uint8Array }>) {
+    return Promise.resolve(new Map(list.map(({ url, bytes }) => { const c = CHARACTERS.findIndex((n) => Buffer.from(bytes).toString().includes(n)); return [url, c < 0 ? [] : [drawing(c)]]; })));
+  }
+  title(key: string, who: Who, fixes: Fix[], stepS: number, endS: number, had: Uint8Array | null) {
+    this.who = who;
+    const scan = new TitleScan({ who, fixes, stepS, endS });
     if (had) scan.load(deserialize(had));
     this.scans.set(key, scan);
     return Promise.resolve();
@@ -133,7 +148,7 @@ class Finder {
   /** Which stretch of the film, in the order they were read; from here on it can't be. */
   readonly read: number[] = [];
   unreadable = false;
-  cast(key: string, cast: Portrait[], fixes: Fix[]) { this.scans.get(key)?.recast(cast, fixes); }
+  cast(key: string, who: Who, fixes: Fix[]) { this.who = who; this.scans.get(key)?.recast(who, fixes); }
   forget(key: string) { this.scans.delete(key); }
   stop() { this.scans.clear(); }
   async film(key: string, _film: unknown, fromS: number, lengthS: number, sort: boolean) {
@@ -142,7 +157,7 @@ class Finder {
     if (this.unreadable) return { ms: 1, pictures: 0, why: "No such file", result: null };
     for (let s = fromS; s < fromS + lengthS; s += 10) this.read.push(s);
     const scan = this.scans.get(key)!;
-    for (let n = 0; n < lengthS * 2; n++) scan.addFilm(fromS, n, looked(inFilm(fromS + n / 2)));
+    for (let n = 0; n < lengthS * 2; n++) scan.addFilm(fromS, n, this.who?.drawn ? drawnThere(fromS + n / 2) : looked(inFilm(fromS + n / 2)));
     scan.filmed(fromS, fromS + lengthS);
     return { ms: 1, pictures: lengthS * 2, why: null, result: sort ? scan.result(false) : null };
   }
@@ -291,6 +306,61 @@ console.log("— a photo from the side —");
   check("and is kept with its angle", s3.photo("/people/Dee.jpg")!.aside, 0.9);
   other.close();
   turned.clear();
+}
+
+console.log("— anime —");
+{
+  // AniList, the list of what is which there, and the collection, as they answer.
+  const asks: number[] = [];
+  const npy = (rows: Float32Array[]) => {
+    const head = `{'descr': '<f4', 'fortran_order': False, 'shape': (${rows.length}, 768), }`.padEnd(117) + "\n";
+    const start = Buffer.from([0x93, ...Buffer.from("NUMPY"), 1, 0, head.length & 255, head.length >> 8]);
+    return Buffer.concat([start, Buffer.from(head), ...rows.map((r) => Buffer.from(r.buffer, r.byteOffset, r.byteLength))]);
+  };
+  const real = globalThis.fetch;
+  const character = (id: number, full: string, main: boolean, ja: string, en: string | null) => ({ role: main ? "MAIN" : "SUPPORTING", node: { id, name: { full, alternative: [] }, image: { large: `https://pictures.test/${full.toLowerCase()}.png` } }, ja: [{ name: { full: ja } }], en: en ? [{ name: { full: en } }] : [] });
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const json = (v: unknown) => Promise.resolve(new Response(JSON.stringify(v), { headers: { "Content-Type": "application/json" } }));
+    if (url.includes("anime-list-mini")) return json([{ anilist_id: 154587, type: "TV", tvdb_id: 424536, season: { tvdb: 1 } }, { anilist_id: 5, type: "TV", tvdb_id: 1 }]);
+    if (url.includes("graphql.anilist.co")) {
+      const { page } = (JSON.parse(String(init!.body)) as { variables: { page: number } }).variables;
+      asks.push(page);
+      return json({ data: { Media: { title: { romaji: "Sousou no Frieren", english: "Frieren" }, characters: { pageInfo: { hasNextPage: page === 1 }, edges: page === 1 ? [character(1, "Frieren", true, "Atsumi Tanezaki", "Mallorie Rodak"), character(2, "Fern", true, "Kana Ichinose", null)] : [character(3, "Stark", false, "Chiaki Kobayashi", null)] } } } });
+    }
+    if (url.includes("characters.json")) return json([["fb", "frieren", "frieren", "sousou_no_frieren"], ["aa", "stark_sousou_no_frieren", "stark_(sousou_no_frieren)", "sousou_no_frieren"], ["cc", "fern_plant", "fern_(plant)", "plants"]].map(([hprefix, short_tag, tag, copyright]) => ({ hprefix, short_tag, tag, copyright })));
+    if (url.includes("feat.npy")) return Promise.resolve(new Response(npy(Array.from({ length: 5 }, () => drawing(url.includes("stark") ? 2 : 0).map((x) => x * 9)))));
+    if (url.includes("pictures.test")) return Promise.resolve(new Response(url));
+    return real(input as never, init);
+  }) as typeof fetch;
+  film = {};
+  const s5 = new CastStore(":memory:");
+  scanner = fresh(s5);
+  await scanner.prepare("7", "v1");
+  check("on its page: the characters are asked for, and what they look like read", [asks, s5.drawn("https://pictures.test/fern.png")!.length, finder.read.length], [[1, 2], 1, 0]);
+  await ask("7", 10);
+  check("recognized by the drawings", await until(async () => (await ask("7", 10))!.state === "ready", 9000), true);
+  const a = (await ask("7", 10))!;
+  check("its characters, with their voices", [a.anime, a.data!.people.map((p) => [p.name, p.voices?.ja, p.voices?.en]), a.data!.credited], [true, [["Frieren", "Atsumi Tanezaki", "Mallorie Rodak"], ["Fern", "Kana Ichinose", null]], 3]);
+  check("each when they are there, and a stranger isn't one of them", [listed(a, 30), listed(a, 200), listed(a, 700)], [["Frieren"], ["Frieren"], ["Frieren", "Fern"]]);
+  check("no previews are waited for", [finder.order.length, a.progress.source], [0, "film"]);
+  check("the collection's looks of those it has: not of a plant", finder.who!.drawn!.map((d) => [d.looks.length, d.looks[0] ? Math.round(Math.hypot(...d.looks[0]) * 100) / 100 : 0]), [[5, 1], [0, 0], [5, 1]]);
+  check("and nothing asked twice", asks, [1, 2]);
+  const stranger = s5.row(17)!.scan.found.findIndex((f) => !f.shown);
+  scanner.fix(17, stranger, "Stark");
+  check("one put right by hand, for this show and nothing else", [listed((await ask("7", 10))!, 30), s5.looksOf("Stark").length], [["Frieren", "Stark"], 0]);
+  scanner.drop();
+  scanner = fresh(s5);
+  await ask("7", 10);
+  await until(async () => (await ask("7", 10))!.state === "ready");
+  check("kept, and still anime", [(await ask("7", 10))!.progress.kept, (await ask("7", 10))!.anime], [true, true]);
+  await ask("5", 0);
+  await until(async () => (await ask("5", 0))!.state === "unavailable");
+  check("what is drawn and no anime isn't looked at", (await ask("5", 0))!.why, "animated");
+  scanner.close();
+  globalThis.fetch = real;
+  film = null;
+  scanner = fresh();
 }
 
 console.log("— the process that finds faces stops —");

@@ -310,7 +310,7 @@ the video.
 | What you see | Why, and what to do |
 |---|---|
 | No icon | It is off until you enable it on the **Cast** tab of the player's menu, and off again in the next session. The tab also says why a title has no icon. If there is no **Cast** tab, it is off under **Settings**, **Features** in the dashboard. |
-| No icon for one title | Nobody has been recognized in it yet, or it is animated. **Stats for nerds**, **Cast** shows which. |
+| No icon for one title | Nobody has been recognized in it yet, or it is animated and not anime. **Stats for nerds**, **Cast** shows which. |
 | **Identifying the actors** for a long time | The server is busy or slow. **Stats for nerds**, **Cast** shows how far it has come. |
 | Many actors are missing | **Stats for nerds**, **Cast** shows the **Source**. If it is not **Video file**, the server could not read the video: see the log. Under **Settings**, **Features**, **Scan** has to be **Video**. |
 | Somebody is missing or has the wrong name | Correct it on the dashboard's [Cast](Dashboard#cast) page. A [TMDB](Optional-Integrations#tmdb) and a [TheTVDB](Optional-Integrations#thetvdb) key help as well. |

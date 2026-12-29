@@ -3,11 +3,10 @@ import { fork, type ChildProcess } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { logEvent } from "../logger.js";
-import { faceModels } from "./models.js";
+import { drawnModels, faceModels } from "./models.js";
 import type { Film } from "./film.js";
-import type { Portrait } from "./grouping.js";
 import type { PhotoFace } from "./store.js";
-import type { Fix, ScanResult } from "./title-scan.js";
+import type { Fix, ScanResult, Who } from "./title-scan.js";
 import type { FromWorker, ToWorker } from "./worker.js";
 
 const IDLE_MS = 5 * 60_000;
@@ -17,6 +16,8 @@ const ANSWER_MS = 90_000;
 /** A stretch of the film: ffmpeg gives up by itself when nothing comes any more (film.ts). */
 const FILM_MS = 5 * 60_000;
 const PHOTOS_AT_ONCE = 6;
+/** More of them are quicker, but wait for each other: four take a tenth more of the processor for the same faces. */
+const THREADS = Math.max(1, Math.min(2, Math.floor(os.availableParallelism() / 2)));
 
 /**
  * What it needs of the server's environment, which has every key and token in
@@ -49,8 +50,7 @@ export class FaceProcess {
     this.#ready ??= (async () => {
       const models = await faceModels();
       const file = import.meta.url.endsWith(".ts") ? "worker.ts" : "worker.js";
-      // More of them are quicker, but wait for each other: four take a tenth more of the processor for the same faces.
-      const threads = Math.max(1, Math.min(2, Math.floor(os.availableParallelism() / 2)));
+      const threads = THREADS;
       const from = Date.now();
       const child = fork(path.join(import.meta.dirname, file), [], { serialization: "advanced", stdio: ["ignore", "inherit", "inherit", "ipc"], env: ownEnv() });
       this.#child = child;
@@ -76,7 +76,7 @@ export class FaceProcess {
   }
 
   #heard(m: FromWorker): void {
-    const key = m.kind === "ready" || m.kind === "failed" ? "ready" : m.kind === "photos" ? `photos:${m.id}` : `${m.kind}:${m.key}`;
+    const key = m.kind === "ready" || m.kind === "failed" ? "ready" : m.kind === "photos" || m.kind === "drawings" ? `photos:${m.id}` : `${m.kind}:${m.key}`;
     const w = this.#waiting.get(key);
     if (!w) return;
     this.#waiting.delete(key);
@@ -107,26 +107,39 @@ export class FaceProcess {
   /** A handful at a time, whoever asks, so that pictures of the film are never kept waiting long behind them. */
   async photos(photos: Array<{ url: string; bytes: Uint8Array }>): Promise<Map<string, PhotoFace | null>> {
     const out = new Map<string, PhotoFace | null>();
-    for (let i = 0; i < photos.length; i += PHOTOS_AT_ONCE) {
-      const batch = photos.slice(i, i + PHOTOS_AT_ONCE);
+    await this.#handful(photos, async (id, some) => {
+      for (const f of (await this.#ask<"photos">(`photos:${id}`, { kind: "photos", id, photos: some }, ANSWER_MS)).faces) out.set(f.url, f.face);
+    });
+    return out;
+  }
+  /** The same of pictures of characters: what each looks like. */
+  async drawings(drawings: Array<{ url: string; bytes: Uint8Array }>): Promise<Map<string, Float32Array[]>> {
+    const models = await drawnModels();
+    const out = new Map<string, Float32Array[]>();
+    await this.#handful(drawings, async (id, some) => {
+      for (const d of (await this.#ask<"drawings">(`photos:${id}`, { kind: "drawings", id, models, threads: THREADS, drawings: some }, ANSWER_MS)).looks) out.set(d.url, d.looks);
+    });
+    return out;
+  }
+  async #handful<T>(all: readonly T[], ask: (id: number, some: T[]) => Promise<void>): Promise<void> {
+    for (let i = 0; i < all.length; i += PHOTOS_AT_ONCE) {
       const turn = this.#photosTurn.then(async () => {
         await this.#start();
-        const id = ++this.#id;
-        return this.#ask<"photos">(`photos:${id}`, { kind: "photos", id, photos: batch }, ANSWER_MS);
+        await ask(++this.#id, all.slice(i, i + PHOTOS_AT_ONCE));
       });
       this.#photosTurn = turn.then(() => {}, () => {});
-      for (const f of (await turn).faces) out.set(f.url, f.face);
+      await turn;
       this.#rest();
     }
-    return out;
   }
   #photosTurn: Promise<void> = Promise.resolve();
 
   /** `had`: what `save` gave of it before. */
-  async title(key: string, cast: Portrait[], fixes: Fix[], stepS: number, endS: number, had: Uint8Array | null): Promise<void> {
-    (await this.#start()).send({ kind: "title", key, cast, fixes, stepS, endS, had } satisfies ToWorker);
+  async title(key: string, who: Who, fixes: Fix[], stepS: number, endS: number, had: Uint8Array | null): Promise<void> {
+    const models = who.drawn ? await drawnModels() : null;
+    (await this.#start()).send({ kind: "title", key, who, models, threads: THREADS, fixes, stepS, endS, had } satisfies ToWorker);
   }
-  cast(key: string, cast: Portrait[], fixes: Fix[]): void { this.#child?.send({ kind: "cast", key, cast, fixes } satisfies ToWorker); }
+  cast(key: string, who: Who, fixes: Fix[]): void { this.#child?.send({ kind: "cast", key, who, fixes } satisfies ToWorker); }
   forget(key: string): void { this.#child?.send({ kind: "forget", key } satisfies ToWorker); }
 
   /** The next previews of a title; one title is only ever asked about once at a time. */

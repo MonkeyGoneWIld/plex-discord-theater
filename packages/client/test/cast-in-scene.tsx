@@ -2,7 +2,8 @@
 // /test/cast-in-scene.html. The player's own controls with "Cast in this
 // scene" on them, on a made-up title: no Plex, no Discord. ?w= and ?h= set the
 // player's size (a phone's: 844 by 390, in a window as narrow), ?at= the
-// moment, ?state=scanning|unavailable|cartoon. The checks at the bottom press
+// moment, ?state=scanning|unavailable|cartoon|anime, ?audio= the language of
+// the audio (jpn). The checks at the bottom press
 // what a viewer would. Not part of the production entry.
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,14 +23,17 @@ const people = [
   ["Marlow Finch", "Captain Teodor Vance"], ["Ines Arbogast", "Dr. Lena Whitlock"], ["Cato Reyes-Lindqvist", "The Harbourmaster's younger brother, later the Mayor"],
   ["Priya Vandermeer", "Wren"], ["Oskar Bell", null], ["Tamsin Oyelaran", "Commander Halloway"], ["Jules Hartnell", "Pilot"], ["Beatrix Nakagawa", "Sister Agnes"],
 ].map(([name, role], i) => ({ name: name!, role: role ?? null, thumb: i === 4 ? null : face(i * 47) }));
+const characters = [["Hotaru", "Mio Kisaragi", "Dana Whitcombe"], ["Captain Raizo", "Kenji Morohashi", null], ["The Lantern Spirit", null, null]]
+  .map(([name, ja, en], i) => ({ name: name!, role: ja ?? null, thumb: face(i * 90 + 20), voices: { ja: ja ?? null, en: en ?? null } }));
 const progress = { pictures: 720, share: 0.09, ms: 9_400, firstMs: 3_800, completeMs: null, kept: false, source: "film" as const };
 const covered: Array<[number, number]> = kind === "scanning" ? [[80, 600], [1200, 1500]] : [[0, 7200]];
 const first: CastStatus = kind === "unavailable"
   ? { ratingKey: "1", state: "unavailable", why: "no-pictures", progress: { ...progress, pictures: 0, share: 0, firstMs: null }, data: { people: [], credited: 0, cast: [], covered: [], film: [] }, at: Date.now() }
   : {
-    ratingKey: "1", state: kind === "scanning" ? "scanning" : "ready", why: null, at: Date.now(),
+    ratingKey: "1", state: kind === "scanning" ? "scanning" : "ready", why: null, at: Date.now(), anime: kind === "anime",
     progress: kind === "scanning" ? progress : { ...progress, pictures: 1800, completeMs: 28_100 },
     data: kind === "cartoon" ? { people: [], credited: 8, cast: [], covered, film: covered }
+      : kind === "anime" ? { people: characters, credited: 85, cast: [[0, [[90, 400]]], [1, [[90, 400]]], [2, [[90, 400]]]], covered, film: covered }
       : { people, credited: 41, cast: [[0, [[90, 400]]], [1, [[90, 160]]], [2, [[95, 300]]], [4, [[100, 220]]], [5, [[150, 300]]], [6, [[150, 300]]], [7, [[150, 300]]]], covered, film: kind === "scanning" ? [[80, 420]] : covered },
   };
 
@@ -58,7 +62,7 @@ function Fixture() {
       <StatsOverlay videoRef={videoRef} hlsRef={{ current: null }} sessionId="x" notes={null} quality={0} visible={stats} onClose={() => setStats(false)} castStatusRef={castStatusRef} runtimeS={7200} />
       <Controls videoRef={videoRef} isHost canControl title="The Lantern Keepers of Hollow Bay" onBack={() => {}} runtimeS={7200} onSyncPause={() => {}} onSyncResume={() => {}} onSyncSeek={() => {}}
         onToggleStats={() => setStats((s) => !s)} statsActive={stats} onOpenTrackSwitcher={() => {}} onOpenPeople={() => {}} peopleCount={3}
-        cast={castFound(status) ? { status, list, onOpenPerson: (p) => { opened.push(p.name); list.leave(); } } : null} />
+        cast={castFound(status) ? { status, list, language: q.get("audio") ?? "jpn", onOpenPerson: (p) => { opened.push(p.name); list.leave(); } } : null} />
     </div>
   );
 }
@@ -84,6 +88,17 @@ async function run() {
     return;
   }
   check("closed to begin with", !panel());
+  if (kind === "anime") {
+    button().click(); await pause(300);
+    const rows = [...panel()!.querySelectorAll<HTMLButtonElement>("li button")];
+    const english = q.get("audio") === "eng";
+    check("characters, with their voices in the language that is playing", rows.map((r) => r.innerText.replace(/\n+/g, " / ")).join(" | ") === (english ? "Hotaru / Voiced by Dana Whitcombe | Captain Raizo / Voiced by Kenji Morohashi | The Lantern Spirit" : "Hotaru / Voiced by Mio Kisaragi | Captain Raizo / Voiced by Kenji Morohashi | The Lantern Spirit"), rows.map((r) => r.innerText).join(" | "));
+    for (const r of rows) r.click();
+    check("selected: the page of the voice; without one there is none to open", opened.join() === (english ? "Dana Whitcombe,Kenji Morohashi" : "Mio Kisaragi,Kenji Morohashi") && rows[2]!.disabled, opened.join());
+    document.getElementById("results")!.textContent = lines.join("\n");
+    (window as unknown as { results: string[] }).results = lines;
+    return;
+  }
   point(button(), true); await pause(250);
   check("pointed at: open", !!panel());
   if (kind === "ready") check("who is there, in the order of the credits", names().join() === "Marlow Finch,Ines Arbogast,Cato Reyes-Lindqvist,Oskar Bell", names().join());

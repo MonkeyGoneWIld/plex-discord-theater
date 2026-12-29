@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { personThumbUrl } from "../lib/api";
-import { listedAt, nothingKept, type CastPerson, type CastStatus, type Listed } from "../lib/castInScene";
+import { listedAt, nothingKept, voiceOf, type CastPerson, type CastStatus, type Listed } from "../lib/castInScene";
 import { QUIET_SURFACE } from "../lib/surface";
 
 /**
@@ -8,7 +8,7 @@ import { QUIET_SURFACE } from "../lib/surface";
  * it opens. Pointed at, the list shows for as long as the pointer is on either;
  * clicked, it stays, beside the picture with the controls gone, and follows
  * the film. A person opens their page, with the film going on in picture in
- * picture.
+ * picture; an anime character that of their voice.
  */
 
 const OPEN_MS = 90;
@@ -83,11 +83,15 @@ function initials(name: string): string {
 
 const PHOTO = 38;
 
-function PersonRow({ person, onOpen }: { person: CastPerson; onOpen: (p: CastPerson) => void }) {
+function PersonRow({ person, language, onOpen }: { person: CastPerson; language: string | null; onOpen: (p: CastPerson) => void }) {
   const [broken, setBroken] = useState(false);
+  const voice = person.voices ? voiceOf(person, language) : null;
+  // Whose page there is: an actor's own, or a character's voice.
+  const actor: CastPerson | null = !person.voices ? person : voice ? { name: voice, role: null, thumb: null } : null;
+  const role = person.voices ? voice && `Voiced by ${voice}` : person.role;
   return (
     <li style={styles.item}>
-      <button type="button" className="cast-row" style={styles.row} title={`Open ${person.name}'s page`} onClick={() => onOpen(person)}>
+      <button type="button" className="cast-row" style={{ ...styles.row, ...(actor ? {} : styles.rowStill) }} title={actor ? `Open ${actor.name}'s page` : undefined} disabled={!actor} onClick={() => { if (actor) onOpen(actor); }}>
         <span style={styles.photo}>
           {person.thumb && !broken
             ? <img src={personThumbUrl(person.thumb)} alt="" width={PHOTO} height={PHOTO} loading="lazy" decoding="async" draggable={false} style={styles.photoImg} onError={() => setBroken(true)} />
@@ -95,7 +99,7 @@ function PersonRow({ person, onOpen }: { person: CastPerson; onOpen: (p: CastPer
         </span>
         <span style={styles.words}>
           <span style={styles.name}>{person.name}</span>
-          {person.role && <span style={styles.role}>{person.role}</span>}
+          {role && <span style={styles.role}>{role}</span>}
         </span>
       </button>
     </li>
@@ -111,12 +115,14 @@ interface PanelProps {
   phone: boolean;
   /** Where a skip under way is going: who is there, rather than where the picture still stands. */
   headingToS: number | null;
+  /** Of the audio that is playing, as Plex has it ("jpn"): whose voices are named. */
+  language: string | null;
   onOpenPerson: (person: CastPerson) => void;
 }
 
 const sameList = (a: Listed, b: Listed) => a.known === b.known && a.people.length === b.people.length && a.people.every((p, i) => p.name === b.people[i]!.name);
 
-export function CastPanel({ status, videoRef, list, controlsUp, phone, headingToS, onOpenPerson }: PanelProps) {
+export function CastPanel({ status, videoRef, list, controlsUp, phone, headingToS, language, onOpenPerson }: PanelProps) {
   const heading = useRef(headingToS);
   heading.current = headingToS;
   const kept = useRef(nothingKept());
@@ -162,13 +168,13 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
 
       {people.length > 0 && (
         <ul className="cast-scroll" style={styles.people}>
-          {people.map((p) => <PersonRow key={p.name} person={p} onOpen={onOpenPerson} />)}
+          {people.map((p) => <PersonRow key={p.name} person={p} language={language} onOpen={onOpenPerson} />)}
         </ul>
       )}
       {!people.length && (
         scene.known
-          ? <p style={styles.note}>No actors recognized in this scene.</p>
-          : <p style={styles.finding} role="status"><span style={styles.spinner} aria-hidden="true" />Identifying the actors…</p>
+          ? <p style={styles.note}>{`No ${status.anime ? "characters" : "actors"} recognized in this scene.`}</p>
+          : <p style={styles.finding} role="status"><span style={styles.spinner} aria-hidden="true" />{`Identifying the ${status.anime ? "characters" : "actors"}…`}</p>
       )}
     </aside>
   );
@@ -177,7 +183,7 @@ export function CastPanel({ status, videoRef, list, controlsUp, phone, headingTo
 const CSS = `
 @keyframes castFade { from { opacity: 0 } to { opacity: 1 } }
 .cast-row { transition: background-color .15s ease }
-.cast-row:hover, .cast-row:focus-visible { background-color: rgba(255,255,255,.1) !important }
+.cast-row:enabled:hover, .cast-row:focus-visible { background-color: rgba(255,255,255,.1) !important }
 .cast-row:focus-visible { outline: 2px solid #e5a00d; outline-offset: 1px }
 .cast-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent }
 `;
@@ -234,6 +240,7 @@ const styles: Record<string, React.CSSProperties> = {
   // Fades in where it is: sliding there would make the list scroll for a moment.
   item: { margin: 0, animation: "castFade .25s ease-out" },
   row: { display: "flex", alignItems: "center", gap: "9px", width: "100%", boxSizing: "border-box", padding: "4px 5px", border: "none", borderRadius: "9px", background: "transparent", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" },
+  rowStill: { cursor: "default" },
   photo: { display: "flex", alignItems: "center", justifyContent: "center", width: PHOTO, height: PHOTO, flexShrink: 0, borderRadius: "50%", overflow: "hidden", background: "#2a2a2d", color: "#a5a5a5", fontSize: "14px", fontWeight: 600 },
   photoImg: { width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 25%", display: "block" },
   words: { display: "flex", flexDirection: "column", gap: "1px", minWidth: 0 },

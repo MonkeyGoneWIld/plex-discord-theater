@@ -6,8 +6,9 @@ import type { CoveredSpan } from "./subtitleCues";
 import { coverageText } from "./subtitleStatus";
 
 /**
- * "Cast in this scene": which actors are on screen, as the server works it out
- * from the title's previews and the video itself (server services/cast). The
+ * "Cast in this scene": which actors are on screen, or of anime which
+ * characters, as the server works it out from the title's previews and the
+ * video itself (server services/cast). The
  * first time a title is played it is worked out while it plays, from where the
  * player is, so the player asks again and again and says which stretches are
  * known; after that it is all there at the first answer.
@@ -140,7 +141,8 @@ export function prepareCast(ratingKey: string): void {
 
 // ─── What the server answers ──────────────────────────────────────
 
-export interface CastPerson { name: string; role: string | null; thumb: string | null }
+/** An actor and who they play; of anime a character, with who gives them their voice in Japanese and in English. */
+export interface CastPerson { name: string; role: string | null; thumb: string | null; voices?: { ja: string | null; en: string | null } }
 type Span = [from: number, to: number];
 export interface CastData {
   people: CastPerson[];
@@ -157,13 +159,15 @@ export interface CastProgress {
   /** `share`: how much of the title has been gone through, 0 to 1. */
   pictures: number; share: number; ms: number; firstMs: number | null; completeMs: number | null; kept: boolean; source: "film" | "plex" | "ffmpeg" | null;
 }
-interface CastAnswer { on: boolean; state: CastState; why?: "animated" | "no-pictures" | "no-cast" | "failed"; sig: string; progress: CastProgress; data?: CastData }
+interface CastAnswer { on: boolean; state: CastState; why?: "animated" | "no-pictures" | "no-cast" | "failed"; sig: string; anime?: boolean; progress: CastProgress; data?: CastData }
 
 /** What the player has of it, for the list and for Stats for nerds. */
 export interface CastStatus {
   ratingKey: string;
   state: CastState;
   why: CastAnswer["why"] | null;
+  /** Its characters are what is recognized, and not actors. */
+  anime?: boolean;
   progress: CastProgress;
   data: CastData | null;
   /** Date.now() of the answer the progress is from. */
@@ -233,6 +237,9 @@ export function listedAt(status: CastStatus, at: number, now: number, kept: List
   return { known: scene.known, people };
 }
 
+/** A character's voice in the language that is playing, or in the other one where that isn't known; for anything but Japanese and English the original one. */
+export const voiceOf = ({ voices }: CastPerson, language: string | null): string | null => (/^en/i.test(language ?? "") ? voices?.en ?? voices?.ja : voices?.ja ?? voices?.en) ?? null;
+
 /** Somebody was recognized: until then, and where nobody ever is (a cartoon, no previews), the player has no icon for it. */
 export const castFound = (status: CastStatus | null): status is CastStatus => !!status?.data?.cast.length;
 
@@ -240,10 +247,11 @@ export const castFound = (status: CastStatus | null): status is CastStatus => !!
 export function castNow(status: CastStatus | null, left: boolean): string {
   if (left) return "Not enabled for this library";
   if (status?.data?.cast.length) return "Icon in the top right corner";
-  if (status?.why === "animated") return "Not available for animated titles";
+  if (status?.why === "animated") return "Available for anime, not for other animation";
   if (status?.why === "no-pictures") return "Plex has no preview thumbnails for this title";
   if (status?.why === "failed") return "This title could not be scanned";
-  return status?.state === "ready" || status?.state === "unavailable" ? "No actors recognized in this title" : "Identifying the actors…";
+  const who = status?.anime ? "characters" : "actors";
+  return status?.state === "ready" || status?.state === "unavailable" ? `No ${who} recognized in this title` : `Identifying the ${who}…`;
 }
 
 // ─── Asking ───────────────────────────────────────────────────────
@@ -312,7 +320,7 @@ export function useCastInScene({ ratingKey, partId, enabled, videoRef, headingTo
           return;
         }
         const was = statusRef.current;
-        const now: CastStatus = { ratingKey, state: a.state, why: a.why ?? null, progress: a.progress, data: a.data ?? was?.data ?? null, at: Date.now() };
+        const now: CastStatus = { ratingKey, state: a.state, why: a.why ?? null, anime: !!a.anime, progress: a.progress, data: a.data ?? was?.data ?? null, at: Date.now() };
         statusRef.current = now;
         // The progress alone is for Stats for nerds, which reads it as it redraws.
         if (a.data || !was || was.state !== now.state) setStatus(now);
@@ -341,7 +349,7 @@ const seconds = (ms: number) => (ms < 120_000 ? `${(ms / 1000).toFixed(1)} s` : 
 const SOURCES = { film: "Video file", plex: "Plex preview thumbnails", ffmpeg: "FFmpeg preview thumbnails" } as const;
 const count = (n: number) => n.toLocaleString("en-US");
 const STATES: Record<CastState, string> = { starting: "starting", scanning: "scanning", ready: "complete", unavailable: "not available" };
-const WHY = { animated: "Animated title", "no-pictures": "Plex has no preview thumbnails for this title", "no-cast": "No actors recognized", failed: "Scan failed" } as const;
+const WHY = { animated: "Animated title that is not anime", "no-pictures": "Plex has no preview thumbnails for this title", "no-cast": "Nobody recognized", failed: "Scan failed" } as const;
 
 export function castSummary(status: CastStatus, atS: number): string {
   if (status.state === "unavailable") return "Not available";
@@ -368,7 +376,7 @@ export function castDetails(status: CastStatus, atS: number, runtimeS: number | 
   }
   if (p.firstMs !== null) rows.push(["First names", seconds(p.firstMs)]);
   if (scene.known) rows.push(["This scene", `${scene.people.length} recognized`]);
-  if (status.data) rows.push(["Recognized", `${status.data.cast.length} of ${status.data.credited} credited`]);
+  if (status.data) rows.push(["Recognized", `${status.data.cast.length} of ${status.data.credited} ${status.anime ? "characters" : "credited"}`]);
   if (p.source) rows.push(["Source", SOURCES[p.source]]);
   return rows;
 }

@@ -35,6 +35,7 @@ function mix(parts: Record<number, number>, blur = 0): Float32Array {
   for (const [i, x] of Object.entries(parts)) v[Number(i)]! += x;
   return unit(v);
 }
+const people = (portraits: Portrait[]) => ({ portraits, drawn: null, names: [] });
 const face = (picture: number, vector: Float32Array, quality = 0.8): Sighting => ({ picture, at: picture * 4, vector, quality });
 const named = (faces: Sighting[], cast: Portrait[]) => nameGroups(groupFaces(faces), cast).map((n) => ({ person: n.person, sure: Math.round(n.sure * 100) / 100, pictures: n.group.pictures.size }));
 
@@ -202,7 +203,7 @@ console.log("— a title, as it is looked at —");
   const sight = (v: Float32Array, quality = 0.8, aside = 0) => ({ box: { x: 0.4, y: 0.2, w: 0.1, h: 0.2 }, vector: v, quality, aside, score: 1 }) as never;
   const looked = (...faces: never[]) => ({ faces: faces.map((face) => ({ face, jpeg: Buffer.from("jpeg") })), look: null, lit: null });
   const cast: Portrait[] = [{ person: 0, vectors: [mix({ 1: 1 })] }, { person: 3, vectors: [mix({ 2: 1 })] }];
-  const scan = new TitleScan({ cast, stepS: 4, endS: 400 });
+  const scan = new TitleScan({ who: people(cast), stepS: 4, endS: 400 });
   for (let n = 50; n < 65; n++) scan.addPreview(n, looked(sight(mix({ 1: 1 }, 0.05)), ...(n < 55 ? [sight(mix({ 9: 1 }, 0.05))] : [])));
   const early = scan.result(false);
   check("nothing of it from the film yet", early.film, []);
@@ -214,16 +215,16 @@ console.log("— a title, as it is looked at —");
   check("all of it", [done.covered, done.cast.map((c) => c.person)], [[[0, 400]], [0, 3]]);
   check("a speck and the back of a head are nobody", done.found!.length, 3);
   check("found: how sure, with places to look at them again", [done.found![0]!.person, done.found![0]!.shown, done.found![0]!.samples.length > 1, Buffer.from(done.found![0]!.samples[0]!.jpeg).toString()], [0, true, true, "jpeg"]);
-  scan.recast(cast, [{ vector: mix({ 9: 1 }), person: 3 }, { vector: mix({ 1: 1 }), person: null }]);
+  scan.recast(people(cast), [{ vector: mix({ 9: 1 }), person: 3 }, { vector: mix({ 1: 1 }), person: null }]);
   const fixed = scan.result(true);
   check("put right by hand: this one is them, that one is nobody of the cast", fixed.cast.map((c) => c.person), [3]);
   // The film itself, where the previews saw somebody else: it has the last word.
   for (let n = 0; n < 40; n++) scan.addFilm(0, n, looked(sight(mix({ 1: 1 }, 0.05))));
   scan.filmed(0, 20);
-  scan.recast(cast, []);
+  scan.recast(people(cast), []);
   const read = scan.result(false);
   check("the film takes the previews' place where it is read", [read.film, read.cast.find((c) => c.person === 0)!.spans[0]![0], read.cast.find((c) => c.person === 3)!.spans[0]![0] >= 18], [[[0, 20]], 0, true]);
-  const later = new TitleScan({ cast, stepS: 4, endS: 400 });
+  const later = new TitleScan({ who: people(cast), stepS: 4, endS: 400 });
   later.load(deserialize(serialize(scan.save())));
   check("kept, and gone on from another time", JSON.stringify(later.result(false)) === JSON.stringify(read), true);
 }
@@ -254,7 +255,7 @@ console.log("— who is there while nobody can see their face —");
   /** Shots one after another: how long, where, which view of it, and whose faces are to be seen. */
   type Shot = [seconds: number, room: number, view: number, ...who: number[]];
   const film = (shots: Shot[], how: { places?: boolean; upTo?: number; each?: (scan: TitleScan, readTo: number) => void } = {}) => {
-    const scan = new TitleScan({ cast, stepS: 4, endS: shots.reduce((n, [s]) => n + s, 0) });
+    const scan = new TitleScan({ who: people(cast), stepS: 4, endS: shots.reduce((n, [s]) => n + s, 0) });
     let n = 0;
     for (const [seconds, room, view, ...who] of shots) {
       for (let i = 0; i < seconds * 2 && n < (how.upTo ?? Infinity) * 2; i += 1, n += 1) {

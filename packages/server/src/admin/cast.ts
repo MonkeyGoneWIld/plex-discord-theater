@@ -10,13 +10,13 @@ const PAGE = 40;
 
 const whole = (v: unknown): number | null => (typeof v === "string" && /^\d{1,12}$/.test(v) ? Number(v) : null);
 
-export interface CastTitle { partId: number; ratingKey: string; showKey: string | null; title: string; at: number; named: number; credited: number; unnamed: number }
-export interface CastFace { index: number; person: number | null; shown: boolean; sure: number; seconds: number; byHand: boolean; samples: number; from: number | null }
+export interface CastTitle { partId: number; ratingKey: string; showKey: string | null; title: string; at: number; named: number; credited: number; unnamed: number; /** Its characters are what is recognized. */ anime?: true }
+export interface CastFace { index: number; person: number | null; shown: boolean; sure: number; seconds: number; byHand: boolean; samples: number; from: number | null; /** Known from what the subtitles say alone: there is no face to put right. */ heard?: true }
 
 const summary = ({ scan, ...t }: TitleRow & { scan: KeptScan }): CastTitle => ({
   partId: t.partId, ratingKey: t.ratingKey, showKey: t.showKey, title: t.title, at: t.at,
   named: new Set(scan.found.filter((f) => f.shown).map((f) => f.person)).size, credited: scan.members.length,
-  unnamed: scan.found.filter((f) => !f.shown && !f.byHand && f.samples > 0).length,
+  unnamed: scan.found.filter((f) => !f.shown && !f.byHand && f.samples > 0).length, ...(scan.drawn ? { anime: true as const } : {}),
 });
 
 export function castPages(app: Express, admin: RequestHandler): void {
@@ -37,7 +37,7 @@ export function castPages(app: Express, admin: RequestHandler): void {
       ...summary(row), source: row.scan.source, pictures: row.scan.pictures, tookMs: row.scan.tookMs,
       members: row.scan.members.map(({ name, role }) => ({ name, role })),
       found: row.scan.found.map((f, index): CastFace => ({
-        index, person: f.person, shown: f.shown, sure: f.sure, seconds: f.seconds, byHand: !!f.byHand, samples: f.samples, from: f.spans[0]?.[0] ?? null,
+        index, person: f.person, shown: f.shown, sure: f.sure, seconds: f.seconds, byHand: !!f.byHand, samples: f.samples, from: f.spans[0]?.[0] ?? null, ...(f.vector ? {} : { heard: true as const }),
       })),
     });
   });

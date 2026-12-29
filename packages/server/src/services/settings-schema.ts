@@ -231,7 +231,7 @@ export const SETTINGS: readonly SettingDef[] = [
   // ── Features ──────────────────────────────────────────────────
   {
     name: "CAST_IN_SCENE", group: "features", label: "Cast in this scene", type: "switch", on: "1", off: "0", standard: true,
-    help: "Adds an icon to the player that shows which actors are in the current scene and the characters they play. Each viewer enables it in the activity's settings, for one session at a time. Nothing is scanned until somebody does, and the result is kept. Animated titles are not scanned. With a TMDB or TheTVDB API key, more actors are recognized, including those in costume.",
+    help: "Adds an icon to the player that shows which actors are in the current scene, or in anime which characters and who voices them. Each viewer enables it in the activity's settings, for one session at a time. Nothing is scanned until somebody does, and the result is kept. Other animated titles are not scanned. With a TMDB or TheTVDB API key, more actors are recognized.",
   },
   {
     name: "CAST_SCAN", group: "features", label: "Scan", type: "choice", standard: "video", nested: true, only: { name: "CAST_IN_SCENE", is: "on" },

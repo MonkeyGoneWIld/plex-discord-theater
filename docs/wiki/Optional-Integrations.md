@@ -55,23 +55,44 @@ costume.
 for themselves in [the player's menu](Using-the-Activity#cast-in-this-scene), for one session
 at a time. Nothing is scanned until somebody does.
 
-The player shows which actors are in the current scene. Nothing is scanned on a schedule:
-the server works it out the first time somebody plays a title, in two steps.
+The player shows which actors are in the current scene, and in anime which characters.
+Nothing is scanned on a schedule: the server works it out the first time somebody plays a title, in two steps.
 
 1. **Preview pictures.** The small [pictures](Plex-Setup#preview-pictures-on-the-seek-bar) Plex
    made for the seek bar give a first impression within seconds.
 2. **The video.** While somebody is watching, the server reads the video itself a little ahead
    of them, two pictures of every second. This finds people in the dark, far away or on
-   screen for a moment, and replaces the first impression.
+   screen for a moment, and replaces the first impression. Somebody whose face was seen is
+   recognized with their back to the camera as well, by their hair, hat or beard. If the video
+   has subtitles for the hard of hearing in English, the names in them count too.
 
 The result is kept. If everyone leaves before the end, the scan stops there and goes on the
-next time somebody plays the title. Animated titles are not scanned.
+next time somebody plays the title.
 
 A two hour film in 1080p takes 20 to 25 minutes and one to two cores of a current desktop
 processor, at the lowest priority, always with the part being watched first. It is done once
 for each title. A 4K film takes longer, unless Plex also has the title in 1080p: then that
 version is read. To spare a small server, choose **Preview thumbnails only** under **Scan**.
 The scan then ends after the first step, in under a minute, and recognizes fewer actors.
+
+### Anime
+
+For anime, the list has the characters in the scene, and who voices each of them in the
+language you are listening to. This needs no key.
+
+- **Which title it is** comes from [anime-lists](https://github.com/Fribb/anime-lists), by the
+  numbers Plex has of it. The characters, their pictures and their voices come from
+  [AniList](https://anilist.co). Only titles somebody opens are asked for.
+- **What the characters look like** from other sides comes from DeepGHS's
+  [character_index](https://huggingface.co/datasets/deepghs/character_index), for the seven
+  thousand best known ones. Only numbers are fetched, no pictures.
+- **Subtitles** with a name beside each line, as many anime have, tell who is speaking.
+- The first anime played fetches 195 MB of models into the data folder. While one is scanned,
+  the server uses about 600 MB more memory.
+
+Leading characters are recognized best. Characters who look alike, for instance in the same
+uniform, can be confused, and most minor characters are left out. Other animated titles are
+not scanned: there is no list of what their characters look like.
 
 The video is read from the [media folder](FFmpeg-Engine) if the container has it, and
 otherwise from Plex over the network.

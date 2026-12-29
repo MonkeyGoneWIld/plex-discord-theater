@@ -15,6 +15,8 @@ const LESS_CERTAIN = 0.8;
 const UNNAMED_FIRST = 24;
 const NOBODY = "\u0000nobody";
 
+const who = (t: { anime?: boolean }) => (t.anime ? "characters" : "actors");
+
 /** "Cast in this scene": the titles looked at, and in each, who was recognized and who wasn't, with a name to choose for either. */
 export function Cast({ id, onError }: { id: string | null; onError: (e: unknown) => void }) {
   return id ? <OneTitle part={id} onError={onError} /> : <Titles onError={onError} />;
@@ -36,7 +38,7 @@ function Titles({ onError }: { onError: (e: unknown) => void }) {
     <>
       <div className="page-head">
         <h1>Cast</h1>
-        <p className="muted">Actors recognized for "Cast in this scene". A title is scanned the first time it is played. Select a title to review its actors and correct a name.</p>
+        <p className="muted">Actors recognized for "Cast in this scene", and the characters of anime. A title is scanned the first time it is played. Select a title to review them and correct a name.</p>
       </div>
       {data && !data.on && <p className="note">Cast in this scene is turned off, so new titles are not scanned. Turn it on under <a href="#settings/features">Settings, Features</a>.</p>}
       {scanning && <Now now={data!.now} />}
@@ -59,7 +61,7 @@ function Titles({ onError }: { onError: (e: unknown) => void }) {
                   <Poster ratingKey={t.showKey ?? t.ratingKey} title={t.title} size="sm" />
                   <span className="cast-title-words">
                     <strong>{t.title}</strong>
-                    <span className="muted small">{t.named ? `${t.named} of ${t.credited} actors recognized` : "No actors recognized"}{t.unnamed ? ` · ${t.unnamed} unnamed ${t.unnamed === 1 ? "face" : "faces"}` : ""}</span>
+                    <span className="muted small">{t.named ? `${t.named} of ${t.credited} ${who(t)} recognized` : `No ${who(t)} recognized`}{t.unnamed ? ` · ${t.unnamed} unnamed ${t.unnamed === 1 ? "face" : "faces"}` : ""}</span>
                     <span className="muted small">Scanned {dayTime(t.at)}</span>
                   </span>
                   <Icon name="chevron" size={16} />
@@ -142,8 +144,8 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
           <Poster ratingKey={data.showKey ?? data.ratingKey} title={data.title} />
           <div>
             <h1>{data.title}</h1>
-            <p className="muted">{data.named} of {data.credited} actors recognized in {data.pictures.toLocaleString("en")} frames of the {data.source === "film" ? "video" : "preview thumbnails"}. Scanned {dayTime(data.at)}.</p>
-            <p className="muted small">A correction applies to every scene of this title{data.showKey ? " and to the other episodes of this show" : ""}. Other titles with the same actor also benefit from it.</p>
+            <p className="muted">{data.named} of {data.credited} {who(data)} recognized in {data.pictures.toLocaleString("en")} frames of the {data.source === "film" ? "video" : "preview thumbnails"}. Scanned {dayTime(data.at)}.</p>
+            <p className="muted small">A correction applies to every scene of this title{data.showKey ? " and to the other episodes of this show" : ""}.{data.anime ? "" : " Other titles with the same actor also benefit from it."}</p>
           </div>
         </div>
         <button className="ghost" disabled={again} title="Scan this title again the next time it is played" onClick={() => api.castAgain(data.partId).then(() => setAgain(true)).catch(onError)}>{again ? "Will be scanned again" : "Scan again"}</button>
@@ -151,7 +153,7 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
       {again && <p className="note">This title will be scanned again the next time it is played. Your corrections are kept.</p>}
       <section className="card">
         <h3>Recognized</h3>
-        {named.length ? cards(named) : <p className="empty">No actors were recognized in this title.</p>}
+        {named.length ? cards(named) : <p className="empty">No {who(data)} were recognized in this title.</p>}
       </section>
       {unnamed.length > 0 && (
         <section className="card">
@@ -169,7 +171,7 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
       )}
       {missing.length > 0 && (
         <section className="card">
-          <h3>Credited but not recognized</h3>
+          <h3>{data.anime ? "In the series but not recognized" : "Credited but not recognized"}</h3>
           <p className="small cast-missing">{missing.map((m) => (m.role ? `${m.name} (${m.role})` : m.name)).join(", ")}</p>
         </section>
       )}
@@ -185,7 +187,7 @@ function Face({ f, title, names, onFix }: { f: CastFace; title: CastOfTitle; nam
   return (
     <li className="cast-face">
       <div className="cast-shots">
-        {f.samples === 0 && <span className="muted small">No picture was kept of this face.</span>}
+        {f.samples === 0 && <span className="muted small">{f.heard ? "Known from the names in the subtitles." : "No picture was kept of this face."}</span>}
         {Array.from({ length: Math.min(3, f.samples) }, (_, n) => (
           <img key={n} src={`/api/cast/${title.partId}/face/${f.index}/${n}?v=${title.at}`} alt="" width={72} height={72} loading="lazy" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
         ))}
@@ -198,7 +200,7 @@ function Face({ f, title, names, onFix }: { f: CastFace; title: CastOfTitle; nam
           {known && !f.byHand && f.sure < LESS_CERTAIN && <span className="badge warn" title="The bot was less certain about this face">Less certain</span>}
         </span>
       </div>
-      <select value="" disabled={saving} aria-label={known ? `Correct ${member.name}` : "Choose a name"} onChange={(e) => {
+      {!f.heard && <select value="" disabled={saving} aria-label={known ? `Correct ${member.name}` : "Choose a name"} onChange={(e) => {
         const v = e.target.value;
         if (!v) return;
         setSaving(true);
@@ -207,7 +209,7 @@ function Face({ f, title, names, onFix }: { f: CastFace; title: CastOfTitle; nam
         <option value="">{saving ? "Saving…" : known ? "Correct the name…" : "Choose a name…"}</option>
         {!(f.byHand && !f.shown) && <option value={NOBODY}>Not in the cast</option>}
         {names.filter((n) => !known || n.name !== member.name).map((n) => <option key={n.name} value={n.name}>{n.role ? `${n.name} (${n.role})` : n.name}</option>)}
-      </select>
+      </select>}
     </li>
   );
 }

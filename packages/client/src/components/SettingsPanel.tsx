@@ -344,8 +344,9 @@ function CastChoice() {
       </div>
       <p style={styles.note}>
         Adds an icon to the top right corner of the player that shows which actors are in the current scene and who
-        they play. Select an actor to open their page while the title continues to play. Not available for animated
-        titles. It turns off again by itself when everyone has left the activity.
+        they play, or in anime which characters and who voices them. Select an actor to open their page while the title
+        continues to play. Not available for other animated titles. It turns off again by itself when everyone has left
+        the activity.
         {forAll ? " As the host, you set it for everyone in the activity." : fromHost ? " The host has enabled it for everyone. You can turn it off for yourself." : ""}
       </p>
     </section>

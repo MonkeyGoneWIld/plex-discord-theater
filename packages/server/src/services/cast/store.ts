@@ -12,7 +12,7 @@ import { dot } from "./grouping.js";
 import type { Span } from "./timeline.js";
 
 /** Raised when the same pictures would be read better: what was kept is then read again the next time it is played. */
-export const RULES = 3;
+export const RULES = 4;
 /** Titles nobody watched to the end: what was seen of them so far, the ones left last. */
 const MOST_UNFINISHED = 12;
 /** Titles kept, the ones played longest ago going first. */
@@ -24,8 +24,8 @@ const NOTHING_FOUND_MS = 30 * 24 * 60 * 60_000;
 
 /** The face in a photo, and how far it is turned aside (faces.ts). */
 export interface PhotoFace { vector: Float32Array; aside: number }
-/** One of a title's cast. */
-export interface Member { name: string; role: string | null; thumb: string | null }
+/** One of a title's cast; of anime, a character, with who gives them their voice in Japanese and in English. */
+export interface Member { name: string; role: string | null; thumb: string | null; voices?: { ja: string | null; en: string | null } }
 /** Everyone told apart in a title: named or not, the ones seen most first. `vector` is base64; `samples`, how many pictures of them there are (face), `at`, when the best is from. */
 export interface KeptPerson { person: number | null; shown: boolean; sure: number; seconds: number; vector: string; samples: number; at: number | null; spans: Span[]; byHand?: true }
 export interface KeptScan {
@@ -39,6 +39,8 @@ export interface KeptScan {
   tookMs: number;
   /** TMDB or TheTVDB had photos to add. */
   morePhotos: boolean;
+  /** Anime: its characters, by their drawings. */
+  drawn?: true;
 }
 /** A title so far: which stretches are in, and what the scan has of them (title-scan.ts save). */
 export interface Unfinished { previews: boolean[]; film: boolean[]; pictures: number; scan: Uint8Array }
@@ -75,6 +77,7 @@ export class CastStore {
       CREATE TABLE IF NOT EXISTS faces (part_id INTEGER NOT NULL, face INTEGER NOT NULL, sample INTEGER NOT NULL, jpeg BLOB NOT NULL, PRIMARY KEY (part_id, face, sample)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS unfinished (part_id INTEGER PRIMARY KEY, size INTEGER NOT NULL, rules INTEGER NOT NULL, done TEXT NOT NULL, scan BLOB NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS photos (url TEXT PRIMARY KEY, vector BLOB, aside REAL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS drawn (key TEXT PRIMARY KEY, looks BLOB NOT NULL, each INTEGER NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sources (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS looks (id INTEGER PRIMARY KEY, person TEXT NOT NULL, vector BLOB NOT NULL, by_hand INTEGER NOT NULL, weight REAL NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_looks_person ON looks (person);
@@ -158,7 +161,22 @@ export class CastStore {
     this.#db.prepare("INSERT OR REPLACE INTO photos (url, vector, aside, at) VALUES (?, ?, ?, ?)").run(url, face ? blob(face.vector) : null, face?.aside ?? null, Date.now());
   }
 
-  /** What TMDB or TheTVDB answered, for as long as it is good. */
+  /** What a drawn character looks like, by where the picture is from: undefined when it was never read, none when there is nothing in it. */
+  drawn(key: string): Float32Array[] | undefined {
+    const row = this.#db.prepare("SELECT looks, each FROM drawn WHERE key = ?").get(key) as { looks: Buffer; each: number } | undefined;
+    if (!row) return undefined;
+    const all = new Int16Array(row.looks.buffer.slice(row.looks.byteOffset, row.looks.byteOffset + row.looks.byteLength));
+    return Array.from({ length: row.each ? all.length / row.each : 0 }, (_, i) => Float32Array.from(all.subarray(i * row.each, (i + 1) * row.each), (v) => v / 32767));
+  }
+  /** Kept as whole numbers, at half the room. */
+  keepDrawn(key: string, looks: readonly Float32Array[]): void {
+    const each = looks[0]?.length ?? 0;
+    const all = new Int16Array(each * looks.length);
+    looks.forEach((v, i) => { let l = 0; for (const x of v) l += x * x; l = Math.sqrt(l) || 1; all.set(v.map((x) => Math.round((x / l) * 32767)), i * each); });
+    this.#db.prepare("INSERT OR REPLACE INTO drawn (key, looks, each, at) VALUES (?, ?, ?, ?)").run(key, Buffer.from(all.buffer), each, Date.now());
+  }
+
+  /** What TMDB, TheTVDB or AniList answered, for as long as it is good. */
   source<T>(key: string, goodForMs: number): T | null {
     const row = this.#db.prepare("SELECT json, at FROM sources WHERE key = ?").get(key) as { json: string; at: number } | undefined;
     if (!row || Date.now() - row.at > goodForMs) return null;

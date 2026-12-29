@@ -9,10 +9,11 @@
  */
 import { spawn } from "node:child_process";
 import os from "node:os";
+import type { Readable } from "node:stream";
 import type { Pixels } from "./faces.js";
 
 /** What ffmpeg is to be run with, made by the server (scanner.ts filmOf). */
-export interface Film { ffmpeg: string; input: string[]; hdr: boolean; threads: number }
+export interface Film { ffmpeg: string; input: string[]; hdr: boolean; threads: number; /** A subtitle track that may say who is speaking (subs.ts), by its number in the file; read along with the pictures. */ subtitles?: number }
 
 export const PER_S = 2;
 const WIDTH = 1280;
@@ -32,7 +33,8 @@ let mapping = 0;
 export function filmArgs(film: Film, fromS: number, lengthS: number, chain: string): string[] {
   // Not the frames that no other needs: a third less to decode, and a picture two a second either way.
   return ["-hide_banner", "-nostdin", "-v", "error", "-threads", String(film.threads), "-skip_frame", "noref", "-ss", fromS.toFixed(3), ...film.input, "-t", lengthS.toFixed(3),
-    "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", `fps=${PER_S}:start_time=0,${chain}`, "-f", "image2pipe", "-c:v", "ppm", "pipe:1"];
+    "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", `fps=${PER_S}:start_time=0,${chain}`, "-f", "image2pipe", "-c:v", "ppm", "pipe:1",
+    ...(film.subtitles === undefined ? [] : ["-t", lengthS.toFixed(3), "-map", `0:${film.subtitles}`, "-c:s", "ass", "-f", "ass", "pipe:3"])];
 }
 
 /** Pictures out of ffmpeg's PPMs as their bytes come in: "P6", the width and height, 255, and rows of RGB. */
@@ -72,23 +74,27 @@ export class PpmReader {
   }
 }
 
-/** Every picture of a stretch, in order; how many there were. Throws when there is none and there should be. */
-export async function readFilm(film: Film, fromS: number, lengthS: number, each: (picture: Pixels, n: number) => Promise<void>): Promise<number> {
+/** Every picture of a stretch, in order; how many there were, and its subtitles. Throws when there is none and there should be. */
+export async function readFilm(film: Film, fromS: number, lengthS: number, each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; subtitles: string }> {
   for (;;) {
     const chain = film.hdr ? HDR[mapping]! : SDR;
-    const { count, why } = await run(film, filmArgs(film, fromS, lengthS, chain), each);
-    if (count || !why) return count;
+    const { count, why, subtitles } = await run(film, filmArgs(film, fromS, lengthS, chain), each);
+    if (count || !why) return { count, subtitles };
+    // Subtitles it can't make text of: the pictures are what matters.
+    if (film.subtitles !== undefined && !/filter/i.test(why)) { film = { ...film, subtitles: undefined }; continue; }
     // No such filter in this build: the next way of doing it.
     if (!film.hdr || mapping >= HDR.length - 1 || !/filter/i.test(why)) throw new Error(why);
     mapping += 1;
   }
 }
 
-async function run(film: Film, args: string[], each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; why: string | null }> {
-  const child = spawn(film.ffmpeg, args, { stdio: ["ignore", "pipe", "pipe"] });
+async function run(film: Film, args: string[], each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; why: string | null; subtitles: string }> {
+  const child = spawn(film.ffmpeg, args, { stdio: ["ignore", "pipe", "pipe", "pipe"] });
   try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* as it is */ }
   let said = "";
-  child.stderr.on("data", (d: Buffer) => { said = (said + d.toString()).slice(-800); });
+  const subtitles: Buffer[] = [];
+  (child.stdio[3] as Readable).on("data", (d: Buffer) => { subtitles.push(d); }).on("error", () => {});
+  child.stderr!.on("data", (d: Buffer) => { said = (said + d.toString()).slice(-800); });
   const ended = new Promise<number | null>((resolve) => {
     child.once("error", (err) => { said += err.message; resolve(-1); });
     child.once("close", resolve);
@@ -99,7 +105,7 @@ async function run(film: Film, args: string[], each: (picture: Pixels, n: number
   let count = 0;
   try {
     const reader = new PpmReader();
-    for await (const bytes of child.stdout as AsyncIterable<Buffer>) {
+    for await (const bytes of child.stdout as unknown as AsyncIterable<Buffer>) {
       for (const picture of reader.push(bytes)) {
         watch();
         await each(picture, count);
@@ -107,7 +113,7 @@ async function run(film: Film, args: string[], each: (picture: Pixels, n: number
       }
     }
     const code = await ended;
-    return { count, why: code === 0 ? null : said.trim().split("\n").pop() || `ffmpeg stopped (${code})` };
+    return { count, why: code === 0 ? null : said.trim().split("\n").pop() || `ffmpeg stopped (${code})`, subtitles: Buffer.concat(subtitles).toString("utf8") };
   } finally {
     clearTimeout(stalled);
     if (child.exitCode === null) child.kill("SIGKILL");

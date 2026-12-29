@@ -71,6 +71,17 @@ console.log("— put right —");
   check("what was put right is kept", castScanner().store.fixesFor("50").length, 1);
 }
 
+console.log("— anime —");
+{
+  castScanner().store.keepTitle({ partId: 8, size: 1, ratingKey: "80", showKey: null, title: "A Drawn Film" }, {
+    members: [{ name: "Hotaru", role: "Mio Kisaragi", thumb: null, voices: { ja: "Mio Kisaragi", en: null } }], covered: [[0, 60]], film: [[0, 60]], source: "film", pictures: 120, tookMs: 1000, morePhotos: false, drawn: true,
+    found: [{ person: 0, shown: true, sure: 1, seconds: 20, vector: "", samples: 0, at: null, spans: [[10, 30]] }],
+  });
+  const { body } = await get("/api/cast/8");
+  check("said to be anime, and somebody known by their lines alone", [body.anime, (body.found as unknown as Array<Record<string, unknown>>).map((f) => [f.person, f.shown, f.heard])], [true, [[0, true, true]]]);
+  check("who has no face to put right", await post("/api/cast/8/fix", { index: 0, name: null }), 404);
+}
+
 console.log("— signed out —");
 signedIn = false;
 check("nothing of it", await Promise.all([get("/api/cast"), get("/api/cast/5"), get("/api/cast/5/face/0/0")]).then((l) => l.map((r) => r.status)), [401, 401, 401]);

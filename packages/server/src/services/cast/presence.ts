@@ -12,7 +12,7 @@ import type { Span } from "./timeline.js";
 import { BASE, TREES } from "./presence-weights.js";
 
 /** Part of a shot, a few seconds long. `cut`: a shot starts with it. */
-export interface Moment { from: number; to: number; cut: boolean; black: boolean; place: Float32Array | null }
+export interface Moment { from: number; to: number; cut: boolean; black: boolean; place: Float32Array | null; /** The most heads there were in one picture of it. */ heads: number }
 /** When somebody was seen: beyond doubt, and faces that are more like them than like anybody else in the cast, but not enough to say so. */
 export interface SeenThen { sure: readonly number[]; maybe: readonly Span[] }
 
@@ -30,7 +30,7 @@ const STILL_TOGETHER_S = 90;
 const NEVER = -0.2;
 
 /** What speaks for somebody being there, in the order the weights have it. */
-export const CLUES = ["here", "near", "far", "both", "secs30", "secs90", "secs300", "withThem", "without", "people", "placeStep", "length", "maybe30", "maybe90", "maybeBefore", "maybeAfter", "stretch", "stretchShare", "stretchMaybe", "stretchFrom", "stretchMoments", "visits60", "stretchVisits", "stretchSpan", "place", "linkWorst", "linkBest", "share60"] as const;
+export const CLUES = ["here", "near", "far", "both", "secs30", "secs90", "secs300", "withThem", "without", "people", "placeStep", "length", "maybe30", "maybe90", "maybeBefore", "maybeAfter", "stretch", "stretchShare", "stretchMaybe", "stretchFrom", "stretchMoments", "visits60", "stretchVisits", "stretchSpan", "place", "linkWorst", "linkBest", "share60", "heads"] as const;
 
 /** Every one of `people` at every moment they may be there, with the clues for it. */
 export function weigh(moments: readonly Moment[], people: ReadonlyMap<number, SeenThen>, each: (person: number, moment: number, clues: Float64Array) => void): void {
@@ -128,6 +128,7 @@ export function weigh(moments: readonly Moment[], people: ReadonlyMap<number, Se
         Math.min(300, stretch), seconds([a, z + 1]) / stretch, Math.min(1, maybeHere / stretch), Math.min(200, from), Math.min(60, z - a),
         visits.filter((i) => Math.abs(mid[i]! - mid[k]!) < 60).length, Math.min(20, visits.filter((i) => i >= a && i <= z).length), theirFirst < 0 ? 0 : (moments[theirLast]!.to - moments[theirFirst]!.from) / stretch,
         place, Math.min(linkBefore, linkAfter), Math.max(linkBefore, linkAfter), seconds(in60[k]!) / 120,
+        m.heads,
       ]);
       each(person, k, clues);
     }

@@ -407,6 +407,13 @@ export function mediaIndexHolding(meta: PlexMeta, ...streamIds: Array<number | n
   )?.mediaIndex;
 }
 
+/** The language of an audio track, as Plex has it ("jpn"); with none chosen, of the one that plays then. Null while it isn't known. */
+export function audioLanguage(meta: PlexMeta | null, streamId: number | null | undefined): string | null {
+  const tracks = meta ? [...meta.audioTracks, ...(meta.versions ?? []).flatMap((v) => v.audioTracks)] : [];
+  const track = tracks.find((t) => !!streamId && t.id === streamId) ?? tracks.find((t) => t.selected) ?? tracks[0];
+  return track?.languageCode ?? track?.language ?? null;
+}
+
 /** A skippable intro/credits range detected by Plex. */
 export interface SkipMarker {
   type: "intro" | "credits";

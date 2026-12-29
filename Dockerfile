@@ -36,16 +36,18 @@ RUN npm run build -w packages/client && \
     npm run build -w packages/server
 
 # ---------------------------------------------------------------------------
-# Stage 3 — The models "Cast in this scene" tells faces, and places, apart with
+# Stage 3 — The models "Cast in this scene" tells faces, heads and places apart with
 # ---------------------------------------------------------------------------
-# Two from the OpenCV Zoo and DINOv2 (small), pinned and checked: the same, by
-# the same checksums, as services/cast/models.ts fetches where the server runs
-# outside an image.
+# Two from the OpenCV Zoo, DEIMv2-Wholebody34 (pico) and DINOv2 (small), pinned
+# and checked: the same, by the same checksums, as services/cast/models.ts
+# fetches where the server runs outside an image. Not the two for anime, which
+# are 195 MB: those it fetches into the data folder when one is first played.
 FROM node:24-alpine AS models
 WORKDIR /models
 ARG OPENCV_ZOO=48b10fa505aeb51fbd127fc60a5c660040e823b7
 ARG DINOV2_ONNX=c2bb04a51fab207c420665f1946016107bffc701
 ARG DINOV2=7764ea0f912e53c92e82eb78a2a1631e92725fc8
+ARG PINTO_ZOO=899e0982ea97e2258e9af320db345a3e0705a537
 RUN set -eux; \
     lfs="https://media.githubusercontent.com/media/opencv/opencv_zoo/$OPENCV_ZOO/models"; \
     raw="https://raw.githubusercontent.com/opencv/opencv_zoo/$OPENCV_ZOO/models"; \
@@ -53,13 +55,19 @@ RUN set -eux; \
     wget -q "$lfs/face_recognition_sface/face_recognition_sface_2021dec.onnx"; \
     wget -qO dinov2_small_quantized.onnx "https://huggingface.co/Xenova/dinov2-small/resolve/$DINOV2_ONNX/onnx/model_quantized.onnx"; \
     wget -qO dinov2-LICENSE "https://raw.githubusercontent.com/facebookresearch/dinov2/$DINOV2/LICENSE"; \
+    wget -qO deimv2-LICENSE "https://raw.githubusercontent.com/PINTO0309/PINTO_model_zoo/$PINTO_ZOO/472_DEIMv2-Wholebody34/LICENSE"; \
     wget -qO yunet-LICENSE "$raw/face_detection_yunet/LICENSE"; \
     wget -qO sface-LICENSE "$raw/face_recognition_sface/LICENSE"; \
     printf '%s  %s\n' \
       ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0 face_detection_yunet_2026may.onnx \
       0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 face_recognition_sface_2021dec.onnx \
       3afdc8bc63b50558d6e5770f5b799bb82455c2311183a2de43803f343a29d917 dinov2_small_quantized.onnx \
-      | sha256sum -c -
+      | sha256sum -c -; \
+    # From a release and not a commit, which can change: without it the image is
+    # built all the same, and nobody is recognized from behind.
+    wget -qO deimv2_pico_wholebody34.onnx https://github.com/PINTO0309/SC/releases/download/onnx/deimv2_hgnetv2_pico_wholebody34_340query_n_batch_640x640.onnx \
+      && echo 'be78f348942c63b51837944a041735eebf4b63192493fd5460528098586ef8c1  deimv2_pico_wholebody34.onnx' | sha256sum -c - \
+      || { echo 'The head finder is not the file it should be: left out'; rm -f deimv2_pico_wholebody34.onnx; }
 
 # ---------------------------------------------------------------------------
 # Stage 4 — Production image

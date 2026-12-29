@@ -30,6 +30,8 @@ export interface FaceModels {
   reader: string;
   /** DINOv2 small, dinov2_small_quantized.onnx; without it scenes are told apart by their colours. */
   places?: string;
+  /** DEIMv2-Wholebody34 pico; without it nobody is seen from behind. */
+  heads?: string;
 }
 
 /** Rows of RGB bytes. */
@@ -151,6 +153,15 @@ export async function pixelsOf(image: Uint8Array, width: number): Promise<Pixels
   } catch {
     return null;
   }
+}
+
+/** A part of a picture, in its points, as large as it is wanted. */
+export async function cutOut({ data, width, height }: Pixels, part: { left: number; top: number; width: number; height: number }, wide: number, high: number, kernel: "linear" | "lanczos3" = "lanczos3"): Promise<Pixels> {
+  const left = Math.min(width - 2, Math.max(0, Math.round(part.left)));
+  const top = Math.min(height - 2, Math.max(0, Math.round(part.top)));
+  const size = { width: Math.max(2, Math.min(width, Math.round(part.left + part.width)) - left), height: Math.max(2, Math.min(height, Math.round(part.top + part.height)) - top) };
+  const cut = await sharp(data, { raw: { width, height, channels: 3 } }).extract({ left, top, ...size }).resize(wide, high, { fit: "fill", kernel }).raw().toBuffer();
+  return { data: cut, width: wide, height: high };
 }
 
 /** Mean brightness under which a picture is dark, and what it is brought to; the brightest fiftieth stays within white. */

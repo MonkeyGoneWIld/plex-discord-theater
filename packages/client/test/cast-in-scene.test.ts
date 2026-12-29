@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   window: { dispatchEvent: (e: Event) => { events.push(e.type); return true; }, addEventListener() {}, removeEventListener() {} },
 });
-const { CAST_EVENT, CAST_KEY, castDetails, castFromRoom, castHealth, castHost, castSession, castShown, castFound, castNow, castSummary, listedAt, nothingKept, sceneAt, setCastShown } = await import("../src/lib/castInScene");
+const { CAST_EVENT, CAST_KEY, castDetails, castFromRoom, castHealth, castHost, castSession, castShown, castFound, castNow, castSummary, listedAt, nothingKept, sceneAt, setCastShown, voiceOf } = await import("../src/lib/castInScene");
 type CastStatus = import("../src/lib/castInScene").CastStatus;
 
 let pass = 0;
@@ -108,7 +108,12 @@ check("why there won't be an icon", [
   castNow(status({ state: "unavailable", why: "failed", data: null }), false),
   castNow(status({ state: "ready", data: { ...data, cast: [] } }), false),
   castNow(null, true),
-], ["Not available for animated titles", "Plex has no preview thumbnails for this title", "This title could not be scanned", "No actors recognized in this title", "Not enabled for this library"]);
+], ["Available for anime, not for other animation", "Plex has no preview thumbnails for this title", "This title could not be scanned", "No actors recognized in this title", "Not enabled for this library"]);
+
+check("of anime, characters", [castNow(status({ state: "starting", data: null, anime: true }), false), castNow(status({ state: "ready", anime: true, data: { ...data, cast: [] } }), false), castDetails(status({ anime: true }), 110, 3600).find(([k]) => k === "Recognized")![1].endsWith("characters")], ["Identifying the characters…", "No characters recognized in this title", true]);
+const character = { name: "Fern", role: null, thumb: null, voices: { ja: "Kana Ichinose", en: "Jill Harris" } };
+check("their voice in the language that is playing; the original one for any other", ["jpn", "ja", "eng", "en", "ger", null].map((l) => voiceOf(character, l)), ["Kana Ichinose", "Kana Ichinose", "Jill Harris", "Jill Harris", "Kana Ichinose", "Kana Ichinose"]);
+check("the one there is, or none", [voiceOf({ ...character, voices: { ja: "Kana Ichinose", en: null } }, "eng"), voiceOf({ ...character, voices: { ja: null, en: "Jill Harris" } }, "jpn"), voiceOf({ ...character, voices: { ja: null, en: null } }, "jpn"), voiceOf({ name: "Ann", role: null, thumb: null }, "jpn")], ["Kana Ichinose", "Jill Harris", null, null]);
 
 console.log("\n— the viewer's own setting —");
 check("off before the session is known", castShown(), false);

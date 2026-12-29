@@ -2,7 +2,8 @@
  * Where a picture was taken, as numbers: two views of one room are alike in
  * them whoever stands in front and whichever way the camera looks, and two
  * rooms with the same colours are not. By DINOv2 (small), which was taught on
- * pictures of everything and knows nothing of faces.
+ * pictures of everything and knows nothing of faces. It says as well what a
+ * head looks like, from any side: the hat, the hair, the beard (same-head.ts).
  */
 import { readFile } from "node:fs/promises";
 import { InferenceSession, Tensor } from "onnxruntime-node";

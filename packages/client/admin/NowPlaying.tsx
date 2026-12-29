@@ -351,14 +351,14 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
         </div>
       )}
 
+      <LiveTimeline room={room} tracks={tracks} durationS={durationS} />
+
       {room.cast && (
         <div className="session-block">
           <BlockHead title="Cast in this scene" />
           <CastCard cast={room.cast} nameOf={(id) => known(room, id)} />
         </div>
       )}
-
-      <LiveTimeline room={room} tracks={tracks} durationS={durationS} />
 
       {room.queue.length > 0 && (
         <div className="session-block">

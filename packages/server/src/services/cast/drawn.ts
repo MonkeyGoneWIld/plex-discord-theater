@@ -5,8 +5,8 @@
  * So each of the heads that belong together says whom it is like, by how far
  * that one is ahead, and most of them agree; strangers' heads each say
  * somebody else. Tried on six minutes each of 13 series and films, 1,080 heads
- * named by eye: of the characters around, 86 in 100 were on the list
- * (27 December).
+ * named by eye: 91 in 100 of them were on the list, and 11 in 100 of those
+ * listed were nowhere to be seen (29 December).
  */
 import { dot, type Group, type Named, type Sighting } from "./grouping.js";
 
@@ -18,7 +18,7 @@ export const DRAWN_TOGETHER = 0.86;
 /** Of their looks in the collection, those it is most like. */
 const NEAREST = 3;
 /** A lead is likelier than somebody who has one line, and who is speaking just then likelier than who isn't. */
-const LEAD = 0.02;
+const LEAD = 0.06;
 const SPEAKS = 0.04;
 /** How sharply a head decides, and among how many at most: of 350 characters most only water its vote down. */
 const SHARP = 0.07;

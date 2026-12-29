@@ -13,6 +13,8 @@ const FOLLOW_MS = 3_000;
 const LESS_CERTAIN = 0.8;
 /** Faces without a name shown before "Show all". */
 const UNNAMED_FIRST = 24;
+/** Of one person, before "Show all": in anime somebody has a card for every way they are drawn. */
+const EACH_FIRST = 3;
 const NOBODY = "\u0000nobody";
 
 const who = (t: { anime?: boolean }) => (t.anime ? "characters" : "actors");
@@ -107,6 +109,7 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
   const { data, busy, reload } = useLoad(() => api.castOf(part), [part], onError);
   const [again, setAgain] = useState(false);
   const [all, setAll] = useState(false);
+  const [allNamed, setAllNamed] = useState(false);
   const names = useMemo(() => [...(data?.members ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [data]);
   if (!data) {
     return (
@@ -128,6 +131,7 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
   const seen = new Set(data.found.filter((f) => f.shown && f.samples > 0).map((f) => f.person));
   const named = data.found.filter((f) => f.shown && f.person !== null && (f.samples > 0 || !seen.has(f.person)))
     .sort((a, b) => a.person! - b.person! || b.seconds - a.seconds);
+  const firstNamed = named.filter((f, i) => named.slice(0, i).filter((o) => o.person === f.person).length < EACH_FIRST);
   const unnamed = data.found.filter((f) => !f.shown && !f.byHand && f.samples > 0);
   const nobody = data.found.filter((f) => !f.shown && f.byHand);
   const missing = data.members.filter((_, i) => !named.some((f) => f.person === i));
@@ -153,7 +157,8 @@ function OneTitle({ part, onError }: { part: string; onError: (e: unknown) => vo
       {again && <p className="note">This title will be scanned again the next time it is played. Your corrections are kept.</p>}
       <section className="card">
         <h3>Recognized</h3>
-        {named.length ? cards(named) : <p className="empty">No {who(data)} were recognized in this title.</p>}
+        {named.length ? cards(allNamed ? named : firstNamed) : <p className="empty">No {who(data)} were recognized in this title.</p>}
+        {named.length > firstNamed.length && <button className="link cast-more" onClick={() => setAllNamed(!allNamed)}>{allNamed ? "Show fewer" : `Show all ${named.length}`}</button>}
       </section>
       {unnamed.length > 0 && (
         <section className="card">

@@ -26,6 +26,8 @@ const AMONG = 40;
 /** Named with this share of what the heads say, and so much more than the next one. */
 const SHARE = 0.2;
 const AHEAD = 1.7;
+/** Somebody is perhaps who most of what they say is for. */
+const MAYBE = 0.35;
 /** Pictures of a group past this many make it no surer. */
 const ENOUGH = 6;
 /** Like somebody named in this title already, by so much more than like another; and its heads not against it. */
@@ -155,10 +157,36 @@ export function nameDrawn(groups: readonly Group[], cast: DrawnCast, speaking: (
   return named;
 }
 
+/**
+ * Out of sight for this long, somebody drawn wasn't there: one background looks
+ * so much like another that scenes run into each other, and a memory that
+ * flashes by twice would last for all there is in between. They stay this long
+ * after they were last seen, and are there so long before they are seen again.
+ */
+const AWAY_S = 45;
+const STAYS_S = 8;
+const COMES_S = 2;
+export function whileSeen(spans: readonly (readonly [number, number])[], seen: readonly number[]): Array<[number, number]> {
+  return spans.flatMap(([from, to]) => {
+    const times = seen.filter((t) => t >= from - COMES_S && t <= to);
+    if (!times.length) return [];
+    const out: Array<[number, number]> = [];
+    let start = times[0]! - from > AWAY_S ? times[0]! - COMES_S : from;
+    times.forEach((t, i) => {
+      const next = times[i + 1] ?? to;
+      if (next - t <= AWAY_S) return;
+      out.push([start, t + STAYS_S]);
+      start = next - COMES_S;
+    });
+    if (to - times[times.length - 1]! <= AWAY_S) out.push([start, to]);
+    return out;
+  });
+}
+
 /** Whom a head followed through a shot is most like, when that isn't enough to say so. */
 export function maybeDrawn(heads: readonly Sighting[], cast: DrawnCast): number | null {
   if (!cast.people.length) return null;
   const votes = cast.votes(heads, () => null);
   const best = votes.indexOf(Math.max(...votes));
-  return votes[best]! > SHARE ? cast.people[best]!.person : null;
+  return votes[best]! > MAYBE ? cast.people[best]!.person : null;
 }

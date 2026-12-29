@@ -7,7 +7,7 @@
  */
 import { babyLine } from "../src/services/cast/baby-weights.js";
 import { inIndex, matching, readIndex, readNpy, type Character } from "../src/services/cast/anime.js";
-import { DrawnCast, maybeDrawn, nameDrawn, DRAWN_TOGETHER, type Drawn } from "../src/services/cast/drawn.js";
+import { DrawnCast, maybeDrawn, nameDrawn, whileSeen, DRAWN_TOGETHER, type Drawn } from "../src/services/cast/drawn.js";
 import { drawnHeadsIn } from "../src/services/cast/drawn-faces.js";
 import { groupTracks, type Sighting } from "../src/services/cast/grouping.js";
 import { headsIn } from "../src/services/cast/heads.js";
@@ -191,6 +191,8 @@ console.log("— which character a drawing is —");
   // Small in a crowd, or only a glimpse: nobody, unless it is one of the leads.
   const view = (c: number, many: number, high: number) => nameDrawn(groupTracks([track(80, many, c).map((s) => ({ ...s, box: [0, 0, high, high] as const }))], DRAWN_TOGETHER), cast)[0]!.person;
   check("small in a crowd, a glimpse, and a clear view", [view(10, 6, 0.08), view(10, 2, 0.5), view(10, 6, 0.3), view(0, 2, 0.08)], [null, null, 2, 0]);
+  // Two memories five minutes apart are two moments, not five minutes; looking away for half a minute is still being there.
+  check("out of sight for long: not there", [whileSeen([[100, 420]], [101, 102, 418]), whileSeen([[100, 200]], [110, 140, 180]), whileSeen([[0, 300]], [200, 210]), whileSeen([[0, 10]], [])], [[[100, 110], [416, 420]], [[100, 200]], [[198, 218]], []]);
   const same = [drawing(5), drawing(5), drawing(5)];
   const twins = new DrawnCast([who(1, true, same), who(4, true, same)]);
   check("a collection that is another's as well stays with whom it is like", twins.people.map((p) => p.looks.length), [3, 0]);

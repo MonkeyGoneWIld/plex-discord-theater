@@ -12,7 +12,7 @@
  * for its cast (drawn.ts).
  */
 import type { Face } from "./faces.js";
-import { DRAWN_TOGETHER, DrawnCast, maybeDrawn, nameDrawn, type Drawn } from "./drawn.js";
+import { DRAWN_TOGETHER, DrawnCast, maybeDrawn, nameDrawn, whileSeen, type Drawn } from "./drawn.js";
 import { PER_S } from "./film.js";
 import { dot, groupTracks, maybeOf, nameGroups, type Group, type Named, type Portrait, type Sighting } from "./grouping.js";
 import { together } from "./places.js";
@@ -325,6 +325,7 @@ export class TitleScan {
     for (const [person, times] of lines) of(person).sure.push(...times.filter((t) => t >= film[0]!.at && t <= film[film.length - 1]!.at));
     for (const p of people.values()) p.sure = [...new Set(p.sure)].sort((a, b) => a - b);
     this.#listed = presentIn(moments, people as Map<number, SeenThen>, done ? undefined : this.#listed);
+    if (this.#drawn) this.#listed = new Map([...this.#listed].map(([person, spans]) => [person, whileSeen(spans, people.get(person)?.sure ?? [])]));
     return this.#listed;
   }
 

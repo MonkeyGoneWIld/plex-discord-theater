@@ -16,6 +16,8 @@ export interface Sighting {
   at: number;
   vector: Float32Array;
   quality: number;
+  /** Where in the picture: x, y, width and height, each a share of it. */
+  box?: readonly [number, number, number, number];
 }
 
 /**

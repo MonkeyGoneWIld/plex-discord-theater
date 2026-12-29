@@ -124,7 +124,8 @@ async function ask(id: number, page: number): Promise<Page> {
 
 function characterOf({ role, node, ja, en }: Edge): Character[] {
   const name = node?.name?.full?.trim();
-  if (!node?.id || !name) return [];
+  // A narrator has a picture there now and then, and is never to be seen.
+  if (!node?.id || !name || /^narrat(or|ion)$/i.test(name)) return [];
   const picture = node.image?.large;
   const voice = (of?: Named[]) => of?.find((v) => v.name?.full)?.name?.full?.trim() ?? null;
   return [{

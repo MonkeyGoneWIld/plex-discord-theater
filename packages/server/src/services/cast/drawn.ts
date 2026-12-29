@@ -20,8 +20,9 @@ const NEAREST = 3;
 /** A lead is likelier than somebody who has one line, and who is speaking just then likelier than who isn't. */
 const LEAD = 0.02;
 const SPEAKS = 0.04;
-/** How sharply a head decides. */
+/** How sharply a head decides, and among how many at most: of 350 characters most only water its vote down. */
 const SHARP = 0.07;
+const AMONG = 40;
 /** Named with this share of what the heads say, and so much more than the next one. */
 const SHARE = 0.2;
 const AHEAD = 1.7;
@@ -32,13 +33,15 @@ const AGAIN = 0.83;
 const AGAIN_BY = 0.02;
 const NOT_AGAINST = 0.2;
 /**
- * Somebody is in the title at all once there was one clear view of them: more
- * than a single look, this like them, with this share of the votes; of a lead a
- * little less will do. Every wrong name rested on a glimpse or two of a
- * stranger who was like nobody much.
+ * Somebody is in the title at all once there was a clear view of them: more
+ * than a look or two, this like them, with this share of the votes, and once so
+ * high in the picture; of a lead one look will do. Every wrong name rested on a
+ * glimpse or two of a stranger, or on small heads in a crowd.
  */
-const CLEARLY = { looks: 2, like: 0.72, share: 0.35 };
-const CLEARLY_A_LEAD = { looks: 2, like: 0.66, share: 0.25 };
+const CLEARLY = { looks: 3, like: 0.72, share: 0.35, high: 0.16 };
+/** This like them, a smaller share will do. */
+const ALIKE = { like: 0.85, share: 0.22 };
+const CLEARLY_A_LEAD = { looks: 1, like: 0.6, share: 0.2, high: 0 };
 /** Two characters whose looks in the collection are this alike: pictures with both in them. They stay with the one they fit better. */
 const BOTH = 0.96;
 
@@ -92,8 +95,9 @@ export class DrawnCast {
       const says = speaking(at);
       let top = -Infinity;
       for (let i = 0; i < one.length; i += 1) { one[i] = like[i]! + (says?.has(this.people[i]!.person) ? SPEAKS : 0); if (one[i]! > top) top = one[i]!; }
+      const least = one.length > AMONG ? Float64Array.from(one).sort().at(-AMONG)! : -Infinity;
       let all = 0;
-      for (let i = 0; i < one.length; i += 1) { one[i] = Math.exp((one[i]! - top) / SHARP); all += one[i]!; }
+      for (let i = 0; i < one.length; i += 1) { one[i] = one[i]! < least ? 0 : Math.exp((one[i]! - top) / SHARP); all += one[i]!; }
       for (let i = 0; i < one.length; i += 1) sum[i]! += one[i]! / all / heads.length;
     }
     return sum;
@@ -130,7 +134,7 @@ export function nameDrawn(groups: readonly Group[], cast: DrawnCast, speaking: (
     const need = cast.people[c]!.main ? CLEARLY_A_LEAD : CLEARLY;
     const like = looks.reduce((sum, look) => sum + cast.likeness(look)[c]!, 0) / looks.length;
     const says = sightings.some((s) => speaking(s.at)?.has(cast.people[c]!.person));
-    return says || (looks.length >= need.looks && like >= need.like && share >= need.share) ? [c] : [];
+    return says || (looks.length >= need.looks && like >= need.like && (share >= need.share || (like >= ALIKE.like && share >= ALIKE.share)) && Math.max(...sightings.map((s) => s.box?.[3] ?? 1)) >= need.high) ? [c] : [];
   }));
   who.forEach((c, g) => { if (c >= 0 && !clearly.has(c)) { who[g] = -1; named[g] = { group: groups[g]!, person: null, likeness: 0, sure: 0 }; } });
   // Like somebody named here: how they are drawn in this very title says more than any picture from elsewhere.

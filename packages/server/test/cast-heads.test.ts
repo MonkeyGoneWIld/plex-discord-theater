@@ -188,6 +188,9 @@ console.log("— which character a drawing is —");
   // Drawn halfway between two of them: who speaks then settles it.
   const between = [Array.from({ length: 4 }, (_, i) => seen(60 + i, mix(768, { 10: 1, 15: 1, [COMMON]: 1.2 }, 0.02)))];
   check("like two of them: nobody, but for the one who is speaking", [nameDrawn(groupTracks(between, DRAWN_TOGETHER), cast)[0]!.person, nameDrawn(groupTracks(between, DRAWN_TOGETHER), cast, () => new Set([3]))[0]!.person], [null, 3]);
+  // Small in a crowd, or only a glimpse: nobody, unless it is one of the leads.
+  const view = (c: number, many: number, high: number) => nameDrawn(groupTracks([track(80, many, c).map((s) => ({ ...s, box: [0, 0, high, high] as const }))], DRAWN_TOGETHER), cast)[0]!.person;
+  check("small in a crowd, a glimpse, and a clear view", [view(10, 6, 0.08), view(10, 2, 0.5), view(10, 6, 0.3), view(0, 2, 0.08)], [null, null, 2, 0]);
   const same = [drawing(5), drawing(5), drawing(5)];
   const twins = new DrawnCast([who(1, true, same), who(4, true, same)]);
   check("a collection that is another's as well stays with whom it is like", twins.people.map((p) => p.looks.length), [3, 0]);

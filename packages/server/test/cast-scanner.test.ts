@@ -19,6 +19,7 @@ process.env.PLEX_TOKEN = "test-token";
 delete process.env.TMDB_API_KEY;
 delete process.env.TVDB_API_KEY;
 delete process.env.PLAYBACK_ENGINE;
+process.env.CAST_IN_SCENE = "1";
 
 let pass = 0;
 let fail = 0;
@@ -302,6 +303,10 @@ console.log("— where there is nothing to go on —");
   process.env.CAST_IN_SCENE = "0";
   check("turned off", await ask("1", 0), null);
   delete process.env.CAST_IN_SCENE;
+  check("  and off where nobody has said: it has to be turned on", await ask("1", 0), null);
+  process.env.CAST_IN_SCENE = "on";
+  check("  turned on, in a word of a compose file", !!(await ask("1", 0)), true);
+  process.env.CAST_IN_SCENE = "1";
 }
 
 console.log("— a photo from the side —");

@@ -33,7 +33,7 @@ import type { Drawn } from "./drawn.js";
 import type { Portrait } from "./grouping.js";
 import { eachOf, inCostume, morePhotos, morePhotosOn, trusted, type PhotoUrls, type TitleIds } from "./photos.js";
 import { MAX_PICTURES_BYTES, Pictures } from "./pictures.js";
-import { CastStore, nameKey, toText, toVector, type KeptPerson, type KeptScan, type Member } from "./store.js";
+import { castFileThere, CastStore, nameKey, toText, toVector, type KeptPerson, type KeptScan, type Member } from "./store.js";
 import { joined, type Span } from "./timeline.js";
 import type { Fix, ScanResult, Who } from "./title-scan.js";
 
@@ -187,9 +187,9 @@ interface Work {
 
 export interface CastFor { ratingKey: string; partId: number | null; viewer: string; at?: number; since?: string }
 
-/** On unless turned off, and in the libraries chosen, or in all of them. */
+/** Off until an administrator turns it on: it takes a lot of the processor. Then in the libraries chosen, or in all of them. */
 export function castOn(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !["0", "off", "false", "no"].includes((env.CAST_IN_SCENE ?? "").trim().toLowerCase());
+  return ["1", "on", "true", "yes"].includes((env.CAST_IN_SCENE ?? "").trim().toLowerCase());
 }
 function libraryIn(section: number | string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
   const chosen = idList(env.CAST_LIBRARIES ?? "");
@@ -1011,6 +1011,8 @@ async function photoBytes(url: string): Promise<Uint8Array | null> {
 let scanner: CastScanner | null = null;
 /** The one there is, made when it is first asked for. */
 export function castScanner(): CastScanner { return (scanner ??= new CastScanner()); }
+/** Whether titles were ever scanned here and are still kept. Where it was never turned on nothing is made just to look. */
+export const castKept = (): boolean => (scanner !== null || castFileThere()) && castScanner().store.count() > 0;
 export function closeCast(): void { scanner?.close(); scanner = null; }
 
 onSettings(["CAST_IN_SCENE", "CAST_SCAN", "CAST_LIBRARIES", "PLEX_URL", "PLEX_TOKEN", "FFMPEG_PATH", "MEDIA_PATH_MAP"], () => { ffmpegThere = null; scanner?.drop(); });

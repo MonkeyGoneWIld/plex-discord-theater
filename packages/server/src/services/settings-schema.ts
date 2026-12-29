@@ -232,7 +232,7 @@ export const SETTINGS: readonly SettingDef[] = [
 
   // ── Features ──────────────────────────────────────────────────
   {
-    name: "CAST_IN_SCENE", group: "features", label: "Cast in this scene", type: "switch", on: "1", off: "0", standard: true,
+    name: "CAST_IN_SCENE", group: "features", label: "Cast in this scene", type: "switch", on: "1", off: "0", standard: false,
     help: "Adds an icon to the player that shows which actors are in the current scene, or in anime which characters and who voices them. Each viewer enables it in the activity's settings, for one session at a time. Nothing is scanned until somebody does, and the result is kept. Other animated titles are not scanned. With a TMDB or TheTVDB API key, more actors are recognized.",
     caution: "This feature is CPU intensive. Scanning a two hour movie uses one to two processor cores for about 45 minutes and 600 MB to 1.2 GB of memory while it is being watched. Only turn it on if your server has the resources to spare.",
   },

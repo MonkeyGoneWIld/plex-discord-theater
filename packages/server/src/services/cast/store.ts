@@ -60,10 +60,14 @@ export function dataDir(): string {
     : path.resolve(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), "../../../data");
 }
 
+const castFile = () => path.join(dataDir(), "cast.sqlite");
+/** Whether anything was ever kept here: without making the file just to look. */
+export const castFileThere = (): boolean => fs.existsSync(castFile());
+
 export class CastStore {
   readonly #db: Database.Database;
 
-  constructor(file = path.join(dataDir(), "cast.sqlite")) {
+  constructor(file = castFile()) {
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
     this.#db = new Database(file);
     this.#db.pragma("journal_mode = WAL");

@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 
 process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "cast-admin-"));
 process.env.PLEX_TOKEN = "test-token";
+delete process.env.CAST_IN_SCENE;
 
 let pass = 0;
 let fail = 0;
@@ -24,6 +25,8 @@ function check(name: string, actual: unknown, expected: unknown) {
 const { castPages, castShown } = await import("../src/admin/cast.js");
 const { castScanner, closeCast } = await import("../src/services/cast/scanner.js");
 const { toText } = await import("../src/services/cast/store.js");
+check("a new installation: it is off, there is no Cast page, and nothing is made to find that out", [castShown(), fs.existsSync(path.join(process.env.THUMB_CACHE_DIR, "cast.sqlite"))], [false, false]);
+process.env.CAST_IN_SCENE = "1";
 const vector = (i: number) => { const v = new Float32Array(128); v[i] = 1; return toText(v); };
 const found = (person: number | null, i: number, shown: boolean) => ({ person, shown, sure: shown ? 0.7 : 0.2, seconds: 36, vector: vector(i), samples: 1, at: 100, spans: [[96, 130]] as Array<[number, number]> });
 const scan = {

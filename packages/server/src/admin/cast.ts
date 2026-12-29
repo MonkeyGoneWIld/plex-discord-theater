@@ -3,13 +3,13 @@
  * (services/cast), and the place to put a wrong or missing name right.
  */
 import type { Express, Request, RequestHandler, Response } from "express";
-import { castOn, castScanner } from "../services/cast/scanner.js";
+import { castKept, castOn, castScanner } from "../services/cast/scanner.js";
 import type { KeptScan, TitleRow } from "../services/cast/store.js";
 
 const PAGE = 40;
 
 /** Whether there is anything for a Cast page: the feature is on, or titles were scanned while it was. */
-export const castShown = (): boolean => castOn() || castScanner().store.count() > 0;
+export const castShown = (): boolean => castOn() || castKept();
 
 const whole = (v: unknown): number | null => (typeof v === "string" && /^\d{1,12}$/.test(v) ? Number(v) : null);
 

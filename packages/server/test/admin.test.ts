@@ -91,7 +91,7 @@ const get = (p: string) => fetch(origin + p, { headers: { Cookie: cookie } });
 const sessionNow = await get("/api/session");
 check("  and the page knows it is signed in, and opening it renews the cookie",
   [await sessionNow.json(), (sessionNow.headers.get("set-cookie") ?? "").split(";")[0], /Max-Age=34560000/.test(sessionNow.headers.get("set-cookie") ?? "")],
-  [{ signedIn: true, setup: false, minPassword: 12, unfinished: true, missing: true, lost: false, cast: true }, cookie, true]);
+  [{ signedIn: true, setup: false, minPassword: 12, unfinished: true, missing: true, lost: false, cast: false }, cookie, true]);
 const unsignedSession = await fetch(`${origin}/api/session`);
 check("  signed out, no cookie is set", [await unsignedSession.json(), unsignedSession.headers.get("set-cookie")], [{ signedIn: false, setup: false, minPassword: 12, unfinished: false, missing: false, lost: false, cast: false }, null]);
 const noHistory = await get("/api/history");

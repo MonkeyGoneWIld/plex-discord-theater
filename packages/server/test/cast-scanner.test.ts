@@ -180,6 +180,11 @@ const fresh = (kept = store) => new CastScanner(kept, (gone) => (finder = new Fi
 const listed = (a: Awaited<ReturnType<InstanceType<typeof CastScanner>["answer"]>>, at: number) =>
   (a?.data?.cast ?? []).filter(([, spans]) => spans.some(([f, t]) => at >= f && at < t)).map(([p]) => a!.data!.people[p]!.name);
 
+/** What the dashboard is told: each player asking, and each step it took. */
+const { setAdminHooks } = await import("../src/services/admin-hooks.js");
+const told = { uses: [] as Array<Record<string, unknown>>, steps: [] as Array<Record<string, unknown>> };
+setAdminHooks({ castUse: (e) => { told.uses.push({ ...e }); }, processing: (e) => { told.steps.push({ ...e }); } });
+
 console.log("— the first time a title is played —");
 let scanner = fresh();
 finder.open = false;
@@ -212,6 +217,12 @@ const ask = (ratingKey: string, at?: number, since?: string, viewer = "v1") => s
   check("with how long it took", [all.progress.firstMs !== null, all.progress.completeMs !== null, all.progress.source], [true, true, "plex"]);
 }
 
+{
+  const last = told.uses.at(-1)!;
+  check("the dashboard is told who asked, of which title, and how far it is", [last.userId, last.ratingKey, last.state, last.share, last.keptAt, last.named, last.credited, last.anime], ["v1", "1", "ready", 1, null, 3, 4, false]);
+  check("  and what it took: the first names, and all of it, each once", [told.steps.map((s) => [s.kind, s.ok, s.ratingKey]), told.steps.every((s) => (s.ms as number) >= 0)], [[["cast names", true, "1"], ["cast scan", true, "1"]], true]);
+}
+
 console.log("— and after that —");
 scanner.drop();
 scanner = fresh();
@@ -221,6 +232,7 @@ scanner = fresh();
   check("there at the first answers", await until(async () => (await ask("1", 30))!.state === "ready", 500), true);
   const kept = (await ask("1", 30))!;
   check("kept, and the same", [kept.progress.kept, listed(kept, 600)], [true, ["Ann", "Bob"]]);
+  check("  which the dashboard is told, with when that was, and no step of work", [typeof told.uses.at(-1)!.keptAt, told.steps.length], ["number", 2]);
   check("nothing looked at again", [asked.filter((p) => p.endsWith("/indexes/sd")).length - files, finder.order.length], [0, 0]);
   (items["1"] as { Media: Array<{ Part: Array<{ size: number }> }> }).Media[0]!.Part[0]!.size = 2000;
   scanner.drop();

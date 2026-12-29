@@ -16,6 +16,7 @@ import { Caches } from "./Caches";
 import { Cast } from "./Cast";
 import { GraphsTab } from "./lazy";
 import { timeOfDay } from "./format";
+import { Tips } from "./parts";
 import { liveFeed } from "./live";
 import { Icon, Logo } from "./icons";
 
@@ -52,6 +53,9 @@ export function App() {
   const [route, setRoute] = useState<Route>(routeFromHash);
   const { tab, id } = route;
   const [data, setData] = useState<Overview | null>(null);
+  /** The Cast page is there while the feature is on, or while something is kept from when it was: from the sign-in's answer, then as each update says. */
+  const [castThere, setCastThere] = useState(false);
+  const cast = data?.cast ?? castThere;
   const [live, setLive] = useState<"connecting" | "live" | "lost">("connecting");
   const [problem, setProblem] = useState<string | null>(null);
   /** On a phone or tablet the pages are a menu under the bar at the top: closed by choosing one, going back, Escape, or a tap elsewhere. */
@@ -70,6 +74,7 @@ export function App() {
    */
   const openWith = useCallback((first = false) => api.session().then((s) => {
     setPassword({ setup: s.setup, min: s.minPassword });
+    setCastThere(!!s.cast);
     if (s.signedIn && !s.lost && (first || (s.missing && !setupPutOff()))) location.hash = "#setup";
     else if (s.unfinished && !/^#(settings|setup)/.test(location.hash)) location.hash = "#settings/connection";
     setSignedIn(s.signedIn);
@@ -124,6 +129,7 @@ export function App() {
   const here = TABS.find((t) => t.id === tab)!;
   return (
     <div className="shell">
+      <Tips />
       <aside ref={bar} className={`sidebar${menu ? " open" : ""}`}>
         <a className="brand" href="#activity" aria-label="Theater Dashboard" onClick={() => setMenu(false)}><Logo /><span>Theater<br /><small>Dashboard</small></span></a>
         <button type="button" className="nav-toggle" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>
@@ -135,7 +141,7 @@ export function App() {
           {GROUPS.map((g) => (
             <div key={g} className="nav-group">
               <div className="nav-label">{g}</div>
-              {TABS.filter((t) => t.group === g).map((t) => (
+              {TABS.filter((t) => t.group === g && (t.id !== "cast" || cast)).map((t) => (
                 <a key={t.id} href={`#${t.id}`} title={t.label} aria-label={t.label} aria-current={tab === t.id ? "page" : undefined}
                   className={tab === t.id ? "nav-item active" : "nav-item"} onClick={() => setMenu(false)}>
                   <Icon name={t.id} />

@@ -22,13 +22,13 @@ import { setAdminHooks } from "../services/admin-hooks.js";
 import { codecMarksResetAt, resetCodecMarks } from "../services/codec-marks.js";
 import { clearEveryDevicesCodecMarks } from "../services/sync.js";
 import { answerFailures } from "../services/async-routes.js";
-import { castPages } from "./cast.js";
+import { castPages, castShown } from "./cast.js";
 import { accessNow, mayOpen, openToAll } from "../services/guild-access.js";
 import { readGiven, saveSettings, settingsLost, settingsMissing, settingsPage } from "../services/settings-store.js";
 import { CONTAINER_SETTINGS, idList, MAX_SESSION_HOURS, serverHours, serverHoursText, serverUserLists, serverUsersText } from "../services/settings-schema.js";
 import { checkSetting } from "../services/settings-checks.js";
 import { settingsEffects } from "../services/settings-effects.js";
-import { askAdded } from "../services/server-installs.js";
+import { askAdded, listServers } from "../services/server-installs.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -150,13 +150,14 @@ export function createAdminApp(opts: AdminOptions): express.Express {
     const signedIn = sessions.valid(token);
     if (signedIn) res.setHeader("Set-Cookie", sessionCookie(req, token));
     const missing = signedIn && settingsMissing().length > 0;
-    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: missing || (signedIn && settingsLost()), missing, lost: signedIn && settingsLost() });
+    res.json({ signedIn, setup: !password.isSet(), minPassword: MIN_PASSWORD, unfinished: missing || (signedIn && settingsLost()), missing, lost: signedIn && settingsLost(), cast: signedIn && castShown() });
   });
 
   const admin = requireAdmin(sessions);
   const recorder = opts.recorder ?? null;
   const live = () => {
     const ov = overview(now());
+    ov.cast = castShown();
     return recorder ? recorder.annotate(ov) : ov;
   };
 
@@ -546,7 +547,7 @@ export function createAdminApp(opts: AdminOptions): express.Express {
   });
   app.get("/api/places", admin, recorded, (_req: Request, res: Response) => {
     recorder!.lookAtServers();
-    res.json({ guilds: recorder!.places() });
+    res.json({ guilds: recorder!.places(), added: recorder!.addedServers() });
   });
   // Graphs: the history by day, over the last ?days= days (0: all of it).
   // The names of Discord servers and channels, by id, for the page to show beside them.
@@ -686,7 +687,7 @@ export function startAdminServer(mainPort: number): AdminHandle | null {
   delete process.env.ADMIN_PASSWORD;
   let recorder: Recorder | null = null;
   try {
-    recorder = new Recorder({ dbPath: adminDbPath(), askAdded });
+    recorder = new Recorder({ dbPath: adminDbPath(), askAdded, listServers });
     setAdminHooks(recorder);
     recorder.start();
   } catch (err) {

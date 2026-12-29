@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { exportUrl, type HistoryFilters, type ListKind } from "./api";
 import type { CacheUse, Notes, ViewerData } from "./types";
+import { coloPlace } from "./colos";
 import { bytes, clock, duration, rate, short } from "./format";
 import { ChannelIcon, Icon } from "./icons";
 import { usePlaceNames } from "./names";
@@ -324,6 +325,46 @@ export function CacheKpi({ use }: { use: CacheUse | null | undefined }) {
 }
 
 /**
+ * What stands beside whatever the pointer is over, or has been tapped or
+ * tabbed to: any element with `data-tip`. One for the page, over everything,
+ * so that a table that scrolls doesn't cut it off.
+ */
+export function Tips() {
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; under: boolean } | null>(null);
+  useEffect(() => {
+    let on: Element | null = null;
+    const show = (e: Event) => {
+      const of = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+      if (of === on) return;
+      on = of;
+      const text = of?.getAttribute("data-tip");
+      if (!of || !text) { setTip(null); return; }
+      const at = of.getBoundingClientRect();
+      const under = at.top < 48;
+      // Whole on the screen: about as wide as its words are.
+      const half = Math.min(160, text.length * 3.6 + 12) + 8;
+      setTip({ text, x: Math.max(half, Math.min(at.left + at.width / 2, innerWidth - half)), y: under ? at.bottom + 8 : at.top - 8, under });
+    };
+    const hide = () => { on = null; setTip(null); };
+    for (const type of ["pointerover", "focusin"]) document.addEventListener(type, show);
+    for (const type of ["focusout", "hashchange", "blur"]) addEventListener(type, hide);
+    addEventListener("scroll", hide, true);
+    return () => {
+      for (const type of ["pointerover", "focusin"]) document.removeEventListener(type, show);
+      for (const type of ["focusout", "hashchange", "blur"]) removeEventListener(type, hide);
+      removeEventListener("scroll", hide, true);
+    };
+  }, []);
+  return tip && <div className={`hover-tip${tip.under ? " under" : ""}`} role="tooltip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>;
+}
+
+/** A Cloudflare location by its code; where that is on hovering over it, or on tapping it. */
+function Colo({ code }: { code: string }) {
+  const place = coloPlace(code);
+  return <span className="mono muted colo" tabIndex={0} aria-label={`${code}, ${place ?? "unknown location"}`} data-tip={place ?? "Unknown location"}>{code}</span>;
+}
+
+/**
  * Who shared Discord's cache on each stream, through which Cloudflare
  * locations, what they received, what the cache could have answered and what
  * it did.
@@ -351,7 +392,7 @@ export function CacheGroups({ use, streamOf, nameOf }: {
               <tr key={`${g.variantKey} ${g.viewers.map((v) => v.userId).join()}`}>
                 <td>
                   {g.viewers.map((v, i) => (
-                    <span key={v.userId}>{i > 0 && ", "}{nameOf(v.userId)} <span className="mono muted">{v.colos.join(" ")}</span></span>
+                    <span key={v.userId}>{i > 0 && ", "}{nameOf(v.userId)} {v.colos.map((c) => <Colo key={c} code={c} />)}</span>
                   ))}
                 </td>
                 <td className="nowrap">{streamOf(g.variantKey)}</td>

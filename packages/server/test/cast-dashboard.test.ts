@@ -21,7 +21,7 @@ function check(name: string, actual: unknown, expected: unknown) {
   else { fail++; console.log(`  FAIL ${name}\n         expected ${e}\n         actual   ${a}`); }
 }
 
-const { castPages } = await import("../src/admin/cast.js");
+const { castPages, castShown } = await import("../src/admin/cast.js");
 const { castScanner, closeCast } = await import("../src/services/cast/scanner.js");
 const { toText } = await import("../src/services/cast/store.js");
 const vector = (i: number) => { const v = new Float32Array(128); v[i] = 1; return toText(v); };
@@ -67,7 +67,12 @@ console.log("— put right —");
   check("is there from then on", ((await get("/api/cast/5")).body.found as unknown as Array<Record<string, unknown>>).map((f) => [f.person, f.shown, f.byHand]), [[0, true, false], [1, true, true]]);
   check("nobody in the cast", [await post("/api/cast/5/fix", { index: 1, name: null }), ((await get("/api/cast/5")).body.found as unknown as Array<Record<string, unknown>>)[1]!.shown], [200, false]);
   check("a name that isn't, a face that isn't, and nonsense", [await post("/api/cast/5/fix", { index: 1, name: "Zed" }), await post("/api/cast/5/fix", { index: 7, name: "Bob" }), await post("/api/cast/5/fix", { index: "1" }), await post("/api/cast/5/fix", {})], [404, 404, 400, 400]);
+  process.env.CAST_IN_SCENE = "0";
+  check("turned off: the page stays in the menu for what was scanned before", castShown(), true);
   check("scanned again: gone until it is played", [await post("/api/cast/5/again", {}), (await get("/api/cast")).body.total], [200, 0]);
+  check("  and with nothing scanned there is no page", castShown(), false);
+  process.env.CAST_IN_SCENE = "1";
+  check("  on again: it is there from the start", castShown(), true);
   check("what was put right is kept", castScanner().store.fixesFor("50").length, 1);
 }
 

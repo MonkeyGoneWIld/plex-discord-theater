@@ -175,10 +175,25 @@ const edgeBytes = new Map<string, { bytes: number; hitBytes: number }>();
 const edgeSum = { hit: 0, of: 0, hitBytes: 0, bytes: 0 };
 /** The Cloudflare location the last answer came through — see edgeColo. */
 let colo: string | null = null;
+/**
+ * The answers noted lately, by the number Cloudflare gives each (CF-Ray). One
+ * out of the browser's own cache says again what it said when it came in, that
+ * number included, and is no answer of Discord's cache. How fast it came can't
+ * tell: until 29 December one faster than 200 Mbps was taken to be out of the
+ * browser's cache, and Discord's sends most of its own faster than that. Of a
+ * viewer with 1,384 of 1,398 MB from it, the room was told of 293.
+ */
+const raysSeen = new Set<string>();
+const RAYS_KEPT = 4_000;
 function noteEdge(key: string, response: Response): void {
   // "8f2c3b1a9d0e1234-DXB": the location's airport code, last.
-  const ray = /-([A-Z]{3})$/.exec(response.headers.get("cf-ray") ?? "");
-  if (ray) colo = ray[1];
+  const ray = /^(.*)-([A-Z]{3})$/.exec(response.headers.get("cf-ray") ?? "");
+  if (ray) {
+    if (raysSeen.has(ray[1]!)) return;
+    raysSeen.add(ray[1]!);
+    if (raysSeen.size > RAYS_KEPT) raysSeen.delete(raysSeen.values().next().value!);
+    colo = ray[2]!;
+  }
   const said = response.headers.get("cf-cache-status");
   if (!said) return;
   const bytes = Number(response.headers.get("content-length")) || 0;

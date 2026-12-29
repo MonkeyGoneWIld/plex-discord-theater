@@ -51,8 +51,13 @@ costume.
 
 ## Cast in this scene
 
-**Needs:** nothing. On from the start, under **Settings**, **Features**. Each viewer enables it
-for themselves in [the player's menu](Using-the-Activity#cast-in-this-scene), for one session
+> **This feature is CPU intensive.** The first time a title is played with it, the scan uses one
+> to two processor cores for about 45 minutes for a two hour film, and 600 MB to 1.2 GB of
+> memory, while people are watching. Only leave it on if your server has the resources to spare.
+> To turn it off, open **Settings**, **Features** in the dashboard.
+
+**Needs:** a processor with cores to spare. On from the start, under **Settings**, **Features**.
+Each viewer enables it for themselves in [the player's menu](Using-the-Activity#cast-in-this-scene), for one session
 at a time. Nothing is scanned until somebody does.
 
 The player shows which actors are in the current scene, and in anime which characters.
@@ -65,6 +70,9 @@ Nothing is scanned on a schedule: the server works it out the first time somebod
    screen for a moment, and replaces the first impression. Somebody whose face was seen is
    recognized with their back to the camera as well, by their hair, hat or beard. If the video
    has subtitles for the hard of hearing in English, the names in them count too.
+
+The dashboard shows each scan while it runs and what it took, under
+[Activity](Dashboard#activity) and [History](Dashboard#history).
 
 The result is kept. If everyone leaves before the end, the scan stops there and goes on the
 next time somebody plays the title.

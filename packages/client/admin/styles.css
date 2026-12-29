@@ -1432,6 +1432,8 @@ button.set-info:hover, button.set-info[aria-expanded="true"] { color: var(--acce
 .set-ok { color: var(--good); }
 .set-help { grid-column: 1 / -1; padding: 0 0 2px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 /* Opened by its own icon: not each time a page with all of them open is drawn. */
+.set-caution { grid-column: 1 / -1; display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 4px; padding: 9px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 13px; line-height: 1.5; max-width: 92ch; }
+.set-caution .icon { flex: none; margin-top: 2px; color: var(--warn); }
 .set-help.opened { animation: help-in .16s ease-out; }
 .set-help p { margin: 0; max-width: 92ch; text-wrap: pretty; }
 .set-help .set-help-steps { margin: 6px 0; padding-left: 20px; max-width: 92ch; }
@@ -1577,3 +1579,40 @@ button.small-button { padding: 5px 10px; font-size: 12.5px; white-space: nowrap;
 .cast-more { margin-top: 12px; }
 .cast-missing { margin: 8px 0 0; color: var(--muted); line-height: 1.6; }
 @media (max-width: 760px) { .cast-head .poster { display: none; } }
+
+/* What stands beside whatever the pointer is over (parts.tsx Tips): names of avatars, places of location codes. */
+.hover-tip {
+  position: fixed; z-index: 60; transform: translate(-50%, -100%); width: max-content; max-width: min(320px, calc(100vw - 24px));
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+  font-size: 12.5px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0, 0, 0, .14); pointer-events: none; overflow-wrap: anywhere;
+}
+.hover-tip.under { transform: translate(-50%, 0); }
+.colo { cursor: help; border-bottom: 1px dotted currentColor; border-radius: 1px; }
+.colo + .colo { margin-left: 6px; }
+
+/* "Cast in this scene" in a session (castscan.tsx): how far through the title the scan is. */
+.stream.tone-info { border-left-color: var(--info); }
+.stream.tone-bad { border-left-color: var(--bad); }
+.cast-track { display: block; height: 4px; max-width: 420px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.cast-track > span { display: block; height: 100%; border-radius: 2px; background: var(--good); transition: width .6s ease; }
+.cast-track > span.running { background: var(--info); }
+.fact[data-tip] { cursor: help; }
+.fact.warn-text, .fact.warn-text strong { color: var(--warn); }
+
+/* Every server the bot is added to (Places.tsx AddedTo). */
+.added-to .count { font-weight: 500; margin-left: 4px; }
+.added-to .room-head p { margin: 4px 0 0; max-width: 68ch; }
+.added-to .search { max-width: 280px; }
+.server-link { font-weight: 600; text-align: left; }
+.guild-card { scroll-margin-top: 72px; }
+/* A phone: each server as a few lines, rather than a table scrolled sideways. */
+@media (max-width: 760px) {
+  .added-to .search { max-width: none; width: 100%; }
+  .added-to table, .added-to tbody { display: block; }
+  .added-to thead { display: none; }
+  .added-to tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .added-to tr:last-child { border-bottom: 0; }
+  .added-to .table td { display: block; border: 0; padding: 0; text-align: left; width: auto; font-size: 13px; }
+  .added-to .table td:first-child { grid-column: 1 / -1; margin-bottom: 4px; font-size: 14px; }
+  .added-to .table td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+}

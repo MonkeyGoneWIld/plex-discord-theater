@@ -20,7 +20,8 @@ window.fetch = ((input: RequestInfo | URL) => {
   // The first episode's details are slow; the second's quick.
   if (p === "/api/plex/meta/1") return json(episode(1), 600);
   if (p === "/api/plex/meta/2") return json(episode(2), 50);
-  if (p === "/api/cast") return json({ on: true });
+  // ?off: the server has the feature turned off.
+  if (p === "/api/cast") return json({ on: !new URLSearchParams(location.search).has("off") });
   return json({});
 }) as typeof fetch;
 

@@ -117,6 +117,34 @@ export interface Room {
   flow?: { stepS: number; windowS: number; points: Array<[number, number, number]> } | null;
   /** What Discord's cache could have answered of its session so far, and did. */
   cache?: CacheUse | null;
+  /** "Cast in this scene" for its title, where somebody in it has that on. */
+  cast?: PlayCast | null;
+  /** When everybody in it is sent out, by the time limit set for where it is; null for none. */
+  endsAt?: number | null;
+}
+
+/** How far "Cast in this scene" is with a session's title, or was as it ended (packages/server/src/services/admin-hooks.ts CastInfo). */
+export interface PlayCast {
+  partId: number;
+  state: "starting" | "scanning" | "ready" | "unavailable";
+  why?: "animated" | "no-pictures" | "no-cast" | "failed";
+  /** Its characters are what is recognized, and not actors. */
+  anime: boolean;
+  source: "film" | "plex" | "ffmpeg" | null;
+  /** How much of the title was gone through, 0 to 1, and how much of that in an earlier session. */
+  share: number;
+  from: number;
+  named: number;
+  credited: number;
+  pictures: number;
+  firstMs: number | null;
+  ms: number;
+  workMs: number | null;
+  /** When it was scanned, where that was before this session. */
+  keptAt: number | null;
+  /** When a player last asked, and whose players have. */
+  at: number;
+  users: string[];
 }
 
 /** What one viewer's player sent another's, by user id: a play from before December 2026. */
@@ -154,6 +182,8 @@ export interface Overview {
     feedKbps: number;
   };
   rooms: Room[];
+  /** Whether there is a Cast page to show: the feature is on, or something was scanned while it was. */
+  cast?: boolean;
 }
 
 export interface LogFile { name: string; bytes: number; modified: string }
@@ -179,6 +209,8 @@ export interface SettingField {
   group: string;
   label: string;
   help: string;
+  /** What an administrator has to know before turning it on: always shown. */
+  caution?: string;
   /** How to get its value, one step after another. */
   steps?: string[];
   link?: { text: string; url: string };
@@ -378,6 +410,8 @@ export interface PlayDetail {
   processing?: ProcessingStep[];
   /** What Discord's cache could have answered, and did; null for a session from before they were counted. */
   cache?: CacheUse | null;
+  /** "Cast in this scene" for its title; null where nobody had that on. */
+  cast?: PlayCast | null;
 }
 
 /**
@@ -390,7 +424,7 @@ export type HealthPoint = [number, number | null, number | null, number | null, 
   number | null, number | null, number | null, number | null, number | null];
 
 export type ProcessingKind = "probe" | "stream setup" | "first segment" | "whole file" | "stream failed" | "subtitle"
-  | "subtitle window" | "picture subtitle" | "sidecar" | "previews";
+  | "subtitle window" | "picture subtitle" | "sidecar" | "previews" | "cast names" | "cast scan";
 
 export interface ProcessingStep {
   id: number;
@@ -484,6 +518,12 @@ export interface PlaceGuild extends Omit<PlaceChannel, "channelId" | "names"> {
   channels: PlaceChannel[];
   /** When the bot was added to it, and when not, newest first; empty where that isn't known. */
   installs: InstallPeriod[];
+}
+/** The servers the bot is added to: found so at `from`, and known not to be at `since`, the same where Discord said when. */
+export interface AddedServers {
+  /** Discord listed them all: with a bot token. Without, those somebody has opened the activity in are known. */
+  complete: boolean;
+  servers: Array<{ guildId: string; members: number | null; from: number | null; since: number | null }>;
 }
 /** How it was in a server for a time (packages/server/src/admin/installs.ts). */
 export interface InstallPeriod {

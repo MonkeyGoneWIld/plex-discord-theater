@@ -4,7 +4,7 @@
  * server's segmentPart does, at a pace per download.
  */
 import {
-  MAX_PARTS, edgeCacheOf, edgeTotals, fetchInParts, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, partBounds, partUrl, partsFor, partsPeak, pumpSegmentParts,
+  MAX_PARTS, edgeCacheOf, edgeColo, edgeTotals, takeEdgeBytes, fetchInParts, fetchInPartsLater, firstByteMs, inBrowserCache, installSegmentParts, partBounds, partUrl, partsFor, partsPeak, pumpSegmentParts,
   keepLater, segmentBytesOf, segmentProgress,
 } from "../src/lib/segmentParts";
 import { readFileSync } from "node:fs";
@@ -181,6 +181,26 @@ console.log("\n— what Discord's cache said of it, for the log —");
     [after.bytes - before.bytes, after.hitBytes - before.hitBytes], [SEGMENT.length, threeEnd]);
   await readAll(await fetchInParts(through(() => null), new Request(URL0), SEGMENT.length, 4, URL0));
   check("what came by no cache is not counted", edgeTotals().of, after.of);
+
+  // Discord's cache is fast, and so is the browser's own: what tells them
+  // apart is that the browser's says again what it was told, CF-Ray and all.
+  const rays = (first: number, said: string) => {
+    const from = through(() => said);
+    return async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = await from(input, init);
+      const h = new Headers(r.headers);
+      h.set("CF-Ray", `9d1f00aa${(first + Number(new URL(String(input instanceof Request ? input.url : input)).searchParams.get("part") ?? 0)).toString(16).padStart(8, "0")}-LHR`);
+      return new Response(r.body, { status: r.status, headers: h });
+    };
+  };
+  takeEdgeBytes(URL0);
+  await readAll(await fetchInParts(rays(1, "HIT"), new Request(URL0), SEGMENT.length, 4, URL0));
+  check("a segment from Discord's cache, however fast: told, with where it came through", [takeEdgeBytes(URL0), edgeColo()], [{ bytes: SEGMENT.length, hitBytes: SEGMENT.length }, "LHR"]);
+  const told = edgeTotals().of;
+  await readAll(await fetchInParts(rays(1, "HIT"), new Request(URL0), SEGMENT.length, 4, URL0));
+  check("  the same answers out of the browser's own cache: nothing new", [takeEdgeBytes(URL0), edgeTotals().of], [null, told]);
+  await readAll(await fetchInParts(rays(9, "MISS"), new Request(URL0), SEGMENT.length, 4, URL0));
+  check("  fetched again: told again", takeEdgeBytes(URL0), { bytes: SEGMENT.length, hitBytes: 0 });
 }
 
 console.log("\n— a few parts at a time —");

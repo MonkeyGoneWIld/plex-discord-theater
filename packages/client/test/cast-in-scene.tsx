@@ -62,6 +62,7 @@ function Fixture() {
       <StatsOverlay videoRef={videoRef} hlsRef={{ current: null }} sessionId="x" notes={null} quality={0} visible={stats} onClose={() => setStats(false)} castStatusRef={castStatusRef} runtimeS={7200} />
       <Controls videoRef={videoRef} isHost canControl title="The Lantern Keepers of Hollow Bay" onBack={() => {}} runtimeS={7200} onSyncPause={() => {}} onSyncResume={() => {}} onSyncSeek={() => {}}
         onToggleStats={() => setStats((s) => !s)} statsActive={stats} onOpenTrackSwitcher={() => {}} onOpenPeople={() => {}} peopleCount={3}
+        {...(q.has("every") ? { episodeNav: true, onPrevEpisode: () => {}, onNextEpisode: () => {}, onOpenZoom: () => {}, onOpenSubtitleTiming: () => {} } : {})}
         cast={castFound(status) ? { status, list, language: q.get("audio") ?? "jpn", onOpenPerson: (p) => { opened.push(p.name); list.leave(); } } : null} />
     </div>
   );

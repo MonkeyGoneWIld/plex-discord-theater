@@ -5,14 +5,14 @@ import Database from "better-sqlite3";
 import { overview, type ClientView, type Overview, type RoomView, type StreamView, type ViewerData } from "./data.js";
 import { instanceHosts } from "../routes/discord.js";
 import type {
-  ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, LetInEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent, VisitEvent,
+  CastInfo, CastUseEvent, ClientLogEntry, ClientLogEvent, FetchedEvent, HostRequestEvent, PlaceEvent, ProcessingEvent, LetInEvent, RefusedEvent, RequestEvent, SentEvent, StreamIssueEvent, TransportEvent, VisitEvent,
 } from "../services/admin-hooks.js";
 import { sharesCache } from "../services/cache-links.js";
 import { zoneClock } from "./zone.js";
 import { systemSampler, type SystemSample } from "./system.js";
 import { VisitLog, type VisitQuery } from "./visits.js";
 import { addedFilterSql, ADDED_VALUES, ServerInstalls, type InstallChange, type InstallPeriod } from "./installs.js";
-import type { Added } from "../services/server-installs.js";
+import type { Added, ListedServer } from "../services/server-installs.js";
 
 /**
  * The admin page's history (admin.sqlite): every play of a title in a room,
@@ -93,6 +93,8 @@ export interface RecorderOptions {
   system?: () => SystemSample | null;
   /** Whether the bot is added to a Discord server, as Discord says (services/server-installs.ts); without it, that isn't recorded. */
   askAdded?: (guildId: string) => Promise<Added | null>;
+  /** Every server the bot is in, where Discord says; without it, only those somebody has opened the activity in are known. */
+  listServers?: () => Promise<ListedServer[] | null>;
 }
 
 interface ViewerTotals {
@@ -160,7 +162,13 @@ interface OpenPlay {
   fetches: Map<string, StreamFetches>;
   fetchesDirty: boolean;
   fetchesAt: number;
+  /** "Cast in this scene", where somebody in it has that on. */
+  cast: PlayCast | null;
+  castDirty: boolean;
 }
+
+/** "Cast in this scene" in a play: how far it is with the title, as last said, and whose players have asked for it. */
+export interface PlayCast extends CastInfo { at: number; users: string[] }
 
 /**
  * What Discord's cache could have answered of a play, and what it did.
@@ -251,6 +259,33 @@ function useOf(groups: CacheGroup[]): CacheUse {
   groups.sort((a, b) => Number(b.viewers.length > 1) - Number(a.viewers.length > 1) || b.gotBytes - a.gotBytes);
   return { gotBytes: sum("gotBytes"), hitBytes: sum("hitBytes"), cacheableBytes: sum("cacheableBytes"), cachedBytes: sum("cachedBytes"), groups };
 }
+
+/** What a viewer of a play received at one location on one stream, in all. */
+interface CacheRow { play_id: number; colo: string; variant_key: string; user_id: string; got_bytes: number; hit_bytes: number }
+const CACHE_ROWS = `SELECT play_id, colo, variant_key, user_id, got_bytes, hit_bytes FROM play_cache
+  WHERE play_id IN (SELECT value FROM json_each(?)) ORDER BY play_id, variant_key, got_bytes DESC`;
+function viewersOf(rows: readonly CacheRow[]): Map<string, CacheGroup["viewers"][number]> {
+  const viewers = new Map<string, CacheGroup["viewers"][number]>();
+  for (const r of rows) {
+    const v = viewers.get(r.user_id) ?? { userId: r.user_id, colos: [], gotBytes: 0, hitBytes: 0 };
+    viewers.set(r.user_id, v);
+    v.colos.push(r.colo);
+    v.gotBytes += Number(r.got_bytes);
+    v.hitBytes += Number(r.hit_bytes);
+  }
+  return viewers;
+}
+/** Those who shared, by what each received in all: everything but what the one with the most did could have come from the cache. */
+function groupOf(variantKey: string, viewers: CacheGroup["viewers"]): CacheGroup {
+  const vs = [...viewers].sort((x, y) => y.gotBytes - x.gotBytes);
+  const got = vs.reduce((n, v) => n + v.gotBytes, 0);
+  const hit = vs.reduce((n, v) => n + v.hitBytes, 0);
+  const cacheable = vs.length > 1 ? got - vs[0]!.gotBytes : 0;
+  return { variantKey, viewers: vs, gotBytes: got, hitBytes: hit, cacheableBytes: cacheable, cachedBytes: Math.min(hit, cacheable) };
+}
+
+/** Of what viewers received, the share their segments have to add up to: the rest is playlists, and what came in as a stream ended. */
+const TOLD_ALL = 0.97;
 
 /** Everything a play's players have had by one moment, by where it came from. */
 export interface FlowSample { t: number; bot: number; hit: number }
@@ -574,6 +609,8 @@ CREATE TABLE IF NOT EXISTS play_cache_groups (
   cached_bytes INTEGER NOT NULL,
   PRIMARY KEY (play_id, n)
 );
+-- "Cast in this scene" in a play (PlayCast), in JSON.
+CREATE TABLE IF NOT EXISTS play_cast (play_id INTEGER PRIMARY KEY, cast_info TEXT NOT NULL);
 -- What one viewer's player sent another's in a play.
 CREATE TABLE IF NOT EXISTS play_shares (
   play_id INTEGER NOT NULL,
@@ -826,7 +863,7 @@ export class Recorder {
     // The subtitles each viewer used, with the time watched with each (ViewerTotals.subtitles); null before December 2026.
     if (!has("play_viewers", "subtitles")) this.db.exec("ALTER TABLE play_viewers ADD COLUMN subtitles TEXT");
     if (Number(this.db.pragma("user_version", { simple: true })) < 2) this.db.transaction(() => mendHistory(this.db))();
-    this.installs = new ServerInstalls(this.db, opts.askAdded ?? null, this.now);
+    this.installs = new ServerInstalls(this.db, opts.askAdded ?? null, this.now, opts.listServers ?? null, (s) => this.place({ at: this.now(), kind: "guild", id: s.id, name: s.name }));
     this.visits = new VisitLog(this.db, (e) => this.place(e), (guildId, asOf) => void this.installs.look(guildId, asOf));
     if (Number(this.db.pragma("user_version", { simple: true })) < 3) this.visits.backfill();
     this.db.pragma("user_version = 3");
@@ -1251,7 +1288,7 @@ export class Recorder {
     const play: OpenPlay = {
       id, ratingKey, events: 0, errorEvents: 0, playedS: 0, peak: 0, lastTick: at, startedAt: at, playAt: 0, seekAt: 0, pausedAt: null,
       posAt: 0, posPlaying: null, streams: new Map(), viewers: new Map(), flow: [], reachedEnd: false,
-      issues: new Set(), where: new Map(), fetches: new Map(), fetchesDirty: false, fetchesAt: at,
+      issues: new Set(), where: new Map(), fetches: new Map(), fetchesDirty: false, fetchesAt: at, cast: null, castDirty: false,
     };
     this.open.set(roomId, play);
     const waiting = this.pendingIssues.filter((x) => x.ratingKey === ratingKey && at - x.at < ISSUE_WAIT_MS);
@@ -1331,7 +1368,28 @@ export class Recorder {
     });
   }
 
+  /** Somebody's player has asked who is in the scene. */
+  castUse({ userId, ratingKey, ...info }: CastUseEvent): void {
+    const now = this.closed ? null : this.viewerNow(userId);
+    if (!now || now.play.ratingKey !== ratingKey) return;
+    const { play } = now;
+    // After a restart in the middle, whoever had it on before it is still one of them.
+    const had = play.cast ?? this.castOf(play.id);
+    play.cast = { ...info, users: had?.users.includes(userId) ? had.users : [...(had?.users ?? []), userId] };
+    play.castDirty = true;
+  }
+
+  private castOf(playId: number): PlayCast | null {
+    for (const play of this.open.values()) if (play.id === playId && play.cast) return play.cast;
+    const row = this.st("SELECT cast_info FROM play_cast WHERE play_id = ?").get(playId) as { cast_info: string } | undefined;
+    return (row && (parse(row.cast_info) as PlayCast | null)) ?? null;
+  }
+
   private flushViewers(play: OpenPlay): void {
+    if (play.castDirty) {
+      play.castDirty = false;
+      this.st("INSERT OR REPLACE INTO play_cast (play_id, cast_info) VALUES (?, ?)").run(play.id, JSON.stringify(play.cast));
+    }
     if (play.fetchesDirty && this.now() - play.fetchesAt >= CACHE_WRITE_EVERY_MS) this.flushCache(play);
     for (const [userId, v] of play.viewers) {
       if (!v.dirty) continue;
@@ -1879,6 +1937,7 @@ export class Recorder {
       room.playId = play?.id ?? null;
       room.flow = play ? flowSeries(play.flow, ov.at) : null;
       room.cache = play ? this.cacheUse([play.id]).get(play.id) ?? null : null;
+      room.cast = play ? this.castOf(play.id) : null;
       for (const c of room.clients) {
         const v = play?.viewers.get(c.userId);
         if (v) c.data = viewerData(v);
@@ -2031,9 +2090,42 @@ export class Recorder {
         hitBytes: Number(r.hit_bytes), cacheableBytes: Number(r.cacheable_bytes), cachedBytes: Number(r.cached_bytes) });
     }
     for (const [id, groups] of byPlay) out.set(id, useOf(groups));
+    this.withAll(ids, out);
     const older = ids.filter((id) => !out.has(id));
     if (older.length) this.olderCacheUse(older, out);
     return out;
+  }
+
+  /**
+   * Where a play's segments add up to less than its viewers received in all,
+   * the same groups with those amounts: players told the room of few of the
+   * segments they had from the cache until 29 December, and a server started
+   * again in the middle knows only what came after. Two in London who
+   * shared everything, half of what they received, read as 17%. Who shared is
+   * right either way, and so is what each viewer received in all.
+   */
+  private withAll(ids: number[], uses: Map<number, CacheUse>): void {
+    const rows = new Map<number, CacheRow[]>();
+    for (const r of this.st(CACHE_ROWS).all(JSON.stringify(ids.filter((id) => uses.has(id)))) as CacheRow[]) {
+      const of = rows.get(Number(r.play_id));
+      if (of) of.push(r); else rows.set(Number(r.play_id), [r]);
+    }
+    const now = this.now();
+    for (const [id, of] of rows) {
+      const use = uses.get(id)!;
+      const [got, hit] = [of.reduce((n, r) => n + Number(r.got_bytes), 0), of.reduce((n, r) => n + Number(r.hit_bytes), 0)];
+      if (use.gotBytes >= got * TOLD_ALL && use.hitBytes >= hit - got * (1 - TOLD_ALL)) continue;
+      const groups: CacheGroup[] = [];
+      for (const variantKey of new Set(of.map((r) => r.variant_key))) {
+        const viewers = viewersOf(of.filter((r) => r.variant_key === variantKey));
+        const told = use.groups.filter((g) => g.variantKey === variantKey).map((g) => g.viewers.map((v) => v.userId).filter((u) => viewers.has(u)));
+        const together = (a: string, b: string) => told.some((g) => g.includes(a) && g.includes(b))
+          // Whoever none of them was told of goes by where they were.
+          || (!told.some((g) => g.includes(a) && told.some((o) => o.includes(b))) && anyShare(viewers.get(a)!.colos, viewers.get(b)!.colos, now));
+        groups.push(...grouped([...viewers.keys()], together).map((users) => groupOf(variantKey, users.map((u) => viewers.get(u)!))));
+      }
+      uses.set(id, useOf(groups));
+    }
   }
 
   /**
@@ -2044,9 +2136,7 @@ export class Recorder {
    */
   private olderCacheUse(ids: number[], out: Map<number, CacheUse>): void {
     const now = this.now();
-    const rows = this.st(`SELECT play_id, colo, variant_key, user_id, got_bytes, hit_bytes FROM play_cache
-        WHERE play_id IN (SELECT value FROM json_each(?)) ORDER BY play_id, variant_key, got_bytes DESC`)
-      .all(JSON.stringify(ids)) as Array<{ play_id: number; colo: string; variant_key: string; user_id: string; got_bytes: number; hit_bytes: number }>;
+    const rows = this.st(CACHE_ROWS).all(JSON.stringify(ids)) as CacheRow[];
     const streams = new Map<string, typeof rows>();
     for (const r of rows) {
       const key = `${r.play_id} ${r.variant_key}`;
@@ -2055,27 +2145,16 @@ export class Recorder {
     }
     const byPlay = new Map<number, CacheGroup[]>();
     for (const of of streams.values()) {
-      const viewers = new Map<string, CacheGroup["viewers"][number]>();
+      const viewers = viewersOf(of);
       const fromElsewhere = new Set<string>();
       for (const r of of) {
-        const v = viewers.get(r.user_id) ?? { userId: r.user_id, colos: [], gotBytes: 0, hitBytes: 0 };
-        viewers.set(r.user_id, v);
-        v.colos.push(r.colo);
-        v.gotBytes += Number(r.got_bytes);
-        v.hitBytes += Number(r.hit_bytes);
         if (Number(r.hit_bytes) >= 0.1 * Number(r.got_bytes) && !of.some((o) => o.colo === r.colo && o.user_id !== r.user_id)) fromElsewhere.add(r.user_id);
       }
       const linked = (a: string, b: string) => anyShare(viewers.get(a)!.colos, viewers.get(b)!.colos, now)
         || (fromElsewhere.has(a) && fromElsewhere.has(b)) || (viewers.size === 2 && fromElsewhere.size > 0);
       const groups = byPlay.get(Number(of[0]!.play_id)) ?? [];
       byPlay.set(Number(of[0]!.play_id), groups);
-      for (const users of grouped([...viewers.keys()], linked)) {
-        const vs = users.map((u) => viewers.get(u)!).sort((x, y) => y.gotBytes - x.gotBytes);
-        const got = vs.reduce((n, v) => n + v.gotBytes, 0);
-        const hit = vs.reduce((n, v) => n + v.hitBytes, 0);
-        const cacheable = vs.length > 1 ? got - vs[0]!.gotBytes : 0;
-        groups.push({ variantKey: of[0]!.variant_key, viewers: vs, gotBytes: got, hitBytes: hit, cacheableBytes: cacheable, cachedBytes: Math.min(hit, cacheable) });
-      }
+      for (const users of grouped([...viewers.keys()], linked)) groups.push(groupOf(of[0]!.variant_key, users.map((u) => viewers.get(u)!)));
     }
     for (const [id, groups] of byPlay) out.set(id, useOf(groups));
   }
@@ -2192,7 +2271,7 @@ export class Recorder {
       .map((p) => ({ id: Number(p.id), at: Number(p.at), kind: String(p.kind), hlsSessionId: (p.hls_session_id as string | null) ?? null,
         ms: Number(p.ms), ok: !!p.ok, detail: (parse(p.detail) as Record<string, unknown> | null) ?? {} }));
     const cache = this.cacheUse([id]).get(id) ?? null;
-    return { play, viewers, streams, events, lead, track, watched, shares, flow, positions, health, processing, cache };
+    return { play, viewers, streams, events, lead, track, watched, shares, flow, positions, health, processing, cache, cast: this.castOf(id) };
   }
 
   usage(opts: { limit?: unknown; before?: unknown } = {}) {
@@ -2371,6 +2450,16 @@ export class Recorder {
     }
     for (const g of guilds.values()) g.channels.sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
     return [...guilds.values()].sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
+  }
+
+  /** The servers the bot is added to now, whether used or not; `complete` where Discord listed them. */
+  addedServers(): { complete: boolean; servers: AddedServer[] } {
+    const { complete, of } = this.installs.members();
+    const servers = [...this.installs.periods()].filter(([, periods]) => periods[0]?.added).map(([guildId, periods]) => {
+      const now = periods[0]!;
+      return { guildId, members: of.get(guildId) ?? null, from: now.from, since: now.since };
+    });
+    return { complete, servers };
   }
 
   /**
@@ -2787,6 +2876,7 @@ export class Recorder {
       this.st(`DELETE FROM play_flow WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_cache_groups WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_cache WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
+      this.st(`DELETE FROM play_cast WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_health WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st(`DELETE FROM play_shares WHERE play_id IN (SELECT p.id FROM plays p WHERE ${OLD_PLAY})`).run({ before });
       this.st("DELETE FROM processing WHERE at < @before").run({ before });
@@ -2835,6 +2925,9 @@ const int = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
+
+/** A server the bot is added to: found so at `from`, and known not to be at `since`, which is the same where Discord said when. */
+export interface AddedServer { guildId: string; members: number | null; from: number | null; since: number | null }
 
 export interface GraphDay {
   /** The date, written as its midnight in UTC: a day on the clock of the zone asked for, not an instant. */

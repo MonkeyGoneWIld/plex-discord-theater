@@ -122,13 +122,17 @@ export const useCastShown = (): boolean => useSaid(castShown);
 
 /** Whether the server has it on at all. */
 const fetchCastOn = (): Promise<{ on: boolean }> => apiGet("/api/cast");
-let offered = true;
-/** Whether to offer the setting: as last heard, and yes until something was. */
+let offered = false;
+/** Ask before anybody opens the settings, so that what is there is there at once. */
+export function askCastOffered(): void {
+  fetchCastOn().then((r) => { offered = r.on; }).catch(() => { /* asked again with the settings */ });
+}
+/** Whether to offer the setting: as last heard, and not before anything was. */
 export function useCastOffered(): boolean {
   const [on, setOn] = useState(offered);
   useEffect(() => {
     let gone = false;
-    fetchCastOn().then((r) => { offered = r.on; if (!gone) setOn(r.on); }).catch(() => { /* offered: it changes nothing by itself */ });
+    fetchCastOn().then((r) => { offered = r.on; if (!gone) setOn(r.on); }).catch(() => { /* as it was */ });
     return () => { gone = true; };
   }, []);
   return on;

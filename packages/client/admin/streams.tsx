@@ -167,7 +167,7 @@ export function StreamCard({ s }: { s: StreamInfo }) {
         </span>
         <span className="stream-viewers">
           {s.viewers
-            ? <>{s.viewers.map((v) => <Avatar key={v.id} id={v.id} name={v.name} />)}<span className="muted small">{s.viewers.length} watching</span></>
+            ? <>{s.viewers.map((v) => <Avatar key={v.id} id={v.id} name={v.name} tip />)}<span className="muted small">{s.viewers.length} watching</span></>
             : <span className="muted small">{s.ownerName ? `Dedicated to ${s.ownerName}` : "Shared by the room"}{s.peakViewers !== undefined ? ` · peak ${s.peakViewers} ${s.peakViewers === 1 ? "viewer" : "viewers"}` : ""}</span>}
           <span className={`chev${open ? " open" : ""}`}><Icon name="chevron" size={16} /></span>
         </span>

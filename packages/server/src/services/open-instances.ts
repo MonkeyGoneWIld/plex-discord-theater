@@ -142,6 +142,14 @@ export function instanceState(instanceId: string, now = Date.now()): "open" | En
   return i.ended ?? "open";
 }
 
+/** When its time is up; null where none is counted for it now. */
+export function instanceEndsAt(instanceId: string, now = Date.now()): number | null {
+  const i = instances.get(instanceId);
+  if (!i || i.ended) return null;
+  const [limit, since] = [limitMsIn(i.guildId), countedFrom(i, now)];
+  return limit === null || since === null ? null : since + limit;
+}
+
 export function instanceOpen(instanceId: string, now = Date.now()): boolean {
   return instanceState(instanceId, now) === "open";
 }

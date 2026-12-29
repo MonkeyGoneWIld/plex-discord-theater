@@ -22,6 +22,7 @@ import { formatMediaTitle } from "./lib/format";
 import { apiPost, authUrl, fetchMeta, invalidateMeta, versionOf } from "./lib/api";
 import { selectStreams } from "./lib/selectStreams";
 import { matchAudioTrack, matchVersion, plexAudioChoice, plexSubtitleChoice, startingAudioPref, startingSubtitle, startingSubtitlePref, titleTrackPrefs, titleVersionPref } from "./lib/trackPrefs";
+import { askCastOffered } from "./lib/castInScene";
 import { useMediaQuery, MOBILE_LANDSCAPE_QUERY, NARROW_QUERY, PHONE_QUERY } from "./lib/useMediaQuery";
 import type { PlexItem } from "./lib/api";
 import type { QueueItem, SuggestionItem } from "./hooks/useSync";
@@ -527,6 +528,9 @@ export function App() {
       .catch(() => { if (!cancelled) setNowPlayingMeta(null); });
     return () => { cancelled = true; };
   }, [syncState.ratingKey]);
+
+  // Whether the settings offer "Cast in this scene" is known before they are opened.
+  useEffect(() => { if (isReady) askCastOffered(); }, [isReady]);
 
   // Artwork publication is authenticated; the returned image URL is deliberately
   // public so Discord can fetch it without receiving a user's session token.

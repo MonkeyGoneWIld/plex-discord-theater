@@ -39,7 +39,7 @@ if (!firstRun) {
   Object.assign(process.env, {
     DISCORD_CLIENT_ID: "100000000000000009", DISCORD_CLIENT_SECRET: "fixture-secret", REDIRECT_URI: "https://theater.example.com",
     PLEX_URL: "http://127.0.0.1:32400", PLEX_TOKEN: "fixture-token", ALLOWED_GUILD_IDS: "999000111000000001,777000222000000001,555000333000000001,990000000000000003",
-    SERVER_USER_IDS: "777000222000000001:402115789012345678", TMDB_API_KEY: "fixture-key", PLAYBACK_ENGINE: "ffmpeg",
+    SERVER_USER_IDS: "777000222000000001:200000000000000001,200000000000000002,402115789012345678", SERVER_SESSION_HOURS: "777000222000000001:72", TMDB_API_KEY: "fixture-key", PLAYBACK_ENGINE: "ffmpeg",
     MEDIA_PATH_MAP: "/data/media=>/media", DIRECT_STREAM_MAX_KBPS: "150000", WARM_CACHE: "0",
   });
 }
@@ -54,6 +54,7 @@ const { rememberStreamNotes } = await import("../src/services/stream-notes.js");
 const { attachWebSocketServer } = await import("../src/services/sync.js");
 const { createSession, grantSession } = await import("../src/middleware/auth.js");
 const { instanceHosts } = await import("../src/routes/discord.js");
+const { openInstance, seenInstance } = await import("../src/services/open-instances.js");
 const { WebSocket } = await import("ws");
 const { backfill, AGENTS } = await import("./admin-fixture-history.js");
 
@@ -62,7 +63,15 @@ const { backfill, AGENTS } = await import("./admin-fixture-history.js");
 await backfill(adminDbPath(), Date.now());
 // Which servers the bot was added to: one three weeks ago and used before that, one never, one already when it was first looked at.
 const FILM_CLUB = "999000111000000001";
-const recorder = new Recorder({ dbPath: adminDbPath(), askAdded: async (id) => ({ added: id === FILM_CLUB || id === "777000222000000001", at: null }) });
+/** The servers it is in, as Discord lists them with a bot token: two where it is used, and some where nobody has yet. */
+const ADDED = [
+  { id: FILM_CLUB, name: "Film Club", members: 1_284 }, { id: "777000222000000001", name: "Late Shows", members: 96 },
+  ...["Harbour Lights", "Pixel Garden", "The Long Table", "Night Shift", "Cartographers", "Tea and Static", "Old Projector", "Second Breakfast", "Quiet Hours", "Weekend Matinee", "Paper Lanterns", "Studio B"]
+    .map((name, i) => ({ id: `61200044400000${String(1000 + i * 37)}`, name, members: 12 + i * i * 41 })),
+];
+const recorder = new Recorder({
+  dbPath: adminDbPath(), askAdded: async (id) => ({ added: ADDED.some((s) => s.id === id), at: null }), listServers: async () => ADDED,
+});
 {
   const db = new Database(adminDbPath());
   const DAY = 86_400_000;
@@ -240,6 +249,9 @@ setInterval(fetched, 8_000);
 // A film, everyone on one copy.
 const film = "i-204417-fixture";
 instanceHosts.set(film, { hostUserId: "200000000000000001", guildId: "777000222000000001", channelId: "666000222000000001", createdAt: Date.now() - 55 * 60_000 });
+// Open for most of its three days: the time left stands out.
+openInstance({ instanceId: film, guildId: "777000222000000001", channelId: "666000222000000001", openedBy: "200000000000000001" }, Date.now() - (71 * 60 + 38) * 60_000);
+seenInstance(film);
 const filmCopy = crypto.randomUUID();
 rememberStreamNotes(filmCopy, {
   fallback: "", video: "copy", kbps: 18450, quality: "Original", videoFrom: "H.264 High · 8-bit · SDR · 1920×1080 · 24 fps", range: "SDR", audio: "copy", audioFrom: "AAC 5.1",
@@ -320,6 +332,25 @@ setTimeout(() => {
   step("picture subtitle", null, "173951", 41_300, 70_000, { pieces: 3, bytes: 1_840_000 });
   step("whole file", filmCopy, "173951", 64_000, 50_000, { encode: false, fromS: 4210, endS: 6720, madeS: 2510, speedX: 39.2 });
 }, 2_000);
+
+// "Cast in this scene": alex and robin have it on, and the episode is still being scanned; the film was scanned a week ago.
+const scanFrom = Date.now() - 9 * 60_000;
+const castAsked = () => {
+  const at = Date.now();
+  const share = Math.min(1, 0.31 + (at - scanFrom - 9 * 60_000) / 1_500_000);
+  for (const userId of ["100000000000000001", "402115789012345680"]) {
+    recorder.castUse({ at, userId, ratingKey: "58861", partId: 61073, state: share < 1 ? "scanning" : "ready", anime: true, source: "film", share, from: 0.12,
+      named: 9 + Math.floor(share * 6), credited: 34, pictures: Math.round(share * 2_880), firstMs: 7_400, ms: at - scanFrom, workMs: (at - scanFrom) * 0.7, keptAt: null });
+  }
+  recorder.castUse({ at, userId: "200000000000000002", ratingKey: "173951", partId: 210850, state: "ready", anime: false, source: "film", share: 1, from: 0,
+    named: 21, credited: 38, pictures: 13_440, firstMs: null, ms: 2_710_000, workMs: null, keptAt: at - 7 * 86_400_000 });
+};
+setTimeout(() => {
+  castAsked();
+  setInterval(castAsked, 5_000);
+  recorder.processing({ at: Date.now() - 500_000, kind: "cast names", ratingKey: "58861", ms: 7_400, ok: true, detail: { named: 4, anime: true, source: "film", from: 12 } });
+  recorder.processing({ at: Date.now() - 20_000, kind: "cast scan", ratingKey: "173951", ms: 2_710_000, ok: true, detail: { named: 21, credited: 38, frames: 13_440, workS: 1_840, source: "film" } });
+}, 4_000);
 
 // For the Requests and Caches pages: a few requests, and files in the caches.
 recorder.request({ at: Date.now() - 30 * 60_000, userId: "402115789012345678", mediaType: "movie", tmdbId: 129,

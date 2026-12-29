@@ -10,7 +10,8 @@
  * owner in them). It takes no more than the client ID and secret.
  *
  * Discord doesn't say when it was added, except of a bot in the server, to the
- * bot itself: with a bot token that is asked too.
+ * bot itself: with a bot token that is asked too, and which servers it is in,
+ * the ones nobody has opened the activity in among them.
  */
 import { onSettings } from "./live-settings.js";
 
@@ -70,6 +71,37 @@ async function joinedAt(guildId: string): Promise<number | null> {
   const member = res.ok ? (await json(res)) as { joined_at?: unknown } | null : (await res.body?.cancel(), null);
   const at = typeof member?.joined_at === "string" ? Date.parse(member.joined_at) : NaN;
   return Number.isFinite(at) ? at : null;
+}
+
+/** A server the bot is added to, as Discord lists it. */
+export interface ListedServer { id: string; name: string; members: number | null }
+/** As many as Discord gives at a time, and no more than so many times: it is asked again every ten minutes. */
+const LIST_PAGE = 200;
+const LIST_PAGES = 25;
+
+/** Every server its bot is in, whether anybody has opened the activity there or not; null without a bot token, or where Discord didn't say. */
+export async function listServers(): Promise<ListedServer[] | null> {
+  const token = process.env.DISCORD_BOT_TOKEN;
+  if (!token || Date.now() < quietUntil) return null;
+  const out: ListedServer[] = [];
+  try {
+    for (let n = 0; n < LIST_PAGES; n += 1) {
+      const after = out.length ? `&after=${out[out.length - 1]!.id}` : "";
+      const res = await fetch(`${API}/users/@me/guilds?limit=${LIST_PAGE}&with_counts=true${after}`, { headers: { Authorization: `Bot ${token}` }, signal: AbortSignal.timeout(WAIT_MS) });
+      const body = await json(res);
+      if (!res.ok || !Array.isArray(body)) {
+        if (res.status === 429) quietUntil = Date.now() + Math.min(300, Number((body as { retry_after?: unknown } | null)?.retry_after) || 5) * 1_000;
+        return null;
+      }
+      for (const g of body as Array<{ id?: unknown; name?: unknown; approximate_member_count?: unknown }>) {
+        if (typeof g?.id === "string" && typeof g.name === "string") out.push({ id: g.id, name: g.name, members: Number.isInteger(g.approximate_member_count) ? Number(g.approximate_member_count) : null });
+      }
+      if (body.length < LIST_PAGE) break;
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether it is added to this server now; null where Discord didn't say. */

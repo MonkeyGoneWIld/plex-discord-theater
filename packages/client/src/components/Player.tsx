@@ -75,7 +75,7 @@ import { SegmentLoader, type ListedFragment } from "../lib/segmentLoader";
 import { notePlayCause, noteSeekCause, type PlayCause } from "../lib/commandCause";
 import { axisZoomScale, zoomKey } from "../lib/videoZoom";
 import { useVideoZoom } from "../lib/useVideoZoom";
-import { useMediaQuery, PHONE_QUERY } from "../lib/useMediaQuery";
+import { HANDHELD, useMediaQuery, PHONE_QUERY } from "../lib/useMediaQuery";
 import { clampPipRect, pipDockForRect, releasePipDock, startPipMotion, samplePipMotion, PIP_MARGIN, PIP_DRAG_SLOP, type PipDock, type PipRect } from "../lib/pipMotion";
 import type { SyncState, SyncActions, QueueItem, Switching } from "../hooks/useSync";
 import type { PreviewStatus } from "../lib/previewStatus";
@@ -6692,6 +6692,12 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             snOf.delete(segmentUrl);
             if (asked === undefined || (hlsRef.current as unknown) !== hls) return;
             const ms = performance.now() - asked;
+            // What came over the network, however fast: `edge` has nothing of one out of the browser's own cache.
+            const colo = edgeColo();
+            if (edge && colo && sn !== undefined && sessionId) {
+              gotSegmentsRef.current.push({ session: sessionId, sn, colo, askedAt: asked, inAt: performance.now(), bytes: edge.bytes, hitBytes: edge.hitBytes });
+              if (gotSegmentsRef.current.length > 50) gotSegmentsRef.current.shift();
+            }
             lastSegmentRef.current = { bytes: bytesLength, ms, fromCache: cameFromCache(bytesLength, ms) };
             // Out of the browser's cache: nothing to go by for the
             // connection, and not for the meter either, which would
@@ -6699,11 +6705,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             if (cameFromCache(bytesLength, ms)) {
               downloadMeterRef.current.bytes = Math.max(0, downloadMeterRef.current.bytes - bytesLength);
               return;
-            }
-            const colo = edgeColo();
-            if (edge && colo && sn !== undefined && sessionId) {
-              gotSegmentsRef.current.push({ session: sessionId, sn, colo, askedAt: asked, inAt: performance.now(), bytes: edge.bytes, hitBytes: edge.hitBytes });
-              if (gotSegmentsRef.current.length > 50) gotSegmentsRef.current.shift();
             }
             // Nor while easing off for another player: slow on purpose.
             if (easingOffRef.current) return;
@@ -6791,7 +6792,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
               ...(afterSkip
                 ? { sinceSkipS: ((now - streamAskedAt) / 1000).toFixed(1), slots: loader.slots, easing: easingOffRef.current }
                 : { sinceStreamS: ((now - streamAskedAt) / 1000).toFixed(1) }),
-              ...(asked !== undefined && cameFromCache(bytesLength, now - asked) ? { cache: "the browser's" } : {}),
+              ...(asked !== undefined && cameFromCache(bytesLength, now - asked) && edgeCacheOf(segmentUrl) !== "HIT" ? { cache: "the browser's" } : {}),
               // What Discord's cache said of it (lib/segmentParts edgeCacheOf).
               ...(edgeCacheOf(segmentUrl) ? { edge: edgeCacheOf(segmentUrl) } : {}),
             });
@@ -8846,6 +8847,8 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           focused: document.hasFocus(),
           ...(unfocusedRef.current ? { tabbedOut: true } : {}),
           viewport: `${window.innerWidth}x${window.innerHeight}`,
+          // Which player is on the screen: the one to touch, or the one to point at.
+          layout: window.matchMedia(PHONE_QUERY).matches ? "phone" : HANDHELD ? "tablet" : "desktop",
           ...(isPipRef.current ? { minimized: true } : {}),
           ...(audioDelta ?? {}),
           ...routeOf(v),

@@ -1,6 +1,6 @@
 import type { RuleChanges } from "./rules";
 import type {
-  AccessList, AccessLists, CachesResult, CastOfTitle, CastTitles, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow, VisitPage,
+  AccessList, AccessLists, CachesResult, CastOfTitle, CastTitles, ConfigView, Graphs, HistorySummary, LogFile, LogResult, Overview, PersonDetail, PersonSummary, AddedServers, PlaceGuild, PlaceNames, PlayDetail, PlaySummary, PlexChoice, PlexKind, SettingsView, SystemLoad, TitleInfo, TitleRequest, TrimCounts, UsageRow, VisitPage,
 } from "./types";
 import { timeZone } from "./format";
 
@@ -49,7 +49,7 @@ const post = <T,>(url: string, body: unknown) => call<T>(url, {
 
 export const api = {
   /** `setup`: no password has been set yet. `unfinished`: the settings need a look before the activity opens; `missing`: because some it needs are empty; `lost`: because the saved ones couldn't be read. */
-  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean; missing: boolean; lost: boolean }>("/api/session"),
+  session: () => call<{ signedIn: boolean; setup: boolean; minPassword: number; unfinished: boolean; missing: boolean; lost: boolean; cast?: boolean }>("/api/session"),
   login: (password: string) => post<{ ok: true }>("/api/login", { password }),
   /** A code to replace a forgotten password, written to the server's log. */
   recoverPassword: () => post<{ ok: true; minutes: number }>("/api/password/recover", {}),
@@ -80,7 +80,7 @@ export const api = {
   play: (id: number) => call<PlayDetail>(`/api/history/${id}`),
   people: (q: { q?: string; offset?: number; limit?: number }) => call<{ people: PersonSummary[] }>(`/api/people${qs(q)}`),
   person: (id: string) => call<PersonDetail>(`/api/people/${encodeURIComponent(id)}`),
-  places: () => call<{ guilds: PlaceGuild[] }>("/api/places"),
+  places: () => call<{ guilds: PlaceGuild[]; added: AddedServers }>("/api/places"),
   usage: (q: { before?: number; limit?: number }) => call<{ usage: UsageRow[] }>(`/api/usage${qs(q)}`),
   visits: (q: { q?: string; before?: number; limit?: number } & HistoryFilters) => call<VisitPage>(`/api/visits${qs({ ...q })}`),
   requests: (q: { q?: string; before?: number; limit?: number }) => call<{ requests: TitleRequest[] }>(`/api/requests${qs(q)}`),

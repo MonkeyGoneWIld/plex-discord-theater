@@ -185,7 +185,7 @@ export interface StreamIssueEvent {
  *  - previews: seek-preview thumbnails generated.
  */
 export type ProcessingKind = "probe" | "stream setup" | "first segment" | "whole file" | "stream failed" | "subtitle"
-  | "subtitle window" | "picture subtitle" | "sidecar" | "previews";
+  | "subtitle window" | "picture subtitle" | "sidecar" | "previews" | "cast names" | "cast scan";
 
 export interface ProcessingEvent {
   at: number;
@@ -213,6 +213,31 @@ export interface FetchedEvent {
   hitBytes: number;
 }
 
+/** How far "Cast in this scene" is with a title (services/cast/scanner.ts). */
+export interface CastInfo {
+  /** The file it was looked for in, by which the dashboard's Cast page knows it. */
+  partId: number;
+  state: "starting" | "scanning" | "ready" | "unavailable";
+  why?: "animated" | "no-pictures" | "no-cast" | "failed";
+  /** Its characters are what is recognized, and not actors. */
+  anime: boolean;
+  source: "film" | "plex" | "ffmpeg" | null;
+  /** How much of the title has been gone through, 0 to 1, and how much of that was there from another time. */
+  share: number;
+  from: number;
+  named: number;
+  credited: number;
+  pictures: number;
+  /** Until the first names, and what it has taken or took, ms; of that, the time it was at work. */
+  firstMs: number | null;
+  ms: number;
+  workMs: number | null;
+  /** When it was scanned, where that was before this session. */
+  keptAt: number | null;
+}
+/** A viewer's player asking who is in the scene. */
+export interface CastUseEvent extends CastInfo { at: number; userId: string; ratingKey: string }
+
 export interface AdminHooks {
   fetched(e: FetchedEvent): void;
   transport(e: TransportEvent): void;
@@ -226,6 +251,7 @@ export interface AdminHooks {
   visit(e: VisitEvent): void;
   sent(e: SentEvent): void;
   processing(e: ProcessingEvent): void;
+  castUse(e: CastUseEvent): void;
 }
 
 let current: Partial<AdminHooks> | null = null;
@@ -260,6 +286,7 @@ export const adminHooks = {
   refused: (e: RefusedEvent) => call("refused", e),
   letIn: (e: LetInEvent) => call("letIn", e),
   visit: (e: VisitEvent) => call("visit", e),
+  castUse: (e: CastUseEvent) => call("castUse", e),
   sent: (e: SentEvent) => call("sent", e),
   processing: (e: ProcessingEvent) => call("processing", e),
 };

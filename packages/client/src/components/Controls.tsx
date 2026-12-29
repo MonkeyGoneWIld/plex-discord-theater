@@ -17,7 +17,7 @@ import {
 import { getLevel, setLevel, boostAvailable, BOOST_ACCENT, MAX_LEVEL } from "../lib/audioBoost";
 import type { CastPerson, CastStatus } from "../lib/castInScene";
 import { CastButton, CastPanel, type CastList } from "./CastInScene";
-import { useMediaQuery, COMPACT_CONTROLS_QUERY, PHONE_QUERY } from "../lib/useMediaQuery";
+import { useMediaQuery, COMPACT_CONTROLS_QUERY, PHONE_QUERY, TINY_WINDOW_QUERY } from "../lib/useMediaQuery";
 import { QUIET_SURFACE } from "../lib/surface";
 import { noteSeekCause } from "../lib/commandCause";
 
@@ -630,6 +630,8 @@ export function Controls({
   // button in the middle of it, skipping is a double-tap to one side, and a
   // single tap only shows or hides the bar. See the gesture layer below.
   const phone = useMediaQuery(PHONE_QUERY);
+  // A small window on a computer: what the keyboard does as well makes room for the rest.
+  const tiny = useMediaQuery(TINY_WINDOW_QUERY) && !phone;
   // Discord's own chrome is kept clear by the safe-area insets baked into the
   // bar paddings, so nothing here needs to know the orientation.
   const [volumeOpen, setVolumeOpen] = useState(false);
@@ -1899,7 +1901,7 @@ export function Controls({
           progressBar
         )}
 
-        <div style={{ ...styles.controls, ...(phone ? styles.controlsPhone : {}) }}>
+        <div style={{ ...styles.controls, ...(phone ? styles.controlsPhone : styles.controlsColumns) }}>
           {/* Left column: the time, alone.
               The phone bar carries it either side of the scrub row instead,
               where there is room for it. */}
@@ -1963,9 +1965,11 @@ export function Controls({
                   </svg>
                 </button>
                 )}
+                {!tiny && (
                 <button onClick={skipBack} className="btn" style={styles.skipBtn} title="Back 10s">
                   <SeekTen back />
                 </button>
+                )}
                 <button onClick={togglePlay} className="btn" style={{ ...styles.playBtn, ...(compact ? styles.playBtnCompact : {}) }}>
                   {playing ? (
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -1978,9 +1982,11 @@ export function Controls({
                     </svg>
                   )}
                 </button>
+                {!tiny && (
                 <button onClick={skipForward} className="btn" style={styles.skipBtn} title="Forward 10s">
                   <SeekTen back={false} />
                 </button>
+                )}
                 {episodeNav && (
                 <button
                   onClick={onNextEpisode}
@@ -2068,7 +2074,7 @@ export function Controls({
                 </svg>
               </button>
             )}
-            {onToggleStats && (
+            {onToggleStats && !tiny && (
               <button
                 onClick={onToggleStats}
                 className="btn"
@@ -2633,6 +2639,15 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: "space-between",
     alignItems: "center",
     gap: "8px",
+  },
+  /**
+   * On a computer: the transport in the middle of the bar for as long as the
+   * settings fit beside it there. In a window too narrow for that it moves over
+   * by what they need, and the time gives way, rather than one lying on another.
+   */
+  controlsColumns: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) auto minmax(max-content, 1fr)",
   },
   // ─── Phone-sized overrides ─────────────────────────────────────
   // Same row, tightened. The buttons all stay: they're the reason to open the

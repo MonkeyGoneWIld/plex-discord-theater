@@ -8,6 +8,9 @@ import type { KeptScan, TitleRow } from "../services/cast/store.js";
 
 const PAGE = 40;
 
+/** Whether there is anything for a Cast page: the feature is on, or titles were scanned while it was. */
+export const castShown = (): boolean => castOn() || castScanner().store.count() > 0;
+
 const whole = (v: unknown): number | null => (typeof v === "string" && /^\d{1,12}$/.test(v) ? Number(v) : null);
 
 export interface CastTitle { partId: number; ratingKey: string; showKey: string | null; title: string; at: number; named: number; credited: number; unnamed: number; /** Its characters are what is recognized. */ anime?: true }

@@ -17,7 +17,7 @@ process.env.DISCORD_PROXY_AUTH = "";
 Object.assign(process.env, { DISCORD_CLIENT_ID: "999999999999999999", DISCORD_CLIENT_SECRET: "a-secret" });
 delete process.env.DISCORD_BOT_TOKEN;
 
-const { askAdded } = await import("../src/services/server-installs.js");
+const { askAdded, listServers } = await import("../src/services/server-installs.js");
 const { saveSettings } = await import("../src/services/settings-store.js");
 const { Recorder } = await import("../src/admin/recorder.js");
 const { exportFile } = await import("../src/admin/export.js");
@@ -56,6 +56,12 @@ console.log("— what Discord says —");
   check("  its own token is asked for once", asked.filter((p) => p === "/oauth2/token").length, 1);
   saveSettings({ DISCORD_BOT_TOKEN: "bot-token" });
   check("with a bot token, Discord says since when too", [await askAdded(HERE), await askAdded(THERE)], [{ added: true, at: JOINED }, { added: false, at: null }]);
+  const all = Array.from({ length: 201 }, (_, i) => ({ id: String(100000000000000000n + BigInt(i)), name: `Server ${i}`, approximate_member_count: i }));
+  answer = (p, auth) => (p === "/users/@me/guilds" && auth === "Bot bot-token" ? [200, asked.filter((x) => x === p).length === 1 ? all.slice(0, 200) : all.slice(200)] : discord(p, auth));
+  const listed = await listServers();
+  check("  and lists every server it is in, a page at a time", [listed?.length, listed?.[200]], [201, { id: "100000000000000200", name: "Server 200", members: 200 }]);
+  answer = () => [401, { code: 0 }];
+  check("  a token it no longer takes: nothing is said, rather than none", await listServers(), null);
   answer = (p, auth) => (p.endsWith("/commands") ? [429, { retry_after: 60 }] : discord(p, auth));
   const before = asked.length;
   check("told to wait: nothing is said, and Discord isn't asked again until then", [await askAdded(HERE), asked.length - before, await askAdded(HERE), asked.length - before], [null, 1, null, 1]);
@@ -67,11 +73,13 @@ const T0 = Date.UTC(2026, 11, 1, 18);
 let now = T0;
 const added = new Map<string, { added: boolean; at: number | null } | null>();
 const looks: string[] = [];
+/** What Discord lists, with a bot token; null without. */
+let list: Array<{ id: string; name: string; members: number | null }> | null = null;
 const rooms: Array<Record<string, unknown>> = [];
 const file = path.join(dir, "admin.sqlite");
 const recorder = new Recorder({
   dbPath: file, now: () => now, system: () => null, source: () => ({ at: now, totals: {}, rooms } as never), instances: () => new Map(),
-  askAdded: async (g) => { looks.push(g); return added.get(g) ?? null; },
+  askAdded: async (g) => { looks.push(g); return added.get(g) ?? null; }, listServers: async () => list,
 });
 /** Somebody opens it in a server, and comes in. */
 const opens = async (user: string, guildId: string | null, room: string, at = now) => {
@@ -133,6 +141,19 @@ check("a bot token entered later: Discord says since when, and what is older is 
 added.set(NEW, { added: true, at: T0 - 48 * HOUR });
 await opens("4", NEW, "g");
 check("  one first looked at with it: the same", recorder.placeNames().installs[NEW], [[0, 0, null], [T0 - 48 * HOUR, 1, T0 - 48 * HOUR]]);
+
+console.log("\n— every server it is added to, for the list on the page —");
+check("without a bot token: the ones somebody has opened it in and it is added to", [recorder.addedServers().complete, recorder.addedServers().servers.map((s) => [s.guildId, s.members]).sort()], [false, [[THERE, null], [NEW, null]]]);
+{
+  const QUIET = "555555555555555555";
+  list = [{ id: THERE, name: "There", members: 12 }, { id: QUIET, name: "Quiet", members: 3 }];
+  // As every ten minutes, with nobody having opened anything there.
+  await (recorder as unknown as { installs: { listed(): Promise<void> } }).installs.listed();
+  const { complete, servers } = recorder.addedServers();
+  const quiet = servers.find((s) => s.guildId === QUIET);
+  check("with one: those nobody has used as well, by name", [complete, quiet, recorder.guildName(QUIET)], [true, { guildId: QUIET, members: 3, from: now, since: null }, "Quiet"]);
+  check("  and how many people are in each", servers.find((s) => s.guildId === THERE)?.members, 12);
+}
 
 console.log("\n— as a file —");
 const text = async (kind: "history" | "visits") => { let s = ""; for await (const part of exportFile(recorder, kind, "csv", null)) s += part; return s.trim().split("\r\n").map((l) => l.split(",").at(-1)); };

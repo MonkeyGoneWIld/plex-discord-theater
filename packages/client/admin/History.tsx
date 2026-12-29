@@ -14,6 +14,7 @@ import { clientName, clientsOf, formatsText, rolesOf } from "./clients";
 import { MiniChart } from "./lazy";
 import { Icon } from "./icons";
 import { Poster, titleLine, useTitles } from "./titles";
+import { CastCard } from "./castscan";
 import { Avatar, DetailsCell, pct, ShareList, SplitBar } from "./viz";
 import { awayOf, loadTimes, pausesByPerson, pausesOf, type LoadStats } from "./session";
 import { PROCESSING_HELP, processingName, stepDetail } from "./processing";
@@ -368,8 +369,8 @@ function PlayRow({ p, sub }: { p: PlaySummary; sub: string | null }) {
         </span>
         <span className="play-col viewers-col">
           <span className="avatars">
-            {p.names.slice(0, 5).map((n) => <Avatar key={n} id={n} name={n} />)}
-            {p.names.length > 5 && <span className="avatar more">+{p.names.length - 5}</span>}
+            {p.names.slice(0, 5).map((n) => <Avatar key={n} id={n} name={n} tip />)}
+            {p.names.length > 5 && <span className="avatar more" data-tip={p.names.slice(5).join(", ")}>+{p.names.length - 5}</span>}
           </span>
           <span className="play-label">{viewers}</span>
         </span>
@@ -481,7 +482,7 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
 
       <SectionNav sections={[
         ["timeline", "Timeline"], ["viewers", "Viewers"], ["moments", "Key moments"], ["coverage", "Viewing coverage"],
-        ["streams", "Streams"], ...(data.cache ? [["cache", "Discord cache"] as [string, string]] : []), ["processing", "Media processing"], ...((data.shares?.length ?? 0) > 0 ? [["sharing", "Sharing between viewers"] as [string, string]] : []),
+        ["streams", "Streams"], ...(data.cache ? [["cache", "Discord cache"] as [string, string]] : []), ...(data.cast ? [["cast", "Cast"] as [string, string]] : []), ["processing", "Media processing"], ...((data.shares?.length ?? 0) > 0 ? [["sharing", "Sharing between viewers"] as [string, string]] : []),
         ["events", "Event log"],
       ]} />
 
@@ -529,6 +530,13 @@ function PlayPage({ id, onError }: { id: number; onError: (e: unknown) => void }
             }} />
           ))}
       </section>
+
+      {data.cast && (
+        <section className="card" id="sec-cast">
+          <BlockHead title="Cast in this scene" />
+          <CastCard cast={data.cast} ended={play.endedAt !== null} nameOf={nameOf} />
+        </section>
+      )}
 
       <section className="card" id="sec-processing">
         <BlockHead title="Media processing" />

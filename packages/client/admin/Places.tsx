@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import type { InstallPeriod, PlaceGuild, UsageRow } from "./types";
+import type { AddedServers, InstallPeriod, PlaceGuild, UsageRow } from "./types";
 import { dayTime, hoursMinutes } from "./format";
 import { BotAdded, Downloads, PlaceName, useLoad, Who } from "./parts";
 import { MiniChart } from "./lazy";
@@ -30,6 +30,7 @@ export function Places({ onError }: { onError: (e: unknown) => void }) {
       <TurnedAway access={access} kind="server" />
       {access.dialog}
       <MiniChart kind="servers" onError={onError} />
+      {data && <AddedTo added={data.added} guilds={guilds} />}
       {busy && !data ? <p className="empty">Loading…</p> : guilds.length === 0
         ? <section className="card"><p className="empty">No launches have been recorded yet.</p></section>
         : guilds.map((g) => <GuildCard key={g.guildId ?? "none"} g={g} access={access} />)}
@@ -38,10 +39,70 @@ export function Places({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
+/** With this many or more there is a box to find one in. */
+const SEARCH_FROM = 8;
+/** The servers shown until all of them are asked for. */
+const SERVERS_SHOWN = 12;
+
+/** Every server the bot is added to, whether the activity was ever opened there or not: the most recently used first. */
+function AddedTo({ added, guilds }: { added: AddedServers; guilds: PlaceGuild[] }) {
+  const names = usePlaceNames();
+  const [q, setQ] = useState("");
+  const [all, setAll] = useState(false);
+  const used = new Map(guilds.map((g) => [g.guildId, g]));
+  const rows = added.servers.map((s) => ({ ...s, name: names.guild(s.guildId) ?? null, use: used.get(s.guildId) }))
+    .sort((a, b) => (b.use?.last ?? 0) - (a.use?.last ?? 0) || (a.name ?? a.guildId).localeCompare(b.name ?? b.guildId));
+  const text = q.trim().toLowerCase();
+  const found = text ? rows.filter((s) => s.guildId.includes(text) || s.name?.toLowerCase().includes(text)) : rows;
+  const shown = all || text ? found : found.slice(0, SERVERS_SHOWN);
+  const members = rows.some((s) => s.members !== null);
+  return (
+    <section className="card added-to">
+      <div className="room-head">
+        <div>
+          <h3>Servers with the bot <span className="muted count">{rows.length.toLocaleString("en")}</span></h3>
+          <p className="muted small">{added.complete ? "Every Discord server the bot has been added to."
+            : "Servers the bot has been added to and where the activity has been opened at least once. To list the others as well, add a Discord bot token under Settings."}</p>
+        </div>
+        {rows.length >= SEARCH_FROM && <input type="search" className="search" placeholder="Name or server ID" aria-label="Search the servers with the bot" value={q} onChange={(e) => setQ(e.target.value)} />}
+      </div>
+      {found.length === 0 ? <p className="empty">{rows.length ? "No server matches." : "The bot has not been added to a server yet."}</p> : (
+        <div className="table-wrap">
+          <table className="table wrap-heads">
+            <thead><tr><th>Server</th><th>Added</th>{members && <th className="num">Members</th>}<th className="num">Sessions</th><th className="num">Time played</th><th>Last active</th></tr></thead>
+            <tbody>
+              {shown.map((s) => (
+                <tr key={s.guildId}>
+                  <td>
+                    {s.use ? <button type="button" className="link server-link" onClick={() => document.getElementById(`server-${s.guildId}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{s.name ?? "Unnamed server"}</button> : <strong>{s.name ?? "Unnamed server"}</strong>}
+                    <div className="muted small mono">{s.guildId}</div>
+                  </td>
+                  <td className="when-cell" data-label="Added">{addedWhen(s)}</td>
+                  {members && <td className="num" data-label="Members">{s.members === null ? "—" : s.members.toLocaleString("en")}</td>}
+                  <td className="num" data-label="Sessions">{s.use?.plays || "—"}</td>
+                  <td className="num nowrap" data-label="Time played">{s.use?.playedS ? hoursMinutes(s.use.playedS) : "—"}</td>
+                  <td className="when-cell" data-label="Last active">{s.use?.last ? dayTime(s.use.last) : <span className="muted">Not used yet</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!text && found.length > SERVERS_SHOWN && <button type="button" className="link" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${found.length}`}</button>}
+    </section>
+  );
+}
+
+/** When it was added: on a day Discord said or it was seen on, or before the first look at it. */
+function addedWhen(s: AddedServers["servers"][number]): string {
+  if (s.from === null) return "—";
+  return s.since === null ? `Before ${dayTime(s.from)}` : dayTime(s.from);
+}
+
 function GuildCard({ g, access }: { g: PlaceGuild; access: AccessState }) {
   const names = usePlaceNames();
   return (
-    <section className="card">
+    <section className="card guild-card" id={g.guildId ? `server-${g.guildId}` : undefined}>
       <header className="room-head">
         <div>
           <h3>{g.guildId ? <PlaceName kind="guild" id={g.guildId} /> : "Direct message or group chat"} <BotAdded guildId={g.guildId} /></h3>

@@ -37,7 +37,7 @@ const { saveSettings } = await import("../src/services/settings-store.js");
 const { default: express } = await import("express");
 const { default: discordRoutes, closeInstanceDb, instanceHosts, setOpeningWaitForTests } = await import("../src/routes/discord.js");
 const { createSession, requireAuth } = await import("../src/middleware/auth.js");
-const { EMPTY_FOR_MS, endEmptyInstances, instanceState, loadOpenInstances, seenInstance } = await import("../src/services/open-instances.js");
+const { EMPTY_FOR_MS, endEmptyInstances, instanceEndsAt, instanceState, loadOpenInstances, seenInstance } = await import("../src/services/open-instances.js");
 const { limitMsIn, mayOpen, readAccess } = await import("../src/services/guild-access.js");
 const { attachWebSocketServer, checkRoomsAccess, closeWebSocketServer, roomsEndedBy } = await import("../src/services/sync.js");
 const { setAdminHooks } = await import("../src/services/admin-hooks.js");
@@ -140,6 +140,7 @@ backdate(a.instanceId, "opened_at", 71 * HOUR);
 checkRoomsAccess();
 await sleep(50);
 check("71 hours in: still going", [instanceState(a.instanceId), w2.closed()], ["open", null]);
+check("  with an hour left, for the dashboard", Math.round((instanceEndsAt(a.instanceId)! - Date.now()) / 60_000), 60);
 backdate(a.instanceId, "opened_at", HOUR);
 checkRoomsAccess();
 await sleep(100);
@@ -152,6 +153,7 @@ check("  an allowed user starting it does, for everyone", [(await arrive(VIP, [O
 const l = inServer(4, LISTED);
 const m = await arrive(MEMBER, [LISTED], l);
 check("in an allowed server there is no limit: nothing is even counted", [m.status, instanceState(l.instanceId)], [200, null]);
+check("  and there is no time left to show", instanceEndsAt(l.instanceId), null);
 
 console.log("\n— everyone gone —");
 backdate(a.instanceId, "seen_at", 0);

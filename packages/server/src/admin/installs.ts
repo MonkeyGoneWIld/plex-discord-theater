@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { Added } from "../services/server-installs.js";
+import type { Added, ListedServer } from "../services/server-installs.js";
 
 /**
  * Which Discord servers the bot was added to, and since when, so that what
@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS server_installs (
   PRIMARY KEY (guild_id, at)
 );
 CREATE TABLE IF NOT EXISTS server_looks (guild_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+-- The servers Discord listed for the bot the last time it was asked (with a bot token).
+CREATE TABLE IF NOT EXISTS server_list (guild_id TEXT PRIMARY KEY, members INTEGER, at INTEGER NOT NULL);
 `;
 
 /** Whether the bot was added to a server at a time, in SQL: 1, 0, or NULL where that isn't known. */
@@ -64,7 +66,9 @@ export class ServerInstalls {
   private looking = false;
   private lookedAll = 0;
 
-  constructor(private readonly db: Database.Database, private readonly ask: ((guildId: string) => Promise<Added | null>) | null, private readonly now: () => number) {
+  /** `list`: every server the bot is in, where Discord says; `named`: told each one's name. */
+  constructor(private readonly db: Database.Database, private readonly ask: ((guildId: string) => Promise<Added | null>) | null, private readonly now: () => number,
+    private readonly list: (() => Promise<ListedServer[] | null>) | null = null, private readonly named: (server: ListedServer) => void = () => {}) {
     db.exec(SCHEMA);
   }
 
@@ -90,11 +94,34 @@ export class ServerInstalls {
     if (!this.ask || this.looking || this.stopped) return;
     this.looking = true;
     this.lookedAll = this.now();
-    try { await this.each(); } finally { this.looking = false; }
+    try {
+      await this.listed();
+      await this.each();
+    } finally { this.looking = false; }
+  }
+  /** The ones it is in, all at once. When it was added to each is found out one after another (each). */
+  private async listed(): Promise<void> {
+    const servers = await this.list?.();
+    if (!servers || this.stopped) return;
+    const at = this.now();
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM server_list").run();
+      for (const s of servers) {
+        this.db.prepare("INSERT OR REPLACE INTO server_list (guild_id, members, at) VALUES (?, ?, ?)").run(s.id, s.members, at);
+        this.named(s);
+        // Never heard of before: it is added, whenever that was.
+        if (!this.db.prepare("SELECT 1 FROM server_installs WHERE guild_id = ?").get(s.id)) this.db.prepare("INSERT INTO server_installs (guild_id, at, added, since) VALUES (?, ?, 1, NULL)").run(s.id, at);
+      }
+    })();
+  }
+  /** What Discord listed: how many people are in each, and whether it was ever listed. */
+  members(): { complete: boolean; of: Map<string, number | null> } {
+    const rows = this.db.prepare("SELECT guild_id, members FROM server_list").all() as Array<{ guild_id: string; members: number | null }>;
+    return { complete: rows.length > 0, of: new Map(rows.map((r) => [r.guild_id, r.members])) };
   }
   private async each(): Promise<void> {
     const guilds = this.db.prepare(`SELECT g.id FROM (SELECT id FROM places WHERE kind = 'guild' UNION SELECT guild_id FROM usage WHERE guild_id <> ''
-        UNION SELECT guild_id FROM visits WHERE guild_id <> '') g LEFT JOIN server_looks l ON l.guild_id = g.id WHERE g.id IS NOT NULL ORDER BY COALESCE(l.at, 0) LIMIT 300`)
+        UNION SELECT guild_id FROM visits WHERE guild_id <> '' UNION SELECT guild_id FROM server_list) g LEFT JOIN server_looks l ON l.guild_id = g.id WHERE g.id IS NOT NULL ORDER BY COALESCE(l.at, 0) LIMIT 300`)
       .all() as Array<{ id: string }>;
     for (const { id } of guilds) {
       if (this.stopped) return;

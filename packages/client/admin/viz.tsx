@@ -97,13 +97,13 @@ export function DetailsCell({ name, open, toggle }: { name: string; open: boolea
   );
 }
 
-/** Somebody, as the first letter of their name on a colour of their own. */
-export function Avatar({ name, id, size = 24 }: { name: string | null; id: string; size?: number }) {
+/** Somebody, as the first letter of their name on a colour of their own; `tip` where no name stands beside it. */
+export function Avatar({ name, id, size = 24, tip }: { name: string | null; id: string; size?: number; tip?: boolean }) {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
   const letter = (name ?? "?").trim().charAt(0).toUpperCase() || "?";
   return (
-    <span className="avatar" aria-hidden="true"
+    <span className="avatar" {...(tip ? { role: "img", "aria-label": name ?? id, "data-tip": name ?? id } : { "aria-hidden": true })}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.46), background: `hsl(${h} 42% 38%)` }}>
       {letter}
     </span>

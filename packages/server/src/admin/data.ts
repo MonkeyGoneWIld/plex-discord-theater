@@ -6,7 +6,8 @@ import { instanceHosts } from "../routes/discord.js";
 import { streamNotesOf } from "../services/stream-notes.js";
 import { isFfmpegSession, ffmpegSessionKnown, ffmpegProgress, type FfmpegProgress } from "../services/ffmpeg/engine.js";
 import { LOG_DIR } from "../services/logger.js";
-import type { CacheUse } from "./recorder.js";
+import { instanceEndsAt } from "../services/open-instances.js";
+import type { CacheUse, PlayCast } from "./recorder.js";
 
 const here = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
 
@@ -89,6 +90,10 @@ export interface RoomView extends Omit<AdminRoom, "variants" | "clients"> {
   flow?: { stepS: number; windowS: number; points: Array<[number, number, number]> } | null;
   /** What Discord's cache could have answered of its play so far, and did (admin/recorder.ts CacheUse). */
   cache?: CacheUse | null;
+  /** "Cast in this scene" in its play, where somebody has that on (admin/recorder.ts). */
+  cast?: PlayCast | null;
+  /** When everybody in it is sent out, by the time limit there (services/open-instances.ts); null for none. */
+  endsAt: number | null;
 }
 
 /** What one viewer's player sent another's, in a play from before December 2026. */
@@ -112,6 +117,8 @@ export interface Overview {
     feedKbps: number;
   };
   rooms: RoomView[];
+  /** Whether the dashboard has a Cast page to show (admin/cast.ts castShown). */
+  cast?: boolean;
 }
 
 /** "Direct play", "Direct stream: audio converted", "Transcode: <why>", from a stream's notes: the words Stats for nerds uses. */
@@ -173,6 +180,7 @@ export function overview(now = Date.now()): Overview {
         hostUserId: instance?.hostUserId ?? room.heldFor?.hostUserId ?? null,
         startedAt: instance?.createdAt ?? null,
       },
+      endsAt: instanceEndsAt(room.id, now),
       streams,
     };
   });

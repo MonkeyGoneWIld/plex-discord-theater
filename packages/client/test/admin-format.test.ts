@@ -5,6 +5,8 @@
  * that started at 22:21 in the evening as starting at 03:21.
  * 18 November: the dashboard is to use a 12-hour clock: "6:36:04 PM", not "18:36:04".
  */
+import { coloPlace } from "../admin/colos";
+import { stepDetail } from "../admin/processing";
 import { dateTime, dayDate, dayTime, duration, hourLabel, hoursMinutes, shortTime, timeOfDay, timeZone, zoneLabel } from "../admin/format";
 
 let pass = 0;
@@ -38,6 +40,14 @@ check("how long something took, in one form wherever it is shown", [duration(640
 check("a whole number of seconds without a trailing .0", duration(6000), "6 s");
 check("a total of time, in hours and minutes", [hoursMinutes(40), hoursMinutes(2700), hoursMinutes(60_747)], ["40 s", "45 min", "16 h 52 min"]);
 check("no time, or not one", [dateTime(null), dateTime(undefined), dateTime("soon"), timeOfDay(null), timeOfDay("soon")], ["—", "—", "—", "—", "—"]);
+
+console.log("\n— where a location's code is —");
+check("a city and its country, and nothing for a code nobody knows", ["LHR", "YUL", "NRT", "SIN", "HKG", "XXX"].map(coloPlace),
+  ["London, United Kingdom", "Montréal, Canada", "Tokyo, Japan", "Singapore", "Hong Kong", null]);
+
+console.log("\n— a cast scan in the table of steps —");
+check("whom it recognized, in what, and how long it was at work", stepDetail({ id: 1, at: 0, kind: "cast scan", hlsSessionId: null, ms: 2_710_000, ok: true,
+  detail: { named: 21, credited: 38, frames: 13_440, workS: 1_840, source: "film" } } as never), "21 of 38 actors · Video · 30:40 of processing · 13,440 frames");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

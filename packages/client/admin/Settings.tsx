@@ -408,6 +408,7 @@ export function Row({ s, help, under, beside, hours, beyond, draft, error, onCha
           </p>
         </div>
       )}
+      {s.caution && <p className="set-caution"><Icon name="alert" size={16} /><span>{s.caution}</span></p>}
       {wrong && <p className="error small set-below" role="alert">{wrong}</p>}
       {!wrong && result && !result.busy && !test?.waiting && (
         <p className={`small set-below ${result.ok ? "set-ok" : "error"}`} role="status">

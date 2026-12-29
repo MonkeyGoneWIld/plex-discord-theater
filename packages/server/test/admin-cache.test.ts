@@ -147,14 +147,42 @@ const one = [had("111", 40, "YYZ", false), had("111", 40, "YYZ", true)];
 check("one fetching a segment again, from the cache, among them: counted", one.length && rec.play(id2)!.cache!.cachedBytes, 110e6);
 const live = rec.annotate({ at: t, totals: {}, rooms: [structuredClone(R1)] } as unknown as Overview).rooms[0];
 check("the room, as Activity has it", [live.cache?.cacheableBytes, live.cache?.cachedBytes], [210e6, 110e6]);
+// "Cast in this scene", which two of them have on; a third has another title open, and one isn't there.
+const scanOf = (share: number) => ({ partId: 7, state: share < 1 ? "scanning" as const : "ready" as const, anime: false, source: "film" as const, share, from: 0, named: Math.round(share * 10), credited: 12, pictures: 900, firstMs: 6_000, ms: 60_000, workMs: 50_000, keptAt: null });
+check("nobody has asked who is in the scene: nothing said of it", [live.cast, rec.play(id2)!.cast], [null, null]);
+const asks = (userId: string, ratingKey: string, share: number) => rec.castUse({ at: t, userId, ratingKey, ...scanOf(share) });
+asks("111", "58861", 0.4);
+asks("333", "58861", 0.5);
+asks("444", "1", 0.9);
+asks("999", "58861", 0.9);
+const scan = rec.annotate({ at: t, totals: {}, rooms: [structuredClone(R1)] } as unknown as Overview).rooms[0].cast!;
+check("two have: how far it is, and who they are, in Activity", [scan.share, scan.named, scan.users], [0.5, 5, ["111", "333"]]);
+asks("111", "58861", 1);
 const before = JSON.stringify(rec.play(id2)!.cache);
 R1.ratingKey = null;
 t += 2_000;
 rec.tick(t);
 check("the same once it has ended, from what was written down", [rec.history()[0].endedAt !== null, JSON.stringify(rec.play(id2)!.cache) === before], [true, true]);
+const kept = rec.play(id2)!.cast!;
+check("  and the scan, as it was last", [kept.state, kept.named, kept.users], ["ready", 10, ["111", "333"]]);
 const g = rec.graphs({ days: 1 }, t);
 check("  and Statistics, for the period and its day: the first play with what has been found out since, that Tokyo shares with Toronto",
   [g.totals.cacheableBytes, g.totals.cachedBytes, g.daily.reduce((s, d) => s + d.cachedBytes, 0)], [455e6, 220e6, 220e6]);
+
+console.log("\n— not every segment told, as until 29 December —");
+// Hyouka S1E6: one of the two in London had nearly all of it from the cache, and the room was told of a fifth of it.
+const told = (id: number, groupsOf: Array<[Array<[string, string, number, number]>, number, number]>) => groupsOf.forEach(([viewers, able, did], n) =>
+  db.prepare("INSERT INTO play_cache_groups (play_id, n, variant_key, viewers, got_bytes, hit_bytes, cacheable_bytes, cached_bytes) VALUES (?, ?, 'v', ?, ?, ?, ?, ?)")
+    .run(id, n, JSON.stringify(viewers.map(([userId, colo, got, hit]) => ({ userId, colos: [colo], gotBytes: got * 1e6, hitBytes: hit * 1e6 }))),
+      viewers.reduce((s, v) => s + v[2], 0) * 1e6, viewers.reduce((s, v) => s + v[3], 0) * 1e6, able * 1e6, did * 1e6));
+told(9220, [[[["a", "LHR", 1408, 23], ["b", "LHR", 293, 284]], 293, 293], [[["c", "YYZ", 1400, 6]], 0, 0]]);
+const s220 = older(9220, [["LHR", "a", 1398, 23], ["LHR", "b", 1398, 1384], ["YYZ", "c", 1398, 10]]);
+check("two of three share everything: a third of all that was received, not a tenth",
+  [groups(s220), Math.round((100 * s220.cacheableBytes) / s220.gotBytes), Math.round((100 * s220.cachedBytes) / s220.gotBytes)],
+  [[["v", ["a LHR", "b LHR"], 2796, 1398, 1398], ["v", ["c YYZ"], 1398, 0, 0]], 33, 33]);
+told(9221, [[[["a", "LHR", 990, 0], ["b", "LHR", 985, 700]], 985, 700]]);
+const s221 = older(9221, [["LHR", "a", 1000, 0], ["LHR", "b", 1000, 705]]);
+check("  with as good as all of them told, they are what counts", [s221.cacheableBytes, s221.cachedBytes], [985e6, 700e6]);
 
 db.close();
 rec.close();

@@ -7,6 +7,7 @@ import { BlockHead, BotAdded, BufferingCell, bufferingTone, CacheKpi, DataCell, 
 import { switchedText, trackName } from "./events";
 import { clientName, formatsText } from "./clients";
 import { StreamCard, type StreamInfo } from "./streams";
+import { CastCard } from "./castscan";
 import { Icon } from "./icons";
 import { Poster, titleLine, useTitles } from "./titles";
 import { SYNC_TOLERANCE_S } from "./lanes";
@@ -350,6 +351,13 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
         </div>
       )}
 
+      {room.cast && (
+        <div className="session-block">
+          <BlockHead title="Cast in this scene" />
+          <CastCard cast={room.cast} nameOf={(id) => known(room, id)} />
+        </div>
+      )}
+
       <LiveTimeline room={room} tracks={tracks} durationS={durationS} />
 
       {room.queue.length > 0 && (
@@ -359,6 +367,19 @@ function Session({ room, durationS, sub, tracks }: { room: Room; durationS: numb
         </div>
       )}
     </section>
+  );
+}
+
+/** Under this long left, it stands out. */
+const SOON_MS = 30 * 60_000;
+/** How long a room has before the time limit where it is sends everybody out (the server's instanceEndsAt). */
+function TimeLeft({ at }: { at: number }) {
+  const left = at - Date.now();
+  return (
+    <span className={`fact${left < SOON_MS ? " warn-text" : ""}`} tabIndex={0}
+      data-tip={`The session time limit set under Access ends this session on ${dayTime(at)}. Everyone in it then has to start it again.`}>
+      <Icon name="hourglass" size={14} />Time limit <strong>{left <= 0 ? "reached" : `${ago(left / 1000)} left`}</strong>
+    </span>
   );
 }
 
@@ -372,6 +393,7 @@ function Facts({ room, watching }: { room: Room; watching: number }) {
       <span className="fact"><Icon name="places" size={14} />Server <strong><PlaceName kind="guild" id={room.discord.guildId} /></strong><BotAdded guildId={room.discord.guildId} /></span>
       <span className="fact">Channel <strong><PlaceName kind="channel" id={room.discord.channelId} /></strong></span>
       <span className="fact"><Icon name="clock" size={14} />Opened {dayTime(room.discord.startedAt)}</span>
+      {typeof room.endsAt === "number" && <TimeLeft at={room.endsAt} />}
     </div>
   );
 }

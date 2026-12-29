@@ -1,3 +1,4 @@
+import { duration } from "./format";
 import type { ProcessingStep } from "./types";
 
 /**
@@ -16,6 +17,8 @@ export const PROCESSING_NAMES: Record<string, string> = {
   "picture subtitle": "Image subtitle conversion",
   sidecar: "External subtitle load",
   previews: "Seek preview generation",
+  "cast names": "First cast names",
+  "cast scan": "Cast scan",
 };
 
 export const PROCESSING_ORDER = Object.keys(PROCESSING_NAMES);
@@ -32,6 +35,8 @@ export const PROCESSING_HELP: Record<string, string> = {
   "picture subtitle": "Converting an image-based subtitle track (PGS) for the players.",
   sidecar: "Loading a subtitle file stored next to the title.",
   previews: "Generating the thumbnails shown while seeking.",
+  "cast names": "From the first viewer enabling Cast in this scene to the first names in the player.",
+  "cast scan": "Recognizing the cast in the whole title, at low priority while it is being watched.",
 };
 
 /** A step's name; a remux or a transcode where the whole file is said. */
@@ -47,6 +52,11 @@ export { duration } from "./format";
 export function stepDetail(s: ProcessingStep): string {
   const d = (s.detail ?? {}) as Record<string, unknown>;
   const out: string[] = [];
+  // "Cast in this scene": whom it recognized, in what, and how much of the time it was at work.
+  if (typeof d.named === "number") out.push(`${d.named}${typeof d.credited === "number" ? ` of ${d.credited}` : ""} ${d.anime ? "characters" : "actors"}`);
+  if (typeof d.source === "string") out.push(d.source === "film" ? "Video" : "Preview thumbnails");
+  if (typeof d.workS === "number") out.push(`${duration(d.workS * 1000)} of processing`);
+  if (typeof d.from === "number") out.push(`${d.from}% from an earlier session`);
   if (typeof d.streams === "number") out.push(`${d.streams} tracks`);
   if (typeof d.fromS === "number" && d.fromS > 0) {
     const t = Math.round(d.fromS);
@@ -57,7 +67,7 @@ export function stepDetail(s: ProcessingStep): string {
   if (typeof d.speedX === "number") out.push(`${d.speedX}× real time`);
   if (typeof d.format === "string") out.push(String(d.format).toUpperCase());
   if (typeof d.cues === "number") out.push(`${d.cues} lines`);
-  if (typeof d.frames === "number") out.push(`${d.frames} thumbnails`);
+  if (typeof d.frames === "number") out.push(`${d.frames.toLocaleString("en")} ${s.kind === "cast scan" ? "frames" : "thumbnails"}`);
   if (typeof d.pieces === "number") out.push(`${d.pieces} parts`);
   if (typeof d.why === "string") out.push(d.why);
   return out.join(" · ");

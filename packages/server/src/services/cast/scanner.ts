@@ -18,6 +18,7 @@
  * (anime.ts, drawn.ts). What else is drawn has nobody in it to be told apart.
  */
 import { onSettings } from "../live-settings.js";
+import { adminHooks, type CastInfo } from "../admin-hooks.js";
 import { logEvent } from "../logger.js";
 import os from "node:os";
 import { checkFfmpeg, ffmpegPath, ffmpegPreviewsOn, localPath, readable } from "../ffmpeg/config.js";
@@ -141,6 +142,11 @@ interface Job {
   completeMs: number | null;
   pictures: number;
   kept: boolean;
+  /** For the dashboard: when it was scanned, where that was another time, and what it took then; how much there was to go on from, and how long it was worked at. */
+  keptAt: number | null;
+  keptMs: number | null;
+  from: number;
+  workMs: number | null;
   source: CastSource | null;
   viewers: Map<string, { at: number; seen: number }>;
   /** Everything known of it once it is being looked at. */
@@ -260,6 +266,19 @@ const idsOf = (meta: PlexTitle, show: PlexTitle | null): TitleIds => ({
 /** What looks at the pictures: a process of its own (face-process.ts), or a test's. */
 export type Faces = Pick<FaceProcess, "photos" | "drawings" | "title" | "cast" | "forget" | "previews" | "film" | "save" | "stop">;
 
+/** For the dashboard: how far it is, and what it took. */
+function infoOf(job: Job): CastInfo {
+  return {
+    partId: job.partId, state: job.state, ...(job.why ? { why: job.why } : {}), anime: !!job.anime, source: job.source,
+    share: job.work ? shareOf(job.work) : job.state === "ready" ? 1 : 0, from: job.from,
+    named: job.result?.cast.length ?? 0, credited: job.members.length, pictures: job.pictures,
+    firstMs: job.firstMs, ms: job.keptMs ?? job.completeMs ?? Date.now() - job.startedAt, workMs: job.work?.workMs ?? job.workMs, keptAt: job.keptAt,
+  };
+}
+const detailOf = (job: Job) => ({
+  ...(job.anime ? { anime: true } : {}), ...(job.source ? { source: job.source } : {}), ...(job.from > 0 ? { from: Math.round(job.from * 100) } : {}),
+});
+
 export class CastScanner {
   readonly store: CastStore;
   readonly #faces: Faces;
@@ -297,7 +316,7 @@ export class CastScanner {
     if (!job) {
       job = {
         key, ratingKey: ask.ratingKey, partId: part.id, state: "starting", members: [], anime: null, result: null, version: 0, startedAt: Date.now(),
-        firstMs: null, completeMs: null, pictures: 0, kept: false, source: null, viewers: new Map(), work: null, failedAt: 0, wrong: 0, gone: false,
+        firstMs: null, completeMs: null, pictures: 0, kept: false, keptAt: null, keptMs: null, from: 0, workMs: null, source: null, viewers: new Map(), work: null, failedAt: 0, wrong: 0, gone: false,
       };
       this.#jobs.set(key, job);
       this.#letGo();
@@ -307,6 +326,7 @@ export class CastScanner {
       job.viewers.set(ask.viewer, { at: ask.at, seen: Date.now() });
       // Back again, or somewhere else in it: what waited for somebody to watch goes on.
       if (job.work) void this.#run();
+      if (adminHooks.on) adminHooks.castUse({ at: Date.now(), userId: ask.viewer, ratingKey: ask.ratingKey, ...infoOf(job) });
     }
     return this.#answerOf(job, ask.since);
   }
@@ -450,6 +470,7 @@ export class CastScanner {
     job.why = why;
     job.failedAt = Date.now();
     job.version += 1;
+    if (why === "failed") adminHooks.processing({ at: Date.now(), kind: "cast scan", ratingKey: job.ratingKey, ms: Date.now() - job.startedAt, ok: false, detail: detailOf(job) });
   }
 
   /** The preview file, from Plex; or the one ffmpeg makes for the seek bar where Plex has none. */
@@ -518,6 +539,7 @@ export class CastScanner {
     if (work.film) work.film.done = fits ? had.film : work.film.done.map(() => false);
     work.looked = fits ? had.pictures : 0;
     job.pictures = work.looked;
+    if (!job.result) job.from = fits ? shareOf(work) : 0;
     work.resort = true;
   }
   /** Told when a title is done with, one way or the other. */
@@ -795,6 +817,7 @@ export class CastScanner {
     if (job.firstMs === null && result.cast.length) {
       job.firstMs = Date.now() - job.startedAt;
       logEvent("Cast", "first names", { ratingKey: job.ratingKey, ms: job.firstMs, pictures: job.pictures, names: result.cast.length });
+      adminHooks.processing({ at: Date.now(), kind: "cast names", ratingKey: job.ratingKey, ms: job.firstMs, ok: true, detail: { named: result.cast.length, ...detailOf(job) } });
     }
   }
 
@@ -822,6 +845,9 @@ export class CastScanner {
       logEvent("Cast", "scan complete", {
         ratingKey: job.ratingKey, from: job.source ?? "", pictures: work.looked, named: result.cast.length, unnamed: result.found!.filter((p) => !p.shown).length, firstMs: job.firstMs ?? "", ms: job.completeMs, workMs: Math.round(work.workMs),
       });
+      job.workMs = work.workMs;
+      adminHooks.processing({ at: Date.now(), kind: "cast scan", ratingKey: job.ratingKey, ms: job.completeMs, ok: true,
+        detail: { named: result.cast.length, credited: job.members.length, frames: work.looked, workS: Math.round(work.workMs / 1000), ...detailOf(job) } });
       this.#end(job);
     } catch (err) {
       if (job.gone || !job.work) return;
@@ -851,6 +877,8 @@ export class CastScanner {
     job.members = kept.members;
     job.result = resultOf(kept);
     job.kept = true;
+    job.keptAt = this.store.row(job.partId)?.at ?? null;
+    job.keptMs = kept.tookMs;
     if (kept.drawn) job.anime = [];
     job.source = kept.source;
     job.pictures = kept.pictures;

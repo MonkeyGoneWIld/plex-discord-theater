@@ -22,11 +22,13 @@ const THREADS = Math.max(1, Math.min(2, Math.floor(os.availableParallelism() / 4
 /**
  * What it needs of the server's environment, which has every key and token in
  * it. ONNX Runtime's own builds tell Microsoft how they are used unless they
- * are told not to before they start (its docs/Privacy.md): not from here.
+ * are told not to before they start (its docs/Privacy.md): not from here. And
+ * glibc sets memory aside for every thread there is unless it is told not to:
+ * with four busy ones that was 200 MB more for the same work.
  */
 export function ownEnv(): NodeJS.ProcessEnv {
   const keep = ["PATH", "Path", "HOME", "TEMP", "TMP", "TMPDIR", "SystemRoot", "LANG", "TZ", "LD_LIBRARY_PATH", "NODE_PATH"];
-  return { ...Object.fromEntries(keep.flatMap((n) => (process.env[n] === undefined ? [] : [[n, process.env[n]]]))), UV_THREADPOOL_SIZE: "4", ORT_DISABLE_TELEMETRY: "1" };
+  return { ...Object.fromEntries(keep.flatMap((n) => (process.env[n] === undefined ? [] : [[n, process.env[n]]]))), UV_THREADPOOL_SIZE: "4", ORT_DISABLE_TELEMETRY: "1", MALLOC_ARENA_MAX: "2" };
 }
 
 export interface LookedAt { ms: number; pictures: number; why: string | null; result: ScanResult | null }

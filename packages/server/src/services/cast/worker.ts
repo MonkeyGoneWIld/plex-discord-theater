@@ -76,8 +76,10 @@ const send = (message: FromWorker) => { process.send?.(message); };
 function stop(err: unknown): void {
   // Its state can't be trusted after that: the server starts another.
   console.error("[Cast] the scan's process stopped:", err);
-  process.exit(1);
+  leave();
 }
+/** At once: it has nothing to put away, and a thread stopped in the middle of a model takes the process down with a fault of its own. */
+function leave(): void { process.kill(process.pid, "SIGKILL"); }
 
 async function open(m: Extract<ToWorker, { kind: "open" }>): Promise<void> {
   try {
@@ -283,4 +285,4 @@ process.on("message", (m: ToWorker) => {
   else last = last.then(() => handle(m)).catch(stop);
 });
 // The server is gone: nobody is left to look for.
-process.on("disconnect", () => process.exit(0));
+process.on("disconnect", leave);

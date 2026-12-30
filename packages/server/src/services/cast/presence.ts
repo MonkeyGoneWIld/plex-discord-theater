@@ -265,8 +265,8 @@ function likeness(a: Float32Array | null, b: Float32Array | null): number {
 }
 
 /** Listed from this chance on; and while more of the film is still being read, whoever was listed already stays down to that one: nobody comes and goes with every ten seconds of it. */
-const THERE = 0.55;
-const STILL_THERE = 0.45;
+const THERE = 0.5;
+const STILL_THERE = 0.42;
 /** Away for no longer than this they never left the list, and for less than this in all nobody is put on it unless they were clearly seen. */
 const BACK_S = 6;
 const LEAST_S = 4;

@@ -1,3 +1,5 @@
 # Shell scripts run inside the Linux image; a Windows checkout must not hand
 # them to the build with CRLF line ends.
 *.sh text eol=lf
+# The models are bytes: no line ends to be changed in them.
+*.onnx binary

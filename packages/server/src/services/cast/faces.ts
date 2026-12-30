@@ -1,15 +1,17 @@
 /**
  * Faces in a picture, and what each looks like as numbers: OpenCV Zoo's YuNet
- * finds them with their eyes, nose and mouth, and its SFace makes a vector of
- * each that is close to the same person's and far from anyone else's. Both are
- * free for any use (MIT and Apache 2.0) and run on the CPU.
+ * finds them with their eyes, nose and mouth, and its SFace and GhostFaceNet
+ * (HamadYA/GhostFaceNets) each make a vector of one that is close to the same
+ * person's and far from anyone else's. All are free for any use (MIT and Apache
+ * 2.0) and run on the CPU.
  *
- * Only ever loaded in the scan's own process (worker.ts): what is native here
+ * Only ever loaded in the scan's own process (lane-thread.ts): what is native here
  * can't take the room down with it.
  */
 import { readFile } from "node:fs/promises";
 import { InferenceSession, Tensor, env } from "onnxruntime-node";
 import sharp from "sharp";
+import { LEAST_QUALITY, MOST_ASIDE } from "./grouping.js";
 import { weightsNotInputs } from "./onnx-inputs.js";
 
 export interface Face {
@@ -28,6 +30,8 @@ export interface FaceModels {
   finder: string;
   /** SFace, face_recognition_sface_2021dec.onnx. */
   reader: string;
+  /** GhostFaceNet, ghostfacenet_w1.3_s1.onnx. */
+  second: string;
   /** DINOv2 small, dinov2_small_quantized.onnx; without it scenes are told apart by their colours. */
   places?: string;
   /** DEIMv2-Wholebody34 pico; without it nobody is seen from behind. */
@@ -37,10 +41,20 @@ export interface FaceModels {
 /** Rows of RGB bytes. */
 export interface Pixels { data: Uint8Array; width: number; height: number }
 
-/** Where the reader was taught the eyes, nose and mouth corners are, in a 112 by 112 face. */
+/** Where the readers were taught the eyes, nose and mouth corners are, in a 112 by 112 face. */
 const TEMPLATE = [38.2946, 51.6963, 73.5318, 51.5014, 56.0252, 71.7366, 41.5493, 92.3655, 70.7299, 92.2041];
 const FACE_SIZE = 112;
-export const VECTOR_LENGTH = 128;
+/**
+ * What the two readers say of a face, one after the other, and a constant part:
+ * both are given the same weight, and with that part two of these vectors are as
+ * alike as two of the first reader's were when the likenesses that count as
+ * somebody (grouping.ts, tracks.ts) were found. Together they name faces that
+ * neither names alone, above all small ones and those turned aside.
+ */
+const FIRST = 128;
+const SECOND = 256;
+const LIFT = 0.07;
+export const VECTOR_LENGTH = FIRST + SECOND + 1;
 /** The finder's grids: one answer for every 8th, 16th and 32nd pixel. */
 const STRIDES = [8, 16, 32] as const;
 /** How sure the finder has to be of a face, and how much two of its boxes may overlap. */
@@ -137,6 +151,19 @@ function unit(vector: Float32Array): Float32Array {
   return vector;
 }
 
+/** One vector of what the two readers say, of unit length like theirs. */
+export function bothSay(first: Float32Array, second: Float32Array): Float32Array {
+  const share = Math.sqrt((1 - LIFT) / 2);
+  const vector = new Float32Array(VECTOR_LENGTH);
+  for (let i = 0; i < FIRST; i += 1) vector[i] = first[i]! * share;
+  for (let i = 0; i < SECOND; i += 1) vector[FIRST + i] = second[i]! * share;
+  vector[FIRST + SECOND] = Math.sqrt(LIFT);
+  return vector;
+}
+
+/** How much of a face there is to go by, 0 to 1. */
+const qualityOf = (f: Found) => Math.max(0.02, f.score * Math.min(1, Math.sqrt(f.w * f.h) / FACE_SIZE) * (1 - 0.7 * turnedAside(f.marks)));
+
 /** How far a face is turned aside: 0 facing the camera, 1 in profile. */
 export function turnedAside(marks: readonly number[]): number {
   const [lx, , rx, , nx] = marks as [number, number, number, number, number];
@@ -146,6 +173,7 @@ export function turnedAside(marks: readonly number[]): number {
   return across > 0 ? Math.min(1, Math.abs(left - right) / across) : 1;
 }
 
+/** A JPEG or PNG so many pixels wide, larger than it is if need be; null when it is no picture. */
 export async function pixelsOf(image: Uint8Array, width: number): Promise<Pixels | null> {
   try {
     const { data, info } = await sharp(image, { failOn: "none" }).resize({ width, kernel: "cubic" }).toColourspace("srgb").removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -169,11 +197,12 @@ const DARK = 60;
 const LIT = 90;
 
 /** A dark picture as if the lights were on; null for one that is light enough. */
-export function lit({ data, width, height }: Pixels, dark = DARK, to = LIT): Pixels | null {
+export function lit({ data, width, height }: Pixels, room?: { take(length: number): Uint8Array }, dark = DARK, to = LIT): Pixels | null {
   const counts = new Uint32Array(256);
   let sum = 0;
   let n = 0;
-  for (let i = 0; i + 2 < data.length; i += 3 * 7) {
+  const end = data.length - 2;
+  for (let i = 0; i < end; i += 3 * 7) {
     const y = (data[i]! * 54 + data[i + 1]! * 183 + data[i + 2]! * 19) >> 8;
     counts[y]! += 1;
     sum += y;
@@ -192,16 +221,22 @@ export function lit({ data, width, height }: Pixels, dark = DARK, to = LIT): Pix
     if (light / (n || 1) >= to) break;
     table = curve(g);
   }
-  return { data: data.map((v) => table[v]!), width, height };
+  const lighter = room?.take(data.length) ?? new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i += 1) lighter[i] = table[data[i]!]!;
+  return { data: lighter, width, height };
 }
 
 export class FaceFinder {
+  #input = new Float32Array(0);
+  #wide = 0;
   readonly #finder: InferenceSession;
   readonly #reader: InferenceSession;
+  readonly #second: InferenceSession;
 
-  private constructor(finder: InferenceSession, reader: InferenceSession) {
+  private constructor(finder: InferenceSession, reader: InferenceSession, second: InferenceSession) {
     this.#finder = finder;
     this.#reader = reader;
+    this.#second = second;
   }
 
   static async open(models: FaceModels, threads = 1): Promise<FaceFinder> {
@@ -210,22 +245,19 @@ export class FaceFinder {
       // Threads that wait for the next picture asleep, not in circles.
       extra: { session: { intra_op: { allow_spinning: "0" } } } };
     const open = async (file: string) => InferenceSession.create(weightsNotInputs(await readFile(file)), options);
-    const [finder, reader] = await Promise.all([open(models.finder), open(models.reader)]);
-    return new FaceFinder(finder, reader);
+    return new FaceFinder(await open(models.finder), await open(models.reader), await open(models.second));
   }
 
-  /** The faces in a JPEG or PNG; it is looked at `width` pixels wide, larger than it is if need be. Null when it is no picture. */
-  async facesIn(image: Uint8Array, width: number, most = 12, look?: (pixels: Pixels) => void): Promise<Face[] | null> {
-    const pixels = await pixelsOf(image, width);
-    if (!pixels) return null;
-    look?.(pixels);
-    return this.facesOf(pixels, most);
+  /** The largest face in a photo, of those most surely one. */
+  async largestOf(pixels: Pixels): Promise<Face | null> {
+    const largest = (await this.#find(pixels)).slice(0, 3).sort((a, b) => b.w * b.h - a.w * a.h)[0];
+    return largest ? this.#read(pixels, largest) : null;
   }
 
-  /** Found in one picture, and read from another of the same size: a brightened one shows where they are, and changes how they look. */
+  /** Those that say enough of whose they are. Found in one picture, and read from another of the same size: a brightened one shows where they are, and changes how they look. */
   async facesOf(pixels: Pixels, most = 12, from: Pixels = pixels): Promise<Face[]> {
     const faces: Face[] = [];
-    for (const f of (await this.#find(pixels)).slice(0, most)) faces.push(await this.#read(from, f));
+    for (const f of (await this.#find(pixels)).slice(0, most)) if (qualityOf(f) >= LEAST_QUALITY && turnedAside(f.marks) <= MOST_ASIDE) faces.push(await this.#read(from, f));
     return faces;
   }
 
@@ -233,15 +265,16 @@ export class FaceFinder {
     // The finder takes whole 32nds; what is past the picture stays black.
     const w = Math.ceil(width / 32) * 32;
     const h = Math.ceil(height / 32) * 32;
-    const input = new Float32Array(3 * w * h);
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const from = (y * width + x) * 3;
-        const to = y * w + x;
-        // Blue, green, red.
-        input[to] = data[from + 2]!;
-        input[to + w * h] = data[from + 1]!;
-        input[to + 2 * w * h] = data[from]!;
+    const plane = w * h;
+    // The same room for every picture of a size: what is past the picture was black before and stays so.
+    if (this.#input.length !== 3 * plane || this.#wide !== width) [this.#input, this.#wide] = [new Float32Array(3 * plane), width];
+    const input = this.#input;
+    const [blue, green, red] = [input.subarray(0, plane), input.subarray(plane, 2 * plane), input.subarray(2 * plane)];
+    for (let y = 0, from = 0; y < height; y += 1) {
+      for (let to = y * w, end = to + width; to < end; to += 1, from += 3) {
+        red[to] = data[from]!;
+        green[to] = data[from + 1]!;
+        blue[to] = data[from + 2]!;
       }
     }
     const out = await this.#finder.run({ [this.#finder.inputNames[0]!]: new Tensor("float32", input, [1, 3, h, w]) });
@@ -249,20 +282,20 @@ export class FaceFinder {
   }
 
   async #read(pixels: Pixels, f: Found): Promise<Face> {
-    const input = new Tensor("float32", straightened(pixels, f.marks), [1, 3, FACE_SIZE, FACE_SIZE]);
-    const out = await this.#reader.run({ [this.#reader.inputNames[0]!]: input });
-    const vector = unit(Float32Array.from(out[this.#reader.outputNames[0]!]!.data as Float32Array));
-    const size = Math.min(1, Math.sqrt(f.w * f.h) / FACE_SIZE);
-    const aside = turnedAside(f.marks);
+    const face = straightened(pixels, f.marks);
+    const say = async (reader: InferenceSession, input: Float32Array) => unit(Float32Array.from((await reader.run({ [reader.inputNames[0]!]: new Tensor("float32", input, [1, 3, FACE_SIZE, FACE_SIZE]) }))[reader.outputNames[0]!]!.data as Float32Array));
+    const first = await say(this.#reader, face);
+    // The second was taught on -1 to 1.
+    const second = await say(this.#second, face.map((v) => (v - 127.5) / 128));
     return {
       box: { x: f.x / pixels.width, y: f.y / pixels.height, w: f.w / pixels.width, h: f.h / pixels.height },
-      vector,
-      quality: Math.max(0.02, f.score * size * (1 - 0.7 * aside)),
-      aside,
+      vector: bothSay(first, second),
+      quality: qualityOf(f),
+      aside: turnedAside(f.marks),
     };
   }
 
   async close(): Promise<void> {
-    await Promise.allSettled([this.#finder.release(), this.#reader.release()]);
+    await Promise.allSettled([this.#finder.release(), this.#reader.release(), this.#second.release()]);
   }
 }

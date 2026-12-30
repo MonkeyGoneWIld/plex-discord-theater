@@ -16,8 +16,8 @@ const ANSWER_MS = 90_000;
 /** A stretch of the film: ffmpeg gives up by itself when nothing comes any more (film.ts). */
 const FILM_MS = 5 * 60_000;
 const PHOTOS_AT_ONCE = 6;
-/** More of them are quicker, but wait for each other: four take a tenth more of the processor for the same faces. */
-const THREADS = Math.max(1, Math.min(2, Math.floor(os.availableParallelism() / 2)));
+/** For each of the two lanes (lane.ts). More of them are quicker, but wait for each other: four take a tenth more of the processor for the same faces. */
+const THREADS = Math.max(1, Math.min(2, Math.floor(os.availableParallelism() / 4)));
 
 /**
  * What it needs of the server's environment, which has every key and token in

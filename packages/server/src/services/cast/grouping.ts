@@ -32,6 +32,9 @@ export interface Portrait { person: number; vectors: Float32Array[]; stills?: Fl
 export interface Group { sightings: Sighting[]; vector: Float32Array; weight: number; pictures: Set<number>; each?: number }
 export interface Named { group: Group; person: number | null; likeness: number; sure: number }
 
+/** A face smaller, or turned further aside, says too little about whose it is. */
+export const LEAST_QUALITY = 0.08;
+export const MOST_ASIDE = 1;
 /** Mean likeness under which two groups are two people. */
 const TOGETHER = 0.42;
 /** Likeness to a photo under which a group stays without a name. */
@@ -58,6 +61,8 @@ function unit(v: Float32Array): Float32Array {
 }
 
 interface Node { sightings: Sighting[]; sum: Float32Array; weight: number; pictures: Set<number> }
+/** What was put together of one minute; its place in what is kept of how alike all of them are. */
+interface Part extends Node { slot: number; toPhotos: { of: readonly Portrait[]; dots: Float32Array } | null }
 
 /**
  * Faces put together by average likeness, nearest neighbours first: the same
@@ -68,24 +73,131 @@ export function groupFaces(sightings: readonly Sighting[], together = TOGETHER):
   return groupTracks(sightings.map((s) => [s]), together);
 }
 
+/** The same, of faces already followed through a shot (tracks.ts). */
+export const groupTracks = (tracks: readonly (readonly Sighting[])[], together = TOGETHER): Group[] => new Grouping(together).of(tracks);
+
 /** Faces near each other in time are put together first, seconds: a whole film at once has thousands of them, to be compared each with each. */
 const AT_FIRST_S = 60;
 
-/** The same, of faces already followed through a shot (tracks.ts). */
-export function groupTracks(tracks: readonly (readonly Sighting[])[], together = TOGETHER): Group[] {
-  const size = tracks[0]?.[0]?.vector.length ?? 0;
-  const minutes = new Map<number, Node[]>();
-  for (const track of tracks) {
-    const sum = new Float32Array(size);
-    let weight = 0;
-    for (const s of track) { weight += s.quality; for (let i = 0; i < size; i += 1) sum[i]! += s.vector[i]! * s.quality; }
-    const minute = Math.floor(track[0]!.at / AT_FIRST_S);
-    minutes.set(minute, [...(minutes.get(minute) ?? []), { sightings: [...track], sum, weight, pictures: new Set(track.map((s) => s.picture)) }]);
+/**
+ * Who belongs together, worked out again with every ten seconds of a film: of
+ * those only the last minute is new. How alike the rest are, to each other and
+ * to the photos, is kept; and of what is joined it is the sum of what it was of
+ * its parts. At the end of two hours that is a tenth of the time.
+ */
+export class Grouping {
+  readonly #together: number;
+  readonly #minutes = new Map<number, { sign: string; parts: Part[] }>();
+  /** The product of the vectors of any two parts, by their slots, `#side` to a row. */
+  #products = new Float32Array(0);
+  #side = 0;
+  #free: number[] = [];
+  /** The same of what is being joined, used over and over. */
+  #joined = new Float32Array(0);
+
+  constructor(together = TOGETHER) { this.#together = together; }
+
+  of(tracks: readonly (readonly Sighting[])[]): Group[] {
+    const minutes = new Map<number, Array<readonly Sighting[]>>();
+    for (const track of tracks) {
+      const minute = Math.floor(track[0]!.at / AT_FIRST_S);
+      const of = minutes.get(minute);
+      if (of) of.push(track); else minutes.set(minute, [track]);
+    }
+    const fresh: Part[] = [];
+    for (const [minute, had] of this.#minutes) if (!minutes.has(minute)) { this.#drop(had.parts); this.#minutes.delete(minute); }
+    for (const [minute, of] of minutes) {
+      const sign = of.map((t) => `${t[0]!.picture}:${t[0]!.quality}:${t.length}:${t[t.length - 1]!.picture}`).join(" ");
+      const had = this.#minutes.get(minute);
+      if (had?.sign === sign) continue;
+      if (had) this.#drop(had.parts);
+      const parts = nearestFirst(of.map(nodeOf), this.#together).map((n): Part => ({ ...n, slot: -1, toPhotos: null }));
+      this.#minutes.set(minute, { sign, parts });
+      fresh.push(...parts);
+    }
+    const all = [...minutes.keys()].flatMap((minute) => this.#minutes.get(minute)!.parts);
+    if (minutes.size > 1) this.#compare(all, fresh);
+    else for (const p of all) if (p.slot >= 0) { this.#free.push(p.slot); p.slot = -1; }
+    const nodes = minutes.size > 1 ? this.#join(all) : all.map((p, at): Joined => ({ sightings: p.sightings, sum: p.sum, weight: p.weight, pictures: p.pictures, at, parts: [p] }));
+    const products = minutes.size > 1 ? { of: this.#joined, side: all.length } : null;
+    return nodes
+      .map((n): Group => {
+        const group: Group = { sightings: n.sightings, vector: unit(n.sum), weight: n.weight, pictures: n.pictures };
+        made.set(group, { parts: n.parts, length: Math.sqrt(dot(n.sum, n.sum)) || 1, at: n.at, products });
+        return group;
+      })
+      .sort((a, b) => b.pictures.size - a.pictures.size);
   }
-  const all = [...minutes.values()].flatMap((of) => nearestFirst(of, together));
-  return (minutes.size > 1 ? nearestFirst(all, together) : all)
-    .map((n) => ({ sightings: n.sightings, vector: unit(n.sum), weight: n.weight, pictures: n.pictures }))
-    .sort((a, b) => b.pictures.size - a.pictures.size);
+
+  #drop(parts: readonly Part[]): void { for (const p of parts) if (p.slot >= 0) this.#free.push(p.slot); }
+
+  /** Each of the new ones with all there are. */
+  #compare(all: readonly Part[], fresh: readonly Part[]): void {
+    const without = all.filter((p) => p.slot < 0);
+    if (without.length > this.#free.length) {
+      const side = Math.ceil((this.#side + without.length - this.#free.length) * 1.3) + 32;
+      const products = new Float32Array(side * side);
+      for (let y = 0; y < this.#side; y += 1) products.set(this.#products.subarray(y * this.#side, (y + 1) * this.#side), y * side);
+      for (let slot = side - 1; slot >= this.#side; slot -= 1) this.#free.push(slot);
+      [this.#products, this.#side] = [products, side];
+    }
+    for (const p of without) p.slot = this.#free.pop()!;
+    for (const p of new Set([...fresh, ...without])) {
+      for (const q of all) this.#products[p.slot * this.#side + q.slot] = this.#products[q.slot * this.#side + p.slot] = dot(p.sum, q.sum);
+    }
+  }
+
+  #join(all: readonly Part[]): Joined[] {
+    const n = all.length;
+    if (this.#joined.length < n * n) this.#joined = new Float32Array(Math.ceil(n * n * 1.3));
+    const products = this.#joined;
+    for (let y = 0; y < n; y += 1) {
+      const row = all[y]!.slot * this.#side;
+      for (let x = 0; x < n; x += 1) products[y * n + x] = this.#products[row + all[x]!.slot]!;
+    }
+    const nodes = all.map((p, at): Joined => ({ sightings: p.sightings, sum: p.sum, weight: p.weight, pictures: p.pictures, at, parts: [p] }));
+    return nearestFirst(nodes, this.#together, (a, b) => products[a.at * n + b.at]!, (gone, into, left) => {
+      // Of itself first, while what it was with the other is still there.
+      const itself = products[into.at * n + into.at]! + 2 * products[into.at * n + gone.at]! + products[gone.at * n + gone.at]!;
+      for (const { at } of left) products[into.at * n + at] = products[at * n + into.at] = products[into.at * n + at]! + products[gone.at * n + at]!;
+      products[into.at * n + into.at] = itself;
+      into.parts = [...gone.parts, ...into.parts];
+    });
+  }
+}
+
+/** Of several parts; `at`: its row in what is being joined. */
+interface Joined extends Node { at: number; parts: Part[] }
+/** What a group was made of, for as long as it is looked at. */
+const made = new WeakMap<Group, { parts: Part[]; length: number; at: number; products: { of: Float32Array; side: number } | null }>();
+
+/** How alike two groups are. Of two from the same `Grouping`, before it is asked again. */
+export function alikeGroups(a: Group, b: Group): number {
+  const [x, y] = [made.get(a), made.get(b)];
+  if (!x?.products || x.products.of !== y?.products?.of) return dot(a.vector, b.vector);
+  return x.products.of[x.at * x.products.side + y.at]! / (x.length * y.length);
+}
+
+/** How like each photo and still of the cast a group is, one person after the other. */
+function toPhotos(group: Group, cast: readonly Portrait[], all: readonly Float32Array[]): Float32Array {
+  const out = new Float32Array(all.length);
+  const from = made.get(group);
+  if (!from) { all.forEach((v, i) => { out[i] = dot(v, group.vector); }); return out; }
+  for (const part of from.parts) {
+    if (part.toPhotos?.of !== cast) part.toPhotos = { of: cast, dots: Float32Array.from(all, (v) => dot(v, part.sum)) };
+    const { dots } = part.toPhotos;
+    for (let i = 0; i < out.length; i += 1) out[i]! += dots[i]!;
+  }
+  for (let i = 0; i < out.length; i += 1) out[i]! /= from.length;
+  return out;
+}
+
+function nodeOf(track: readonly Sighting[]): Node {
+  const size = track[0]!.vector.length;
+  const sum = new Float32Array(size);
+  let weight = 0;
+  for (const s of track) { weight += s.quality; for (let i = 0; i < size; i += 1) sum[i]! += s.vector[i]! * s.quality; }
+  return { sightings: [...track], sum, weight, pictures: new Set(track.map((s) => s.picture)) };
 }
 
 /** In one picture together, for more than this share of the pictures of the one seen less, they are two people. A mirror, or a face found twice, isn't more often. */
@@ -97,24 +209,22 @@ function bothSeen(a: { pictures: Set<number> }, b: { pictures: Set<number> }): b
   return false;
 }
 
-function nearestFirst(nodes: readonly Node[], together: number): Node[] {
+/** `product` of two of them's vectors, where that is known already; `merge`, told when one goes into another, with those that are left. */
+function nearestFirst<N extends Node>(nodes: readonly N[], together: number, product: (a: N, b: N) => number = (a, b) => dot(a.sum, b.sum), merge?: (gone: N, into: N, left: readonly N[]) => void): N[] {
   const size = nodes[0]?.sum.length ?? 0;
   const active = [...nodes];
-  const done: Node[] = [];
-  const chain: Node[] = [];
+  const done: N[] = [];
+  const chain: N[] = [];
   while (active.length) {
     if (!chain.length) chain.push(active[active.length - 1]!);
     const current = chain[chain.length - 1]!;
     const before = chain[chain.length - 2] ?? null;
     // From the link before, so that a tie goes to it, which is what ends a chain.
     let nearest = before;
-    let best = before ? dot(current.sum, before.sum) / (current.weight * before.weight) : -Infinity;
+    let best = before ? product(current, before) / (current.weight * before.weight) : -Infinity;
     for (const other of active) {
       if (other === current || other === before) continue;
-      let sum = 0;
-      const [a, b] = [current.sum, other.sum];
-      for (let i = 0; i < size; i += 1) sum += a[i]! * b[i]!;
-      const like = sum / (current.weight * other.weight);
+      const like = product(current, other) / (current.weight * other.weight);
       if (like > best && !bothSeen(current, other)) { best = like; nearest = other; }
     }
     if (!nearest || best < together) {
@@ -127,9 +237,11 @@ function nearestFirst(nodes: readonly Node[], together: number): Node[] {
       active.splice(active.indexOf(nearest), 1);
       const sum = current.sum.slice();
       for (let i = 0; i < size; i += 1) sum[i]! += nearest.sum[i]!;
-      const [few, many] = current.pictures.size < nearest.pictures.size ? [current, nearest] : [nearest, current];
-      for (const p of few.pictures) many.pictures.add(p);
-      active.push({ sightings: [...current.sightings, ...nearest.sightings], sum, weight: current.weight + nearest.weight, pictures: many.pictures });
+      const pictures = new Set(current.pictures);
+      for (const p of nearest.pictures) pictures.add(p);
+      const both = { ...nearest, sightings: [...current.sightings, ...nearest.sightings], sum, weight: current.weight + nearest.weight, pictures };
+      merge?.(current, both, [...active, ...done]);
+      active.push(both);
     } else chain.push(nearest);
   }
   return done;
@@ -154,7 +266,9 @@ const seenWell = (g: Group) => 0.8 + 0.45 * Math.min(1, g.weight / 4);
  * Chris Evans, not much, but more than like anybody else in the lead who isn't
  * standing beside it.
  */
-const A_LEAD = { of: 15, weight: 9, clear: 0.45, like: 0.33, by: 0.05, sure: 0.62 };
+const A_LEAD = { of: 15, weight: 9, clear: 0.45, like: 0.33, by: 0.05, photo: 0.25, sure: 0.62 };
+/** Seen for less long, but clearly, and as far ahead of everybody else in the cast: a villain in full make-up, or somebody in a mask. */
+const SEEN_CLEARLY = { weight: 3, clear: 0.5, like: 0.35, by: 0.07 };
 
 /** Someone's photos fit well and nobody else's do: known, for what a still is held against. */
 const KNOWN = 0.4;
@@ -189,9 +303,16 @@ const THE_STILL = { like: 0.6, by: 0.25, sure: 0.65 };
 export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]): Named[] {
   const named: Named[] = groups.map((group) => ({ group, person: null, likeness: 0, sure: 0 }));
   if (!groups.length || !cast.length) return named;
-  const most = (vectors: readonly Float32Array[], v: Float32Array) => Math.max(-1, ...vectors.map((o) => dot(o, v)));
-  const photos = groups.map((g) => cast.map((c) => most(c.vectors, g.vector)));
-  const like = groups.map((g, i) => cast.map((c, p) => Math.max(photos[i]![p]!, most(c.stills ?? [], g.vector))));
+  const all = cast.flatMap((c) => [...c.vectors, ...(c.stills ?? [])]);
+  const [photos, like]: [number[][], number[][]] = [[], []];
+  for (const g of groups) {
+    const to = toPhotos(g, cast, all);
+    let at = 0;
+    const next = (many: number) => { let top = -1; for (const end = at + many; at < end; at += 1) if (to[at]! > top) top = to[at]!; return top; };
+    const of = cast.map((c) => [next(c.vectors.length), next(c.stills?.length ?? 0)] as const);
+    photos.push(of.map(([photo]) => photo));
+    like.push(of.map(([photo, still]) => Math.max(photo, still)));
+  }
   const next = (of: readonly number[], c: number) => Math.max(0, ...of.filter((_, i) => i !== c));
   const known = photos.map((of) => {
     const c = of.indexOf(Math.max(...of));
@@ -243,15 +364,22 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
   // like the same face from the side, and not much like a portrait. Only from
   // those named by a photo, so that one mistake doesn't spread.
   const byPhoto = named.slice();
+  const likeness = new Float64Array(groups.length);
   groups.forEach((group, g) => {
     if (byPhoto[g]!.person !== null) return;
     let to = -1;
     let best = -Infinity;
-    const likeness = groups.map((other, o) => (o === g ? -1 : dot(group.vector, other.vector)));
-    likeness.forEach((l, o) => { if (byPhoto[o]!.person !== null && l > best) { best = l; to = o; } });
+    for (let o = 0; o < groups.length; o += 1) {
+      if (o === g) continue;
+      const l = likeness[o] = alikeGroups(group, groups[o]!);
+      if (byPhoto[o]!.person !== null && l > best) { best = l; to = o; }
+    }
     if (to < 0) return;
     const person = byPhoto[to]!.person;
-    const rival = Math.max(0, ...likeness.filter((_, o) => o !== g && (byPhoto[o]!.person !== null ? byPhoto[o]!.person !== person : groups[o]!.pictures.size > group.pictures.size)));
+    let rival = 0;
+    for (let o = 0; o < groups.length; o += 1) {
+      if (o !== g && likeness[o]! > rival && (byPhoto[o]!.person !== null ? byPhoto[o]!.person !== person : groups[o]!.pictures.size > group.pictures.size)) rival = likeness[o]!;
+    }
     if (best >= LIKE_NAMED && best - rival >= LIKE_NAMED_BY && !byPhoto.some((n) => n.person === person && bothSeen(n.group, group))) {
       named[g] = { group, person, likeness: best, sure: Math.min(sureness(best, best - rival), byPhoto[to]!.sure) };
       limit[g] = limit[to]!;
@@ -261,11 +389,14 @@ export function nameGroups(groups: readonly Group[], cast: readonly Portrait[]):
 
   const surely = named.filter((n) => n.person !== null && n.sure >= A_LEAD.sure);
   named.forEach((n, g) => {
-    if (n.sure >= A_LEAD.sure || n.group.weight < A_LEAD.weight || n.group.weight / n.group.sightings.length / (n.group.each ?? 1) < A_LEAD.clear) return;
+    const clear = n.group.weight / n.group.sightings.length / (n.group.each ?? 1);
+    const enough = n.group.weight >= A_LEAD.weight && clear >= A_LEAD.clear ? A_LEAD : n.group.weight >= SEEN_CLEARLY.weight && clear >= SEEN_CLEARLY.clear ? SEEN_CLEARLY : null;
+    if (n.sure >= A_LEAD.sure || !enough) return;
     const leads = cast.flatMap((c, i) => (c.person < A_LEAD.of && !surely.some((o) => o.person === c.person && bothSeen(o.group, n.group)) ? [i] : []))
       .sort((a, b) => like[g]![b]! - like[g]![a]!);
     const [first, second] = [like[g]![leads[0] ?? -1] ?? 0, like[g]![leads[1] ?? -1] ?? 0];
-    if (leads.length > 1 && first >= A_LEAD.like && first - second >= A_LEAD.by) named[g] = { group: n.group, person: cast[leads[0]!]!.person, likeness: first, sure: A_LEAD.sure };
+    const ahead = enough === A_LEAD ? first - second : first - next(like[g]!, leads[0] ?? -1);
+    if (leads.length > 1 && first >= enough.like && ahead >= enough.by && photos[g]![leads[0]!]! >= A_LEAD.photo) named[g] = { group: n.group, person: cast[leads[0]!]!.person, likeness: first, sure: A_LEAD.sure };
   });
   return named;
 }
@@ -310,25 +441,4 @@ export function assign(score: readonly (readonly number[])[]): number[] {
   }
   for (let j = 1; j <= cols; j += 1) if (rowOf[j]! > 0 && score[rowOf[j]! - 1]![j - 1]! > 0) out[rowOf[j]! - 1] = j - 1;
   return out;
-}
-
-/** Not enough to name a face by, but more like this one than like anybody else in the cast: at least so like, by so much, with a little for standing high in it. */
-const MAYBE = 0.33;
-const MAYBE_BY = 0.05;
-const MAYBE_BILLING = 0.06;
-
-/** Who a face followed through a shot may be, when nobody can say so for certain. */
-export function maybeOf(face: readonly { vector: Float32Array; quality: number }[], cast: readonly Portrait[]): number | null {
-  const sum = new Float32Array(face[0]!.vector.length);
-  for (const { vector, quality } of face) for (let i = 0; i < sum.length; i += 1) sum[i]! += vector[i]! * quality;
-  const v = unit(sum);
-  let [who, best, next]: [number | null, number, number] = [null, -1, -1];
-  for (const { person, vectors, stills } of cast) {
-    let like = -1;
-    for (const o of vectors) like = Math.max(like, dot(o, v));
-    for (const o of stills ?? []) like = Math.max(like, dot(o, v));
-    like += MAYBE_BILLING / (1 + person / 5);
-    if (like > best) [who, best, next] = [person, like, best]; else if (like > next) next = like;
-  }
-  return best >= MAYBE && best - next >= MAYBE_BY ? who : null;
 }

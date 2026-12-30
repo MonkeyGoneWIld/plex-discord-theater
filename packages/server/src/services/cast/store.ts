@@ -12,7 +12,9 @@ import { dot } from "./grouping.js";
 import type { Span } from "./timeline.js";
 
 /** Raised when the same pictures would be read better: what was kept is then read again the next time it is played. */
-export const RULES = 4;
+export const RULES = 5;
+/** Raised when faces are read by other models: what the ones before said of a photo, or of somebody's looks, can't be held against what these say. */
+const READERS = 2;
 /** Titles nobody watched to the end: what was seen of them so far, the ones left last. */
 const MOST_UNFINISHED = 12;
 /** Titles kept, the ones played longest ago going first. */
@@ -88,6 +90,10 @@ export class CastStore {
       CREATE TABLE IF NOT EXISTS fixes (id INTEGER PRIMARY KEY, scope TEXT NOT NULL, person TEXT, vector BLOB NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_fixes_scope ON fixes (scope);
     `);
+    if (this.#db.pragma("user_version", { simple: true }) !== READERS) {
+      this.#db.exec("DELETE FROM photos; DELETE FROM looks; DELETE FROM fixes");
+      this.#db.pragma(`user_version = ${READERS}`);
+    }
   }
 
   /** Null when it was never looked at, its file is another one since, or it would be read better now. */

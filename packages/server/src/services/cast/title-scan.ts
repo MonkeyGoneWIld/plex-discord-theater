@@ -14,7 +14,7 @@
 import type { Face } from "./faces.js";
 import { DRAWN_TOGETHER, DrawnCast, maybeDrawn, nameDrawn, whileSeen, type Drawn } from "./drawn.js";
 import { PER_S } from "./film.js";
-import { dot, groupTracks, maybeOf, nameGroups, type Group, type Named, type Portrait, type Sighting } from "./grouping.js";
+import { dot, Grouping, LEAST_QUALITY, MOST_ASIDE, nameGroups, type Group, type Named, type Portrait, type Sighting } from "./grouping.js";
 import { together } from "./places.js";
 import { followHeads, headsOf, isBaby, isOn, type FaceOn, type HeadsKept, type HeadTrack, type SeenHead } from "./same-head.js";
 import { presentIn, type Moment, type SeenThen } from "./presence.js";
@@ -27,9 +27,9 @@ const SURE_SO_FAR = 0.65;
 const SURE = 0.6;
 /** One that has been shown stays while the scan goes on, unless it is less sure than this by now: names don't come and go. */
 const STILL_SURE = 0.45;
-/** A face smaller, or turned further aside, says too little about whose it is. */
-export const LEAST_QUALITY = 0.08;
-export const MOST_ASIDE = 1;
+/** From this chance on somebody is perhaps the one a face is most like; how likely, the scene around it is weighed with (presence.ts). */
+const PERHAPS = 0.1;
+const SAME_RUN_S = 1.1;
 /** Somebody without a name is counted once they were there this long, and clearly enough to be one person. */
 const SOMEBODY_S = 4;
 const SOMEBODY_CLEAR = 0.3;
@@ -103,6 +103,7 @@ export class TitleScan {
   #faces: Seen[] = [];
   #heads: SeenHead[] = [];
   #headsKept: HeadsKept = new Map();
+  readonly #grouping: Grouping;
   /** Who has a line when, by the subtitles of the film. */
   #said: Said[] = [];
   #film: Span[] = [];
@@ -118,6 +119,7 @@ export class TitleScan {
     this.recast(options.who, this.#fixes);
     this.step = options.stepS;
     this.#end = options.endS;
+    this.#grouping = new Grouping(options.who.drawn ? DRAWN_TOGETHER : undefined);
   }
 
   /** More photos of the cast have come in, or somebody was put right by hand. */
@@ -184,7 +186,7 @@ export class TitleScan {
     };
     const tracks = follow([...this.#faces].sort((a, b) => a.at - b.at || a.picture - b.picture), cut);
     const speaking = this.#speaking();
-    const groups = this.#drawn ? groupTracks(tracks, DRAWN_TOGETHER) : groupTracks(tracks);
+    const groups = this.#grouping.of(tracks);
     for (const g of groups) {
       const each = (s: Sighting) => ((s as Seen).film ? FILM_WEIGHT : 1);
       g.each = g.sightings.reduce((sum, s) => sum + each(s), 0) / g.sightings.length;
@@ -296,27 +298,31 @@ export class TitleScan {
       moments.push({ from, to: part[part.length - 1]!.at + 1 / PER_S, cut: part[0]!.cut || !i || from - film[i - 1]!.at >= 1.5 / PER_S, black: part.every((p) => p.black), place: together(part.flatMap((p) => p.place ?? [])), heads: Math.max(0, ...part.map((p) => crowd.get(FILM + Math.round(p.at * PER_S)) ?? 0)) });
       i = j;
     }
-    const people = new Map<number, { sure: number[]; maybe: Span[] }>();
+    const people = new Map<number, { sure: number[]; maybe: Array<[from: number, to: number, chance: number]> }>();
     const of = (person: number) => { let p = people.get(person); if (!p) people.set(person, (p = { sure: [], maybe: [] })); return p; };
     // Named, or by hand nobody of the cast: neither may be somebody else.
     const settled = new Set<Sighting>();
     const faces = new Map<number, FaceOn[]>();
     for (const n of named) {
-      if (!shown(n) && !(n.person === null && n.likeness)) continue;
+      const theirs = shown(n);
+      const byHand = n.person === null && n.likeness > 0;
+      if (n.person !== null && !theirs && !this.#drawn && n.sure >= PERHAPS) {
+        for (const [from, to] of runsOf((n.group.sightings as Seen[]).filter((s) => s.film))) of(n.person).maybe.push([from, to, n.sure]);
+      }
       for (const s of n.group.sightings as Seen[]) {
-        settled.add(s);
-        if (n.person === null || !s.film) continue;
-        of(n.person).sure.push(s.at);
-        const on = { box: s.box, person: n.person, quality: s.quality };
+        if (theirs || byHand) settled.add(s);
+        if (!s.film) continue;
+        if (theirs) of(n.person!).sure.push(s.at);
+        const on: FaceOn = { box: s.box, person: theirs ? n.person : null, quality: s.quality, vector: s.vector };
         const others = faces.get(s.picture);
         if (others) others.push(on); else faces.set(s.picture, [on]);
       }
     }
-    for (const t of tracks) {
+    if (this.#drawn) for (const t of tracks) {
       if (!t[0]!.film || settled.has(t[0]!)) continue;
       let known = this.#maybe.get(t[0]!);
-      if (known?.pictures !== t.length) this.#maybe.set(t[0]!, (known = { pictures: t.length, who: this.#drawn ? maybeDrawn(t, this.#drawn) : maybeOf(t, this.#cast) }));
-      if (known.who !== null) of(known.who).maybe.push([t[0]!.at, t[t.length - 1]!.at]);
+      if (known?.pictures !== t.length) this.#maybe.set(t[0]!, (known = { pictures: t.length, who: maybeDrawn(t, this.#drawn) }));
+      if (known.who !== null) of(known.who).maybe.push([t[0]!.at, t[t.length - 1]!.at, 1]);
     }
     // And all the while their head was in view, whichever way it was turned.
     // Heads are looked for in every other picture, and a face may be in the one between.
@@ -370,6 +376,16 @@ export class TitleScan {
 }
 
 const round = (s: number) => Math.round(s * 10) / 10;
+
+/** From when to when somebody was seen without a break. */
+function runsOf(sightings: readonly Sighting[]): Span[] {
+  const runs: Array<[number, number]> = [];
+  for (const { at } of [...sightings].sort((a, b) => a.at - b.at)) {
+    const last = runs[runs.length - 1];
+    if (last && at - last[1] <= SAME_RUN_S) last[1] = at; else runs.push([at, at]);
+  }
+  return runs;
+}
 
 /** What is left of them outside of `away`, both in order. */
 function without(spans: readonly Span[], away: readonly Span[]): Span[] {

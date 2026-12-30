@@ -10,14 +10,15 @@ import { InferenceSession, Tensor } from "onnxruntime-node";
 import type { Pixels } from "./faces.js";
 import { weightsNotInputs } from "./onnx-inputs.js";
 
-/** The picture is looked at this wide and high, in whole patches of 14. */
-const SIDE = 224;
+/** A picture, and a head, is looked at this wide and high, in whole patches of 14: a head says as much of whose it is at 140 as at 224, in two fifths of the time. */
+export const PLACE_SIDE = 224;
+export const HEAD_SIDE = 140;
 const WIDTH = 384;
 export const PLACE_LENGTH = 2 * WIDTH;
 const [MEAN, SPREAD] = [[0.485, 0.456, 0.406], [0.229, 0.224, 0.225]];
 
-/** All of the picture on a square of 224, each of its points the mean of what it stands for; colours one after another. */
-export function shrunk({ data, width, height }: Pixels): Float32Array {
+/** All of the picture on a square, each of its points the mean of what it stands for; colours one after another. */
+export function shrunk({ data, width, height }: Pixels, SIDE = PLACE_SIDE): Float32Array {
   const out = new Float32Array(3 * SIDE * SIDE);
   // Every other point is enough of a picture this large.
   const step = width >= 3 * SIDE ? 2 : 1;
@@ -60,15 +61,22 @@ export function placeOf(said: Float32Array, [, parts]: readonly number[]): Int8A
 }
 const SCALE = 400;
 
+/** By the first of them: the same shots are asked for again and again while a film is read. */
+const asOne = new WeakMap<Int8Array, { looks: readonly Int8Array[]; one: Float32Array }>();
+
 /** Several looks at one shot as one. */
 export function together(looks: readonly Int8Array[]): Float32Array | null {
   if (!looks.length) return null;
+  const had = asOne.get(looks[0]!);
+  if (had && had.looks.length === looks.length && had.looks.every((l, i) => l === looks[i])) return had.one;
   const sum = new Float32Array(PLACE_LENGTH);
   for (const look of looks) for (let i = 0; i < PLACE_LENGTH; i += 1) sum[i]! += look[i]!;
   let length = 0;
   for (const v of sum) length += v * v;
   length = Math.sqrt(length) || 1;
-  return sum.map((v) => v / length);
+  const one = sum.map((v) => v / length);
+  asOne.set(looks[0]!, { looks, one });
+  return one;
 }
 
 /** How alike two places are: 1 the same picture, about 0.8 another view of one room, under 0.6 mostly somewhere else. */
@@ -78,17 +86,31 @@ export function samePlace(a: Float32Array, b: Float32Array): number {
   return sum;
 }
 
+/** Its table of where each patch is was made for 37 to a side, and is scaled to the 16 of a square of 224 by a number that the file has as a constant: another number, and it takes another square. */
+const TABLE = 37;
+const FOR_224 = Buffer.from(Float32Array.of(1, 1, 0.435135155916214, 0.435135155916214).buffer);
+export function ofSide(model: Uint8Array, side: number): Uint8Array {
+  if (side === 224) return model;
+  const bytes = Buffer.from(model);
+  const at = bytes.indexOf(FOR_224);
+  if (at < 0 || bytes.indexOf(FOR_224, at + 1) >= 0) throw new Error("the model for places is not the one it should be");
+  const scale = (side / 14 + 0.1) / TABLE;
+  bytes.set(Buffer.from(Float32Array.of(1, 1, scale, scale).buffer), at);
+  return bytes;
+}
+
 export class PlaceFinder {
   readonly #model: InferenceSession;
+  readonly side: number;
 
-  private constructor(model: InferenceSession) { this.#model = model; }
+  private constructor(model: InferenceSession, side: number) { this.#model = model; this.side = side; }
 
-  static async open(file: string, threads = 1): Promise<PlaceFinder> {
-    return new PlaceFinder(await InferenceSession.create(weightsNotInputs(await readFile(file)), { logSeverityLevel: 3, intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: "all", extra: { session: { intra_op: { allow_spinning: "0" } } } }));
+  static async open(file: string, threads = 1, side = PLACE_SIDE): Promise<PlaceFinder> {
+    return new PlaceFinder(await InferenceSession.create(ofSide(weightsNotInputs(await readFile(file)), side), { logSeverityLevel: 3, intraOpNumThreads: threads, interOpNumThreads: 1, graphOptimizationLevel: "all", extra: { session: { intra_op: { allow_spinning: "0" } } } }), side);
   }
 
   async placeOf(pixels: Pixels): Promise<Int8Array> {
-    const out = await this.#model.run({ [this.#model.inputNames[0]!]: new Tensor("float32", shrunk(pixels), [1, 3, SIDE, SIDE]) });
+    const out = await this.#model.run({ [this.#model.inputNames[0]!]: new Tensor("float32", shrunk(pixels, this.side), [1, 3, this.side, this.side]) });
     const said = out[this.#model.outputNames[0]!]!;
     return placeOf(said.data as Float32Array, said.dims);
   }

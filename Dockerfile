@@ -170,6 +170,8 @@ RUN set -eux; \
            /root/.npm /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 COPY --from=models /models packages/server/models
+# GhostFaceNet, the second to read faces: its makers have it as a Keras file only, so the repository has it converted.
+COPY packages/server/models packages/server/models
 
 # Copy built artifacts
 COPY --from=build /app/packages/server/dist packages/server/dist

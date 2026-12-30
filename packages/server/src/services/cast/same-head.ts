@@ -3,29 +3,36 @@
  * and the heads of a few minutes that look alike are put together: never two
  * in one picture, and the further apart in time the more alike they have to
  * be. Where a face says whose one of them is, the others are theirs as well,
- * with their back turned or their face in the dark. Tried on heads whose faces
- * were known, half of them hidden, in six scenes of five titles: 9 in 10 were
- * named, and 98 in 100 of those rightly (29 December).
+ * with their back turned or their face in the dark; but not a head with a face
+ * on it that isn't like theirs, however alike the hair and the clothes are.
+ * Tried on heads whose faces were known, half of them hidden, in six scenes of
+ * five titles: 9 in 10 were named, and 98 in 100 of those rightly (29 December).
  */
 import { babyLine } from "./baby-weights.js";
+import { dot } from "./grouping.js";
 import { samePlace, together } from "./places.js";
 import { shared, type Box } from "./tracks.js";
 
 /** One head in one picture; how it looks is only noted every now and then. */
 export interface SeenHead { picture: number; at: number; box: Box; look: Int8Array | null }
-/** A face that has a name, by its place in the cast. */
-export interface FaceOn { box: Box; person: number; quality: number }
+/** A face, and its name by its place in the cast, where it has one. */
+export interface FaceOn { box: Box; person: number | null; quality: number; vector: Float32Array }
 
 /** The next picture may be this much later: one in which it wasn't found is let pass. */
 const MOST_GAP_S = 1.1;
 const SAME_PLACE = 0.25;
 /** Put together from this mean likeness on, less so much of it for the time between them. */
-const TOGETHER = 0.6;
+const TOGETHER = 0.63;
 const FALLS = 0.02;
 /** So many seconds are gone over at once, and each of them twice, with what is before and with what is after. */
 const WINDOW_S = 480;
 /** Of a crowd, the ones seen largest and longest. */
 const MOST = 400;
+/** Two heads with faces less alike than this aren't one person's, whatever the hair and the clothes are like: a clear enough look at either is this much, quality by quality. */
+const NOT_ONE_FACE = 0.15;
+const CLEAR_LOOK = 0.4;
+/** What was seen of somebody's face, quality by quality, for their name to go on to heads without one: a blurred second of it had named a stranger all through a scene. */
+const SPREADS = 0.6;
 
 export type HeadTrack = SeenHead[];
 
@@ -58,18 +65,31 @@ export const isOn = (face: Box, head: Box): boolean => {
 
 const looksOf = (track: HeadTrack) => together(track.flatMap((h) => h.look ?? []));
 
-interface Known { track: HeadTrack; person: number | null; look: Float32Array | null; from: number; to: number; pictures: Set<number> }
+interface Known {
+  track: HeadTrack; person: number | null; look: Float32Array | null; from: number; to: number; pictures: Set<number>;
+  /** The face on it, where there was a clear enough look at it, and how much was seen of the one that has the name. */
+  face: Float32Array | null; seen: number;
+}
+
+function faceOf(faces: readonly FaceOn[]): Float32Array | null {
+  if (faces.reduce((sum, f) => sum + f.quality, 0) < CLEAR_LOOK) return null;
+  const sum = new Float32Array(faces[0]!.vector.length);
+  for (const { vector, quality } of faces) for (let i = 0; i < sum.length; i += 1) sum[i]! += vector[i]! * quality;
+  const length = Math.sqrt(dot(sum, sum)) || 1;
+  return sum.map((v) => v / length);
+}
 
 /** What was found out of some minutes of the film stands for as long as there is nothing new in them. */
 export type HeadsKept = Map<number, { sign: string; named: Map<HeadTrack[number], number> }>;
 
-/** Whose heads were in view when: by the faces on them, and by their looks. */
+/** Whose heads were in view when: by the faces on them, and by their looks.*/
 export function headsOf(tracks: readonly HeadTrack[], facesIn: (picture: number) => readonly FaceOn[], kept: HeadsKept = new Map()): Map<number, number[]> {
   const all = tracks.map((track): Known => {
     const votes = new Map<number, number>();
-    for (const h of track) for (const f of facesIn(h.picture)) if (isOn(f.box, h.box)) votes.set(f.person, (votes.get(f.person) ?? 0) + f.quality);
-    const person = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-    return { track, person, look: looksOf(track), from: track[0]!.at, to: track[track.length - 1]!.at, pictures: new Set(track.map((h) => h.picture)) };
+    const on = new Set<FaceOn>();
+    for (const h of track) for (const f of facesIn(h.picture)) if (isOn(f.box, h.box)) { on.add(f); if (f.person !== null) votes.set(f.person, (votes.get(f.person) ?? 0) + f.quality); }
+    const [person, seen] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+    return { track, person, seen, face: faceOf([...on].filter((f) => person === null || f.person === person)), look: looksOf(track), from: track[0]!.at, to: track[track.length - 1]!.at, pictures: new Set(track.map((h) => h.picture)) };
   });
   const byLooks = new Map<HeadTrack[number], number | null>();
   const windows = new Map<number, Known[]>();
@@ -105,7 +125,7 @@ function namedIn(tracks: readonly Known[]): Map<HeadTrack[number], number> {
       const away = Math.max(0, y.from - x.to, x.from - y.to);
       let both = false;
       if (!away) for (const p of x.pictures) if (y.pictures.has(p)) { both = true; break; }
-      const never = both || (x.person !== null && y.person !== null && x.person !== y.person);
+      const never = both || (x.person !== null && y.person !== null && x.person !== y.person) || (x.face !== null && y.face !== null && (x.person === null || x.person !== y.person) && dot(x.face, y.face) < NOT_ONE_FACE);
       like[a * n + b] = like[b * n + a] = samePlace(x.look!, y.look!) - FALLS * Math.log1p(away);
       apart[a * n + b] = apart[b * n + a] = never ? 1 : 0;
     }
@@ -140,7 +160,8 @@ function namedIn(tracks: readonly Known[]): Map<HeadTrack[number], number> {
     for (let c = 0; c < n; c += 1) if (active[c] && c !== a && !apart[c * n + a] && (nearest[c]! < 0 || like[c * n + a]! > like[c * n + nearest[c]!]!)) nearest[c] = a;
   }
   const out = new Map<HeadTrack[number], number>();
-  members.forEach((group, a) => { if (active[a] && person[a] !== null) for (const i of group) if (of[i]!.person === null) out.set(of[i]!.track[0]!, person[a]!); });
+  const seen = (group: readonly number[]) => group.reduce((sum, i) => sum + (of[i]!.person === null ? 0 : of[i]!.seen), 0);
+  members.forEach((group, a) => { if (active[a] && person[a] !== null && seen(group) >= SPREADS) for (const i of group) if (of[i]!.person === null) out.set(of[i]!.track[0]!, person[a]!); });
   return out;
 }
 

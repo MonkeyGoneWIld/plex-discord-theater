@@ -15,6 +15,8 @@ const DINO = "https://huggingface.co/Xenova/dinov2-small/resolve/c2bb04a51fab207
 const FILES = {
   finder: { name: "face_detection_yunet_2026may.onnx", from: `${ZOO}/face_detection_yunet/face_detection_yunet_2026may.onnx`, sha256: "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0" },
   reader: { name: "face_recognition_sface_2021dec.onnx", from: `${ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx`, sha256: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79" },
+  /** From the repository itself: converted from the Keras file its makers have (docs/wiki/Optional-Integrations.md). */
+  second: { name: "ghostfacenet_w1.3_s1.onnx", from: "https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/packages/server/models/ghostfacenet_w1.3_s1.onnx", sha256: "b9f622615dd97fcd957b0929eef4389c8b891ee4ceef8584db74d41155f75f28" },
   heads: { name: "deimv2_pico_wholebody34.onnx", from: "https://github.com/PINTO0309/SC/releases/download/onnx/deimv2_hgnetv2_pico_wholebody34_340query_n_batch_640x640.onnx", sha256: "be78f348942c63b51837944a041735eebf4b63192493fd5460528098586ef8c1" },
   places: { name: "dinov2_small_quantized.onnx", from: `${DINO}/model_quantized.onnx`, sha256: "3afdc8bc63b50558d6e5770f5b799bb82455c2311183a2de43803f343a29d917" },
 } as const;
@@ -62,6 +64,7 @@ export function faceModels(): Promise<FaceModels> {
   found ??= (async () => ({
     finder: await one(FILES.finder),
     reader: await one(FILES.reader),
+    second: await one(FILES.second),
     // Names don't hang on these: without them scenes are told apart by their colours, and nobody is known from behind.
     places: await one(FILES.places).catch(without("places")),
     heads: await one(FILES.heads).catch(without("heads")),

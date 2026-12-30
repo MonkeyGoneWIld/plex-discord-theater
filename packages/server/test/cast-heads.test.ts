@@ -74,23 +74,30 @@ console.log("— whose head it is —");
   heads = []; cuts.clear();
   starts(0, 4, 8, 12, 16);
   shot(0, 4, null, bun); shot(4, 4, hat, bun); shot(8, 4, bun, null); shot(12, 4, hat, null); shot(16, 4, hat, cap);
-  const faces = (picture: number) => (picture === 1 ? [{ box: [0.62, 0.25, 0.05, 0.1] as [number, number, number, number], person: 7, quality: 0.8 }] : []);
-  const both = (picture: number) => (picture === 13 ? [{ box: [0.12, 0.25, 0.05, 0.1] as [number, number, number, number], person: 9, quality: 0.8 }] : faces(picture));
+  const [hers, his] = [mix(128, { 1: 1 }), mix(128, { 2: 1 })];
+  const faces = (picture: number) => (picture === 1 ? [{ box: [0.62, 0.25, 0.05, 0.1] as [number, number, number, number], person: 7, quality: 0.8, vector: hers }] : []);
+  const both = (picture: number) => (picture === 13 ? [{ box: [0.12, 0.25, 0.05, 0.1] as [number, number, number, number], person: 9, quality: 0.8, vector: his }] : faces(picture));
   const times = (m: Map<number, number[]>) => Object.fromEntries([...m].map(([p, t]) => [p, [...new Set(t.map(Math.floor))].sort((a, b) => a - b)]));
   check("one known: hers from behind too, and nobody else's is taken for hers", times(headsOf(followHeads(heads, cut), faces)), { 7: [0, 1, 2, 3, 4, 5] });
   check("both known: each their own, and a stranger's nobody's", times(headsOf(followHeads(heads, cut), both)), { 7: [0, 1, 2, 3, 4, 5], 9: [2, 3, 6, 7, 8, 9] });
   // The same head on both sides of one picture: a mirror, or a mistake. One of them at most.
   heads = [];
   shot(0, 4, hat, hat);
-  check("nobody is in one picture twice", [...headsOf(followHeads(heads, () => false), (n) => (n === 0 ? [{ box: [0.12, 0.25, 0.05, 0.1] as [number, number, number, number], person: 1, quality: 1 }] : [])).values()].map((t) => t.length), [4]);
+  check("nobody is in one picture twice", [...headsOf(followHeads(heads, () => false), (n) => (n === 0 ? [{ box: [0.12, 0.25, 0.05, 0.1] as [number, number, number, number], person: 1, quality: 1, vector: hers }] : [])).values()].map((t) => t.length), [4]);
   const kept = new Map();
   heads = []; cuts.clear(); starts(0, 4);
   shot(0, 4, hat, null); shot(4, 4, hat, null);
-  const first = (n: number) => (n < 4 ? [{ box: left, person: 1, quality: 1 }] : []);
+  const first = (n: number) => (n < 4 ? [{ box: left, person: 1, quality: 1, vector: hers }] : []);
   headsOf(followHeads(heads, cut), first, kept);
   const before = kept.get(-1);
   headsOf(followHeads(heads, cut), first, kept);
   check("worked out once for as long as nothing is new", kept.get(-1) === before, true);
+  // The same hat in the next shot, and under it a face without a name.
+  const under = (vector: Float32Array) => (n: number) => (n < 4 ? first(n) : [{ box: left, person: null, quality: 0.8, vector }]);
+  const secondsOf = (of: (n: number) => ReturnType<typeof under> extends (n: number) => infer F ? F : never) => headsOf(followHeads(heads, cut), of as never).get(1)!.length;
+  check("not taken for theirs with a face that isn't", [secondsOf(under(hers) as never), secondsOf(under(his) as never)], [8, 4]);
+  const glimpse = (n: number) => (n === 1 ? [{ box: left, person: 1, quality: 0.3, vector: hers }] : []);
+  check("a blurred second of somebody doesn't name everybody dressed like them", headsOf(followHeads(heads, cut), glimpse).get(1)!.length, 4);
 }
 
 console.log("— babies —");

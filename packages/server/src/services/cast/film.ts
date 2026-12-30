@@ -37,48 +37,54 @@ export function filmArgs(film: Film, fromS: number, lengthS: number, chain: stri
     ...(film.subtitles === undefined ? [] : ["-t", lengthS.toFixed(3), "-map", `0:${film.subtitles}`, "-c:s", "ass", "-f", "ass", "pipe:3"])];
 }
 
+/** Where a picture's bytes are put, and get back to once it was looked at (lane.ts Room). */
+export interface Storage { take(length: number): Uint8Array }
+
 /** Pictures out of ffmpeg's PPMs as their bytes come in: "P6", the width and height, 255, and rows of RGB. */
 export class PpmReader {
-  #parts: Buffer[] = [];
+  /** What there is of the next one's first line. */
+  #start: Buffer = Buffer.alloc(0);
+  #picture: Pixels | null = null;
   #have = 0;
-  #head: { length: number; width: number; height: number } | null = null;
+  readonly #room: Storage;
+
+  constructor(room: Storage) { this.#room = room; }
 
   push(bytes: Buffer): Pixels[] {
-    this.#parts.push(bytes);
-    this.#have += bytes.length;
     const out: Pixels[] = [];
-    for (;;) {
-      if (!this.#head) {
-        if (this.#have < 20) return out;
-        const start = this.#take(this.#have);
-        const m = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(start.toString("latin1", 0, 40));
+    let at = 0;
+    while (at < bytes.length) {
+      if (!this.#picture) {
+        const had = this.#start.length;
+        this.#start = Buffer.concat([this.#start, bytes.subarray(at, at + HEAD_MOST)]);
+        if (this.#start.length < HEAD_LEAST) return out;
+        const m = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(this.#start.toString("latin1", 0, HEAD_MOST));
         if (!m) throw new Error("ffmpeg sent something that is no picture");
-        this.#head = { length: m[0].length, width: Number(m[1]), height: Number(m[2]) };
-        this.#parts = [start];
-        this.#have = start.length;
+        const [width, height] = [Number(m[1]), Number(m[2])];
+        at += m[0].length - had;
+        this.#start = Buffer.alloc(0);
+        this.#picture = { data: this.#room.take(width * height * 3), width, height };
+        this.#have = 0;
       }
-      const { length, width, height } = this.#head;
-      const size = length + width * height * 3;
-      if (this.#have < size) return out;
-      const one = this.#take(size);
-      out.push({ data: new Uint8Array(one.buffer, one.byteOffset + length, size - length), width, height });
-      this.#head = null;
+      const { data } = this.#picture;
+      const some = bytes.subarray(at, at + data.length - this.#have);
+      data.set(some, this.#have);
+      this.#have += some.length;
+      at += some.length;
+      if (this.#have === data.length) { out.push(this.#picture); this.#picture = null; }
     }
-  }
-
-  #take(n: number): Buffer {
-    const all = this.#parts.length === 1 ? this.#parts[0]! : Buffer.concat(this.#parts, this.#have);
-    this.#parts = n < all.length ? [all.subarray(n)] : [];
-    this.#have = all.length - n;
-    return all.subarray(0, n);
+    return out;
   }
 }
+/** The first line of a picture is this long at least, with the smallest picture there is, and at most. */
+const HEAD_LEAST = 20;
+const HEAD_MOST = 40;
 
 /** Every picture of a stretch, in order; how many there were, and its subtitles. Throws when there is none and there should be. */
-export async function readFilm(film: Film, fromS: number, lengthS: number, each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; subtitles: string }> {
+export async function readFilm(film: Film, fromS: number, lengthS: number, room: Storage, each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; subtitles: string }> {
   for (;;) {
     const chain = film.hdr ? HDR[mapping]! : SDR;
-    const { count, why, subtitles } = await run(film, filmArgs(film, fromS, lengthS, chain), each);
+    const { count, why, subtitles } = await run(film, filmArgs(film, fromS, lengthS, chain), room, each);
     if (count || !why) return { count, subtitles };
     // Subtitles it can't make text of: the pictures are what matters.
     if (film.subtitles !== undefined && !/filter/i.test(why)) { film = { ...film, subtitles: undefined }; continue; }
@@ -88,7 +94,7 @@ export async function readFilm(film: Film, fromS: number, lengthS: number, each:
   }
 }
 
-async function run(film: Film, args: string[], each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; why: string | null; subtitles: string }> {
+async function run(film: Film, args: string[], room: Storage, each: (picture: Pixels, n: number) => Promise<void>): Promise<{ count: number; why: string | null; subtitles: string }> {
   const child = spawn(film.ffmpeg, args, { stdio: ["ignore", "pipe", "pipe", "pipe"] });
   try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* as it is */ }
   let said = "";
@@ -104,7 +110,7 @@ async function run(film: Film, args: string[], each: (picture: Pixels, n: number
   watch();
   let count = 0;
   try {
-    const reader = new PpmReader();
+    const reader = new PpmReader(room);
     for await (const bytes of child.stdout as unknown as AsyncIterable<Buffer>) {
       for (const picture of reader.push(bytes)) {
         watch();

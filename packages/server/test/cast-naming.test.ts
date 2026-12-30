@@ -5,14 +5,15 @@
  * figures were set on 17 films, 33,000 faces; this holds them to what they
  * are for.
  */
-import { assign, dot, groupFaces, maybeOf, nameGroups, type Portrait, type Sighting } from "../src/services/cast/grouping.js";
+import { bothSay, VECTOR_LENGTH } from "../src/services/cast/faces.js";
+import { assign, dot, groupFaces, Grouping, groupTracks, nameGroups, type Portrait, type Sighting } from "../src/services/cast/grouping.js";
 import { inCostume, trusted } from "../src/services/cast/photos.js";
 import { deserialize, serialize } from "node:v8";
 import { filmArgs, PpmReader } from "../src/services/cast/film.js";
 import { follow, shared } from "../src/services/cast/tracks.js";
 import { Pictures } from "../src/services/cast/pictures.js";
-import { PLACE_LENGTH, placeOf, samePlace, shrunk, together } from "../src/services/cast/places.js";
-import { chance, weights } from "../src/services/cast/presence.js";
+import { ofSide, PLACE_LENGTH, placeOf, samePlace, shrunk, together } from "../src/services/cast/places.js";
+import { chance, weights } from "../src/services/cast/trees.js";
 import { elsewhereIn, isBlack, joined, lookOf, sceneStarts, staysOf } from "../src/services/cast/timeline.js";
 import { TitleScan } from "../src/services/cast/title-scan.js";
 import { CastStore, nameKey, toText, toVector } from "../src/services/cast/store.js";
@@ -103,6 +104,43 @@ console.log("— one person, twice in a picture —");
   check("side by side for a good while: somebody else", people(30).size, 1);
 }
 
+console.log("— put together as a film is read —");
+{
+  // Five people in shots of a few pictures, for eleven minutes; and the same worked out afresh.
+  const cast: Portrait[] = [1, 2, 3, 4, 5].map((n, person) => ({ person, vectors: [mix({ [n]: 1 }), mix({ [n]: 1, [20 + n]: 0.4 })], stills: [mix({ [n]: 0.7, [30 + n]: 0.7 })] }));
+  const tracks: Sighting[][] = [];
+  for (let shot = 0; shot < 220; shot += 1) {
+    const who = 1 + ((shot * 7) % 5);
+    tracks.push(Array.from({ length: 1 + (shot % 4) }, (_, i) => ({ picture: shot * 6 + i, at: shot * 3 + i / 2, vector: mix({ [who]: 1, [40 + (shot % 3)]: 0.8, [60 + shot % 30]: 0.6 }, 0.1), quality: 0.3 + (shot % 5) / 10 })));
+  }
+  const whole = (named: ReturnType<typeof nameGroups>) => named.map((n) => [n.group.sightings.map((s) => s.picture).sort((a, b) => a - b).join(" "), n.person, Math.round(n.sure * 1000)]).sort();
+  const grouping = new Grouping();
+  const same: boolean[] = [];
+  for (let n = 15; n <= tracks.length; n += 15) same.push(JSON.stringify(whole(nameGroups(grouping.of(tracks.slice(0, n)), cast))) === JSON.stringify(whole(nameGroups(groupTracks(tracks.slice(0, n)), cast))));
+  check("with what was compared before, the same as from the beginning", same, same.map(() => true));
+  // Seen again in better pictures: what was kept of that minute no longer holds.
+  const again = tracks.map((t, i) => (i < 20 ? t.map((s) => ({ ...s, quality: 0.9 })) : t));
+  check("also where something in the middle of it is another", JSON.stringify(whole(nameGroups(grouping.of(again), cast))), JSON.stringify(whole(nameGroups(groupTracks(again), cast))));
+  check("and with other photos", JSON.stringify(whole(nameGroups(grouping.of(again), cast.slice(1)))), JSON.stringify(whole(nameGroups(groupTracks(again), cast.slice(1)))));
+}
+
+console.log("— what two readers say —");
+{
+  const [a, b] = [mix({ 1: 1 }, 0.2), mix({ 1: 0.6, 2: 0.8 }, 0.2)];
+  const long = (parts: Record<number, number>) => { const v = new Float32Array(256); for (const [i, x] of Object.entries(parts)) v[Number(i)] = x; return v; };
+  const [c, d] = [long({ 3: 1 }), long({ 3: 0.8, 4: 0.6 })];
+  const [one, two] = [bothSay(a, c), bothSay(b, d)];
+  check("one vector, of unit length", [one.length === VECTOR_LENGTH, Math.abs(dot(one, one) - 1) < 1e-6], [true, true]);
+  check("half of its likeness is what the one says, half what the other", Math.abs(dot(one, two) - (0.07 + 0.93 * (dot(a, b) + 0.8) / 2)) < 1e-6, true);
+  const scale = Buffer.from(Float32Array.of(1, 1, 0.435135155916214, 0.435135155916214).buffer);
+  const model = Buffer.concat([Buffer.from("some of a model"), scale, Buffer.from("and the rest")]);
+  const small = ofSide(model, 140);
+  check("the model for places on a smaller square: only its scale is another", [small.length === model.length, Math.floor(37 * small.readFloatLE(15 + 8)), ofSide(model, 224) === model], [true, 10, true]);
+  let why = "";
+  try { ofSide(Buffer.from("no such model"), 140); } catch (err) { why = (err as Error).message; }
+  check("another file is not touched", why !== "", true);
+}
+
 console.log("— the lead behind a mask —");
 {
   const cast: Portrait[] = Array.from({ length: 5 }, (_, i) => ({ person: i, vectors: [mix({ [i + 1]: 1 })] }));
@@ -144,12 +182,13 @@ console.log("— the film's own pictures —");
 {
   const picture = (w: number, h: number, v: number) => Buffer.concat([Buffer.from(`P6\n${w} ${h}\n255\n`), Buffer.alloc(w * h * 3, v)]);
   const all = Buffer.concat([picture(16, 9, 1), picture(16, 9, 2), picture(16, 9, 3)]);
-  const reader = new PpmReader();
-  const got = [];
-  for (let i = 0; i < all.length; i += 100) got.push(...reader.push(all.subarray(i, i + 100)));
+  const room = { take: (length: number) => new Uint8Array(length) };
+  const cutUp = (by: number) => { const reader = new PpmReader(room); const got = []; for (let i = 0; i < all.length; i += by) got.push(...reader.push(all.subarray(i, i + by))); return got; };
+  const got = cutUp(100);
+  check("the same in pieces smaller than its first line, and all at once", [7, 1, all.length].map((by) => JSON.stringify(cutUp(by)) === JSON.stringify(got)), [true, true, true]);
   check("out of ffmpeg's stream, however it is cut up", got.map((p) => [p.width, p.height, p.data.length, p.data[0], p.data.at(-1)]), [[16, 9, 432, 1, 1], [16, 9, 432, 2, 2], [16, 9, 432, 3, 3]]);
   let why = "";
-  try { new PpmReader().push(Buffer.from("no picture at all, really")); } catch (err) { why = (err as Error).message; }
+  try { new PpmReader(room).push(Buffer.from("no picture at all, really")); } catch (err) { why = (err as Error).message; }
   check("something else is said to be so", why !== "", true);
   const args = filmArgs({ ffmpeg: "ffmpeg", input: ["-i", "film.mkv"], hdr: false, threads: 4 }, 40, 20, "scale=1280:-2");
   check("two of every second, from where it was asked", [args[args.indexOf("-ss") + 1], args.indexOf("-ss") < args.indexOf("-i"), args[args.indexOf("-t") + 1], args[args.indexOf("-vf") + 1]], ["40.000", true, "20.000", "fps=2:start_time=0,scale=1280:-2"]);
@@ -247,8 +286,6 @@ console.log("— who is there while nobody can see their face —");
   check("the trees are read as they are written", [[0, 0], [1, 1], [1, 5]].map((c) => Math.round(Math.log(1 / (1 / chance(w, Float64Array.from(c)) - 1)) * 10) / 10), [-0.5, 1.5, 3.5]);
 
   const cast: Portrait[] = [1, 2, 3].map((n, person) => ({ person, vectors: [mix({ [n]: 1 })] }));
-  const quarter = mix({ 1: 0.45, 50: 1 });
-  check("a face like one of them and like nobody else may be theirs", [maybeOf([{ vector: quarter, quality: 0.3 }], cast), maybeOf([{ vector: mix({ 1: 0.45, 2: 0.45, 50: 1 }), quality: 0.3 }], cast), maybeOf([{ vector: mix({ 60: 1 }), quality: 0.3 }], cast)], [0, null, null]);
 
   const colours = [[210, 200, 180], [10, 120, 40], [200, 30, 30], [30, 40, 190], [120, 120, 120], [240, 240, 20]].map(([r, g, b]) => lookOf({ data: Buffer.alloc(320 * 180 * 3).map((_, i) => [r!, g!, b!][i % 3]!), width: 320, height: 180 } as never));
   const at = [{ x: 0.2, y: 0.2, w: 0.1, h: 0.2 }, { x: 0.6, y: 0.2, w: 0.1, h: 0.2 }];
@@ -285,6 +322,14 @@ console.log("— who is there while nobody can see their face —");
   check("while the film is still being read nobody comes and goes", watched, watched.map(() => true));
   const found = film([...talk, ...next]).result(true).found!;
   check("found for the dashboard with the same times", found.map((f) => [f.person, f.spans]), [[1, [[0, 79]]], [2, [[79, 129]]], [0, [[0, 79]]]].sort((a, b) => found.findIndex((f) => f.person === a[0]) - found.findIndex((f) => f.person === b[0])));
+  // Two places cut back and forth: whoever is in the one is not in the other, however soon they are back.
+  const [here, there]: Shot[][] = [[[4, 1, 0, 1], [3, 1, 1, 2], [4, 1, 0, 1]], [[4, 2, 0, 3], [4, 2, 1, 3], [4, 2, 0, 3]]];
+  const forth: Shot[] = [0, 1, 2, 3].flatMap(() => [...here!, ...there!]);
+  const partOf = (spans: ReadonlyArray<readonly [number, number]> | undefined, inHere: boolean) => { let [is, of] = [0, 0]; for (let t = 0.5; t < 92; t += 1) if ((t % 23 < 11) === inHere) { of += 1; if (spans?.some(([a, z]) => t >= a && t < z)) is += 1; } return is / of; };
+  for (const [when, spans] of [["once it is read", listed(film(forth))], ["while it is read", listed(film(forth), false)]] as const) {
+    check(`cut back and forth, ${when}: they are listed where they are`, [0, 1].map((p) => partOf(spans[p], true) > 0.85).concat(partOf(spans[2], false) > 0.85), [true, true, true]);
+    check(`and not where they aren't, ${when}`, [0, 1].map((p) => partOf(spans[p], false) < 0.15).concat(partOf(spans[2], true) < 0.15), [true, true, true]);
+  }
   const blind = listed(film([...talk, ...next], { places: false }));
   check("without the places it goes by colours, as before", [blind[0]!.length > 0, blind[2]![0]![0]! > 78], [true, true]);
   // The film was read for the first minute; the previews know the rest.

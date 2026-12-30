@@ -234,7 +234,7 @@ export const SETTINGS: readonly SettingDef[] = [
   {
     name: "CAST_IN_SCENE", group: "features", label: "Cast in this scene", type: "switch", on: "1", off: "0", standard: false,
     help: "Adds an icon to the player that shows which actors are in the current scene, or in anime which characters and who voices them. Each viewer enables it in the activity's settings, for one session at a time. Nothing is scanned until somebody does, and the result is kept. Other animated titles are not scanned. With a TMDB or TheTVDB API key, more actors are recognized.",
-    caution: "This feature is CPU intensive. Scanning a two hour movie uses one to two processor cores for about 45 minutes and 600 MB to 1.2 GB of memory while it is being watched. Only turn it on if your server has the resources to spare.",
+    caution: "This feature is CPU intensive. Scanning a two hour movie uses about two processor cores for about 25 minutes, up to four in the first minutes, and about 1 GB of memory while it is being watched. Only turn it on if your server has the resources to spare.",
   },
   {
     name: "CAST_SCAN", group: "features", label: "Scan", type: "choice", standard: "video", nested: true, only: { name: "CAST_IN_SCENE", is: "on" },
@@ -242,7 +242,7 @@ export const SETTINGS: readonly SettingDef[] = [
       { value: "video", label: "Video" },
       { value: "previews", label: "Preview thumbnails only" },
     ],
-    help: "Video reads the title itself while it is being watched and is the most accurate, including in dark scenes and fast dialogue. It runs at low priority and only while somebody has the feature enabled: one to two processor cores for about 45 minutes for a two hour movie, and longer in 4K. Preview thumbnails only uses the small images Plex has already generated. It finishes in under a minute and recognizes fewer actors.",
+    help: "Video reads the title itself while it is being watched and is the most accurate, including in dark scenes and fast dialogue. It runs at low priority and only while somebody has the feature enabled: about two processor cores for about 25 minutes for a two hour movie, and longer in 4K. Preview thumbnails only uses the small images Plex has already generated. It finishes in under a minute and recognizes fewer actors.",
   },
   {
     name: "CAST_LIBRARIES", group: "features", label: "Libraries", type: "plex", of: "library", nested: true, only: { name: "CAST_IN_SCENE", is: "on" },

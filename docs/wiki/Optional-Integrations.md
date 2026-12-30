@@ -51,9 +51,10 @@ costume.
 
 ## Cast in this scene
 
-> **This feature is CPU intensive.** The first time a title is played with it, the scan uses one
-> to two processor cores for about 45 minutes for a two hour film, and 600 MB to 1.2 GB of
-> memory, while people are watching. Only turn it on if your server has the resources to spare.
+> **This feature is CPU intensive.** The first time a title is played with it, the scan uses about
+> two processor cores for about 25 minutes for a two hour film, up to four cores in the first
+> minutes, and about 1 GB of memory, while people are watching. Only turn it on if your server
+> has the resources to spare.
 
 **Needs:** a processor with cores to spare. It is off until you turn it on under **Settings**,
 **Features** in the dashboard. Each viewer then enables it for themselves in
@@ -68,7 +69,8 @@ Nothing is scanned on a schedule: the server works it out the first time somebod
    of them, two pictures of every second. This finds people in the dark, far away or on
    screen for a moment, and replaces the first impression. Somebody whose face was seen is
    recognized with their back to the camera as well, by their hair, hat or beard. If the video
-   has subtitles for the hard of hearing in English, the names in them count too.
+   has subtitles for the hard of hearing in English, the names in them count too. When the
+   film cuts back and forth between two places, the list changes with it.
 
 The dashboard shows each scan while it runs and what it took, under
 [Activity](Dashboard#activity) and [History](Dashboard#history).
@@ -76,8 +78,8 @@ The dashboard shows each scan while it runs and what it took, under
 The result is kept. If everyone leaves before the end, the scan stops there and goes on the
 next time somebody plays the title.
 
-A two hour film in 1080p takes about 45 minutes and one to two cores of a current desktop
-processor, at the lowest priority, always with the part being watched first. It is done once
+A two hour film in 1080p takes about 25 minutes and two cores of a current desktop
+processor, at a low priority, always with the part being watched first. It is done once
 for each title. A 4K film takes longer, unless Plex also has the title in 1080p: then that
 version is read. To spare a small server, choose **Preview thumbnails only** under **Scan**.
 The scan then ends after the first step, in under a minute, and recognizes fewer actors.
@@ -94,8 +96,7 @@ language you are listening to. This needs no key.
   [character_index](https://huggingface.co/datasets/deepghs/character_index), for the seven
   thousand best known ones. Only numbers are fetched, no pictures.
 - **Subtitles** with a name beside each line, as many anime have, tell who is speaking.
-- The first anime played fetches 195 MB of models into the data folder. While one is scanned,
-  the server uses about 600 MB more memory.
+- The first anime played fetches 195 MB of models into the data folder.
 
 Leading characters are recognized best. Characters who look alike, for instance in the same
 uniform, can be confused, and most minor characters are left out. Other animated titles are

@@ -97,7 +97,6 @@ export function SubtitleLookControls() {
         style={{ ...styles.resetLook, ...(isDefaultSubtitleStyle(look) ? styles.disabled : {}) }}
         disabled={isDefaultSubtitleStyle(look)}
         onClick={() => setSubtitleStyle(DEFAULT_SUBTITLE_STYLE)}
-        title="Back to the default look"
       >
         Reset look
       </button>

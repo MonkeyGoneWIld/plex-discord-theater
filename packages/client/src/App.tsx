@@ -1259,7 +1259,7 @@ export function App() {
                   ? `Host is ${syncState.browseContext.charAt(0).toLowerCase()}${syncState.browseContext.slice(1)}`
                   : "Host is browsing the library..."}
               </div>
-              <div style={styles.waitingSecondary}>You can browse too — playback starts when the host picks something</div>
+              <div style={styles.waitingSecondary}>Playback starts when the host chooses a title</div>
             </div>
           </div>
         )}

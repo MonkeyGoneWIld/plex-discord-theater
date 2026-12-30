@@ -149,7 +149,7 @@ export function Search({ onSearch, onClear, placeholder = "Search your library..
           <button
             className="btn"
             type="button"
-            title="Starts playing a title right away"
+            title="Play a random title"
             aria-busy={lucky.busy}
             // The press would take the focus from the field, and the button with it.
             onMouseDown={(e) => e.preventDefault()}

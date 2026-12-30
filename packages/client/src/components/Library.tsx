@@ -1179,22 +1179,12 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
                 ? `No ${activeSectionType === "show" ? "shows" : "movies"} match these filters`
                 : "This library is empty"}
           </p>
-          {/* "No results" is only half the story when a tab is filtering the
-              answer: there may well be results, of the other kind. Say what was
-              covered, and make widening one click rather than a guess. */}
-          {searchResults !== null && (
-            scopeLabel ? (
-              <>
-                <p style={styles.emptyHint}>
-                  Results on this tab are limited to {scopeLabel}.
-                </p>
-                <button className="btn" onClick={handleWidenSearch} style={styles.retryBtn}>
-                  Search everything
-                </button>
-              </>
-            ) : (
-              <p style={styles.emptyHint}>Searched your full library and online.</p>
-            )
+          {/* A tab filters the answer: there may well be results of the other
+              kind, and widening is one click. */}
+          {searchResults !== null && scopeLabel && (
+            <button className="btn" onClick={handleWidenSearch} style={styles.retryBtn}>
+              Search everything
+            </button>
           )}
         </div>
       ) : (
@@ -1348,13 +1338,12 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
             </div>
 
             <div style={styles.settingsSectionTitle}>Save watch history</div>
-            <p style={styles.settingsDescription}>Choose which watch parties are added to your personal history.</p>
 
             <div style={styles.settingsChoices} aria-busy={historySettingsLoading}>
               {([
-                ["all", "All watch parties", "Save history whether I’m hosting or watching."],
-                ["host_only", "Only when I host", "Save history only while I’m the host."],
-              ] as Array<[HistorySaveMode, string, string]>).map(([mode, label, description]) => {
+                ["all", "All watch parties"],
+                ["host_only", "Only when I host"],
+              ] as Array<[HistorySaveMode, string]>).map(([mode, label]) => {
                 const selected = historySaveMode === mode;
                 return (
                   <button
@@ -1370,10 +1359,7 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
                     <span style={{ ...styles.settingsRadio, ...(selected ? styles.settingsRadioSelected : {}) }}>
                       {selected && <span style={styles.settingsRadioDot} />}
                     </span>
-                    <span style={styles.settingsChoiceCopy}>
-                      <span style={styles.settingsChoiceLabel}>{label}</span>
-                      <span style={styles.settingsChoiceDescription}>{description}</span>
-                    </span>
+                    <span style={styles.settingsChoiceLabel}>{label}</span>
                   </button>
                 );
               })}
@@ -1381,8 +1367,6 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
 
             {/* Developer note: this preference changes future history writes
                 only. It must not delete old rows or send playback commands. */}
-            <div style={styles.settingsPersonalNote}>Personal to your Discord account.</div>
-
             {historySettingsError && <div role="alert" style={styles.settingsError}>{historySettingsError}</div>}
 
             <div style={styles.settingsActions}>
@@ -1405,7 +1389,6 @@ export function Library({ isHost, onSelect, onPlay, onSelectPerson, activeSectio
                 {historySettingsSaving ? "Saving…" : "Save preference"}
               </button>
             </div>
-            <div style={styles.settingsFutureNote}>Applies to future playback.</div>
           </div>
         </div>
       )}
@@ -1534,15 +1517,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontFamily: "inherit",
     textDecoration: "underline",
   },
-  emptyHint: {
-    fontSize: "13px",
-    fontWeight: 400,
-    lineHeight: 1.5,
-    color: "#6b6b6b",
-    marginTop: "-4px",
-    textAlign: "center",
-    maxWidth: "420px",
-  },
   // Sits under "Not in your library", so it is quieter than the heading above
   // it — two headings at the same weight read as two unrelated sections.
   subSectionHeader: {
@@ -1615,8 +1589,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "6px",
     cursor: "pointer",
   },
-  settingsSectionTitle: { fontSize: "16px", fontWeight: 700, marginBottom: "6px" },
-  settingsDescription: { margin: "0 0 16px", color: "#aaa", fontSize: "13px", lineHeight: 1.5 },
+  settingsSectionTitle: { fontSize: "16px", fontWeight: 700, marginBottom: "14px" },
   settingsChoices: { display: "flex", flexDirection: "column", gap: "10px" },
   settingsChoice: {
     display: "flex",
@@ -1648,10 +1621,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   settingsRadioSelected: { borderColor: "#e5a00d" },
   settingsRadioDot: { width: "10px", height: "10px", borderRadius: "50%", background: "#e5a00d" },
-  settingsChoiceCopy: { display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 },
   settingsChoiceLabel: { fontSize: "14px", fontWeight: 700 },
-  settingsChoiceDescription: { color: "#aaa", fontSize: "12px", lineHeight: 1.45 },
-  settingsPersonalNote: { marginTop: "18px", color: "#888", fontSize: "12px" },
   settingsError: { marginTop: "12px", color: "#ef7770", fontSize: "12px" },
   settingsActions: { display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "24px" },
   settingsCancelBtn: {
@@ -1675,7 +1645,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 700,
     fontFamily: "inherit",
   },
-  settingsFutureNote: { marginTop: "12px", color: "#666", fontSize: "11px", textAlign: "right" },
   historyCount: {
     fontSize: "13px",
     fontWeight: 600,

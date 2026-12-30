@@ -126,8 +126,7 @@ export function HostRequestOverlay({ view, selfUserId, isHost, hostName, onAnswe
         <div style={styles.card}>
           <Heading lead="Host request sent to " name={host} />
           <p style={styles.body}>
-            Host transfers to you in <b style={styles.time}>{left}</b> if there is no response. Reopen this
-            from the People panel.
+            Host transfers to you in <b style={styles.time}>{left}</b> if there is no response.
           </p>
           <div style={styles.row}>
             <button className="btn" style={styles.secondary} onClick={() => setMineShown("pill")}>Minimize</button>

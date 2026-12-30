@@ -163,7 +163,7 @@ Vision as HDR10 or SDR.
 A player that keeps dropping frames moves by itself to a lighter version: from AV1 to
 HEVC, or from 8-bit HEVC to H.264. It remembers this for two weeks, or longer if it
 happens again. To undo it sooner, open **Settings** on the Activity's home page and
-select **Try again now** under **Playback on this device**. For 10-bit video, it [asks
+select **Use the original** under **Playback on this device**. For 10-bit video, it [asks
 the viewer](Streaming-and-Quality#10-bit-video) first.
 
 ## When Plex makes a stream after all

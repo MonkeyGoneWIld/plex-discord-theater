@@ -251,9 +251,7 @@ export const castFound = (status: CastStatus | null): status is CastStatus => !!
 export function castNow(status: CastStatus | null, left: boolean): string {
   if (left) return "Not enabled for this library";
   if (status?.data?.cast.length) return "Icon in the top right corner";
-  if (status?.why === "animated") return "Available for anime, not for other animation";
-  if (status?.why === "no-pictures") return "Plex has no preview thumbnails for this title";
-  if (status?.why === "failed") return "This title could not be scanned";
+  if (status?.why === "animated" || status?.why === "no-pictures" || status?.why === "failed") return "Not available for this title";
   const who = status?.anime ? "characters" : "actors";
   return status?.state === "ready" || status?.state === "unavailable" ? `No ${who} recognized in this title` : `Identifying the ${who}…`;
 }

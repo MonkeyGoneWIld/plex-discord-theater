@@ -6,8 +6,7 @@ import { TEN_BIT_KEY, setTenBitTranscoded, tenBitTranscoded } from "./tenBit";
 import { SUBTITLE_STYLE_KEY, forgetSubtitleStyle } from "./subtitleStyle";
 
 /**
- * Everything the player remembers on this device between sittings, by what a
- * person would call it.
+ * Everything the player remembers on this device between sittings.
  *
  * Not on the list: whether this browser can play HEVC (a fact about the
  * device, found out the hard way, not a choice), whether to share what you
@@ -16,16 +15,16 @@ import { SUBTITLE_STYLE_KEY, forgetSubtitleStyle } from "./subtitleStyle";
  * account rather than to this device. Nor "Cast in this scene", which ends
  * with the session by itself.
  */
-export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
-  { key: SUBTITLE_PREF_KEY, label: "subtitle choice" },
-  { key: SUBTITLE_WHEN_KEY, label: "when subtitles show" },
-  { key: TITLE_TRACKS_KEY, label: "tracks picked for each show and film" },
-  { key: AUDIO_PREF_KEY, label: "audio language" },
-  { key: SUBTITLE_STYLE_KEY, label: "subtitle look" },
-  { key: DEFAULT_QUALITY_KEY, label: "default quality" },
-  { key: VOLUME_KEY, label: "volume" },
-  { key: ZOOM_PREFS_KEY, label: "zoom for each show and film" },
-  { key: TEN_BIT_KEY, label: "10-bit video choice" },
+export const SAVED_SETTINGS: string[] = [
+  SUBTITLE_PREF_KEY, // subtitle choice
+  SUBTITLE_WHEN_KEY, // when subtitles show
+  TITLE_TRACKS_KEY, // tracks picked for each show and film
+  AUDIO_PREF_KEY, // audio language
+  SUBTITLE_STYLE_KEY, // subtitle look
+  DEFAULT_QUALITY_KEY, // default quality
+  VOLUME_KEY, // volume
+  ZOOM_PREFS_KEY, // zoom for each show and film
+  TEN_BIT_KEY, // 10-bit video choice
 ];
 
 /**
@@ -36,7 +35,7 @@ export const SAVED_SETTINGS: Array<{ key: string; label: string }> = [
 export function resetSavedSettings(): number {
   let cleared = 0;
   const tenBit = tenBitTranscoded();
-  for (const { key } of SAVED_SETTINGS) {
+  for (const key of SAVED_SETTINGS) {
     try {
       if (localStorage.getItem(key) !== null) cleared++;
       localStorage.removeItem(key);

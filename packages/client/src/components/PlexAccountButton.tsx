@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { WithHelp } from "./Help";
 import { HEADER_PILL, QUIET_SURFACE } from "../lib/surface";
 import plexMark from "../assets/plex-mark.svg";
 import {
@@ -127,8 +128,8 @@ export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExt
       if (next.pending?.authUrl) {
         const opened = await openPlex(next.pending.authUrl);
         setMessage(opened
-          ? "Finish signing in on Plex. This window will update automatically."
-          : "Discord couldn't open Plex. Use Open Plex sign-in below to try again.");
+          ? null
+          : "Plex could not be opened. Please try again.");
       }
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not start Plex sign-in");
@@ -187,8 +188,13 @@ export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExt
         }}>
           <section style={styles.modal} role="dialog" aria-modal="true" aria-labelledby="plex-account-title">
             <div style={styles.headingRow}>
-              <h2 id="plex-account-title" style={styles.title}>Account sync</h2>
-              <button className="btn" type="button" onClick={closeModal} style={styles.close} aria-label="Close">&times;</button>
+              <WithHelp about="Account sync" textStyle={styles.helpText}
+                help={status?.linked
+                  ? "Keeps your watch history and progress the same here and on Plex."
+                  : "You sign in on plex.tv. Your password is not shared with this app."}
+                end={<button className="btn" type="button" onClick={closeModal} style={styles.close} aria-label="Close">&times;</button>}>
+                <h2 id="plex-account-title" style={styles.title}>Account sync</h2>
+              </WithHelp>
             </div>
 
             {status?.linked ? (
@@ -202,9 +208,6 @@ export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExt
                     <div style={styles.secondary}>{status.account?.email || "Plex account connected"}</div>
                   </div>
                 </div>
-                <p style={styles.copy}>
-                  Progress from this Activity is sent to your Plex account. Your complete Plex watch history and current resume positions are imported here. Every participant links and syncs independently.
-                </p>
                 <div style={styles.syncStatus}>
                   <span>{when(status.lastSyncAt)}</span>
                   {status.lastSyncError && <span style={styles.error}>{status.lastSyncError}</span>}
@@ -221,7 +224,7 @@ export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExt
                   <div style={styles.disconnectConfirm} role="alert">
                     <div style={styles.confirmTitle}>Disconnect this Plex account?</div>
                     <div style={styles.secondary}>
-                      Local Activity history is kept for this account, but will reset if you link a different Plex account.
+                      Your history here is kept unless you link a different Plex account.
                     </div>
                     <div style={styles.confirmActions}>
                       <button className="btn"
@@ -243,10 +246,7 @@ export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExt
               <>
                 {status?.lastSyncError && <p style={styles.error}>{status.lastSyncError}</p>}
                 <p style={styles.copy}>
-                  Link your own Plex account to sync your complete watch history and resume positions in both directions. During a watch party, every linked participant who has the player open receives credit on their own account.
-                </p>
-                <p style={styles.privacy}>
-                  You sign in directly on plex.tv. Your password never reaches this app, and the resulting account token is encrypted and stored only on the server.
+                  Keep your watch history and progress in sync with your Plex account.
                 </p>
                 {status?.pending ? (
                   <div style={styles.pending}>
@@ -308,17 +308,17 @@ const styles: Record<string, React.CSSProperties> = {
     background: "rgba(13,13,13,0.95)", backdropFilter: "blur(20px)",
     boxShadow: "0 20px 64px rgba(0,0,0,0.5)", color: "#f0f0f0",
   },
-  headingRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" },
+  headingRow: { marginBottom: "18px" },
+  helpText: { marginTop: "8px" },
   title: { margin: 0, color: "#f0f0f0", fontSize: "15px", fontWeight: 600, lineHeight: 1.2 },
   close: {
     width: "28px", height: "28px", borderRadius: "50%", border: 0,
     background: "rgba(255,255,255,0.08)", color: "#aaa", fontSize: "18px", lineHeight: 1,
     cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit",
   },
-  copy: { color: "#c4c4c4", fontSize: "14px", lineHeight: 1.55, margin: "18px 0 14px" },
-  privacy: { color: "#888", fontSize: "12px", lineHeight: 1.5, margin: "0 0 20px" },
+  copy: { color: "#c4c4c4", fontSize: "14px", lineHeight: 1.55, margin: "0 0 18px" },
   accountCard: {
-    display: "flex", alignItems: "center", gap: "12px", marginTop: "20px", padding: "14px",
+    display: "flex", alignItems: "center", gap: "12px", marginBottom: "14px", padding: "14px",
     borderRadius: "8px", background: "rgba(229,160,13,0.08)", border: "1px solid rgba(229,160,13,0.2)",
   },
   largeMark: { width: "34px", height: "34px", borderRadius: "8px", fontSize: "19px" },

@@ -371,7 +371,7 @@ console.log("\n— resetting saved settings —");
   store.set("pdt:subtitleWhen", "foreign");
   // Seven set here, and the tracks picked for titles above.
   check("every saved player setting is cleared, and counted", resetSavedSettings(), 8);
-  check("none of them is left", SAVED_SETTINGS.filter(({ key }) => store.has(key)), []);
+  check("none of them is left", SAVED_SETTINGS.filter((key) => store.has(key)), []);
   check("the subtitle look in use goes back to the default too", subtitleStyle().color, "white");
   check("and so does the quality the next player starts at", quality.preferredQuality(), 0);
   check("what the device can play, and what you share, are not settings to reset",

@@ -3,8 +3,8 @@ import { fetchMeta, versionOf, type StreamTrack } from "../lib/api";
 import { rememberTitleTracks, saveAudioPref, saveSubtitlePref, type TitleRef } from "../lib/trackPrefs";
 import { QUALITY_LEVELS_KBPS, qualityLabel } from "../lib/quality";
 import { setCastShown, useCastForAll, useCastFromHost, useCastOffered, useCastShown } from "../lib/castInScene";
-
 import type { ZoomMode } from "../lib/videoZoom";
+import { WithHelp } from "./Help";
 
 interface TrackSwitcherProps {
   ratingKey: string;
@@ -41,12 +41,21 @@ interface TrackSwitcherProps {
   /** This viewer's quality ceiling, kbps, 0 for none — see lib/quality.ts. */
   quality: number;
   onQualityChange: (kbps: number) => void;
-  /** What the stream is now, for the Quality tab to say, e.g. "the original
-   *  video, 30 Mbps". Null before it is known. */
-  streamNow?: string | null;
   /** How "Cast in this scene" stands with this title, once it is enabled (castNow). */
   castNow?: string;
 }
+
+type Tab = "audio" | "subtitles" | "quality" | "zoom" | "cast";
+
+/**
+ * What a tab's own rows don't say. A host's choice of audio or subtitles, and
+ * of Cast, is everybody's; everyone else's is a stream of their own, and so is
+ * a quality, the host's included.
+ */
+const HELP = (tab: Tab, host: boolean, castForAll: boolean): string | undefined =>
+  tab === "quality" ? "Applies to you only. Choose a lower quality if the video buffers."
+    : tab === "cast" ? `Shows who is on screen while you watch.${castForAll ? " Applies to everyone in the activity." : ""}`
+      : host && tab !== "zoom" ? "Applies to everyone watching." : undefined;
 
 export function TrackSwitcher({
   ratingKey,
@@ -60,10 +69,9 @@ export function TrackSwitcher({
   onZoomModeChange,
   quality,
   onQualityChange,
-  streamNow,
   castNow,
 }: TrackSwitcherProps) {
-  const [chosenTab, setTab] = useState<"audio" | "subtitles" | "quality" | "zoom" | "cast">("audio");
+  const [chosenTab, setTab] = useState<Tab>("audio");
   const castOffered = useCastOffered();
   const castOn = useCastShown();
   const castForAll = useCastForAll();
@@ -127,8 +135,10 @@ export function TrackSwitcher({
     <div style={styles.backdrop} onClick={onClose}>
       <div className="settings-modal" style={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
-          <span style={styles.headerTitle}>Settings</span>
-          <button className="btn" onClick={onClose} style={styles.closeBtn}>{"\u2715"}</button>
+          <WithHelp about={`${tab} settings`} help={HELP(tab, scope === "room", castForAll)} textStyle={styles.helpText}
+            end={<button className="btn" onClick={onClose} style={styles.closeBtn} aria-label="Close settings">{"\u2715"}</button>}>
+            <span style={styles.headerTitle}>Settings</span>
+          </WithHelp>
         </div>
 
         <div style={styles.tabs}>
@@ -153,18 +163,6 @@ export function TrackSwitcher({
               style={{ ...styles.tab, ...(tab === "cast" ? styles.tabActive : {}) }}
             >Cast</button>}
         </div>
-
-        {/* What a change here reaches. The host's carries; everyone else's
-            forks onto a stream of their own, which nobody else sees. Quality
-            is always the viewer's own, the host's included; Cast as the host
-            sets it is for everybody (lib/castInScene). */}
-        {tab !== "zoom" && <p style={styles.scopeNote}>
-          {scope === "room" && tab !== "quality" && tab !== "cast"
-            ? "Changes apply to everyone watching your stream."
-            : tab === "cast" && castForAll
-              ? "Changes apply to everyone in the activity."
-              : "Changes apply to you only."}
-        </p>}
 
         {tab === "quality" ? (
           <div className="settings-scroll" style={styles.trackList}>
@@ -253,12 +251,9 @@ export function TrackSwitcher({
                 >
                   <div>
                     <div style={{ color: on ? "#f0f0f0" : "#ccc", fontSize: 13 }}>{t.title}</div>
-                    {/* A picture subtitle can only be burned in, which means
-                        re-encoding the video for whoever picks it. Said here so
-                        a text one, where there is one, is the obvious choice. */}
                     {!t.external && (
                       <div style={{ color: on ? "#888" : "#666", fontSize: 11 }}>
-                        Picture subtitle · burned in, re-encodes the video
+                        Image subtitle
                       </div>
                     )}
                   </div>
@@ -278,20 +273,6 @@ export function TrackSwitcher({
             ))}
           </div>
         )}
-
-        <div style={styles.disclaimer}>
-          {tab === "zoom"
-            ? "Saved for this movie or show. Only affects your view."
-            : tab === "cast"
-              ? "Shows which actors are in the current scene and who they play, or in anime which characters and who voices them. It turns off again by itself when everyone has left the activity."
-            : tab === "quality"
-              ? `If the video keeps stopping to buffer, a lower quality gives you a stream your connection can keep up with. Kept for this title and the next episodes, through a pop-out or a short break; after half an hour away it is back to your default — set that in Settings on the home page.${streamNow ? ` Now: ${streamNow}.` : ""}`
-            : tab === "subtitles"
-              // The host's pick carries like their audio does (the note above
-              // says so), so "only your view" would be wrong for them.
-              ? `${scope === "room" ? "" : "Only affects your view. "}Text subtitles switch instantly; a picture subtitle that has to be burned into the video restarts the stream.`
-              : "Changing tracks briefly restarts the stream at your current position."}
-        </div>
       </div>
     </div>
   );
@@ -328,12 +309,8 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: "var(--sait, 0px)",
     marginBottom: "var(--saib, 0px)",
   },
-  header: {
-    flexShrink: 0,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
+  header: { flexShrink: 0 },
+  helpText: { marginTop: 8 },
   headerTitle: { color: "#f0f0f0", fontSize: 15, fontWeight: 600 },
   closeBtn: {
     width: 28, height: 28, borderRadius: "50%",
@@ -377,16 +354,5 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer", textAlign: "left", fontFamily: "inherit", color: "inherit",
   },
   checkmark: { color: "#e5a00d", fontSize: 12 },
-  scopeNote: {
-    margin: 0,
-    padding: "0 16px 10px",
-    color: "#7d7d7d",
-    fontSize: "12px",
-    lineHeight: 1.4,
-  },
   loading: { color: "#888", fontSize: 13, textAlign: "center", padding: 20 },
-  disclaimer: {
-    color: "#666", fontSize: 11, lineHeight: "1.4",
-    borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: 12,
-  },
 };

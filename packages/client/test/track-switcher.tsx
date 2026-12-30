@@ -61,6 +61,7 @@ function Harness() {
 
 createRoot(document.getElementById("root")!).render(<Harness />);
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("#root button")].find((b) => b.textContent!.startsWith(text))!;
+const help = () => document.querySelector<HTMLButtonElement>("#root .help-btn")!;
 const shown = () => document.getElementById("root")!.textContent ?? "";
 const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 async function cast() {
@@ -69,7 +70,7 @@ async function cast() {
   checks.push(["five tabs in one row, none cut off", tabs.length === 5 && new Set(tabs.map((b) => b.top)).size === 1 && [...button("Audio").parentElement!.children].every((b) => b.scrollWidth <= b.clientWidth) && tabs.at(-1)!.right <= button("Audio").parentElement!.getBoundingClientRect().right]);
   button("Cast").click(); await wait(50);
   if (q.has("room")) {
-    checks.push(["on, because the host enabled it", castShown() && button("Enable").getAttribute("aria-checked") === "true" && shown().includes("Enabled by the host") && shown().includes("Changes apply to you only.")]);
+    checks.push(["on, because the host enabled it", castShown() && button("Enable").getAttribute("aria-checked") === "true" && shown().includes("Enabled by the host")]);
     button("Off").click(); await wait(50);
     checks.push(["and off for this viewer alone", !castShown() && !shown().includes("Enabled by the host") && toRoom.length === 0]);
     if (q.get("tab") === "Cast") { castFromRoom({ on: true, at: 2 }, false); await wait(50); }
@@ -77,14 +78,17 @@ async function cast() {
     return;
   }
   if (q.has("host")) {
-    checks.push(["the host's is for everybody, and says so", shown().includes("Changes apply to everyone in the activity.") && !shown().includes("Changes apply to you only.")]);
+    help().click(); await wait(50);
+    checks.push(["the host's is for everybody, and says so once asked", shown().includes("Applies to everyone in the activity.")]);
+    help().click(); await wait(50);
+    checks.push(["  and no longer", !shown().includes("Applies to everyone")]);
     button("Enable for this session").click(); await wait(50);
     checks.push(["enabled for everybody: the room is told", castShown() && toRoom.join() === "true"]);
     if (q.get("tab") !== "Cast") { button("Off").click(); await wait(50); checks.push(["and off again for everybody", !castShown() && toRoom.join() === "true,false"]); }
     verdict.textContent += checks.map(([what, ok]) => `\n${ok ? "PASS" : "FAIL"}: ${what}`).join("");
     return;
   }
-  checks.push(["off to begin with, for this viewer only", button("Off").getAttribute("aria-checked") === "true" && shown().includes("Changes apply to you only.") && !shown().includes("Icon in the top right corner")]);
+  checks.push(["off to begin with, for this viewer only", button("Off").getAttribute("aria-checked") === "true" && !shown().includes("everyone") && !shown().includes("Icon in the top right corner")]);
   button("Enable for this session").click(); await wait(50);
   checks.push(["enabled for this session, and says how it stands", castShown() && JSON.parse(localStorage.getItem(CAST_KEY) ?? "{}").s === "this-one" && button("Enable").getAttribute("aria-checked") === "true" && shown().includes(q.get("now") ?? "Icon in the top right corner")]);
   if (q.get("tab") !== "Cast") {

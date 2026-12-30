@@ -6,13 +6,22 @@ import { createRoot } from "react-dom/client";
 import { InviteButton } from "../src/components/InviteButton";
 import { PlexAccountButton } from "../src/components/PlexAccountButton";
 import { SettingsPanel } from "../src/components/SettingsPanel";
+import { castFromRoom, castHost } from "../src/lib/castInScene";
+import { clearCodecMarks, markFailed } from "../src/lib/codecMarks";
 import { HEADER_PILL, QUIET_SURFACE } from "../src/lib/surface";
+
+// ?cast=1: offered, by the host with ?host=1; ?marks=1: two formats this device has given up on.
+const query = new URLSearchParams(location.search);
+if (query.has("cast")) castFromRoom(query.has("host") ? null : { on: true, at: 1 }, true);
+if (query.has("host")) castHost(() => {});
+if (query.has("marks")) { markFailed("hevc", "dropped frames"); markFailed("av1", "decode error"); } else clearCodecMarks();
 
 window.fetch = async (input, init) => {
   const url = String(input);
   if (url.includes("/api/history/settings")) {
     return Response.json({ saveMode: init?.method === "PUT" ? JSON.parse(String(init.body)).saveMode : "all" });
   }
+  if (url.includes("/cast")) return Response.json({ on: query.has("cast") });
   if (url.includes("plex-account")) return Response.json({ linked: false });
   return Response.json({});
 };

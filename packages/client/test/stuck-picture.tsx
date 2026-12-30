@@ -66,7 +66,7 @@ const timer = setInterval(() => {
   const s = ((performance.now() - startedAt) / 1000).toFixed(0);
   let ahead = 0;
   if (v) for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) > v.currentTime) ahead = v.buffered.end(i) - v.currentTime;
-  if (document.body.innerText.includes("The picture has stopped on this device")) {
+  if (document.body.innerText.includes("The picture has stopped.")) {
     results.textContent = `PASS told to restart after ${s} s (in hand ${ahead.toFixed(1)} s)`;
     clearInterval(timer);
   } else if (performance.now() - startedAt > 40_000) {

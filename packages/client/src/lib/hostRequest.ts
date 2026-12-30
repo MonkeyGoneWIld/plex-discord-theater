@@ -77,9 +77,9 @@ export function requestButton(v: HostRequestView | null, selfId: string | null, 
 /** Said when a player who can't ask presses the button. */
 export function waitText(why: "declined" | "you-declined" | "protected", leftMs: number): string {
   const t = clock(leftMs);
-  if (why === "you-declined") return `The host declined your request. You can request again in ${t}.`;
-  if (why === "declined") return `The host recently declined a request. Requests reopen in ${t}.`;
-  return `Host was recently transferred. Requests reopen in ${t}.`;
+  if (why === "you-declined") return `The host declined your request. Try again in ${t}.`;
+  if (why === "declined") return `Host requests reopen in ${t}.`;
+  return `Host requests reopen in ${t}.`;
 }
 
 /** The overlay's opener: the People panel's "Requested" button shows the asker's countdown again. */

@@ -3,7 +3,7 @@ import { fetchHistorySettings, updateHistorySettings, type HistorySaveMode } fro
 import { BOOST_ACCENT, MAX_LEVEL, boostAvailable } from "../lib/audioBoost";
 import { LANGUAGES, languageName, shortLanguageCode } from "../lib/languages";
 import { QUALITY_LEVELS_KBPS, defaultQuality, qualityLabel, setDefaultQuality } from "../lib/quality";
-import { SAVED_SETTINGS, resetSavedSettings } from "../lib/savedSettings";
+import { resetSavedSettings } from "../lib/savedSettings";
 import { useSubtitleStyle } from "../lib/subtitleStyle";
 import {
   chooseAudioLanguage,
@@ -19,6 +19,7 @@ import { setCastShown, useCastForAll, useCastFromHost, useCastOffered, useCastSh
 import { TEN_BIT_EVENT, setTenBitTranscoded, tenBitTranscoded } from "../lib/tenBit";
 import { SUBTITLE_FONT_SCALE, subtitleBottomPercent, subtitleTextStyle } from "./SubtitleLayer";
 import { SubtitleLookControls } from "./SubtitleLook";
+import { WithHelp } from "./Help";
 
 /**
  * This viewer's own settings, from the header.
@@ -145,7 +146,6 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     setHistoryMode(mode);
     setHistoryNote(null);
     updateHistorySettings(mode)
-      .then(() => setHistoryNote("Saved."))
       .catch(() => {
         setHistoryMode(before);
         setHistoryNote("Couldn't save your history setting.");
@@ -180,12 +180,9 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             </svg>
           </button>
         </div>
-        <p style={styles.intro}>
-          What every stream starts with for you. Quality changed while watching lasts for that title and the next episodes of its show, through pop-outs and short breaks, unless you've been away from the player for half an hour.
-        </p>
 
         <section style={styles.section}>
-          <h3 style={styles.sectionTitle}>Default quality</h3>
+          <SectionTitle title="Default quality" help="Choose a lower quality if videos buffer." />
           <div style={styles.chips} role="radiogroup" aria-label="Default quality">
             {[0, ...QUALITY_LEVELS_KBPS].map((kbps) => (
               <button key={kbps} className="btn" type="button" role="radio" aria-checked={quality === kbps}
@@ -195,28 +192,20 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               </button>
             ))}
           </div>
-          <p style={styles.note}>
-            Original is the file itself whenever it can be. A lower one gives you a stream of your own, for a
-            connection that can't keep up.
-          </p>
         </section>
 
         <section style={styles.section}>
-          <h3 style={styles.sectionTitle}>Volume</h3>
+          <SectionTitle title="Volume" />
           <div style={styles.volumeRow}>
             <input type="range" min={5} max={maxVolume} step={5} value={volume} aria-label="Volume"
               onChange={(e) => chooseVolume(Number(e.target.value))}
               style={{ ...styles.range, accentColor: boosted ? BOOST_ACCENT : "#e5a00d" }} />
             <span style={{ ...styles.reading, ...(boosted ? { color: BOOST_ACCENT } : {}) }}>{volume}%</span>
           </div>
-          <p style={styles.note}>
-            The last volume you used while watching is remembered, so this is where the next stream starts. Above
-            100% makes a quiet film louder, as in the player.
-          </p>
         </section>
 
         <section style={styles.section}>
-          <h3 style={styles.sectionTitle}>Subtitles and audio</h3>
+          <SectionTitle title="Subtitles and audio" />
           <label style={styles.field}>
             <span style={styles.fieldLabel}>Subtitles</span>
             <select value={prefValue(subtitle)} onChange={(e) => chooseSubtitle(e.target.value)} style={styles.select}>
@@ -237,7 +226,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               </option>
             </select>
           </label>
-          <label style={styles.field}>
+          <label style={{ ...styles.field, marginBottom: 0 }}>
             <span style={styles.fieldLabel}>Audio</span>
             <select value={prefValue(audio)} onChange={(e) => chooseAudio(e.target.value)} style={styles.select}>
               <option value="original">Original language</option>
@@ -245,15 +234,10 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               {LANGUAGES.map((l) => <option key={l.code} value={`lang:${l.code}`}>{l.name}</option>)}
             </select>
           </label>
-          <p style={styles.note}>
-            Picked when a title starts, wherever it has them. A language chosen here stays until you change it here;
-            "last picked" follows whatever you choose while watching. Original language is the audio each file starts
-            on by itself.
-          </p>
         </section>
 
         <section style={styles.section}>
-          <h3 style={styles.sectionTitle}>Subtitle look</h3>
+          <SectionTitle title="Subtitle look" />
           {/* A line in the chosen look over something like a picture, since
               there is no film here to judge it against. */}
           <div style={styles.preview} aria-hidden="true">
@@ -269,7 +253,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         </section>
 
         <section style={styles.section}>
-          <h3 style={styles.sectionTitle}>Watch history</h3>
+          <SectionTitle title="Watch history" />
           <div style={styles.chips} role="radiogroup" aria-label="Save watch history" aria-busy={historyMode === null}>
             {([
               ["all", "All watch parties"],
@@ -283,10 +267,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               </button>
             ))}
           </div>
-          <p style={styles.note}>
-            Which watch parties are added to your history. Saved to your Discord account, for future playback.
-            {historyNote && <span style={styles.status}> {historyNote}</span>}
-          </p>
+          {historyNote && <p style={styles.note} role="status">{historyNote}</p>}
         </section>
 
         <CastChoice />
@@ -294,19 +275,14 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         <DeviceChecks />
 
         <section style={{ ...styles.section, ...styles.lastSection }}>
-          <h3 style={styles.sectionTitle}>Saved settings</h3>
-          <p style={styles.note}>
-            Your {SAVED_SETTINGS.map((s) => s.label).join(", ").replace(/, ([^,]*)$/, " and $1")}. Resetting puts
-            them all back to their defaults on this device.
-          </p>
           {reset === "idle" ? (
-            <button className="btn" type="button" style={{ ...styles.quietBtn, marginTop: "12px" }} onClick={() => setReset("confirm")}>
-              Reset saved settings
+            <button className="btn" type="button" style={styles.quietBtn} onClick={() => setReset("confirm")}>
+              Reset all settings
             </button>
           ) : reset === "confirm" ? (
             <div style={styles.confirmRow} role="group" aria-label="Confirm reset">
-              <span style={styles.confirmAsk}>Reset everything to the defaults?</span>
-              <button className="btn" type="button" style={styles.quietBtn} onClick={() => setReset("idle")}>Keep</button>
+              <span style={styles.confirmAsk}>Reset all settings on this device?</span>
+              <button className="btn" type="button" style={styles.quietBtn} onClick={() => setReset("idle")}>Cancel</button>
               <button className="btn" type="button" style={styles.primaryBtn}
                 onClick={() => { setReset(resetSavedSettings()); setEpoch((n) => n + 1); }}>
                 Reset
@@ -314,11 +290,22 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             </div>
           ) : (
             <div role="status" style={styles.done}>
-              {reset > 0 ? "Done — everything is back to its default." : "Nothing was saved — everything is already at its default."}
+              {reset > 0 ? "All settings have been reset." : "All settings are already at their defaults."}
             </div>
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+/** A section's name, with a description behind a "?" where one is needed. */
+function SectionTitle({ title, help }: { title: string; help?: string }) {
+  return (
+    <div style={styles.sectionHead}>
+      <WithHelp about={title} help={help} textStyle={styles.helpText}>
+        <h3 style={styles.sectionTitle}>{title}</h3>
+      </WithHelp>
     </div>
   );
 }
@@ -332,7 +319,8 @@ function CastChoice() {
   if (!offered) return null;
   return (
     <section style={styles.section}>
-      <h3 style={styles.sectionTitle}>Cast in this scene</h3>
+      <SectionTitle title="Cast in this scene"
+        help={`Shows who is on screen while you watch.${forAll ? " Applies to everyone in the activity." : fromHost ? " Enabled by the host." : ""}`} />
       <div style={styles.chips} role="radiogroup" aria-label="Cast in this scene">
         {([[false, "Off"], [true, "Enable for this session"]] as Array<[boolean, string]>).map(([value, label]) => (
           <button key={label} className="btn" type="button" role="radio" aria-checked={on === value}
@@ -342,13 +330,6 @@ function CastChoice() {
           </button>
         ))}
       </div>
-      <p style={styles.note}>
-        Adds an icon to the top right corner of the player that shows which actors are in the current scene and who
-        they play, or in anime which characters and who voices them. Select an actor to open their page while the title
-        continues to play. Not available for other animated titles. It turns off again by itself when everyone has left
-        the activity.
-        {forAll ? " As the host, you set it for everyone in the activity." : fromHost ? " The host has enabled it for everyone. You can turn it off for yourself." : ""}
-      </p>
     </section>
   );
 }
@@ -363,7 +344,7 @@ function TenBitChoice() {
   }, []);
   return (
     <section style={styles.section}>
-      <h3 style={styles.sectionTitle}>10-bit video</h3>
+      <SectionTitle title="10-bit video" help="Transcode if 10-bit titles stutter on this device. HDR titles are then shown in SDR." />
       <div style={styles.chips} role="radiogroup" aria-label="10-bit video">
         {([[false, "Original"], [true, "Transcode to 8-bit"]] as Array<[boolean, string]>).map(([value, label]) => (
           <button key={label} className="btn" type="button" role="radio" aria-checked={on === value}
@@ -373,46 +354,33 @@ function TenBitChoice() {
           </button>
         ))}
       </div>
-      <p style={styles.note}>
-        Original gives the best picture. Choose the transcode if 10-bit titles stutter on this device. You then
-        receive your own stream, HDR titles are shown in SDR, and nobody else is affected.
-      </p>
     </section>
   );
 }
 
 const DAY = (at: number) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const WHY: Record<string, string> = {
-  "dropped frames": "after it dropped frames",
-  "picture stuck": "after its picture stuck",
-  "decode error": "after it failed to decode",
-};
 
 /**
  * What this device found it couldn't play, and is given re-encoded instead
- * (lib/codecMarks): each with when, why, and when it is tried again; and a
- * button to try them all again now. The room is told at once, and a player in
- * a watch party goes back to the stream the others are on.
+ * (lib/codecMarks), with a button to try it again before its day. The room is
+ * told at once, and a player in a watch party goes back to the stream the
+ * others are on. Not here at all while there is nothing of the kind.
  */
 function DeviceChecks() {
   const [marks, setMarks] = useState<CodecMark[]>(() => codecMarks());
   const [cleared, setCleared] = useState(false);
+  if (!marks.length && !cleared) return null;
   return (
     <section style={styles.section}>
-      <h3 style={styles.sectionTitle}>Playback on this device</h3>
+      <SectionTitle title="Playback on this device" help={marks.length ? "These formats did not play smoothly on this device, so they are transcoded for you." : undefined} />
       {marks.length === 0 ? (
-        <p style={{ ...styles.note, marginTop: 0 }}>
-          {cleared
-            ? "Reset. This device gets the same streams as everyone else again. If it still can't play one, it is marked again after a few seconds of it."
-            : "This device gets the same streams as everyone else. If one fails to decode here or keeps dropping frames, it is converted for this device instead, and shown here."}
-        </p>
+        <p style={{ ...styles.note, marginTop: 0 }} role="status">The original format will be used from now on.</p>
       ) : (
         <>
           <ul style={styles.markList}>
             {marks.map((m) => (
               <li key={m.cap} style={styles.markItem}>
-                <strong>{MARK_NAMES[m.cap]}</strong> is converted for this device since {DAY(m.at)}{m.why ? `, ${WHY[m.why]}` : ""}.
-                {" "}It will be tried again on {DAY(m.until)}.
+                <strong>{MARK_NAMES[m.cap]}</strong>: transcoded until {DAY(m.until)}
               </li>
             ))}
           </ul>
@@ -422,7 +390,7 @@ function DeviceChecks() {
             setMarks(codecMarks());
             setCleared(true);
           }}>
-            Try again now
+            Use the original
           </button>
         </>
       )}
@@ -463,10 +431,11 @@ const styles: Record<string, React.CSSProperties> = {
     background: "rgba(255,255,255,0.08)", color: "#bbb", cursor: "pointer",
     display: "flex", alignItems: "center", justifyContent: "center",
   },
-  intro: { margin: "6px 0 4px", color: "#999", fontSize: "13px", lineHeight: 1.5 },
   section: { padding: "16px 0", borderBottom: "1px solid rgba(255,255,255,0.07)" },
   lastSection: { borderBottom: "none", paddingBottom: "4px" },
-  sectionTitle: { margin: "0 0 10px", fontSize: "15px", fontWeight: 700 },
+  sectionHead: { marginBottom: "10px" },
+  sectionTitle: { margin: 0, fontSize: "15px", fontWeight: 700, lineHeight: 1.35 },
+  helpText: { marginTop: "4px" },
   chips: { display: "flex", flexWrap: "wrap", gap: "8px" },
   chip: {
     padding: "7px 12px",
@@ -481,7 +450,6 @@ const styles: Record<string, React.CSSProperties> = {
   },
   chipOn: { background: "rgba(229,160,13,0.16)", border: "1px solid rgba(229,160,13,0.65)", color: "#e5a00d" },
   note: { margin: "10px 0 0", color: "#8a8a8a", fontSize: "12px", lineHeight: 1.5 },
-  status: { color: "#bbb" },
   volumeRow: { display: "flex", alignItems: "center", gap: "12px" },
   range: { flex: 1, accentColor: "#e5a00d", cursor: "pointer" },
   reading: { minWidth: "44px", textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" },

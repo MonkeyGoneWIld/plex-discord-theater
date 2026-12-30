@@ -327,6 +327,10 @@
         .btn { transition: filter var(--ui-hover) linear; }
         .btn:active:not(:disabled) { translate: none; }
       }
+      /* The "?" beside a label (components/Help): the accent under the pointer and while its text is open. */
+      .help-btn { transition: color var(--ui-hover) var(--ui-ease); }
+      .help-btn:hover { color: #e5a00d !important; }
+      .help-btn:focus-visible { outline: 2px solid #e5a00d; outline-offset: -3px; }
       .shelf-chev-dis { opacity: 0 !important; pointer-events: none !important; }
       .shelf-chev-l {
         left: 0; justify-content: flex-start; padding-left: 12px;

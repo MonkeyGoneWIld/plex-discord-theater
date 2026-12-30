@@ -258,8 +258,8 @@ account, and applies on all your devices.
 | Watch history | Whether to record every watch party, or only those you host |
 | Cast in this scene | **Off**, or **Enable for this session**. Adds an icon to the player that shows the actors in the current scene, until everyone has left the activity. As the host, you set it for everyone |
 | 10-bit video | **Original**, or **Transcode to 8-bit** if it stutters on this device |
-| Playback on this device | What this device couldn't play smoothly, and a button to try it again |
-| Saved settings | **Reset saved settings** puts the settings on this device back to their defaults. Watch history isn't changed. |
+| Playback on this device | Only there if this device couldn't play something smoothly: what is transcoded for it, and a button to go back to the original |
+| Reset all settings | Puts the settings on this device back to their defaults. Watch history isn't changed. |
 
 ## Watched titles and history
 
@@ -299,8 +299,8 @@ media details on Discord**.
 | **Stream interrupted** | The player is starting the stream again where you were |
 | **Stream lost** | It couldn't. Select **Retry**, or go back and start the title again. |
 | **Buffering a lot?** | Your connection is slower than the video needs. See [Quality](#quality). |
-| **10-bit video is not playing smoothly on this device** | See [When 10-bit video stutters](#when-10-bit-video-stutters) |
-| **The picture has stopped on this device, though the video is here** | Your device's video decoder has stopped. Quit Discord completely and open it again. Closing the Activity isn't enough. |
+| **10-bit video is not playing smoothly** | See [When 10-bit video stutters](#when-10-bit-video-stutters) |
+| **The picture has stopped** | Your device's video decoder has stopped. Quit Discord completely and open it again. Closing the Activity isn't enough. |
 | **Click to start** | Your browser wants a click before it plays |
 | **Sound is off** | Your browser started the video without sound. Click anywhere to turn it on. |
 | **Catching up to host** | Your player is getting back in step with the room, and continues by itself. |

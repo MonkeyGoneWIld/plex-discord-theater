@@ -108,7 +108,7 @@ check("why there won't be an icon", [
   castNow(status({ state: "unavailable", why: "failed", data: null }), false),
   castNow(status({ state: "ready", data: { ...data, cast: [] } }), false),
   castNow(null, true),
-], ["Available for anime, not for other animation", "Plex has no preview thumbnails for this title", "This title could not be scanned", "No actors recognized in this title", "Not enabled for this library"]);
+], ["Not available for this title", "Not available for this title", "Not available for this title", "No actors recognized in this title", "Not enabled for this library"]);
 
 check("of anime, characters", [castNow(status({ state: "starting", data: null, anime: true }), false), castNow(status({ state: "ready", anime: true, data: { ...data, cast: [] } }), false), castDetails(status({ anime: true }), 110, 3600).find(([k]) => k === "Recognized")![1].endsWith("characters")], ["Identifying the characters…", "No characters recognized in this title", true]);
 const character = { name: "Fern", role: null, thumb: null, voices: { ja: "Kana Ichinose", en: "Jill Harris" } };

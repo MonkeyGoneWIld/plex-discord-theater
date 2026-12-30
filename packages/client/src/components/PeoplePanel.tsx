@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Participant } from "../hooks/useSync";
 import { clock, msUntil, openedPeoplePanel, requestButton, SHOW_REQUEST_EVENT, waitText, type HostRequestView } from "../lib/hostRequest";
 import type { InviteResult } from "../hooks/useDiscord";
+import { WithHelp } from "./Help";
 import { InviteButton } from "./InviteButton";
 import { useMediaQuery, PHONE_QUERY } from "../lib/useMediaQuery";
 
@@ -81,8 +82,10 @@ export function PeoplePanel({
     <div style={styles.backdrop} onClick={onClose}>
       <div style={styles.panel} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
-          <h3 style={styles.title}>People ({participants.length})</h3>
-          <button className="btn" onClick={onClose} style={styles.closeBtn}>&times;</button>
+          <WithHelp about="roles" help={isHost ? "Co-hosts can play, pause and seek. Making someone else host makes you a viewer." : undefined} textStyle={styles.helpText}
+            end={<button className="btn" onClick={onClose} style={styles.closeBtn} aria-label="Close">&times;</button>}>
+            <h3 style={styles.title}>People ({participants.length})</h3>
+          </WithHelp>
         </div>
 
         {/* Inviting lives here during playback rather than in the control bar:
@@ -155,7 +158,9 @@ export function PeoplePanel({
         {button && (
           <div style={styles.requestRow}>
             {button.kind === "ask" && (
-              <button className="btn" style={styles.requestBtn} onClick={() => onRequestHost?.()}>Request host</button>
+              <WithHelp about="Request host" help="You become host if there is no response within 5 minutes." textStyle={styles.helpText} fill>
+                <button className="btn" style={styles.requestBtn} onClick={() => onRequestHost?.()}>Request host</button>
+              </WithHelp>
             )}
             {button.kind === "mine" && (
               <button className="btn" style={styles.requestBtn}
@@ -178,13 +183,7 @@ export function PeoplePanel({
                 Reclaim host · {clock(button.leftMs)}
               </button>
             )}
-            <p style={styles.requestHelp}>
-              {button.kind === "ask" && "If the host does not respond within 5 minutes (1 minute if away), host transfers to you."}
-              {button.kind === "mine" && "Waiting for the host to respond. Press the button above to view your request."}
-              {button.kind === "theirs" && "Only one host request can be active at a time."}
-              {button.kind === "wait" && (showWait ? waitText(button.why, button.leftMs) : "Host requests are paused for now. Press Request host to see when you can ask again.")}
-              {button.kind === "reclaim" && "Host was transferred while you were away."}
-            </p>
+            {button.kind === "wait" && showWait && <p style={styles.requestHelp} role="status">{waitText(button.why, button.leftMs)}</p>}
           </div>
         )}
 
@@ -193,41 +192,33 @@ export function PeoplePanel({
             while this panel is open. */}
         {asked && (
           <div style={styles.requestRow}>
-            <div style={{ ...styles.requestOff, ...styles.requestSplit, cursor: "default", color: "#ddd" }} title={asked.requesterName ?? undefined}>
-              <span style={styles.requestLead}>Host requested by&nbsp;</span>
-              <span style={styles.requestName}>{asked.requesterName || "a viewer"}</span>
-              <span style={styles.requestTime}>&nbsp;· {clock(msUntil(hostRequest!, asked.endsAt, Date.now()))}</span>
-            </div>
+            <WithHelp about="the host request" help="The host role is transferred if you do not respond in time." textStyle={styles.helpText} fill>
+              <div style={{ ...styles.requestOff, ...styles.requestSplit, cursor: "default", color: "#ddd" }} title={asked.requesterName ?? undefined}>
+                <span style={styles.requestLead}>Host requested by&nbsp;</span>
+                <span style={styles.requestName}>{asked.requesterName || "a viewer"}</span>
+                <span style={styles.requestTime}>&nbsp;· {clock(msUntil(hostRequest!, asked.endsAt, Date.now()))}</span>
+              </div>
+            </WithHelp>
             <div style={styles.answerRow}>
               <button className="btn" style={styles.hostAccept} onClick={() => onAnswerHostRequest?.(true)}>Accept</button>
               <button className="btn" style={styles.hostDecline} onClick={() => onAnswerHostRequest?.(false)}>Decline</button>
             </div>
-            <p style={styles.requestHelp}>Host transfers when the countdown ends unless you respond.</p>
           </div>
         )}
 
-        <label style={styles.presencePreference}>
-          <input
-            type="checkbox"
-            checked={sharePresenceDetails}
-            onChange={(event) => onSharePresenceDetails(event.target.checked)}
-            style={{ accentColor: "#e5a00d", marginTop: "3px" }}
-          />
-          <span>
-            <span style={styles.presenceLabel}>Show media details on Discord</span>
-            <span style={styles.presenceHelp}>
-              Share this room's title, artwork and progress on your profile.
-              Turn off for a generic watching status. Artwork already fetched by Discord may remain cached.
-            </span>
-          </span>
-        </label>
-
-        {isHost && (
-          <p style={styles.hint}>
-            Co-hosts can play, pause and seek. Making someone host hands them full
-            control, and you become a viewer.
-          </p>
-        )}
+        <div style={styles.presencePreference}>
+          <WithHelp about="Show media details on Discord" help="Shows the title, artwork and progress on your profile." textStyle={styles.helpText}>
+            <label style={styles.presenceChoice}>
+              <input
+                type="checkbox"
+                checked={sharePresenceDetails}
+                onChange={(event) => onSharePresenceDetails(event.target.checked)}
+                style={{ accentColor: "#e5a00d", margin: 0 }}
+              />
+              <span style={styles.presenceLabel}>Show media details on Discord</span>
+            </label>
+          </WithHelp>
+        </div>
       </div>
     </div>
   );
@@ -247,7 +238,7 @@ const styles: Record<string, React.CSSProperties> = {
     paddingRight: "var(--sair, 0px)",
     paddingBottom: "var(--saib, 0px)",
   },
-  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px", borderBottom: "1px solid rgba(255,255,255,0.06)" },
+  header: { padding: "16px", borderBottom: "1px solid rgba(255,255,255,0.06)" },
   title: { color: "#f0f0f0", fontSize: "16px", fontWeight: 600 },
   closeBtn: { background: "none", border: "none", color: "#888", fontSize: "20px", cursor: "pointer", fontFamily: "inherit" },
   list: { flex: 1, overflowY: "auto", padding: "8px" },
@@ -264,7 +255,7 @@ const styles: Record<string, React.CSSProperties> = {
   confirmBtn: { padding: "4px 8px", borderRadius: "6px", border: "none", background: "#e5a00d", color: "#000", fontSize: "11px", fontWeight: 700, cursor: "pointer", fontFamily: "inherit" },
   inviteRow: { padding: "10px 16px 12px", borderBottom: "1px solid rgba(255,255,255,0.06)" },
   // At the foot of the panel, above the Discord preference: the roster first.
-  requestRow: { padding: "10px 16px 4px", borderTop: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 },
+  requestRow: { padding: "10px 16px 12px", borderTop: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 },
   answerRow: { display: "flex", gap: "8px", marginTop: "8px" },
   hostAccept: { flex: 1, padding: "8px", borderRadius: "6px", border: "none", background: "#e5a00d", color: "#000", fontSize: "12px", fontWeight: 600, cursor: "pointer", fontFamily: "inherit" },
   hostDecline: { flex: 1, padding: "8px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.15)", background: "transparent", color: "#aaa", fontSize: "12px", cursor: "pointer", fontFamily: "inherit" },
@@ -274,9 +265,9 @@ const styles: Record<string, React.CSSProperties> = {
   requestLead: { flexShrink: 0 },
   requestName: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" },
   requestTime: { flexShrink: 0 },
-  requestHelp: { color: "#777", fontSize: "11px", lineHeight: 1.5, margin: "6px 0 6px", minHeight: "1em" },
-  presencePreference: { display: "flex", alignItems: "flex-start", gap: "10px", padding: "14px 16px", borderTop: "1px solid rgba(255,255,255,0.06)", cursor: "pointer", flexShrink: 0 },
-  presenceLabel: { display: "block", color: "#ddd", fontSize: "12px", fontWeight: 600 },
-  presenceHelp: { display: "block", color: "#888", fontSize: "11px", lineHeight: 1.5, marginTop: "5px" },
-  hint: { color: "#666", fontSize: "11px", lineHeight: 1.5, padding: "12px 16px 16px", borderTop: "1px solid rgba(255,255,255,0.06)" },
+  requestHelp: { color: "#777", fontSize: "11px", lineHeight: 1.5, margin: "6px 0 0" },
+  presencePreference: { padding: "14px 16px", borderTop: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 },
+  presenceChoice: { display: "flex", alignItems: "center", gap: "10px", cursor: "pointer" },
+  presenceLabel: { color: "#ddd", fontSize: "12px", fontWeight: 600 },
+  helpText: { marginTop: "8px" },
 };

@@ -295,8 +295,8 @@ const START_RECHECKS = 3;
 /** What a viewer whose decoder has stopped is told (lib/stuckPicture): only a
  *  restart of what plays it gets that back. */
 const STUCK_PICTURE_TEXT = /discord\//i.test(typeof navigator === "undefined" ? "" : navigator.userAgent)
-  ? "The picture has stopped on this device, though the video is here. Quit Discord fully (right-click its icon by the clock, then Quit Discord) and open it again."
-  : "The picture has stopped on this device, though the video is here. Close the app fully and open it again.";
+  ? "The picture has stopped. Quit Discord from its icon near the clock, then open it again."
+  : "The picture has stopped. Close Discord completely, then open it again.";
 /** How long "Host is seeking…" shows, at least, for a skip that needs no loading. */
 const HOST_SEEKING_FLASH_MS = 1400;
 /**
@@ -11813,7 +11813,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         <button type="button" style={styles.clickToStart} onClick={startAfterRefusal}>
           <span style={styles.clickToStartIcon} aria-hidden="true">{"\u25B6"}</span>
           <span>Click to start</span>
-          <span style={styles.clickToStartNote}>The browser needs a click in this window before it can play.</span>
         </button>
       )}
       {loadingShown && !playRefused && (
@@ -12252,9 +12251,6 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
           }}
           quality={quality}
           onQualityChange={handleQualityChange}
-          streamNow={streamNotes?.video
-            ? `${streamNotes.video === "copy" ? "the original video" : "re-encoded"}${streamNotes.kbps ? `, ${(streamNotes.kbps / 1000).toFixed(streamNotes.kbps % 1000 ? 1 : 0)} Mbps` : ""}`
-            : null}
           castNow={castNow(castStatus, castLeftOut)}
         />
       )}
@@ -12327,7 +12323,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
         <div style={{ ...styles.qualityHint, ...(tenBitAsk === "ask" ? styles.hintAsk : styles.hintNote) }} role="status">
           {tenBitAsk === "ask" ? (
             <>
-              <span style={styles.hintText}>10-bit video is not playing smoothly on this device. Switch to a transcoded stream?</span>
+              <span style={styles.hintText}>10-bit video is not playing smoothly. Switch to 8-bit?</span>
               <span style={styles.hintButtons}>
                 <button className="btn" style={styles.qualityHintBtn}
                   onClick={() => {
@@ -12351,7 +12347,7 @@ export function Player({ item, isHost, selfUserId = null, sharePresenceDetails, 
             </>
           ) : (
             <>
-              <span style={styles.hintText}>10-bit video is now transcoded. You can turn this off in Settings on the home page.</span>
+              <span style={styles.hintText}>Switched to 8-bit. You can change this in Settings.</span>
               <button className="btn" style={styles.qualityHintClose} aria-label="Close" title="Close" onClick={() => setTenBitAsk(null)}>
                 {"\u2715"}
               </button>

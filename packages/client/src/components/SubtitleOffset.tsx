@@ -1,3 +1,4 @@
+import { WithHelp } from "./Help";
 import { SubtitleLookControls } from "./SubtitleLook";
 
 /**
@@ -52,13 +53,17 @@ export function SubtitleSettings({ offsetMs, onChange, onClose, timingOnly = nul
         {"✕"}
       </button>
 
-      <div style={styles.heading}>
-        Subtitle timing:{" "}
-        <span style={styles.value}>
-          {/* The sign is carried explicitly. "+100 ms" and "-100 ms" are
-              opposite instructions and a bare number says neither. */}
-          {offsetMs > 0 ? "+" : ""}{offsetMs} ms
-        </span>
+      <div style={styles.headingRow}>
+        <WithHelp about="Subtitle settings" help={timingOnly ? "The look of these subtitles cannot be changed." : undefined}>
+          <div style={styles.heading}>
+            Subtitle timing:{" "}
+            <span style={styles.value}>
+              {/* The sign is carried explicitly. "+100 ms" and "-100 ms" are
+                  opposite instructions and a bare number says neither. */}
+              {offsetMs > 0 ? "+" : ""}{offsetMs} ms
+            </span>
+          </div>
+        </WithHelp>
       </div>
 
       <div style={styles.row}>
@@ -66,7 +71,7 @@ export function SubtitleSettings({ offsetMs, onChange, onClose, timingOnly = nul
           className="btn"
           style={styles.step}
           onClick={() => step(-STEP_MS)}
-          title="Show subtitles earlier"
+          title="Earlier"
         >
           {"−"}{STEP_MS} ms
         </button>
@@ -74,7 +79,7 @@ export function SubtitleSettings({ offsetMs, onChange, onClose, timingOnly = nul
           className="btn"
           style={styles.step}
           onClick={() => step(STEP_MS)}
-          title="Show subtitles later"
+          title="Later"
         >
           +{STEP_MS} ms
         </button>
@@ -83,35 +88,15 @@ export function SubtitleSettings({ offsetMs, onChange, onClose, timingOnly = nul
           style={{ ...styles.step, ...(offsetMs === 0 ? styles.stepDisabled : {}) }}
           onClick={() => onChange(0)}
           disabled={offsetMs === 0}
-          title="Restore the original timing"
         >
           Reset
         </button>
       </div>
 
-      {/* Says which way the offset has moved things, in the words somebody
-          would use to describe the problem they are here to fix. The heading
-          above already carries the number, so this does not repeat it. */}
-      <div style={styles.hint}>
-        {offsetMs === 0
-          ? "Subtitles are using their original timing."
-          : offsetMs > 0
-            ? "Subtitles now appear later."
-            : "Subtitles now appear earlier."}
-      </div>
-
-      {timingOnly ? (
-        <div style={styles.hint}>
-          {timingOnly === "picture"
-            ? "These subtitles are pictures from the disc, so they keep its look."
-            : "These subtitles set their own fonts, colours and places on screen, so they keep them."}
-        </div>
-      ) : (
+      {!timingOnly && (
         <>
           <div style={styles.divider} />
-
           <SubtitleLookControls />
-          <div style={styles.hint}>The look is saved for everything you watch here.</div>
         </>
       )}
     </div>
@@ -171,7 +156,6 @@ export const adjustmentStyles: Record<string, React.CSSProperties> = {
     letterSpacing: "0.06em",
     textTransform: "uppercase",
     color: "rgba(255,255,255,0.62)",
-    paddingRight: "18px",
   },
   value: {
     color: "#fff",
@@ -193,11 +177,8 @@ export const adjustmentStyles: Record<string, React.CSSProperties> = {
     whiteSpace: "nowrap",
   },
   stepDisabled: { opacity: 0.4, cursor: "default" },
-  hint: {
-    fontSize: "11px",
-    color: "rgba(255,255,255,0.45)",
-    textAlign: "center",
-  },
+  // In the middle, and clear of the close button in the corner.
+  headingRow: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", padding: "0 18px", textAlign: "center" },
 };
 
 /** The subtitle panel's own additions to the shared adjustment panel. */

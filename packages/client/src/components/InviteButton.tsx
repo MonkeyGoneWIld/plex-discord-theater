@@ -57,7 +57,6 @@ export function InviteButton({ onInvite }: InviteButtonProps) {
         type="button"
         onClick={handle}
         style={styles.button}
-        title="Invite someone to watch"
         aria-label="Invite someone to watch"
         // Comes forward on hover rather than sitting forward all the time.
         onMouseEnter={(e) => {

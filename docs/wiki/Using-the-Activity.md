@@ -245,7 +245,8 @@ For the host, **Back** can also end the stream for everyone:
 
 Open **Settings** at the top of the page (the sliders). They are saved on this
 device and apply to every title. Only **Watch history** is saved to your Discord
-account, and applies on all your devices.
+account, and applies on all your devices. Select the **?** beside a setting for a short
+description.
 
 <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/settings.png" alt="The Settings panel" width="360">
 

@@ -261,7 +261,7 @@ export async function cachesView(recorder: Recorder | null): Promise<{
     {
       id: "cast",
       name: "Cast recognition",
-      what: "Which actors were recognized in each scene of the titles played, for \"Cast in this scene\". No pictures are stored.",
+      what: "Which actors were recognized in each scene of the titles played, for \"Cast in this scene\", with small pictures of the faces found.",
       where: path.join(data, "cast.sqlite"),
       bytes: cast.bytes(),
       limitBytes: null,

@@ -14,7 +14,7 @@ quality.
 **[Features](#features)** ·
 **[For server owners](#for-server-owners)**
 
-Current release: **v2.4.3** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
+Current release: **v2.4.4** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
 
 > [!WARNING]
 > **This project was built with AI.** It was developed primarily with
@@ -46,11 +46,20 @@ a pause, or ask to take over when the host has stepped away.
 - **Next Episode** is offered when the credits begin. Nothing starts by itself.
 - **Skip Intro** and **Skip Credits**, from Plex's own markers.
 - **Picture-in-picture** keeps the film playing while you browse.
-- **Cast in this scene** shows which actors are in the current scene and who they play.
-  Select one to open their page while the film plays on. Each viewer can enable it for a session.
 - **Discord Rich Presence** shows what the room is watching on your profile.
 
 ![Picture-in-picture: the film playing in a floating window over a title page](docs/screenshots/pip-title.jpg)
+
+### See who is in the scene
+
+**Cast in this scene** shows which actors are in the current scene and who they play, and in
+anime which characters and who voices them. Select one to open their page while the film
+plays on. Theater recognizes them on your own server, the first time a title is played. This
+is CPU intensive, so it is off until you turn it on in the dashboard. Each viewer then enables
+it in the player, for that session, or the host does for everyone.
+[More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Using-the-Activity#cast-in-this-scene)
+
+![The actors in the current scene, listed beside the picture](docs/screenshots/player-cast.jpg)
 
 ### A full Plex browser
 
@@ -284,7 +293,8 @@ Your Plex token stays on the server, which proxies every Plex request and all
 video. Viewers who link a Plex account sign in on Plex's own page, and their
 tokens are encrypted at rest. Sessions, watch history, visits and cached artwork are
 kept in SQLite on the data volume. For requests that did not come through Discord, the
-visits include the IP address. See
+visits include the IP address. Actors are recognized on your server, and no picture is
+sent anywhere for it. See
 [Updating and Backups](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Updating-and-Backups)
 for what is stored and what to back up.
 
@@ -295,6 +305,15 @@ for what is stored and what to back up.
 **Cast in this scene** follows the idea of
 [jellyfin-xray](https://github.com/jobinlawrance/jellyfin-xray) (GPL-3.0) by Jobin
 Lawrance. It recognizes faces with YuNet (MIT) and SFace (Apache 2.0) from the
-[OpenCV Zoo](https://github.com/opencv/opencv_zoo), and places with
+[OpenCV Zoo](https://github.com/opencv/opencv_zoo) and with
+[GhostFaceNet](https://github.com/HamadYA/GhostFaceNets) (MIT) by HamadYA, heads with
+[DEIMv2-Wholebody34](https://github.com/PINTO0309/PINTO_model_zoo/tree/main/472_DEIMv2-Wholebody34)
+(Apache 2.0) by Katsuya Hyodo, and places with
 [DINOv2](https://github.com/facebookresearch/dinov2) (Apache 2.0), by
-[ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT).
+[ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT). Babies are told apart by
+weights learned from [FairFace](https://github.com/joojs/fairface) (CC BY 4.0). For anime it
+uses [anime_head_detection](https://huggingface.co/deepghs/anime_head_detection) (MIT),
+[CCIP](https://huggingface.co/deepghs/ccip_onnx) (OpenRAIL) and
+[character_index](https://huggingface.co/datasets/deepghs/character_index) (MIT) by DeepGHS,
+[anime-lists](https://github.com/Fribb/anime-lists) (ODbL) by Fribb, and the characters and
+voices of [AniList](https://anilist.co).

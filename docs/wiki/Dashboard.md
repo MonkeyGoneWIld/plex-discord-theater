@@ -18,6 +18,7 @@ Open it at `http://<your server>:3730`. It works on a phone as well:
 | [Statistics](#statistics) | How much is watched, by whom, and what does it cost my upload? |
 | [Users and Discord Servers](#users-and-discord-servers) | Who uses it, where, and who may start it? |
 | [Requests](#requests) | What did people ask for? |
+| [Cast](#cast) | Which actors were recognized in a title, and is a name wrong? |
 | [Caches, Logs and System](#caches-logs-and-system) | How is the server doing? |
 | [Settings](#settings) | Everything you can change |
 
@@ -58,7 +59,8 @@ picture has stopped.
 
 **Each session** shows:
 
-1. **The title**, with its progress, the host, and the Discord server and channel.
+1. **The title**, with its progress, the host, and the Discord server and channel. Where a
+   [session time limit](Access-Control#how-long-a-session-can-run) applies, it also shows how long is left.
 2. **The figures:** streams, the bitrate everybody needs together, data delivered,
    cache effectiveness and buffering.
 3. **The viewers.** Select one for their device, the formats it plays, and more.
@@ -72,6 +74,8 @@ picture has stopped.
 4. **The streams.** Green means unchanged, amber means converted. A transcode says
    why in one sentence.
 5. **The timeline** of the session so far. See [below](#the-session-timeline).
+6. **The cast scan**, if somebody has [Cast in this scene](Optional-Integrations#cast-in-this-scene)
+   enabled: how far it has come, how many actors were recognized, and how long it has taken.
 
 ### Cache effectiveness
 
@@ -83,6 +87,9 @@ Effectiveness is what the cache delivered, compared with what it could have
 delivered. With two viewers who share a cache, half of the data is the most it can
 save, so 50% from the cache is an effectiveness of 100%. A dash means that no two
 viewers share one.
+
+A session in the history lists this for each group of viewers who share a cache. Beside each
+name is the code of the location that served them. Point at it to see the city.
 
 ## History
 
@@ -204,7 +211,10 @@ Trends for the last day, week, month, year, or a period you choose.
 much they watched, and how well it played. Select somebody for their sessions,
 devices and requests.
 
-**Discord Servers** lists each server and channel it was used in.
+**Discord Servers** first lists every server the bot has been added to, with the most recently
+used at the top. Select one to go to its details. Below are the servers and channels it was
+used in. Servers where nobody has opened the Activity yet are only listed with a **Discord bot
+token** under **Settings**, **Access**.
 
 ![The Discord Servers page](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-servers.png)
 
@@ -244,7 +254,8 @@ became of it. A request that failed says why.
 
 ## Cast
 
-The titles scanned for [Cast in this scene](Optional-Integrations#cast-in-this-scene).
+The titles scanned for [Cast in this scene](Optional-Integrations#cast-in-this-scene). The page
+is only in the menu while the feature is on, or while there are scans from when it was.
 Select one to see every face the server told apart, with the name it chose.
 
 - **Correct a name:** choose the right one below the face, or **Not in the cast**. It
@@ -256,6 +267,8 @@ Select one to see every face the server told apart, with the name it chose.
   are kept.
 
 While a title is being scanned, the page shows how far it has come.
+
+![The actors recognized in an episode](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/dashboard-cast.png)
 
 ## Caches, Logs and System
 

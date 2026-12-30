@@ -25,6 +25,16 @@ with what it has loaded, reconnects, and continues on a new stream.
 **Afterwards:** `docker compose ps` should show `healthy` within a minute. Anybody
 who has the Activity open gets the new version when they close it and open it again.
 
+### Updating from version 2.4.3 or earlier
+
+Nothing has to be changed. Your settings and tokens stay as they are.
+
+| What | What happens |
+|---|---|
+| **Cast in this scene** | New, and off. It is CPU intensive, so only turn it on if your server has resources to spare, under **Settings**, **Features**. The player's menu then has a **Cast** tab, where each viewer can enable it for a session. See [Cast in this scene](Optional-Integrations#cast-in-this-scene). |
+| **Processor and memory** | Nothing is scanned until you turn it on and a viewer enables it. A title that is played for the first time then takes about two processor cores and 1 GB of memory until it has been scanned. |
+| **Going back** | An earlier version ignores what was scanned. `cast.sqlite` and `models` in the data folder can be deleted. |
+
 ### Updating from version 2.4.2 or earlier
 
 Nothing has to be changed. Your settings and tokens stay as they are.
@@ -154,6 +164,7 @@ Everything is in the data folder, `/data` in the container.
 | Artwork | 10 GB | **Artwork cache size** |
 | Preview pictures (FFmpeg engine) | 20 GB | **Preview storage** |
 | Picture subtitles (FFmpeg engine) | 2 GB | **Image subtitle storage** |
+| Actors in scenes | 1 to 2 MB for each title. Up to 12 titles that were only partly scanned take 20 to 60 MB each | |
 | Logs | 7 days, and 1.25 GB at the default file size | **Log retention**, **Maximum log file size** |
 | The video being played | Depends on the films. See [Memory and disk for video](Configuration-Reference#memory-and-disk-for-video). | `STREAM_CACHE_DIR` |
 

@@ -72,24 +72,32 @@ stopped.
 
 These change only what you see and hear.
 
-| <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-audio.png" alt="The Audio tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-subtitles.png" alt="The Subtitles tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-quality.png" alt="The Quality tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-zoom.png" alt="The Zoom tab" width="200"> |
-| :-- | :-- | :-- | :-- |
-| Audio | Subtitles | Quality | Zoom |
+| <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-audio.png" alt="The Audio tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-subtitles.png" alt="The Subtitles tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-quality.png" alt="The Quality tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-zoom.png" alt="The Zoom tab" width="200"> | <img src="https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-menu-cast.png" alt="The Cast tab" width="200"> |
+| :-- | :-- | :-- | :-- | :-- |
+| Audio | Subtitles | Quality | Zoom | Cast |
 
 ### Cast in this scene
 
-Shows which actors are in the current scene and who they play. It is off. To use it, choose
+Shows which actors are in the current scene and who they play. It is only there if the
+administrator has turned it on, and is off for you until you enable it. To use it, choose
 **Enable for this session** on the **Cast** tab of the player's menu, or in your
 [settings](#your-settings) on the home page. The player then has an icon in the top right
 corner. It turns off again by itself when everyone has left the activity.
 
+What the host chooses is for everyone in the activity. Everyone else chooses for themselves,
+and can turn off what the host has turned on.
+
 - Point at it to look, or select it to keep the list open. It then stays beside the
   picture and changes with the film.
 - Select an actor to open their page. The film goes on in picture-in-picture.
+- In anime, the list has the characters, with who voices them in the language you are
+  listening to. Select one to open the page of their voice.
 
-Everybody in the scene stays on the list while the camera is on somebody else, or while they
-wear a mask, as long as they are seen again in the same scene. Somebody who leaves the scene
-leaves the list, and when the scene changes, so does the list. A list you keep open
+![The actors in the current scene, listed beside the picture](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/player-cast.jpg)
+
+Everybody in the scene stays on the list, also while the camera is on somebody else or only
+shows their back. Their face has to be seen somewhere near. When the scene changes, so does
+the list, also when the film cuts back and forth between two places. A list you keep open
 disappears while there is nobody to name.
 
 The first time a title is played, the server works this out while you watch,
@@ -99,7 +107,8 @@ are dark or partly covered. For the next viewers, it is ready from the start. **
 nerds** shows how far it has come.
 
 Not every actor is recognized. A name the server is not sure of is left out rather than
-guessed. There is no icon for animated titles.
+guessed. Somebody who wears a mask or a helmet all the time is one of those, and so are
+babies. There is no icon for animated titles other than anime.
 
 ### For the host and co-hosts
 
@@ -247,7 +256,7 @@ account, and applies on all your devices.
 | Subtitles and audio | A language for each, or your last choice. Subtitles can also be off, or shown only when the sound is in another language. Audio can also be each title's original language. |
 | Subtitle look | Size, position, colour, background and font |
 | Watch history | Whether to record every watch party, or only those you host |
-| Cast in this scene | **Off**, or **Enable for this session**. Adds an icon to the player that shows the actors in the current scene, until everyone has left the activity |
+| Cast in this scene | **Off**, or **Enable for this session**. Adds an icon to the player that shows the actors in the current scene, until everyone has left the activity. As the host, you set it for everyone |
 | 10-bit video | **Original**, or **Transcode to 8-bit** if it stutters on this device |
 | Playback on this device | What this device couldn't play smoothly, and a button to try it again |
 | Saved settings | **Reset saved settings** puts the settings on this device back to their defaults. Watch history isn't changed. |

@@ -83,7 +83,7 @@ beside each field explains where its value comes from.
 | **Discord** | Application ID, client secret and public address | Enter the address with `https://`, exactly as in the Developer Portal |
 | **Plex** | Plex address and Plex token | For Plex on the same machine: `http://host.docker.internal:32400` |
 | **Recommended** | TMDB key, Plex account token, Seerr address | Optional. See [Optional Integrations](Optional-Integrations). |
-| **Features** | Cast in this scene, I'm Feeling Lucky button | Optional. See the [Configuration Reference](Configuration-Reference#features). |
+| **Features** | Cast in this scene, I'm Feeling Lucky button | Optional. **Cast in this scene** is CPU intensive: only turn it on if your server has [resources to spare](Requirements). See the [Configuration Reference](Configuration-Reference#features). |
 | **Access** | Who can start the Activity | Open to everybody at first. See [Access Control](Access-Control). |
 
 Each step is saved and tested when you select **Continue**, and tells you what is
@@ -120,7 +120,7 @@ version instead:
 |---|---|
 | `latest` | The newest release |
 | `2.4` | The newest 2.4 release |
-| `2.4.3` | That release only |
+| `2.4.4` | That release only |
 
 ### From source
 

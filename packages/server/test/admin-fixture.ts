@@ -17,6 +17,9 @@ process.env.THUMB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "admin-fixtu
 process.env.LOG_TO_FILE = "0";
 const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-fixture-logs-"));
 process.env.LOG_DIR = logDir;
+// For the wiki's picture of the Cast page: a scan kept by a real server, where the posters are (see POSTERS).
+const scans = path.join(import.meta.dirname, ".posters", "cast.sqlite");
+if (fs.existsSync(scans)) fs.copyFileSync(scans, path.join(process.env.THUMB_CACHE_DIR, "cast.sqlite"));
 const day = new Date().toISOString().slice(0, 10);
 const at = (s: number) => new Date(Date.now() - s * 1000).toISOString();
 fs.writeFileSync(path.join(logDir, `theater-${day}.log`), [
@@ -106,6 +109,8 @@ const fixtureTitles = {
       tracks: { 1: "English (AAC Stereo)", 2: "Japanese (AC3 5.1)", 3: "English (SRT)", 4: "English (SDH, PGS)" } } : null;
   },
   poster: async (ratingKey: string) => {
+    const own = path.join(POSTERS, `${ratingKey.replace(/\D/g, "")}.jpg`);
+    if (fs.existsSync(own)) return { type: "image/jpeg", body: fs.readFileSync(own) };
     const f = FIXTURE_TITLES[ratingKey];
     if (!f) return null;
     const name = f[3] ?? f[1];

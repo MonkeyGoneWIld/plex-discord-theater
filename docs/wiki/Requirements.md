@@ -50,6 +50,10 @@ none.
 - **Transcoding needs a GPU to be comfortable.** It happens for files above your
   bitrate limit, and for devices that can't play a file. On the processor alone,
   one 1080p transcode can occupy several cores, and a 4K source may not keep up.
+- **[Cast in this scene](Optional-Integrations#cast-in-this-scene) is CPU intensive.** The
+  first time a title is played with it, it uses about two cores for about 25 minutes for a two
+  hour film, up to four in the first minutes, at a low priority, and about 1 GB of memory. It is
+  optional and off by default: only turn it on if your server has resources to spare.
 
 Where the converting is done depends on the playback engine. You can change it at
 any time in the dashboard:

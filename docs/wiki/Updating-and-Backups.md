@@ -25,6 +25,16 @@ with what it has loaded, reconnects, and continues on a new stream.
 **Afterwards:** `docker compose ps` should show `healthy` within a minute. Anybody
 who has the Activity open gets the new version when they close it and open it again.
 
+### Updating from version 2.4.5 or earlier
+
+Nothing has to be changed. Your settings, tokens and linked accounts stay as they are.
+
+| What | What happens |
+|---|---|
+| **Linked Plex accounts** | The first time somebody opens the Activity, their history here is made the same as in their Plex account. Titles that are no longer watched in Plex are removed from it. See [How it stays in step](Personal-Plex-Sync#how-it-stays-in-step). |
+| **Everybody else** | Their history isn't changed. |
+| **Going back** | An earlier version works with the same data. |
+
 ### Updating from version 2.4.3 or earlier
 
 Nothing has to be changed. Your settings and tokens stay as they are.

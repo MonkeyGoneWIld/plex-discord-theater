@@ -14,7 +14,7 @@ quality.
 **[Features](#features)** ·
 **[For server owners](#for-server-owners)**
 
-Current release: **v2.4.5** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
+Current release: **v2.4.6** · `ghcr.io/monkeygonewild/plex-discord-theater:latest`
 
 > [!WARNING]
 > **This project was built with AI.** It was developed primarily with
@@ -97,8 +97,9 @@ can be adjusted from the player.
 ### Personal Plex sync
 
 Each viewer can link their own Plex account through Plex's sign-in page. Watch
-progress and watched status then sync to their account, and their Universal
-Watchlist appears as a tab.
+progress, watched titles and Continue Watching then stay the same here and in
+Plex, whichever of the two they change, and their Universal Watchlist appears as
+a tab.
 [More →](https://github.com/MonkeyGoneWIld/plex-discord-theater/wiki/Personal-Plex-Sync)
 
 ### Requests through Seerr

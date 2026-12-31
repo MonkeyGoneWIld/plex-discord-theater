@@ -18,6 +18,12 @@ free Discord application. See [Requirements](Requirements).
 No. They need only Discord. Linking a Plex account is optional, and keeps their watch history
 in Plex. See [Personal Plex Sync](Personal-Plex-Sync).
 
+### I removed a title from watched in Plex. Does it go here too?
+
+Yes, if your Plex account is linked. It is gone here the next time you open the Activity, leave
+the player or select **Sync now**. See
+[How it stays in step](Personal-Plex-Sync#how-it-stays-in-step).
+
 ### Do I need Plex Pass?
 
 No. Without it, Plex converts video on the processor and doesn't offer Skip Intro and Skip

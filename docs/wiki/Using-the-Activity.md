@@ -267,6 +267,7 @@ description.
 - A title counts as watched when its credits begin. If Plex hasn't marked the credits,
   it counts after 90% of the title, or whatever the owner has set as **Video played
   threshold** in Plex.
+- Opening a watched title again leaves it watched for the first minute.
 - **Mark watched** is on every title's page, for a film, an episode, a season or a
   whole show.
 - The **History** tab lists what you have watched. The search box above it looks
@@ -275,7 +276,8 @@ description.
   **Settings**, **Watch history**.
 
 If you [link your Plex account](Personal-Plex-Sync), all of this is kept in Plex as
-well, and a **Watchlist** tab takes the place of History.
+well, **Continue Watching** is the same list as in Plex, and a **Watchlist** tab takes
+the place of History.
 
 ![The History tab](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/history.jpg)
 

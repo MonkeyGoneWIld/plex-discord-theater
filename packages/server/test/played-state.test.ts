@@ -98,7 +98,8 @@ check("credits at 95%: past the threshold is still not watched", await watchedAt
 check("credits at 95%: watched once they start", await watchedAt("4", 95), true);
 check("credits at 70%: watched well before the threshold", await watchedAt("5", 75), true);
 check("markers are asked for with the item", markersRequested, true);
-check("rewinding out of the credits clears it again", await watchedAt("4", 50), false);
+check("started again, it stays watched for its first minute", [await watchedAt("4", 50), history.getProgress("user", "4")?.watched], [undefined, true]);
+check("rewinding out of the credits, to where it can be resumed, clears it again", await watchedAt("4", 65), false);
 
 history.closeHistoryDb();
 console.log(`\n${pass} passed, ${fail} failed`);

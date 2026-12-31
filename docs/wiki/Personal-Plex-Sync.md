@@ -8,9 +8,9 @@ optional: you can watch everything without it.
 
 | | With your account linked |
 |---|---|
-| Watched titles | Marked as watched in Plex when you finish them here, and the other way round |
+| Watched titles | Marked as watched in Plex when you finish them here, and the other way round. Removed from watched in one, they are removed in the other. |
 | Resume points | Stop here and continue in any Plex app, or the reverse |
-| Continue Watching | Follows your own Plex account |
+| Continue Watching | The same list as in Plex. A title you take off it is off it in both. |
 | Watchlist | A **Watchlist** tab, and a **Watchlist** button on films and shows |
 
 Without it, the Activity keeps your watched titles and history itself, for you
@@ -28,10 +28,24 @@ doesn't give you access to anything new, and doesn't show your own libraries.
 ![Account sync, before linking](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-link.png)
 
 Your password goes to Plex only. The Activity receives a token, which the server
-keeps encrypted. Your Plex watch history is then brought in, and stays in step
-from there on. **Sync now** in the same panel does it at once.
+keeps encrypted. Your Plex watch history is then brought in, and what you watched
+here before is added to Plex. They stay in step from there on.
 
 ![Account sync, once linked](https://raw.githubusercontent.com/MonkeyGoneWIld/plex-discord-theater/main/docs/screenshots/plex-linked.png)
+
+## How it stays in step
+
+| When | What happens |
+|---|---|
+| You watch, or mark a title here | Plex is told right away |
+| You open the Activity, or leave the player | What you watched, marked or removed in Plex is taken over here. Nothing is sent to Plex. |
+| You open a title's page | It shows what Plex has for it now |
+| Plex couldn't be reached while you watched | It is told when it is back, unless you have gone further in Plex since |
+
+If the two differ, Plex is right. A title that is no longer in Plex keeps its place in
+the history here.
+
+**Sync now**, in the same panel, does it at once.
 
 ## What changes
 
@@ -40,6 +54,7 @@ from there on. **Sync now** in the same panel does it at once.
 - Your progress is saved to Plex about every 15 seconds while you watch.
 - In a watch party, everyone who has linked an account gets the progress in their
   own.
+- A title you have watched stays watched until you are a minute into it again.
 - A title is marked as watched when its credits begin. If Plex hasn't marked the credits,
   that happens at 90% of the title. With the owner's own Plex token, it is Plex's **Video
   played threshold**.

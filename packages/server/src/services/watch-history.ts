@@ -66,6 +66,7 @@ db.exec(`
     grandparent_rating_key TEXT,
     dismissed INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
+    unsent INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (user_id, rating_key)
   );
   CREATE INDEX IF NOT EXISTS idx_watch_history_user_updated
@@ -82,6 +83,16 @@ db.exec(`
 // (Same pattern as routes/discord.ts.)
 try {
   db.exec(`ALTER TABLE watch_history ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0`);
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!message.includes("duplicate column")) throw err;
+}
+
+// Whether the user's linked Plex account has yet to be told of a line. Lines
+// from before this existed are sorted out by services/plex-accounts.ts, which
+// knows who is linked.
+try {
+  db.exec(`ALTER TABLE watch_history ADD COLUMN unsent INTEGER NOT NULL DEFAULT 1`);
 } catch (err) {
   const message = err instanceof Error ? err.message : String(err);
   if (!message.includes("duplicate column")) throw err;
@@ -105,6 +116,7 @@ interface HistoryRow {
   grandparent_rating_key: string | null;
   dismissed: number;
   updated_at: number;
+  unsent: number;
 }
 
 /**
@@ -133,6 +145,8 @@ export interface HistoryEntry {
   updatedAt: number;
   /** Internal live-sync hint; never stored in SQLite. */
   becameUnwatched?: boolean;
+  /** Internal live-sync hint: nothing in it that Plex doesn't have already. */
+  plexHasIt?: boolean;
 }
 
 const upsertStmt = db.prepare(`
@@ -140,17 +154,18 @@ const upsertStmt = db.prepare(`
     user_id, rating_key, position_ms, duration_ms, watched,
     title, type, thumb, show_thumb, show_title, parent_title,
     parent_index, item_index, year, parent_rating_key, grandparent_rating_key,
-    updated_at
+    updated_at, unsent
   ) VALUES (
     @user_id, @rating_key, @position_ms, @duration_ms, @watched,
     @title, @type, @thumb, @show_thumb, @show_title, @parent_title,
     @parent_index, @item_index, @year, @parent_rating_key, @grandparent_rating_key,
-    @updated_at
+    @updated_at, @unsent
   )
   ON CONFLICT(user_id, rating_key) DO UPDATE SET
     -- Playing something makes it current again: a title dismissed from Continue
     -- Watching and then watched some more belongs back in the row.
     dismissed = 0,
+    unsent = excluded.unsent,
     position_ms = excluded.position_ms,
     duration_ms = excluded.duration_ms,
     watched = excluded.watched,
@@ -171,7 +186,7 @@ const upsertStmt = db.prepare(`
 const SELECT_COLUMNS = `
   rating_key, position_ms, duration_ms, watched, title, type, thumb, show_thumb,
   show_title, parent_title, parent_index, item_index, year, parent_rating_key,
-  grandparent_rating_key, dismissed, updated_at
+  grandparent_rating_key, dismissed, updated_at, unsent
 `;
 
 const selectOneStmt = db.prepare(
@@ -248,6 +263,13 @@ const insertDismissalMarkerStmt = db.prepare(`
   )
 `);
 const deleteAllStmt = db.prepare("DELETE FROM watch_history WHERE user_id = ?");
+const markSentStmt = db.prepare(
+  "UPDATE watch_history SET unsent = 0, updated_at = ? WHERE user_id = ? AND rating_key = ? AND updated_at = ?",
+);
+const selectUnsentStmt = db.prepare(`
+  SELECT rating_key FROM watch_history
+  WHERE user_id = ? AND unsent = 1 AND (watched = 1 OR position_ms >= ?)
+`);
 const selectPreferenceStmt = db.prepare(
   "SELECT save_mode FROM history_preferences WHERE user_id = ?",
 );
@@ -368,11 +390,18 @@ async function fetchItemSummary(ratingKey: string): Promise<ItemSummary | null> 
   const cached = metaCache.get(ratingKey);
   if (cached && Date.now() - cached.at < META_CACHE_TTL_MS) return cached.summary;
 
-  const data = await plexJSON<{ MediaContainer: { Metadata?: PlexHistoryMetadata[] } }>(
-    `/library/metadata/${ratingKey}`,
-    // Markers decide when a title counts as watched — see recordProgress.
-    { includeMarkers: "1" },
-  );
+  let data: { MediaContainer: { Metadata?: PlexHistoryMetadata[] } };
+  try {
+    data = await plexJSON<{ MediaContainer: { Metadata?: PlexHistoryMetadata[] } }>(
+      `/library/metadata/${ratingKey}`,
+      // Markers decide when a title counts as watched — see recordProgress.
+      { includeMarkers: "1" },
+    );
+  } catch (err) {
+    // Plex away for a moment: an hour-old answer does until it is back.
+    if (cached) return cached.summary;
+    throw err;
+  }
   const m = data.MediaContainer.Metadata?.[0];
   if (!m) return null;
 
@@ -508,6 +537,20 @@ async function resolveNextUp(
 const lastWriteAt = new LruMap<string, number>(10_000);
 
 /**
+ * The changes here, and the ones Plex was told of, counted in the order they
+ * happened, with the last one of each title and of a user's whole history.
+ * What was asked of Plex before that says nothing about it any more: a sync
+ * takes seconds, and undid what was done meanwhile.
+ */
+let changes = 0;
+const lastChange = new LruMap<string, number>(10_000);
+const changedHere = (userId: string, ratingKey = "") => { lastChange.set(`${userId}:${ratingKey}`, ++changes); };
+const changedSince = (userId: string, ratingKey: string, then: number) =>
+  (lastChange.get(`${userId}:${ratingKey}`) ?? 0) > then || (lastChange.get(`${userId}:`) ?? 0) > then;
+/** Taken before Plex is asked, and given to applyPlexState with what it answers. */
+export const changesSoFar = (): number => changes;
+
+/**
  * Record where a participant has got to in an item.
  *
  * Unforced calls (heartbeats) are throttled; pause, seek, stop and host
@@ -531,6 +574,10 @@ export async function recordProgress(
   }
   const positionMs = Math.round(positionSeconds * 1000);
   const existing = selectOneStmt.get(userId, ratingKey) as HistoryRow | undefined;
+  // Watched, and opened again: for its first minute it still is. There is
+  // nothing to resume yet, and a look at the wrong title cost its watched mark,
+  // in Plex too.
+  if (existing?.watched === 1 && positionMs < MIN_RESUME_MS) return null;
   // A play that was abandoned in the first few seconds isn't history, it's a
   // misclick. Existing entries still update, so a rewind to 0:00 is recorded.
   // Checked before the throttle is claimed, so an early heartbeat that declines
@@ -542,7 +589,11 @@ export async function recordProgress(
   // check and race to write, and the loser's stale position could land last.
   lastWriteAt.set(throttleKey, now);
 
-  const summary = await fetchItemSummary(ratingKey);
+  const summary = await fetchItemSummary(ratingKey).catch((err) => {
+    // Plex not answering: where they are is known without it.
+    if (existing) return null;
+    throw err;
+  });
   if (!summary && !existing) return null;
 
   const durationMs = summary?.durationMs || existing?.duration_ms || 0;
@@ -555,7 +606,11 @@ export async function recordProgress(
     summary?.creditsStartMs ?? null,
     await playedThreshold(),
   ) ? 1 : 0;
+  // Still watched, further into the credits: Plex counts a play each time it
+  // is told a title is watched.
+  const plexHasIt = watched === 1 && existing?.watched === 1 && existing.unsent === 0;
 
+  changedHere(userId, ratingKey);
   upsertStmt.run({
     user_id: userId,
     rating_key: ratingKey,
@@ -575,77 +630,133 @@ export async function recordProgress(
     grandparent_rating_key:
       summary?.grandparentRatingKey ?? existing?.grandparent_rating_key ?? null,
     updated_at: now,
+    unsent: plexHasIt ? 0 : 1,
   });
 
   const entry = getProgress(userId, ratingKey);
   if (entry && existing?.watched === 1 && watched === 0) entry.becameUnwatched = true;
+  if (entry && plexHasIt) entry.plexHasIt = true;
   return entry;
 }
 
-/** Merge newer progress imported from a linked Plex account. */
-export async function mergeExternalProgress(
+/** What an account has seen of one title, as Plex keeps it. */
+export interface PlexState {
+  watched: boolean;
+  positionMs: number;
+  durationMs: number;
+  /** When Plex last saw it viewed, in milliseconds, or 0. */
+  viewedAt: number;
+  /** Seen to the end before, and in progress again. */
+  again?: boolean;
+}
+
+/** A line written from Plex's own metadata, sent already or not. */
+function writeFromPlex(
   userId: string,
   ratingKey: string,
-  progress: {
-    positionMs: number;
-    durationMs?: number;
-    watched: boolean;
-    updatedAt: number;
-  },
-  metadata?: PlexHistoryMetadata,
-): Promise<{ entry: HistoryEntry | null; changed: boolean }> {
-  if (!userId || !/^\d+$/.test(ratingKey)) return { entry: null, changed: false };
-  if (!Number.isFinite(progress.positionMs) || progress.positionMs < 0) {
-    return { entry: null, changed: false };
-  }
-
-  const existing = selectOneStmt.get(userId, ratingKey) as HistoryRow | undefined;
-  const sourceAt = Number.isFinite(progress.updatedAt) && progress.updatedAt > 0
-    ? Math.round(progress.updatedAt)
-    : Date.now();
-  if (
-    existing &&
-    (existing.updated_at > sourceAt ||
-      (existing.updated_at === sourceAt && (existing.watched === 1 || !progress.watched)))
-  ) {
-    return { entry: toEntry(existing), changed: false };
-  }
-
-  // Bulk season/show actions already receive every episode's metadata from
-  // Plex. Reuse it instead of turning one click into another request per leaf.
-  const summary = metadata ? toSummary(metadata) : await fetchItemSummary(ratingKey);
-  if (!summary && !existing) return { entry: null, changed: false };
-  const durationMs = Math.max(
-    0,
-    Math.round(progress.durationMs || summary?.durationMs || existing?.duration_ms || 0),
-  );
-  const watched = progress.watched ? 1 : 0;
-  const positionMs = watched && durationMs > 0
-    ? durationMs
-    : Math.max(0, Math.round(progress.positionMs));
-
+  existing: HistoryRow | undefined,
+  state: { positionMs: number; durationMs: number; watched: boolean; updatedAt: number; unsent: boolean },
+  metadata: PlexHistoryMetadata,
+): void {
+  const summary = toSummary(metadata);
+  const durationMs = Math.max(0, Math.round(state.durationMs || summary.durationMs || existing?.duration_ms || 0));
   upsertStmt.run({
     user_id: userId,
     rating_key: ratingKey,
-    position_ms: positionMs,
+    position_ms: state.watched && durationMs > 0 ? durationMs : Math.max(0, Math.round(state.positionMs)),
     duration_ms: durationMs,
-    watched,
-    title: summary?.title ?? existing!.title,
-    type: summary?.type ?? existing!.type,
-    thumb: summary?.thumb ?? existing?.thumb ?? null,
-    show_thumb: summary?.showThumb ?? existing?.show_thumb ?? null,
-    show_title: summary?.showTitle ?? existing?.show_title ?? null,
-    parent_title: summary?.parentTitle ?? existing?.parent_title ?? null,
-    parent_index: summary?.parentIndex ?? existing?.parent_index ?? null,
-    item_index: summary?.index ?? existing?.item_index ?? null,
-    year: summary?.year ?? existing?.year ?? null,
-    parent_rating_key: summary?.parentRatingKey ?? existing?.parent_rating_key ?? null,
-    grandparent_rating_key:
-      summary?.grandparentRatingKey ?? existing?.grandparent_rating_key ?? null,
-    updated_at: sourceAt,
+    watched: state.watched ? 1 : 0,
+    title: summary.title,
+    type: summary.type,
+    thumb: summary.thumb,
+    show_thumb: summary.showThumb,
+    show_title: summary.showTitle,
+    parent_title: summary.parentTitle,
+    parent_index: summary.parentIndex,
+    item_index: summary.index,
+    year: summary.year,
+    parent_rating_key: summary.parentRatingKey,
+    grandparent_rating_key: summary.grandparentRatingKey,
+    updated_at: Math.round(state.updatedAt),
+    unsent: state.unsent ? 1 : 0,
   });
-  return { entry: getProgress(userId, ratingKey), changed: true };
 }
+
+/** Marked as watched by the user, with their Plex account told already or not. */
+export function markWatched(userId: string, metadata: PlexHistoryMetadata, sentToPlex: boolean): void {
+  const ratingKey = metadata.ratingKey!;
+  const existing = selectOneStmt.get(userId, ratingKey) as HistoryRow | undefined;
+  changedHere(userId, ratingKey);
+  writeFromPlex(userId, ratingKey, existing,
+    { watched: true, positionMs: metadata.duration || 0, durationMs: metadata.duration || 0, updatedAt: Date.now(), unsent: !sentToPlex }, metadata);
+}
+
+/** Plex and this server each keep their own time, and Plex's is in whole seconds. */
+const SAME_MOMENT_MS = 5_000;
+
+/** Whether a line has anything Plex would keep: it takes no resume point in the first minute. */
+const worthSending = (row: HistoryRow) => row.watched === 1 || row.position_ms >= MIN_RESUME_MS;
+
+/**
+ * Make one title's line what Plex says it is, `state` null for never viewed.
+ *
+ * Plex has the last word on every line it has been told of: one that isn't
+ * watched there any more was removed there, and goes here too. Only a line it
+ * hasn't been told of yet can be ahead of it, and then the later of the two
+ * counts. `before` is changesSoFar() from before Plex was asked.
+ *
+ * Answers what came of it: "changed" and "removed" here, "unsent" when Plex is
+ * the one behind, "same" otherwise.
+ */
+export function applyPlexState(
+  userId: string,
+  ratingKey: string,
+  state: PlexState | null,
+  before: number,
+  metadata: PlexHistoryMetadata,
+): "same" | "changed" | "removed" | "unsent" {
+  if (changedSince(userId, ratingKey, before)) return "same";
+  const row = selectOneStmt.get(userId, ratingKey) as HistoryRow | undefined;
+  if (!state) {
+    // At 0 and dismissed, it is only the marker of a suggestion turned down.
+    if (!row || (row.dismissed === 1 && row.position_ms === 0)) return "same";
+    if (row.unsent === 1) return worthSending(row) ? "unsent" : "same";
+    deleteOneStmt.run(userId, ratingKey);
+    // Nothing anybody saw, when all it had was its first seconds.
+    return worthSending(row) ? "removed" : "same";
+  }
+  if (row) {
+    const same = (row.watched === 1) === state.watched
+      && (state.watched || Math.abs(row.position_ms - state.positionMs) < 1_000);
+    if (same) {
+      if (row.unsent === 1 || state.viewedAt > row.updated_at) {
+        markSentStmt.run(Math.max(row.updated_at, Math.round(state.viewedAt)), userId, ratingKey, row.updated_at);
+      }
+      return "same";
+    }
+    if (row.unsent === 1 && worthSending(row) && row.updated_at >= state.viewedAt) return "unsent";
+    // Watched here, where Plex still has a resume point from before that.
+    if (row.unsent === 0 && row.watched === 1 && state.again && state.viewedAt <= row.updated_at + SAME_MOMENT_MS) return "same";
+  }
+  writeFromPlex(userId, ratingKey, row, { ...state, updatedAt: state.viewedAt || row?.updated_at || Date.now(), unsent: false }, metadata);
+  // Taken off Continue Watching, and not played since.
+  if (row?.dismissed === 1 && state.viewedAt <= row.updated_at + SAME_MOMENT_MS) dismissStmt.run(userId, ratingKey);
+  return "changed";
+}
+
+/** A line whose state, as it was at `updatedAt`, Plex has been told. */
+export function markSent(userId: string, ratingKey: string, updatedAt: number): void {
+  changedHere(userId, ratingKey);
+  markSentStmt.run(updatedAt, userId, ratingKey, updatedAt);
+}
+
+/** Everything of a user's up to `at` counts as known to Plex: for installations from before each line said so. */
+export function markSentUntil(userId: string, at: number): void {
+  db.prepare("UPDATE watch_history SET unsent = 0 WHERE user_id = ? AND updated_at <= ?").run(userId, at);
+}
+
+/** Many changes as one: a first sync can bring thousands. */
+export const historyTransaction = (work: () => void): void => db.transaction(work)();
 
 // ─── Reads ──────────────────────────────────────────────────────
 
@@ -711,6 +822,23 @@ export function getHistory(
 /** Every retained row for internal account reconciliation; HTTP reads stay paginated. */
 export function getAllHistory(userId: string): HistoryEntry[] {
   return (selectAllHistoryStmt.all(userId) as HistoryRow[]).map(toEntry);
+}
+
+/** The titles a linked Plex account has yet to be told of. */
+export function getUnsent(userId: string): string[] {
+  return (selectUnsentStmt.all(userId, MIN_RESUME_MS) as Array<{ rating_key: string }>).map((r) => r.rating_key);
+}
+
+/** Whether a title was taken off Continue Watching here, and hasn't been played since, here or in Plex. */
+export function isDismissed(userId: string, ratingKey: string, viewedAt: number): boolean {
+  const row = selectOneStmt.get(userId, ratingKey) as HistoryRow | undefined;
+  return row?.dismissed === 1 && viewedAt <= row.updated_at + SAME_MOMENT_MS;
+}
+
+/** A title Plex suggests, as a line of history that doesn't exist: from its beginning. */
+export function suggestionOf(metadata: PlexHistoryMetadata, updatedAt: number): HistoryEntry {
+  const { creditsStartMs: _credits, ...summary } = toSummary(metadata);
+  return { ratingKey: metadata.ratingKey!, ...summary, positionMs: 0, watched: false, updatedAt };
 }
 
 const selectLatestForShowStmt = db.prepare(`
@@ -804,6 +932,7 @@ export function isResumable(entry: HistoryEntry): boolean {
  * this necessarily removes it from there too — the subset can't outlive the set.
  */
 export function deleteHistoryEntry(userId: string, ratingKey: string): void {
+  changedHere(userId, ratingKey);
   deleteOneStmt.run(userId, ratingKey);
   lastWriteAt.delete(`${userId}:${ratingKey}`);
 }
@@ -850,6 +979,7 @@ export async function dismissFromContinueWatching(
 }
 
 export function clearHistory(userId: string): void {
+  changedHere(userId);
   deleteAllStmt.run(userId);
   for (const key of lastWriteAt.keys()) {
     if (key.startsWith(`${userId}:`)) lastWriteAt.delete(key);

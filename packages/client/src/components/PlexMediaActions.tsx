@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   fetchPlexAccountStatus,
   fetchPlexItemWatchedState,
@@ -16,6 +16,8 @@ interface PlexMediaActionsProps {
   onProgressChange?: (progress: HistoryEntry | null) => void;
   watched?: boolean;
   onWatchedChange?: (watched: boolean) => void;
+  /** Watched, removed or resumed in Plex since: what the page shows of it is out of date. */
+  onChangedInPlex?: () => void;
   /** Sit alongside the page's primary Play/Resume/Request action. */
   inline?: boolean;
   /**
@@ -39,7 +41,7 @@ interface PlexMediaActionsProps {
 
 /** Personal media actions. These never participate in room playback. */
 export function PlexMediaActions({
-  item, progress, onProgressChange, watched, onWatchedChange, inline = false,
+  item, progress, onProgressChange, watched, onWatchedChange, onChangedInPlex, inline = false,
   labelled = false,
 }: PlexMediaActionsProps) {
   const [linked, setLinked] = useState<boolean | null>(null);
@@ -95,11 +97,17 @@ export function PlexMediaActions({
     else if (progress?.watched != null) setWatchedState(progress.watched);
   }, [progress?.watched, watched]);
 
+  const changedInPlexRef = useRef<(progress: HistoryEntry | null) => void>(() => {});
+  changedInPlexRef.current = (now) => { onProgressChange?.(now); onChangedInPlex?.(); };
   useEffect(() => {
     let cancelled = false;
     if (!supportsWatched) return;
     fetchPlexItemWatchedState(item.ratingKey)
-      .then((state) => { if (!cancelled) setWatchedState(state.watched); })
+      .then((state) => {
+        if (cancelled) return;
+        setWatchedState(state.watched);
+        if (state.changed) changedInPlexRef.current(state.progress ?? null);
+      })
       .catch(() => {
         // Keep the local state already supplied by the page.
       });

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useMediaQuery, NARROW_QUERY } from "../lib/useMediaQuery";
 import {
   fetchMeta, fetchChildren, fetchSeerrTv, fetchShowNextUp, historyEntryToItem, posterThumbUrl,
@@ -148,6 +148,14 @@ export function ShowDetail({
       .finally(() => { if (!cancelled) setNextUpLoaded(true); });
     return () => { cancelled = true; };
   }, [item.ratingKey]);
+
+  // Marked here, or changed in Plex since: another episode is next.
+  const shownRef = useRef(item.ratingKey);
+  shownRef.current = item.ratingKey;
+  const reloadNextUp = () => {
+    const show = item.ratingKey;
+    fetchShowNextUp(show).then((res) => { if (shownRef.current === show) setNextUp(res.nextUp); }).catch(() => {});
+  };
 
   /**
    * Nothing to resume, so start at the beginning.
@@ -515,7 +523,8 @@ export function ShowDetail({
                     </span>
                   </button>
                 )}
-                <PlexMediaActions item={item} inline labelled />
+                <PlexMediaActions item={item} inline labelled
+                  onWatchedChange={reloadNextUp} onChangedInPlex={reloadNextUp} />
               </div>
               {startError && <p style={styles.startError}>{startError}</p>}
             </div>

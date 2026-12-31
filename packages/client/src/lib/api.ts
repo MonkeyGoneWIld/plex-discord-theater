@@ -1333,6 +1333,7 @@ export function pollPlexAccountLink(): Promise<PlexAccountStatus> {
 
 export function syncPlexAccount(): Promise<{
   imported: number;
+  removed: number;
   exported: number;
   status: PlexAccountStatus;
 }> {
@@ -1377,6 +1378,10 @@ export function fetchPlexItemWatchedState(ratingKey: string): Promise<{
   watched: boolean;
   watchedCount: number;
   total: number;
+  /** It was different here from what the linked Plex account has, and is now the same. */
+  changed?: boolean;
+  /** A film's or an episode's saved progress. */
+  progress?: HistoryEntry | null;
 }> {
   return apiGet(`/api/plex-account/watched/${encodeURIComponent(ratingKey)}`);
 }

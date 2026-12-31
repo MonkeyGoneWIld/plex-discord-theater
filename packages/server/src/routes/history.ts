@@ -10,17 +10,15 @@
 import { Router, type Request, type Response } from "express";
 import { getSessionUserId } from "../middleware/auth.js";
 import {
-  getContinueWatching,
   getHistory,
   getProgress,
   getProgressMany,
   getShowNextUp,
-  dismissFromContinueWatching,
   getHistorySaveMode,
   setHistorySaveMode,
   type HistorySaveMode,
 } from "../services/watch-history.js";
-import { clearPlexHistory, removePlexHistoryEntry } from "../services/plex-accounts.js";
+import { clearPlexHistory, dismissContinueWatching, getContinueWatchingFor, removePlexHistoryEntry } from "../services/plex-accounts.js";
 
 const router = Router();
 
@@ -88,7 +86,7 @@ router.get("/continue", async (req: Request, res: Response) => {
   if (!userId) return;
   const limit = parseLimit(req.query.limit, 20, 50);
   try {
-    res.json({ items: await getContinueWatching(userId, limit) });
+    res.json({ items: await getContinueWatchingFor(userId, limit) });
   } catch (err) {
     // Only reachable if the database itself fails — per-show Plex lookups are
     // already caught individually so one bad show can't empty the row.
@@ -111,7 +109,7 @@ router.delete("/continue/:ratingKey", async (req: Request, res: Response) => {
     return;
   }
   try {
-    await dismissFromContinueWatching(userId, ratingKey);
+    await dismissContinueWatching(userId, ratingKey);
     res.json({ ok: true });
   } catch (err) {
     console.error("Dismiss error:", err);

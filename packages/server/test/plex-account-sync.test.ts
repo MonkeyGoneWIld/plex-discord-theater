@@ -51,12 +51,15 @@ const defaultRemoteHistory: TestRemoteHistoryItem[] = [
   { ratingKey: "101", duration: 100_000, viewedAt: 1_700_000_000 },
 ];
 const remoteHistoryByAccount = new Map<string, TestRemoteHistoryItem[]>();
-const historyPageStarts: Array<{ accountId: string; start: number }> = [];
+const viewedPageStarts: Array<{ accountId: string; start: number }> = [];
 const deletedRemoteHistory = new Set<string>();
 const adminOnlyHistory = new Set<string>();
 const rejectedProgressResets = new Map<string, number>();
 /** Plex's own watched marks (view count, last viewed, resume offset) by ratingKey. */
 const plexViewed = new Map<string, { viewCount: number; lastViewedAt: number; viewOffset?: number }>();
+/** What each account's own sign-in told Plex since. */
+const toldBy = new Map<string, Map<string, { viewCount?: number; viewOffset?: number; lastViewedAt: number }>>();
+const told = (token: string | null) => toldBy.get(token ?? "") ?? toldBy.set(token ?? "", new Map()).get(token ?? "")!;
 /** Titles Plex answers 404 for: replaced by a new copy, or removed. */
 const goneFromPlex = new Set<string>();
 
@@ -122,10 +125,19 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Pr
     }
     if (url.pathname === "/library/sections/1/all") {
       const start = Number(url.searchParams.get("X-Plex-Container-Start") || 0);
-      const viewed = [...plexViewed.entries()]
+      const size = Number(url.searchParams.get("X-Plex-Container-Size") || 100);
+      const pin = (url.searchParams.get("X-Plex-Token") || "").split("-").pop()!;
+      const accountId = pinAccountIds.get(Number(pin)) ?? pin;
+      viewedPageStarts.push({ accountId, start });
+      // What it has played is watched, one film is in progress, and what is marked is as marked.
+      const viewed = new Map<string, { viewCount?: number; viewOffset?: number; lastViewedAt: number }>();
+      for (const h of remoteHistoryByAccount.get(accountId) ?? defaultRemoteHistory) viewed.set(h.ratingKey, { viewCount: 1, lastViewedAt: h.viewedAt });
+      viewed.set("202", { viewOffset: 65_000, lastViewedAt: 1_700_000_100 });
+      for (const [ratingKey, mark] of [...told(url.searchParams.get("X-Plex-Token")), ...plexViewed]) viewed.set(ratingKey, mark);
+      const all = [...viewed.entries()].filter(([ratingKey]) => !goneFromPlex.has(ratingKey))
         .map(([ratingKey, mark]) => ({ ratingKey, type: "movie", title: `Title ${ratingKey}`, duration: 100_000, ...mark }))
         .sort((a, b) => b.lastViewedAt - a.lastViewedAt);
-      return Response.json({ MediaContainer: { Metadata: viewed.slice(start, start + 100) } });
+      return Response.json({ MediaContainer: { Metadata: all.slice(start, start + size) } });
     }
     if (url.pathname === "/status/sessions/history/all") {
       const accountId = url.searchParams.get("accountID") || "default";
@@ -139,7 +151,6 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Pr
         }))
         .filter((item) => !deletedRemoteHistory.has(item.historyKey))
         .filter((item) => !metadataItemId || item.ratingKey === metadataItemId);
-      historyPageStarts.push({ accountId, start });
       return Response.json({
         MediaContainer: {
           totalSize: remoteHistory.length,
@@ -153,20 +164,6 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Pr
       }
       deletedRemoteHistory.add(url.pathname);
       return Response.json({ MediaContainer: { size: 0 } });
-    }
-    if (url.pathname === "/hubs") {
-      return Response.json({
-        MediaContainer: {
-          Hub: [{
-            hubIdentifier: "home.continueWatching",
-            title: "Continue Watching",
-            Metadata: [{
-              ratingKey: "202", viewOffset: 50_000, duration: 100_000,
-              lastViewedAt: 1_700_000_100,
-            }],
-          }],
-        },
-      });
     }
     if (url.pathname === "/library/all") {
       const guid = url.searchParams.get("guid");
@@ -190,16 +187,22 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Pr
             {
               ratingKey: "702", title: "Episode 1", type: "episode", duration: 100_000,
               parentRatingKey: "701", grandparentRatingKey: "700", grandparentTitle: "Test Show",
-              parentIndex: 1, index: 1,
+              parentIndex: 1, index: 1, ...(told(url.searchParams.get("X-Plex-Token")).get("702") ?? {}),
             },
             {
               ratingKey: "703", title: "Episode 2", type: "episode", duration: 100_000,
               parentRatingKey: "701", grandparentRatingKey: "700", grandparentTitle: "Test Show",
-              parentIndex: 1, index: 2,
+              parentIndex: 1, index: 2, ...(told(url.searchParams.get("X-Plex-Token")).get("703") ?? {}),
             },
           ],
         },
       });
+    }
+    if (/^\/library\/metadata\/\d+,[\d,]+$/.test(url.pathname)) {
+      const keys = url.pathname.split("/").pop()!.split(",").filter((key) => !goneFromPlex.has(key));
+      return Response.json({ MediaContainer: { Metadata: keys.map((ratingKey) => ({
+        ratingKey, title: `Title ${ratingKey}`, type: "movie", duration: 100_000, ...(plexViewed.get(ratingKey) ?? told(url.searchParams.get("X-Plex-Token")).get(ratingKey) ?? {}),
+      })) } });
     }
     if (url.pathname.startsWith("/library/metadata/") && goneFromPlex.has(url.pathname.split("/").pop()!)) {
       return new Response("<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>", { status: 404 });
@@ -213,7 +216,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Pr
             ratingKey, title: `Title ${ratingKey}`, type, duration: 100_000,
             thumb: `/library/metadata/${ratingKey}/thumb/1`,
             guid: `plex://movie/provider-${ratingKey}`,
-            ...(plexViewed.get(ratingKey) ?? {}),
+            ...(plexViewed.get(ratingKey) ?? told(url.searchParams.get("X-Plex-Token")).get(ratingKey) ?? {}),
           }],
         },
       });
@@ -224,12 +227,20 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Pr
         ? rejectedProgressResets.get(ratingKey)
         : undefined;
       if (rejected) return new Response("reset rejected", { status: rejected });
+      const time = Number(url.searchParams.get("time"));
+      if (time >= 60_000) told(url.searchParams.get("X-Plex-Token")).set(ratingKey, { viewOffset: time, lastViewedAt: Math.floor(Date.now() / 1000) });
+      else told(url.searchParams.get("X-Plex-Token")).delete(ratingKey);
       return new Response("", { status: 200 });
     }
     if (url.pathname === "/actions/removeFromContinueWatching" && method === "PUT") {
       return new Response("", { status: 200 });
     }
     if (url.pathname === "/:/scrobble" || url.pathname === "/:/unscrobble") {
+      const key = url.searchParams.get("key")!;
+      for (const k of key === "700" || key === "701" ? ["702", "703"] : [key]) {
+        if (url.pathname === "/:/scrobble") told(url.searchParams.get("X-Plex-Token")).set(k, { viewCount: 1, lastViewedAt: Math.floor(Date.now() / 1000) });
+        else told(url.searchParams.get("X-Plex-Token")).delete(k);
+      }
       return new Response("", { status: 200 });
     }
   }
@@ -297,7 +308,7 @@ console.log("\n— history moves in both directions —");
 const imported = await accounts.syncPlexAccount("discord-a");
 check("completed and partial Plex state are imported", imported.imported, 2);
 check("completed state lands in a's history", history.getProgress("discord-a", "101")?.watched, true);
-check("resume position lands in a's history", history.getProgress("discord-a", "202")?.positionMs, 50_000);
+check("resume position lands in a's history", history.getProgress("discord-a", "202")?.positionMs, 65_000);
 check("b does not inherit a's imported history before syncing", history.getProgress("discord-b", "101"), null);
 
 await history.recordProgress("discord-b", "303", 70, { force: true });
@@ -424,7 +435,7 @@ check("rejected progress reset falls back to removing Continue Watching", plexCa
 
 console.log("\n— replaying a watched title makes it unwatched —");
 await accounts.setPlexItemWatched("discord-b", "305", true);
-const replayed = await history.recordProgress("discord-b", "305", 50, { force: true });
+const replayed = await history.recordProgress("discord-b", "305", 70, { force: true });
 check("scrubbing into the middle clears local watched state", replayed?.watched, false);
 await accounts.pushProgressToPlex("discord-b", replayed!, true);
 check("scrubbing into the middle explicitly unscrobbles Plex", plexCalls.some((call) =>
@@ -435,7 +446,7 @@ check("scrubbing into the middle explicitly unscrobbles Plex", plexCalls.some((c
 check("the middle position is sent after clearing watched state", plexCalls.some((call) =>
   call.url.pathname === "/:/progress"
   && call.url.searchParams.get("key") === "305"
-  && call.url.searchParams.get("time") === "50000"
+  && call.url.searchParams.get("time") === "70000"
   && call.token === "server-token-11"
 ), true);
 
@@ -486,7 +497,7 @@ pinAccountIds.set(sameAccountPin, "99");
 await accounts.pollPlexAccountLink("discord-a");
 check("re-linking the same account preserves local history", !!history.getProgress("discord-a", "404"), true);
 
-console.log("\n— full history is backfilled once, then synced incrementally —");
+console.log("\n— everything an account has seen, then only what changed —");
 const fullHistory = Array.from({ length: 650 }, (_, index) => ({
   ratingKey: String(1_000 + index),
   duration: 100_000,
@@ -497,14 +508,14 @@ await accounts.startPlexAccountLink("discord-full");
 const fullPin = nextPin - 1;
 pinAccountIds.set(fullPin, "5000");
 await accounts.pollPlexAccountLink("discord-full");
-const firstFullPage = historyPageStarts.length;
+const firstFullPage = viewedPageStarts.length;
 const fullResult = await accounts.syncPlexAccount("discord-full");
 check("initial sync imports every unique Plex title", fullResult.imported, 651);
 check("Activity storage keeps more than 500 rows", history.getHistory("discord-full", 1, 0).total, 651);
 check(
-  "initial sync paginates until Plex history is exhausted",
-  historyPageStarts.slice(firstFullPage).filter((page) => page.accountId === "5000").map((page) => page.start),
-  [0, 100, 200, 300, 400, 500, 600],
+  "initial sync reads pages until it has every title the account has seen",
+  viewedPageStarts.slice(firstFullPage).filter((page) => page.accountId === "5000").map((page) => page.start),
+  [0, 500],
 );
 
 remoteHistoryByAccount.set("5000", [{
@@ -512,17 +523,12 @@ remoteHistoryByAccount.set("5000", [{
   duration: 100_000,
   viewedAt: Math.ceil(Date.now() / 1000),
 }, ...fullHistory]);
-const incrementalPage = historyPageStarts.length;
 const callsBeforeIncremental = plexCalls.length;
 const incremental = await accounts.syncPlexAccount("discord-full");
 check("later sync imports newly watched Plex titles", incremental.imported, 1);
+check("later sync removes nothing that is still watched there", [incremental.removed, incremental.exported], [0, 0]);
 check(
-  "later sync stops after crossing the previous-sync window",
-  historyPageStarts.slice(incrementalPage).filter((page) => page.accountId === "5000").map((page) => page.start),
-  [0],
-);
-check(
-  "incremental sync does not re-export old local history",
+  "later sync does not re-export old local history",
   plexCalls.slice(callsBeforeIncremental).some((call) =>
     call.token === `server-token-${fullPin}`
     && (call.url.pathname === "/:/progress" || call.url.pathname === "/:/scrobble")
@@ -537,7 +543,7 @@ check("opening it shows it watched", (await accounts.getPlexItemWatchedState("di
 check("and the Activity's history has it watched", history.getProgress("discord-b", "62008")?.watched, true);
 plexViewed.set("62009", { viewCount: 1, lastViewedAt: markedAt, viewOffset: 30_000 });
 check("one being played again in Plex is not shown watched", (await accounts.getPlexItemWatchedState("discord-b", "62009")).watched, false);
-await history.recordProgress("discord-b", "62011", 40, { force: true });
+await history.recordProgress("discord-b", "62011", 70, { force: true });
 plexViewed.set("62011", { viewCount: 1, lastViewedAt: markedAt - 3600 });
 check("a newer Activity change still wins over an older mark", (await accounts.getPlexItemWatchedState("discord-b", "62011")).watched, false);
 plexViewed.set("62010", { viewCount: 1, lastViewedAt: markedAt });

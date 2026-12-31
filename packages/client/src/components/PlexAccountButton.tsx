@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WithHelp } from "./Help";
 import { HEADER_PILL, QUIET_SURFACE } from "../lib/surface";
+import { syncSummary } from "../lib/syncSummary";
 import plexMark from "../assets/plex-mark.svg";
 import {
   fetchPlexAccountStatus,
@@ -17,15 +18,15 @@ interface PlexAccountButtonProps {
   onOpenExternalLink: (url: string) => Promise<boolean>;
 }
 
-const AUTO_SYNC_AFTER_MS = 15 * 60 * 1000;
+/**
+ * Every time the Activity is opened, or the player left: what was done in Plex
+ * meanwhile is only here after a sync. Not twice within a minute.
+ */
+const AUTO_SYNC_AFTER_MS = 60 * 1000;
 
 function when(value: number | null): string {
   if (!value) return "Not synced yet";
   return `Last synced ${new Date(value).toLocaleString()}`;
-}
-
-function historyItems(count: number): string {
-  return `${count} history ${count === 1 ? "item" : "items"}`;
 }
 
 export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExternalLink }: PlexAccountButtonProps) {
@@ -42,13 +43,10 @@ export function PlexAccountButton({ compact = false, onHistoryChanged, onOpenExt
     try {
       const result = await syncPlexAccount();
       setStatus(result.status);
-      setMessage(
-        `Imported ${historyItems(result.imported)} from your Plex account into this Discord Activity. `
-        + `Sent ${historyItems(result.exported)} from this Discord Activity to your Plex account.`,
-      );
-      onHistoryChanged?.();
+      if (!quiet) setMessage(syncSummary(result));
+      if (!quiet || result.imported > 0 || result.removed > 0) onHistoryChanged?.();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "Plex history sync failed");
+      if (!quiet) setMessage(err instanceof Error ? err.message : "Plex history sync failed");
       setStatus((old) => old ? { ...old, lastSyncError: err instanceof Error ? err.message : String(err) } : old);
     } finally {
       setBusy(false);

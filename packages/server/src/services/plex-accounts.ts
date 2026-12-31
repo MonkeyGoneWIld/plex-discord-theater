@@ -11,23 +11,42 @@ import fs from "node:fs";
 import path from "node:path";
 import { plexFetch, plexJSON } from "./plex.js";
 import { onSettings } from "./live-settings.js";
+import { LruMap } from "./lru.js";
 import {
+  applyPlexState,
+  changesSoFar,
   clearHistory,
   deleteHistoryEntry,
+  dismissFromContinueWatching,
   getAllHistory,
+  getContinueWatching,
   getHistory,
   getProgress,
-  mergeExternalProgress,
+  getShowNextUp,
+  getUnsent,
+  historyTransaction,
+  isDismissed,
+  isResumable,
+  markSent,
+  markSentUntil,
+  markWatched,
+  suggestionOf,
   type HistoryEntry,
+  type PlexState,
 } from "./watch-history.js";
 
 const PRODUCT = "Plex Discord Theater";
 const VERSION = "1.0.0";
 const HISTORY_PAGE_SIZE = 100;
-const HISTORY_SYNC_VERSION = 1;
-const INCREMENTAL_SYNC_OVERLAP_MS = 5 * 60 * 1000;
+/** Titles in one answer of an account's viewed ones, and asked about by key at a time. */
+const VIEWED_PAGE_SIZE = 500;
+const TITLES_AT_ONCE = 100;
 const LINK_TTL_MS = 10 * 60 * 1000;
 const LIVE_PUSH_INTERVAL_MS = 15_000;
+/** What Plex couldn't be told is tried again this many minutes later, each time after the last. */
+const RETRY_MINUTES = [1, 5, 15, 60];
+/** Continue Watching waits this long for Plex's own list, then is made from the history here. */
+const CONTINUE_WAIT_MS = 5_000;
 const PIN_FLOW_VERSION = 1;
 const WATCHLIST_PAGE_SIZE = 100;
 const PLEX_DISCOVER = "https://discover.provider.plex.tv";
@@ -77,8 +96,7 @@ try {
   const message = err instanceof Error ? err.message : String(err);
   if (!message.includes("duplicate column")) throw err;
 }
-// Accounts linked before full-history sync existed need one uncapped backfill.
-// New rows already default to the current version from CREATE TABLE.
+// Not used any more: every sync compares all of it.
 try {
   db.exec("ALTER TABLE plex_accounts ADD COLUMN history_sync_version INTEGER NOT NULL DEFAULT 0");
 } catch (err) {
@@ -103,6 +121,18 @@ db.exec(`
   SELECT 'last_plex_account:' || user_id, plex_user_id FROM plex_accounts
 `);
 
+// Each line of history says whether Plex has been told of it. Lines from before
+// that did: everything a linked account had synced counts as told. Of the rest
+// Plex is told when an account is linked.
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'history_says_sent'").get()) {
+  const linked = db.prepare(
+    "SELECT user_id, server_token_encrypted, last_sync_at FROM plex_accounts WHERE last_sync_at IS NOT NULL",
+  ).all() as Array<{ user_id: string; server_token_encrypted: string | null; last_sync_at: number }>;
+  // Signed in, all of it was sent as it was watched; signed out, only up to the last sync.
+  for (const a of linked) markSentUntil(a.user_id, a.server_token_encrypted ? Date.now() : a.last_sync_at);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('history_says_sent', '1')").run();
+}
+
 interface AccountRow {
   user_id: string;
   token_encrypted: string;
@@ -114,7 +144,6 @@ interface AccountRow {
   linked_at: number;
   last_sync_at: number | null;
   last_sync_error: string | null;
-  history_sync_version: number;
 }
 
 interface PinRow {
@@ -133,11 +162,7 @@ const deleteAccount = db.prepare("DELETE FROM plex_accounts WHERE user_id = ?");
 const updateSync = db.prepare(
   "UPDATE plex_accounts SET last_sync_at = ?, last_sync_error = ? WHERE user_id = ?",
 );
-const markSyncSuccess = db.prepare(`
-  UPDATE plex_accounts
-  SET last_sync_at = ?, last_sync_error = NULL, history_sync_version = ?
-  WHERE user_id = ?
-`);
+const setServerToken = db.prepare("UPDATE plex_accounts SET server_token_encrypted = ? WHERE user_id = ?");
 const signOut = db.prepare(
   "UPDATE plex_accounts SET server_token_encrypted = NULL, last_sync_error = ? WHERE user_id = ?",
 );
@@ -317,6 +342,10 @@ interface PlexResource {
   accessToken?: string;
 }
 
+class PlexCloudError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 async function serverTokenForAccount(accountToken: string): Promise<string> {
   const identity = await plexJSON<{
     MediaContainer: { machineIdentifier?: string };
@@ -331,7 +360,7 @@ async function serverTokenForAccount(accountToken: string): Promise<string> {
   const response = await plexCloudFetch(resourcesUrl, {
     headers: { ...plexTvHeaders(), "X-Plex-Token": accountToken },
   });
-  if (!response.ok) throw new Error(`Could not read this account's Plex servers (${response.status})`);
+  if (!response.ok) throw new PlexCloudError(`Could not read this account's Plex servers (${response.status})`, response.status);
   const resources = await response.json() as PlexResource[];
   const server = resources.find((resource) =>
     resource.clientIdentifier === machineIdentifier
@@ -411,6 +440,7 @@ export async function pollPlexAccountLink(userId: string): Promise<PlexAccountSt
 export function unlinkPlexAccount(userId: string): void {
   deletePin.run(userId);
   deleteAccount.run(userId);
+  stopRetrying(userId);
   for (const key of lastLivePush.keys()) {
     if (key.startsWith(`${userId}:`)) lastLivePush.delete(key);
   }
@@ -425,7 +455,8 @@ function accessToken(userId: string): {
   if (!row) return null;
   try {
     if (!row.server_token_encrypted) {
-      updateSync.run(row.last_sync_at, "Plex authentication changed; relink this account", userId);
+      // Signed out: says so already, and why.
+      if (!row.last_sync_error) updateSync.run(row.last_sync_at, "Plex authentication changed; relink this account", userId);
       return null;
     }
     return {
@@ -478,6 +509,7 @@ interface AccountMediaMetadata {
   grandparentThumb?: string;
   leafCount?: number;
   childCount?: number;
+  librarySectionID?: number | string;
   /** Read with a linked account's own server token, these are that account's. */
   viewCount?: number;
   viewOffset?: number;
@@ -710,22 +742,23 @@ async function watchedMembers(
 export async function getPlexItemWatchedState(
   userId: string,
   ratingKey: string,
-): Promise<{ watched: boolean; watchedCount: number; total: number }> {
+): Promise<{ watched: boolean; watchedCount: number; total: number; changed: boolean; progress: HistoryEntry | null }> {
   if (!/^\d+$/.test(ratingKey)) throw new Error("Invalid rating key");
   const linked = accessToken(userId);
+  const before = changesSoFar();
   const item = await localAccountMetadata(ratingKey, linked?.serverToken);
   if (!["movie", "episode", "season", "show"].includes(item.type || "")) {
     throw new Error("This Plex item does not support watched state");
   }
   const members = await watchedMembers(item, ratingKey, linked?.serverToken);
+  // Read with the account's own sign-in, each says what Plex has for it now.
+  let changed = false;
   if (linked) {
-    // A title marked watched in Plex's own app has a view count for that
-    // account but no play-history event, so a sync never brought it here.
-    // 3 Days to Kill (run 29, A10), marked watched in Plex, still showed
-    // unwatched when opened in the Activity.
-    await runWithConcurrency(members, 12, async (member) => {
-      const state = markedWatched(member);
-      if (state) await mergeExternalProgress(userId, member.ratingKey!, state, member);
+    historyTransaction(() => {
+      for (const member of members) {
+        const came = applyPlexState(userId, member.ratingKey!, stateInPlex(member), before, member);
+        if (came === "changed" || came === "removed") changed = true;
+      }
     });
   }
   const watchedCount = members.reduce(
@@ -736,6 +769,8 @@ export async function getPlexItemWatchedState(
     watched: members.length > 0 && watchedCount === members.length,
     watchedCount,
     total: members.length,
+    changed,
+    progress: item.type === "movie" || item.type === "episode" ? getProgress(userId, ratingKey) : null,
   };
 }
 
@@ -775,14 +810,8 @@ export async function setPlexItemWatched(
     for (const member of members) deleteHistoryEntry(userId, member.ratingKey!);
     return { progress: null, affected: members.length };
   }
-  const updatedAt = Date.now();
-  await runWithConcurrency(members, 12, async (member) => {
-    await mergeExternalProgress(userId, member.ratingKey!, {
-      positionMs: member.duration || 0,
-      durationMs: member.duration || 0,
-      watched: true,
-      updatedAt,
-    }, member);
+  historyTransaction(() => {
+    for (const member of members) markWatched(userId, member, linked !== null);
   });
   return {
     progress: members.length === 1 ? getProgress(userId, members[0].ratingKey!) : null,
@@ -793,12 +822,6 @@ export async function setPlexItemWatched(
 interface RemoteMetadata {
   ratingKey?: string;
   historyKey?: string;
-  viewOffset?: number;
-  duration?: number;
-  viewCount?: number;
-  viewedAt?: number;
-  lastViewedAt?: number;
-  updatedAt?: number;
 }
 
 type LinkedAccount = NonNullable<ReturnType<typeof accessToken>>;
@@ -979,152 +1002,160 @@ export async function clearPlexHistory(
   };
 }
 
-interface RemoteState {
-  positionMs: number;
-  durationMs: number;
-  watched: boolean;
-  updatedAt: number;
-}
-
 /**
- * Plex's own watched mark on a title read with the account's token: a view
- * count, with no resume offset (a title being played again keeps its count but
- * has an offset, and Continue Watching carries that one). Plex sets its
- * last-viewed time when the mark is made, so a newer Activity change still wins.
+ * What the account a title was read with has seen of it, or null for nothing.
+ *
+ * This, and not the account's play history: that keeps every play there was,
+ * so a title removed from watched since came back with the next sync.
  */
-function markedWatched(item: RemoteMetadata): RemoteState | null {
-  if (!item.ratingKey || !/^\d+$/.test(item.ratingKey)) return null;
-  if (!item.viewCount || item.viewOffset || !item.lastViewedAt) return null;
+function stateInPlex(item: AccountMediaMetadata): PlexState | null {
+  const count = item.viewCount ?? 0;
+  const offset = item.viewOffset ?? 0;
+  if (count <= 0 && offset <= 0) return null;
   return {
-    positionMs: item.duration || 0,
-    durationMs: item.duration || 0,
-    watched: true,
-    updatedAt: item.lastViewedAt * 1000,
+    watched: offset <= 0,
+    positionMs: offset > 0 ? offset : item.duration ?? 0,
+    durationMs: item.duration ?? 0,
+    viewedAt: (item.lastViewedAt ?? 0) * 1000,
+    ...(count > 0 && offset > 0 && { again: true }),
   };
 }
 
-/**
- * Titles marked watched in Plex's own apps since the last sync. Marking adds
- * no play-history event, so the history read never sees them; the library,
- * newest viewed first, does.
- */
-async function readMarkedWatched(
-  remote: Map<string, RemoteState>,
-  token: string,
-  sinceMs: number | null,
-): Promise<void> {
-  const sections = await plexJSON<{
-    MediaContainer: { Directory?: Array<{ key: string; type: string }> };
-  }>("/library/sections", undefined, token);
-  for (const dir of sections.MediaContainer.Directory ?? []) {
+type Titles = { MediaContainer: { Metadata?: AccountMediaMetadata[] } };
+type Sections = { MediaContainer: { Directory?: Array<{ key: string; type: string }> } };
+/** A title's own facts, without the lists that make up most of an answer. */
+const FACTS_ONLY = { excludeElements: "Media,Genre,Director,Writer,Role,Country,Collection,Image,UltraBlurColors,Rating,Guid" };
+
+/** The film and TV libraries this server's own sign-in has: an account can have more of the same Plex. */
+let ownLibraries: { at: number; keys: Set<string> } | null = null;
+const OWN_LIBRARIES_FRESH_MS = 10 * 60_000;
+onSettings(["PLEX_URL", "PLEX_TOKEN"], () => { ownLibraries = null; });
+async function librariesHere(): Promise<Set<string>> {
+  if (ownLibraries && Date.now() - ownLibraries.at < OWN_LIBRARIES_FRESH_MS) return ownLibraries.keys;
+  const { MediaContainer: c } = await plexJSON<Sections>("/library/sections");
+  const keys = new Set((c.Directory ?? []).map((d) => String(d.key)));
+  ownLibraries = { at: Date.now(), keys };
+  return keys;
+}
+
+/** Every title the account has watched or is in the middle of, by its key. */
+async function readViewed(token: string): Promise<Map<string, AccountMediaMetadata>> {
+  const viewed = new Map<string, AccountMediaMetadata>();
+  const [here, theirs] = await Promise.all([librariesHere(), plexJSON<Sections>("/library/sections", undefined, token)]);
+  await Promise.all((theirs.MediaContainer.Directory ?? []).map(async (dir) => {
     const type = dir.type === "movie" ? "1" : dir.type === "show" ? "4" : null;
-    if (!type) continue;
-    let start = 0;
-    for (;;) {
-      let data: { MediaContainer: { Metadata?: RemoteMetadata[] } };
+    if (!type || !here.has(String(dir.key))) return;
+    for (let start = 0; ;) {
+      let items: AccountMediaMetadata[];
       try {
-        data = await plexJSON<{ MediaContainer: { Metadata?: RemoteMetadata[] } }>(
-          `/library/sections/${dir.key}/all`,
-          {
-            type,
-            sort: "lastViewedAt:desc",
-            "X-Plex-Container-Start": String(start),
-            "X-Plex-Container-Size": String(HISTORY_PAGE_SIZE),
-          },
-          token,
-        );
+        items = (await plexJSON<Titles>(`/library/sections/${dir.key}/all`, {
+          type,
+          sort: "lastViewedAt:desc",
+          "X-Plex-Container-Start": String(start),
+          "X-Plex-Container-Size": String(VIEWED_PAGE_SIZE),
+          ...FACTS_ONLY,
+        }, token)).MediaContainer.Metadata ?? [];
       } catch (err) {
-        if (goneFromPlex(err)) break;
+        if (goneFromPlex(err)) return;
         throw err;
       }
-      const items = data.MediaContainer.Metadata || [];
-      let done = items.length < HISTORY_PAGE_SIZE;
-      for (const item of items) {
-        const seconds = item.lastViewedAt || 0;
-        if (seconds <= 0 || (sinceMs != null && seconds * 1000 < sinceMs)) {
-          done = true;
-          break;
-        }
-        const state = markedWatched(item);
-        const old = state && remote.get(item.ratingKey!);
-        if (state && (!old || old.updatedAt < state.updatedAt)) remote.set(item.ratingKey!, state);
-      }
+      for (const item of items) if (item.ratingKey && item.lastViewedAt) viewed.set(item.ratingKey, item);
       start += items.length;
-      if (done) break;
+      // Newest first: the first one never viewed ends it.
+      if (items.length < VIEWED_PAGE_SIZE || items.some((item) => !item.lastViewedAt)) return;
     }
-  }
+  }));
+  return viewed;
 }
 
-function putRemote(map: Map<string, RemoteState>, item: RemoteMetadata, watched: boolean): void {
-  if (!item.ratingKey || !/^\d+$/.test(item.ratingKey)) return;
-  const seconds = item.viewedAt || item.lastViewedAt || item.updatedAt || 0;
-  const state: RemoteState = {
-    positionMs: watched ? (item.duration || 0) : (item.viewOffset || 0),
-    durationMs: item.duration || 0,
-    watched,
-    updatedAt: seconds > 0 ? seconds * 1000 : Date.now(),
-  };
-  const old = map.get(item.ratingKey);
-  if (!old || old.updatedAt < state.updatedAt || (old.updatedAt === state.updatedAt && watched)) {
-    map.set(item.ratingKey, state);
-  }
+/** Titles by their keys, as the account has them. One no longer in Plex, or not shared with it, is left out. */
+async function readTitles(ratingKeys: string[], token: string): Promise<AccountMediaMetadata[]> {
+  const groups: string[][] = [];
+  for (let i = 0; i < ratingKeys.length; i += TITLES_AT_ONCE) groups.push(ratingKeys.slice(i, i + TITLES_AT_ONCE));
+  const found: AccountMediaMetadata[] = [];
+  await runWithConcurrency(groups, 4, async (group) => {
+    try {
+      const data = await plexJSON<Titles>(`/library/metadata/${group.join(",")}`, FACTS_ONLY, token);
+      for (const item of data.MediaContainer.Metadata ?? []) if (item.ratingKey) found.push(item);
+    } catch (err) {
+      if (!goneFromPlex(err)) throw err;
+    }
+  });
+  return found;
 }
 
-async function readRemoteState(
-  token: string,
-  accountId: string,
-  sinceMs: number | null,
-): Promise<Map<string, RemoteState>> {
-  const remote = new Map<string, RemoteState>();
-  let start = 0;
-  while (true) {
-    const data = await plexJSON<{
-      MediaContainer: { Metadata?: RemoteMetadata[]; totalSize?: number };
-    }>(
-      "/status/sessions/history/all",
-      {
-        accountID: accountId,
-        sort: "viewedAt:desc",
-        "X-Plex-Container-Start": String(start),
-        "X-Plex-Container-Size": String(HISTORY_PAGE_SIZE),
-      },
-      token,
-    );
-    const items = data.MediaContainer.Metadata || [];
-    let reachedPreviousSync = false;
-    for (const item of items) putRemote(remote, item, true);
-    if (sinceMs != null) {
-      reachedPreviousSync = items.some((item) => {
-        const seconds = item.viewedAt || item.lastViewedAt || item.updatedAt || 0;
-        return seconds > 0 && seconds * 1000 < sinceMs;
-      });
+/**
+ * What to watch next. For a linked account that is Plex's own list, so it has
+ * what Plex's apps have: a title removed there, from watched or from Continue
+ * Watching, isn't in it. Without one, or with Plex not answering, it is made
+ * from the history here.
+ */
+export async function getContinueWatchingFor(userId: string, limit = 20): Promise<HistoryEntry[]> {
+  const linked = accessToken(userId);
+  if (!linked) return getContinueWatching(userId, limit);
+  let before = 0;
+  let items: AccountMediaMetadata[];
+  let here: Set<string>;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    [items, here] = await Promise.race([
+      Promise.all([
+        // Just out of the player, how far they got is on its way there still.
+        Promise.allSettled([...onTheWay.get(userId) ?? []]).then(() => {
+          before = changesSoFar();
+          return plexJSON<Titles>("/hubs/continueWatching/items", {
+            // More than asked for: some can be from a library this server doesn't have.
+            "X-Plex-Container-Start": "0", "X-Plex-Container-Size": String(limit * 3), ...FACTS_ONLY,
+          }, linked.serverToken);
+        }).then((data) => data.MediaContainer.Metadata ?? []),
+        librariesHere(),
+      ]),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer in ${CONTINUE_WAIT_MS / 1000} s`)), CONTINUE_WAIT_MS);
+      }),
+    ]);
+  } catch (err) {
+    console.warn(`[Plex Account] Continue Watching for ${userId.substring(0, 8)} made from the history here:`, err instanceof Error ? err.message : err);
+    return getContinueWatching(userId, limit);
+  } finally {
+    clearTimeout(timer);
+  }
+  const out: Array<HistoryEntry | Promise<HistoryEntry | null>> = [];
+  historyTransaction(() => {
+    for (const item of items) {
+      if (out.length >= limit) break;
+      if (!item.ratingKey || (item.type !== "movie" && item.type !== "episode")) continue;
+      if (item.librarySectionID != null && !here.has(String(item.librarySectionID))) continue;
+      const viewedAt = (item.lastViewedAt ?? 0) * 1000;
+      if (isDismissed(userId, item.ratingKey, viewedAt)) continue;
+      applyPlexState(userId, item.ratingKey, stateInPlex(item), before, item);
+      const line = getProgress(userId, item.ratingKey);
+      if (line?.watched) {
+        // Finished here, with Plex yet to be told: what comes after it.
+        if (item.grandparentRatingKey) out.push(getShowNextUp(userId, item.grandparentRatingKey).catch(() => null));
+        continue;
+      }
+      out.push(line && isResumable(line) ? line : suggestionOf(item, viewedAt || Date.now()));
     }
-    start += items.length;
-    const totalSize = data.MediaContainer.totalSize;
-    if (
-      items.length === 0
-      || reachedPreviousSync
-      || (typeof totalSize === "number" && start >= totalSize)
-      || (totalSize == null && items.length < HISTORY_PAGE_SIZE)
-    ) break;
-  }
-  await readMarkedWatched(remote, token, sinceMs);
+  });
+  return (await Promise.all(out)).filter((entry) => entry !== null);
+}
 
-  // Plex history contains completed plays. Its home hubs carry the user's
-  // current partial positions, including an unfinished rewatch of an item that
-  // also has older completed events.
-  const hubs = await plexJSON<{
-    MediaContainer: { Hub?: Array<{ hubIdentifier?: string; title?: string; Metadata?: RemoteMetadata[] }> };
-  }>("/hubs", { count: "50" }, token);
-  for (const hub of hubs.MediaContainer.Hub || []) {
-    const isContinue = hub.hubIdentifier?.startsWith("home.continue")
-      || hub.hubIdentifier?.startsWith("home.ondeck")
-      || hub.title === "Continue Watching"
-      || hub.title === "On Deck";
-    if (!isContinue) continue;
-    for (const item of hub.Metadata || []) putRemote(remote, item, false);
+/** Take a title off Continue Watching, in the linked Plex account as well. It keeps its resume point in both. */
+export async function dismissContinueWatching(userId: string, ratingKey: string): Promise<void> {
+  await dismissFromContinueWatching(userId, ratingKey);
+  const linked = accessToken(userId);
+  if (linked) await dismissInPlex(userId, linked, ratingKey);
+}
+
+/** Never throws: it is off the list here either way. */
+async function dismissInPlex(userId: string, linked: LinkedAccount, ratingKey: string): Promise<void> {
+  try {
+    const response = await plexFetch("/actions/removeFromContinueWatching", { ratingKey }, undefined, "PUT", linked.serverToken);
+    if (!response.ok && response.status !== 404) throw new Error(`Plex answered ${response.status}`);
+  } catch (err) {
+    console.warn(`[Plex Account] Continue Watching removal for ${userId.substring(0, 8)} not taken by Plex:`, err instanceof Error ? err.message : err);
   }
-  return remote;
 }
 
 export async function pushProgressToPlex(
@@ -1134,13 +1165,30 @@ export async function pushProgressToPlex(
   clearWatchedState = entry.becameUnwatched === true,
 ): Promise<boolean> {
   const linked = accessToken(userId);
-  if (!linked) return false;
+  if (!linked || entry.plexHasIt) return false;
   const key = `${userId}:${entry.ratingKey}`;
   const now = Date.now();
   const last = lastLivePush.get(key) ?? 0;
   if (!force && now - last < LIVE_PUSH_INTERVAL_MS) return false;
   lastLivePush.set(key, now);
+  const telling = tellPlex(linked, entry, clearWatchedState);
+  const others = onTheWay.get(userId) ?? new Set();
+  onTheWay.set(userId, others.add(telling));
+  try {
+    await telling;
+  } catch (err) {
+    if (!goneFromPlex(err)) retryLater(userId);
+    throw err;
+  } finally {
+    others.delete(telling);
+    if (others.size === 0) onTheWay.delete(userId);
+  }
+  markSent(userId, entry.ratingKey, entry.updatedAt);
+  return true;
+}
 
+/** One title's state sent to the linked account. Throws unless Plex took it. */
+async function tellPlex(linked: LinkedAccount, entry: HistoryEntry, clearWatchedState: boolean): Promise<void> {
   if (entry.watched) {
     const response = await plexFetch(
       "/:/scrobble",
@@ -1150,7 +1198,7 @@ export async function pushProgressToPlex(
       linked.serverToken,
     );
     if (!response.ok) throw new Error(`Plex watched-state update failed (${response.status})`);
-    return true;
+    return;
   }
 
   // Plex stores the played flag independently of the resume position. When a
@@ -1184,12 +1232,52 @@ export async function pushProgressToPlex(
     "GET",
     linked.serverToken,
   );
+  // Back at the very start there is no resume point to keep, and Plex refuses one.
+  if (response.status === 400 && !isResumable(entry)) return;
   if (!response.ok) throw new Error(`Plex progress update failed (${response.status})`);
-  return true;
 }
 
-const lastLivePush = new Map<string, number>();
-const syncInFlight = new Map<string, Promise<{ imported: number; exported: number }>>();
+const lastLivePush = new LruMap<string, number>(10_000);
+
+export interface SyncResult {
+  /** Titles taken over from Plex. */
+  imported: number;
+  /** Titles removed here, for not being watched in Plex any more. */
+  removed: number;
+  /** Titles Plex hadn't been told of. */
+  exported: number;
+}
+const syncInFlight = new Map<string, Promise<SyncResult>>();
+
+/** Users with something Plex couldn't be told: how often it was tried again, and the next time, if one is set. */
+const retries = new Map<string, { tried: number; timer: ReturnType<typeof setTimeout> | null }>();
+
+function stopRetrying(userId: string): void {
+  clearTimeout(retries.get(userId)?.timer ?? undefined);
+  retries.delete(userId);
+}
+
+/**
+ * Plex away while something was watched: it is told as soon as it is back, not
+ * the next time the Activity is opened. A sync does it, so that whatever was
+ * done in Plex since still counts.
+ */
+function retryLater(userId: string): void {
+  const retry = retries.get(userId) ?? { tried: 0, timer: null };
+  if (retry.timer || retry.tried >= RETRY_MINUTES.length) return;
+  retry.timer = setTimeout(() => {
+    retry.timer = null;
+    retry.tried++;
+    if (getUnsent(userId).length === 0 || !accessToken(userId)) stopRetrying(userId);
+    // It sets the next one itself when Plex takes only some of it.
+    else syncPlexAccount(userId).catch(() => retryLater(userId));
+  }, RETRY_MINUTES[retry.tried] * 60_000);
+  retry.timer.unref();
+  retries.set(userId, retry);
+}
+
+/** What is on its way to Plex, by user: Continue Watching waits for it, as it changes that list. */
+const onTheWay = new Map<string, Set<Promise<void>>>();
 
 /**
  * Plex answering 404: the title, or the library, is no longer there — a file
@@ -1212,56 +1300,109 @@ async function runWithConcurrency<T>(items: T[], count: number, work: (item: T) 
   await Promise.all(workers);
 }
 
-export function syncPlexAccount(userId: string): Promise<{ imported: number; exported: number }> {
+/**
+ * The account is still signed in, asked of plex.tv. A Plex server that lets its
+ * own network in without a sign-in answers a sign-in that has ended as its
+ * owner, and a sync took the owner's history for the user's.
+ */
+async function stillSignedIn(userId: string, linked: LinkedAccount): Promise<void> {
+  let status: number;
+  try {
+    status = (await plexCloudFetch("https://plex.tv/api/v2/user", {
+      headers: { ...plexTvHeaders(), "X-Plex-Token": linked.accountToken },
+    })).status;
+  } catch {
+    return; // plex.tv away: the server itself still knows the account
+  }
+  if (status === 401) throw signedOut(userId);
+}
+
+/** The server doesn't take the account's sign-in for it any more: a new one, from plex.tv. */
+async function renewServerToken(userId: string, linked: LinkedAccount): Promise<string> {
+  try {
+    const token = await serverTokenForAccount(linked.accountToken);
+    setServerToken.run(encryptToken(token), userId);
+    return token;
+  } catch (err) {
+    if (err instanceof PlexCloudError && err.status === 401) throw signedOut(userId);
+    throw err;
+  }
+}
+
+/**
+ * Bring the history here and the linked Plex account together.
+ *
+ * Plex says what the account has watched and is in the middle of, all of it,
+ * and the history here is made the same: what is new there comes here, and what
+ * was removed there goes here too. The other way only what Plex hasn't been
+ * told of yet is sent. That is nothing, unless it was away while something was
+ * watched, or the account has just been linked.
+ */
+export function syncPlexAccount(userId: string): Promise<SyncResult> {
   const running = syncInFlight.get(userId);
   if (running) return running;
   const promise = (async () => {
     const linked = accessToken(userId);
     if (!linked) throw new Error("No Plex account is linked");
     try {
-      const needsFullHistory = !linked.row.last_sync_at
-        || linked.row.history_sync_version < HISTORY_SYNC_VERSION;
-      const sinceMs = needsFullHistory
-        ? null
-        : Math.max(0, linked.row.last_sync_at! - INCREMENTAL_SYNC_OVERLAP_MS);
-      const remote = await readRemoteState(linked.serverToken, linked.row.plex_user_id, sinceMs);
-      let imported = 0;
-      let gone = 0;
-      await runWithConcurrency([...remote.entries()], 8, async ([ratingKey, state]) => {
-        try {
-          const merged = await mergeExternalProgress(userId, ratingKey, state);
-          if (merged.changed) imported++;
-        } catch (err) {
-          if (!goneFromPlex(err)) throw err;
-          gone++;
-        }
-      });
+      const startedAt = Date.now();
+      let before = changesSoFar();
+      let token = linked.serverToken;
+      const [viewed] = await Promise.all([
+        readViewed(token).catch(async (err) => {
+          if (!/Plex API error: 401\b/.test(String(err))) throw err;
+          token = await renewServerToken(userId, linked);
+          before = changesSoFar();
+          return readViewed(token);
+        }),
+        stillSignedIn(userId, linked),
+      ]);
+      // What is here and not among those: nothing seen of it any more, or no
+      // longer in Plex, or not shared with the account. Plex is asked which.
+      const missing = getAllHistory(userId).map((entry) => entry.ratingKey).filter((key) => !viewed.has(key));
+      const checked = await readTitles(missing, token);
 
-      // Initial sync reconciles every local row against the complete Plex map.
-      // Later syncs only reconsider rows changed in the overlap window, avoiding
-      // an all-history export every fifteen minutes while still covering races.
-      const local = getAllHistory(userId);
-      const toExport = local.filter((entry) => {
-        if (sinceMs != null && entry.updatedAt < sinceMs) return false;
-        const there = remote.get(entry.ratingKey);
-        return !there || entry.updatedAt > there.updatedAt;
-      });
-      let exported = 0;
-      await runWithConcurrency(toExport, 4, async (entry) => {
-        const there = remote.get(entry.ratingKey);
-        const clearWatchedState = !entry.watched && there?.watched === true;
+      const result: SyncResult = { imported: 0, removed: 0, exported: 0 };
+      const toSend: string[] = [];
+      const items = [...viewed.values(), ...checked];
+      for (let i = 0; i < items.length; i += VIEWED_PAGE_SIZE) {
+        historyTransaction(() => {
+          for (const item of items.slice(i, i + VIEWED_PAGE_SIZE)) {
+            const came = applyPlexState(userId, item.ratingKey!, stateInPlex(item), before, item);
+            if (came === "changed") result.imported++;
+            else if (came === "removed") result.removed++;
+            else if (came === "unsent") toSend.push(item.ratingKey!);
+          }
+        });
+        // Thousands of them, the first time: the rooms go on in between.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+
+      let failed = 0;
+      let again = false;
+      await runWithConcurrency(toSend, 4, async (ratingKey) => {
+        const entry = getProgress(userId, ratingKey);
+        if (!entry) return;
+        const dismissed = isDismissed(userId, ratingKey, entry.updatedAt);
         try {
-          if (await pushProgressToPlex(userId, entry, true, clearWatchedState)) exported++;
+          // Only its position: a film watched in Plex long ago stays counted.
+          if (await pushProgressToPlex(userId, entry, true, false)) result.exported++;
+          // Taken off Continue Watching here before Plex knew of it.
+          if (dismissed) await dismissInPlex(userId, linked, ratingKey);
         } catch (err) {
-          if (!goneFromPlex(err)) throw err;
-          gone++;
+          failed++;
+          if (!goneFromPlex(err)) again = true;
+          if (failed === 1) console.warn(`[Plex Account] Sync for ${userId.substring(0, 8)}: Plex didn't take ${ratingKey}:`, err instanceof Error ? err.message : err);
         }
       });
-      if (gone > 0) {
-        console.log(`[Plex Account] Sync for ${userId.substring(0, 8)} skipped ${gone} title(s) no longer in Plex`);
+      if (again) retryLater(userId);
+      else stopRetrying(userId);
+      if (result.imported || result.removed || result.exported || failed) {
+        console.log(`[Plex Account] Sync for ${userId.substring(0, 8)}: ${result.imported} from Plex, ${result.removed} removed, `
+          + `${result.exported} sent${failed ? `, ${failed} not taken` : ""}, of ${viewed.size} in ${Date.now() - startedAt} ms`);
       }
-      markSyncSuccess.run(Date.now(), HISTORY_SYNC_VERSION, userId);
-      return { imported, exported };
+      updateSync.run(Date.now(), null, userId);
+      return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       updateSync.run(linked.row.last_sync_at, message.slice(0, 500), userId);

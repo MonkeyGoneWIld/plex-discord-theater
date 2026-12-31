@@ -83,6 +83,14 @@ export function SeasonDetail({ season, show, onSelectEpisode, onBack, onShowClic
     return () => { cancelled = true; };
   }, [episodes]);
 
+  const reloadProgress = () => {
+    // Not loaded yet: they come with their progress.
+    if (episodes.length === 0) return;
+    fetchProgressMany(episodes.map((episode) => episode.ratingKey))
+      .then((res) => setProgress(res.entries))
+      .catch(() => {});
+  };
+
   // What this season is supposed to contain, so the gaps can be worked out. Its
   // own request, deliberately after the Plex one and never blocking it: the
   // episodes that are actually here are what the page is for, and this is an
@@ -198,10 +206,9 @@ export function SeasonDetail({ season, show, onSelectEpisode, onBack, onShowClic
                 setProgress({});
                 return;
               }
-              fetchProgressMany(episodes.map((episode) => episode.ratingKey))
-                .then((res) => setProgress(res.entries))
-                .catch(() => {});
+              reloadProgress();
             }}
+            onChangedInPlex={reloadProgress}
           />
         </div>
       </div>

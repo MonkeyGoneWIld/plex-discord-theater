@@ -178,6 +178,9 @@ async function nameFile(r: Reported): Promise<void> {
           directPlay: "1",
           directStream: "1",
           directStreamAudio: "1",
+          // The bot draws them itself. Left unsaid, Plex refuses a title that has a
+          // subtitle selected (400), and goes on showing its first file.
+          subtitles: "none",
           protocol: "http",
           // As Plex mode has it: not counted against what Plex may send outside.
           location: "lan",

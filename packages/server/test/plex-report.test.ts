@@ -27,8 +27,11 @@ let refuseStops = 0;
 const told: string[] = [];
 const players = new Set<string>();
 let fileAnswer = 200;
+/** A subtitle is selected on the title in Plex, which then wants to hear what becomes of it. */
+let subtitleSelected = false;
 let reportAnswer = 200;
 let lastDecision: Record<string, string> = {};
+let decisionAnswer = 0;
 const plex = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   players.add(`${req.headers["x-plex-client-identifier"]} ${req.headers["x-plex-session-identifier"]}`);
@@ -36,7 +39,9 @@ const plex = http.createServer((req, res) => {
     const { "X-Plex-Token": _token, ...q } = Object.fromEntries(url.searchParams);
     lastDecision = q;
     told.push(`file ${q.mediaIndex}`);
-    res.statusCode = fileAnswer;
+    // As Plex answered for 19 of 19 such files on 2 January 2027.
+    res.statusCode = subtitleSelected && !["none", "sidecar"].includes(q.subtitles ?? "") ? 400 : fileAnswer;
+    decisionAnswer = res.statusCode;
   }
   if (url.pathname === "/:/timeline") {
     told.push(url.searchParams.get("state") ?? "?");
@@ -150,7 +155,7 @@ console.log("\n— which of a title's files is playing —");
   check("Plex is told before it hears it playing, so it never shows another", await at(0, on(A, 5)), ["file 1", "playing"]);
   check("  as a player that plays the file as it is, and has settled that for itself", lastDecision, {
     hasMDE: "1", path: "/library/metadata/2", mediaIndex: "1", partIndex: "0", directPlay: "1", directStream: "1", directStreamAudio: "1",
-    protocol: "http", location: "lan", transcodeSessionId: A,
+    subtitles: "none", protocol: "http", location: "lan", transcodeSessionId: A,
   });
   check("  once, not with every report", await at(10_000, on(A, 15)), ["playing"]);
   files[B] = 1;
@@ -175,6 +180,12 @@ console.log("\n— which of a title's files is playing —");
   unread = 1;
   check("where the title's files can't be read yet, the next report says it",
     [await at(0, on(A, 5, "room:4")), await at(10_000, on(A, 15, "room:4"))], [["playing"], ["file 0", "playing"]]);
+  await at(20_000, []);
+  files[A] = 1;
+  subtitleSelected = true;
+  check("a title with a subtitle selected in Plex: Plex takes its file as well",
+    [await at(0, on(A, 5, "room:6")), decisionAnswer], [["file 1", "playing"], 200]);
+  subtitleSelected = false;
   await at(20_000, []);
   files[A] = null;
   check("a title with one file is reported as it always was", await at(0, on(A, 5, "room:5")), ["playing"]);

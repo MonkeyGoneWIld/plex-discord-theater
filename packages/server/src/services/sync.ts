@@ -13,7 +13,7 @@ import {
   type HostRequests,
 } from "./hostRequests.js";
 import { plexFetch } from "./plex.js";
-import { durationFor, sessionNeeds, sessionWithheld, getPlexTranscodeKey, getSessionClientId, getSessionRatingKey, markTranscodeStopped, notifyPlexStopped, isSessionStopping, markSessionStopping, clearSessionStopping, terminatePlexSession, pingPlexTranscode, stopTranscodeSession, protectSession, releaseSession } from "../routes/plex.js";
+import { durationFor, fileOfSession, sessionNeeds, sessionWithheld, getPlexTranscodeKey, getSessionClientId, getSessionRatingKey, markTranscodeStopped, notifyPlexStopped, isSessionStopping, markSessionStopping, clearSessionStopping, terminatePlexSession, pingPlexTranscode, stopTranscodeSession, protectSession, releaseSession } from "../routes/plex.js";
 import { recordProgress, shouldRecordHistory } from "./watch-history.js";
 import { pushProgressToPlex } from "./plex-accounts.js";
 import { episodesInSameFile } from "./episode-files.js";
@@ -2860,7 +2860,7 @@ export function attachWebSocketServer(server: Server): void {
   accessTimer.unref();
   wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 
-  startPlexReports(ffmpegStreamsNow, durationFor);
+  startPlexReports(ffmpegStreamsNow, durationFor, fileOfSession);
 
   server.on("upgrade", (req, socket, head) => {
     // Before anything else is known of whoever asks. "//" is no address, and

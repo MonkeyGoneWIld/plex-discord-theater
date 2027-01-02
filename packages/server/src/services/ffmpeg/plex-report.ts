@@ -17,8 +17,15 @@
  * would be a stop and a new play in Tautulli's history at every seek. Each is reported from the room's clock, so a pop-out
  * or a host gone quiet doesn't stop the reports: every EVERY_MS while it
  * plays, is paused or waits for somebody's picture (buffering), and at once
- * when that changes or it jumps (a seek); "stopped" once it has been gone
+ * when that changes, it jumps (a seek) or it goes on as another stream;
+ * "stopped" once it has been gone
  * GONE_MS — longer than a seek's restart takes — so Tautulli writes its row.
+ *
+ * A report names the title, and has no field for which of its files is playing:
+ * Plex then shows the first it has, so a film kept in 1080p and 4K read as 4K
+ * while the room watched the 1080p copy. Its own players say which in the
+ * decision they ask for before they play, and so does this (nameFile), for a
+ * title with more than one file.
  *
  * FFMPEG_REPORT_TO_PLEX=0 says nothing to Plex at all.
  */
@@ -66,13 +73,22 @@ interface Reported {
   postedAt: number;
   postedState: ReportState | null;
   postedPositionS: number;
+  /** The session the last report was made on. */
+  postedOn: string | null;
   /** The report on its way to Plex, if one is. */
   posting: Promise<void> | null;
+  /** The file Plex has been told is playing, by its place in the title's files, and the session that was settled for. */
+  file: number | null;
+  fileOn: string | null;
 }
+
+/** Which of a title's files a session plays, as Plex counts them; null when there is only the one. */
+type FileOf = (ratingKey: string, sessionId: string) => Promise<number | null>;
 
 const reported = new Map<string, Reported>();
 let source: (() => StreamNow[]) | null = null;
 let durationOf: ((ratingKey: string) => Promise<number | undefined>) | null = null;
+let fileOf: FileOf | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 /** What has gone wrong already, said once each. */
 const said = new Set<string>();
@@ -85,22 +101,26 @@ export function reportsToPlex(): boolean {
 
 /**
  * Report what `streams` says is playing. `duration` gives a title's length in
- * ms, which Plex tracks progress against. A test calls plexReportTick itself.
+ * ms, which Plex tracks progress against, and `file` which of its files a
+ * session plays. A test calls plexReportTick itself.
  */
 export function reportFrom(
   streams: () => StreamNow[],
   duration: (ratingKey: string) => Promise<number | undefined>,
+  file?: FileOf,
 ): void {
   source = streams;
   durationOf = duration;
+  fileOf = file ?? null;
 }
 
 /** reportFrom, looked at every LOOK_MS: the engine can be turned on, and off, while the server runs. */
 export function startPlexReports(
   streams: () => StreamNow[],
   duration: (ratingKey: string) => Promise<number | undefined>,
+  file: FileOf,
 ): void {
-  reportFrom(streams, duration);
+  reportFrom(streams, duration, file);
   if (timer) return;
   timer = setInterval(() => void plexReportTick(), LOOK_MS);
   timer.unref();
@@ -112,8 +132,88 @@ function sayOnce(cause: string, msg: string, fields: Record<string, unknown>): v
   logEvent("PlexReport", msg, fields);
 }
 
+/** The player a title is reported on, the same in everything Plex is told of it. */
+function playerHeaders(r: Reported): Record<string, string> {
+  return {
+    "X-Plex-Session-Identifier": r.sessionIdentifier,
+    "X-Plex-Client-Identifier": r.clientId,
+    "X-Plex-Device-Name": "Discord Theater",
+    "X-Plex-Platform": "Chrome",
+    "X-Plex-Device": "Browser",
+  };
+}
+
+/** The file Plex settled on in its answer, for the log: "1080" or "4k". */
+function chosenIn(decision: string): string {
+  try {
+    const { MediaContainer } = JSON.parse(decision) as {
+      MediaContainer?: { Metadata?: Array<{ Media?: Array<{ selected?: boolean; videoResolution?: string }> }> };
+    };
+    return MediaContainer?.Metadata?.[0]?.Media?.find((m) => m.selected)?.videoResolution ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * Tell Plex which of a title's files is playing, before the report that puts
+ * it in Now Playing, and again when the room changes to another copy. This is
+ * the decision a player asks for that plays the file as it is and has settled
+ * that for itself (hasMDE), so Plex starts nothing for it. One that didn't get
+ * there is tried again with the next report.
+ */
+async function nameFile(r: Reported): Promise<void> {
+  const session = r.sessionId;
+  if (!fileOf || r.fileOn === session) return;
+  try {
+    const file = await fileOf(r.ratingKey, session);
+    if (file !== null && file !== r.file) {
+      const res = await plexFetch(
+        "/video/:/transcode/universal/decision",
+        {
+          hasMDE: "1",
+          path: `/library/metadata/${r.ratingKey}`,
+          mediaIndex: String(file),
+          partIndex: "0",
+          directPlay: "1",
+          directStream: "1",
+          directStreamAudio: "1",
+          protocol: "http",
+          // As Plex mode has it: not counted against what Plex may send outside.
+          location: "lan",
+          transcodeSessionId: r.sessionIdentifier,
+        },
+        playerHeaders(r),
+      );
+      const body = await res.text().catch(() => "");
+      if (res.status >= 500) return;
+      if (res.ok) {
+        logEvent("PlexReport", "told Plex which version is playing", {
+          session: session.substring(0, 8), ratingKey: r.ratingKey, mediaIndex: file, plexHas: chosenIn(body),
+        });
+      } else {
+        sayOnce(`file ${res.status}`, "Plex refused to be told which version is playing; it may show another one", {
+          status: res.status, ratingKey: r.ratingKey, mediaIndex: file,
+        });
+      }
+      r.file = file;
+    }
+    r.fileOn = session;
+  } catch {
+    // Plex is away, which the report after this one says.
+  }
+}
+
 /** Null when Plex took it; otherwise why not. */
 async function post(r: Reported, state: ReportState | "stopped", positionS: number): Promise<string | null> {
+  const failed = await postState(r, state, positionS);
+  // It may have been started again, and know nothing of the file any more.
+  if (failed) r.file = r.fileOn = null;
+  return failed;
+}
+
+async function postState(r: Reported, state: ReportState | "stopped", positionS: number): Promise<string | null> {
+  if (state !== "stopped") await nameFile(r);
   try {
     const duration = await durationOf?.(r.ratingKey).catch(() => undefined);
     const res = await plexFetch(
@@ -126,13 +226,7 @@ async function post(r: Reported, state: ReportState | "stopped", positionS: numb
         duration: duration ? String(duration) : "0",
         identifier: "com.plexapp.plugins.library",
       },
-      {
-        "X-Plex-Session-Identifier": r.sessionIdentifier,
-        "X-Plex-Client-Identifier": r.clientId,
-        "X-Plex-Device-Name": "Discord Theater",
-        "X-Plex-Platform": "Chrome",
-        "X-Plex-Device": "Browser",
-      },
+      playerHeaders(r),
       "POST",
     );
     const body = await res.text().catch(() => "");
@@ -179,7 +273,10 @@ export async function plexReportTick(now = Date.now()): Promise<void> {
         postedAt: 0,
         postedState: null,
         postedPositionS: 0,
+        postedOn: null,
         posting: null,
+        file: null,
+        fileOn: null,
       };
       reported.set(s.key, r);
       logEvent("PlexReport", "showing a stream in Plex's Now Playing", {
@@ -191,9 +288,10 @@ export async function plexReportTick(now = Date.now()): Promise<void> {
     r.seenAt = now;
     if (r.posting) continue;
     const clockS = r.postedState === "playing" ? r.postedPositionS + (now - r.postedAt) / 1000 : r.postedPositionS;
-    const due = r.postedState !== s.state || Math.abs(s.positionS - clockS) > JUMP_S || now - r.postedAt >= EVERY_MS;
+    const due = r.postedState !== s.state || r.postedOn !== s.sessionId || Math.abs(s.positionS - clockS) > JUMP_S || now - r.postedAt >= EVERY_MS;
     if (!due) continue;
     r.postedAt = now;
+    r.postedOn = s.sessionId;
     r.postedState = s.state;
     r.postedPositionS = s.positionS;
     const it = r;

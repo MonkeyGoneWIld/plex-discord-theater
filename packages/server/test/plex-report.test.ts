@@ -23,8 +23,29 @@ function check(name: string, actual: unknown, expected: unknown) {
 const arrived: string[] = [];
 /** "stopped" reports Plex answers with a 500, as one it couldn't take. */
 let refuseStops = 0;
+/** Everything Plex was told, the file named for a player included, and what it answers a file with. */
+const told: string[] = [];
+const players = new Set<string>();
+let fileAnswer = 200;
+let reportAnswer = 200;
+let lastDecision: Record<string, string> = {};
 const plex = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
+  players.add(`${req.headers["x-plex-client-identifier"]} ${req.headers["x-plex-session-identifier"]}`);
+  if (url.pathname === "/video/:/transcode/universal/decision") {
+    const { "X-Plex-Token": _token, ...q } = Object.fromEntries(url.searchParams);
+    lastDecision = q;
+    told.push(`file ${q.mediaIndex}`);
+    res.statusCode = fileAnswer;
+  }
+  if (url.pathname === "/:/timeline") {
+    told.push(url.searchParams.get("state") ?? "?");
+    if (reportAnswer !== 200) {
+      res.statusCode = reportAnswer;
+      res.end();
+      return;
+    }
+  }
   if (url.pathname === "/:/timeline") arrived.push(url.searchParams.get("state") ?? "?");
   if (url.pathname === "/:/timeline" && url.searchParams.get("state") === "stopped" && refuseStops > 0) {
     refuseStops--;
@@ -103,6 +124,61 @@ console.log("\n— a stop Plex doesn't take —");
   await new Promise((r) => setTimeout(r, 400));
   check("  but not for ever", arrived, ["playing", "stopped", "stopped", "stopped"]);
   refuseStops = 0;
+}
+
+console.log("\n— which of a title's files is playing —");
+{
+  const A = "aaaaaaaa-0000-4000-8000-00000000000a";
+  const B = "aaaaaaaa-0000-4000-8000-00000000000b";
+  /** The file each session plays; null for a title with only the one. */
+  const files: Record<string, number | null> = { [A]: 1, [B]: 0 };
+  let unread = 0;
+  report.reportFrom(() => now, async () => 60_000, async (_ratingKey, sessionId) => {
+    if (unread > 0) { unread--; throw new Error("Plex is away"); }
+    return files[sessionId] ?? null;
+  });
+  const on = (sessionId: string, positionS: number, key = "room:2"): Now => [{ key, sessionId, ratingKey: "2", positionS, state: "playing" }];
+  let clock = 5_000_000;
+  const at = async (afterMs: number, streams: Now) => {
+    clock += afterMs;
+    now = streams;
+    told.length = 0;
+    await report.plexReportTick(clock);
+    return [...told];
+  };
+  players.clear();
+  check("Plex is told before it hears it playing, so it never shows another", await at(0, on(A, 5)), ["file 1", "playing"]);
+  check("  as a player that plays the file as it is, and has settled that for itself", lastDecision, {
+    hasMDE: "1", path: "/library/metadata/2", mediaIndex: "1", partIndex: "0", directPlay: "1", directStream: "1", directStreamAudio: "1",
+    protocol: "http", location: "lan", transcodeSessionId: A,
+  });
+  check("  once, not with every report", await at(10_000, on(A, 15)), ["playing"]);
+  files[B] = 1;
+  check("a seek's new session on the same file says nothing new", await at(1_000, on(B, 300)), ["playing"]);
+  files[A] = 0;
+  check("the room changed to the other copy, where it was: said at once", await at(1_000, on(A, 301)), ["file 0", "playing"]);
+  check("  all of it on one player", [...players], [`plex-discord-theater-${A} ${A}`]);
+  // Plex started again in between: it knows of no file then.
+  reportAnswer = 503;
+  await at(10_000, on(A, 311));
+  reportAnswer = 200;
+  check("after Plex was away it is told again", await at(10_000, on(A, 321)), ["file 0", "playing"]);
+  check("and nothing of a file when it stops", await at(20_000, []), ["stopped"]);
+
+  fileAnswer = 500;
+  check("a file Plex didn't take is told again with the next report, and the title is reported all the same",
+    [await at(0, on(A, 5, "room:3")), await at(10_000, on(A, 15, "room:3"))], [["file 0", "playing"], ["file 0", "playing"]]);
+  fileAnswer = 400;
+  check("one it refuses, only the once", [await at(10_000, on(A, 25, "room:3")), await at(10_000, on(A, 35, "room:3"))], [["file 0", "playing"], ["playing"]]);
+  fileAnswer = 200;
+  await at(20_000, []);
+  unread = 1;
+  check("where the title's files can't be read yet, the next report says it",
+    [await at(0, on(A, 5, "room:4")), await at(10_000, on(A, 15, "room:4"))], [["playing"], ["file 0", "playing"]]);
+  await at(20_000, []);
+  files[A] = null;
+  check("a title with one file is reported as it always was", await at(0, on(A, 5, "room:5")), ["playing"]);
+  await at(20_000, []);
 }
 
 plex.close();

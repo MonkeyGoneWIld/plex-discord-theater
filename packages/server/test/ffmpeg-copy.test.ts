@@ -255,7 +255,7 @@ const HDR10_FILM = path.join(tmp, "hdr10.mkv");
 /** ratingKey → the file, and how Plex describes it. */
 const titles: Record<string, { file: string; plexPath: string; codec: string; width: number; height: number;
   audio: string; channels: number; audioKbps?: number; hdr?: Record<string, unknown>; slow?: boolean; size?: number;
-  subs?: Array<Record<string, unknown>> }> = {
+  subs?: Array<Record<string, unknown>>; in4K?: boolean }> = {
   1: { file: AAC_FILM, plexPath: AAC_FILM, codec: "h264", width: 640, height: 360, audio: "aac", channels: 2 },
   2: { file: AC3_FILM, plexPath: AC3_FILM, codec: "h264", width: 640, height: 360, audio: "ac3", channels: 6 },
   // HEVC, for a player nobody has said decodes it.
@@ -357,7 +357,13 @@ const plex = http.createServer((req, res) => {
     const t = titles[meta[1]];
     return send({ Metadata: [{
       ratingKey: meta[1], title: `Film ${meta[1]}`, type: "movie", duration: 60_000,
-      Media: [{ id: 1, container: "mkv", width: t.width, height: t.height, videoCodec: t.codec, bitrate: 2000,
+      // A 4K copy of it, which Plex lists first and the activity last.
+      Media: [...(t.in4K ? [{ id: 2, container: "mkv", width: 3840, height: 2160, videoCodec: t.codec, bitrate: 50_000,
+        Part: [{ id: 9_000 + Number(meta[1]), key: `/library/parts/${meta[1]}/1/file.mkv`, file: t.plexPath,
+          size: t.size ?? fs.statSync(t.file).size, Stream: [
+            { id: 31, streamType: 1, index: 0, codec: t.codec, bitDepth: 8 },
+            { id: 32, streamType: 2, index: 1, codec: t.audio, channels: t.channels, bitrate: 160, selected: true },
+          ] }] }] : []), { id: 1, container: "mkv", width: t.width, height: t.height, videoCodec: t.codec, bitrate: 2000,
         Part: [{ id: Number(meta[1]), key: `/library/parts/${meta[1]}/1/file.mkv`, file: t.plexPath,
           size: t.size ?? fs.statSync(t.file).size, Stream: [
             { id: 11, streamType: 1, index: 0, codec: t.codec, bitDepth: 8, ...t.hdr },
@@ -1914,6 +1920,43 @@ console.log("\n— Plex's Now Playing —");
   await at(60_000, []);
   check("FFMPEG_REPORT_TO_PLEX=0 tells Plex nothing", timelines.length, 0);
   delete process.env.FFMPEG_REPORT_TO_PLEX;
+}
+
+console.log("\n— Plex's Now Playing, of a film there in 1080p and 4K —");
+{
+  const report = await import("../src/services/ffmpeg/plex-report.js");
+  titles["70"] = { ...titles["1"], in4K: true };
+  const streams: Record<string, string> = { "the copy the activity starts on, its 1080p one": "", "the 4K one, picked": "?mediaIndex=0", "the 4K one by its sound, as a new host asks": "?audioStreamID=32" };
+  const named: unknown[] = [];
+  for (const query of Object.values(streams)) {
+    const sid = crypto.randomUUID();
+    await master("70", sid, query);
+    named.push(await plexRoutes.fileOfSession("70", sid));
+    await fetch(`${origin}/api/plex/hls/session/${sid}?reason=test`, { method: "DELETE" });
+  }
+  check(Object.keys(streams).join("; "), named, [1, 0, 0]);
+  const only = crypto.randomUUID();
+  await master("1", only);
+  check("a film with one file has none to name", await plexRoutes.fileOfSession("1", only), null);
+  await fetch(`${origin}/api/plex/hls/session/${only}?reason=test`, { method: "DELETE" });
+
+  const sid = crypto.randomUUID();
+  await master("70", sid);
+  let now = [{ key: "room:70", sessionId: sid, ratingKey: "70", positionS: 3, state: "playing" as const }];
+  report.reportFrom(() => now, plexRoutes.durationFor, plexRoutes.fileOfSession);
+  asked.length = timelines.length = 0;
+  await report.plexReportTick(9_000_000);
+  check("Plex is told the file, then that it plays",
+    [asked.filter((a) => /decision|timeline/.test(a)), timelines.map((t) => t.q.state)],
+    [["/video/:/transcode/universal/decision", "/:/timeline"], ["playing"]]);
+  await fetch(`${origin}/api/plex/hls/session/${sid}?reason=test`, { method: "DELETE" });
+  now = [];
+  await report.plexReportTick(9_020_000);
+  delete titles["70"];
+  // Nothing of these left to write to the log, which the next checks count.
+  const { stopAllFfmpegSessions } = await import("../src/services/ffmpeg/engine.js");
+  stopAllFfmpegSessions("these checks are over");
+  await new Promise((r) => setTimeout(r, 1_000));
 }
 
 console.log("\n— a render node that wasn't there at startup —");

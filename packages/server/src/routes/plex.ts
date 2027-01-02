@@ -5202,6 +5202,18 @@ async function mediaIndexHolding(ratingKey: string, streamIds: unknown[]): Promi
   }
 }
 
+/**
+ * Which of a title's files a session plays, for Plex's Now Playing
+ * (ffmpeg/plex-report.ts). Null when the title has one file, which Plex needs
+ * no telling of, or the session is no more.
+ */
+export async function fileOfSession(ratingKey: string, sessionId: string): Promise<number | null> {
+  const mediaIndex = sessionMediaIndex.get(sessionId);
+  if (mediaIndex === undefined) return null;
+  const meta = await buildMeta(ratingKey);
+  return ((meta?.versions as unknown[] | undefined)?.length ?? 0) > 1 ? mediaIndex : null;
+}
+
 async function defaultMediaIndex(ratingKey: string): Promise<number> {
   try {
     const meta = await buildMeta(ratingKey);

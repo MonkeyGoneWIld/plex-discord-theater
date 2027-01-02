@@ -120,7 +120,7 @@ version instead:
 |---|---|
 | `latest` | The newest release |
 | `2.4` | The newest 2.4 release |
-| `2.4.6` | That release only |
+| `2.4.7` | That release only |
 
 ### From source
 

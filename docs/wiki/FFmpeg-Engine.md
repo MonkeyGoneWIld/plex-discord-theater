@@ -189,6 +189,7 @@ the Plex token.
 - Plex calls them **Direct Play**, even if they are transcoded. It doesn't know better.
 - They can't be stopped there. Stop them in the Activity.
 - A room is one entry, also with several streams.
+- A title with more than one version, such as 1080p and 4K, shows the one that is playing.
 
 **Report streams to Plex** turns this off.
 
